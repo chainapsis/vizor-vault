@@ -125,8 +125,8 @@ struct IOSVaultIdentity: Hashable {
   let marker: Data
 
   static let bound = IOSVaultIdentity(
-    service: "com.chainapsis.seal.vault.v3", account: "bip39-english-24-mainnet-0",
-    marker: Data("seal-vault-v3/bip39-english-24/mainnet/0/80/device-passcode".utf8))
+    service: "com.keplr.vizor.vault.vault.v3", account: "bip39-english-24-mainnet-0",
+    marker: Data("vault-v3/bip39-english-24/mainnet/0/80/device-passcode".utf8))
 
   /// The sole fixed custody identity, independent of transaction network.
   static let known: [IOSVaultIdentity] = [bound]
@@ -1854,7 +1854,7 @@ final class IOSVaultCoordinator {
   private var boundStorageOwner: IOSVaultStorageGate.Owner?
   private let store: IOSVaultStore
   private let sessions: IOSVaultNativeSessions
-  private let worker = DispatchQueue(label: "com.chainapsis.seal.protected-vault")
+  private let worker = DispatchQueue(label: "com.keplr.vizor.vault.protected-vault")
   private var operation: Operation?
   private var phraseDisplay: PhraseDisplay?
   private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []

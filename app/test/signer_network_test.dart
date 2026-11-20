@@ -35,7 +35,7 @@ void main() {
   test(
     'bootstrap compares the exact public native network before custody',
     () async {
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger = binding.defaultBinaryMessenger;
       final expected = kSignerNetwork == 'mainnet' ? 1 : 2;
       Object? nativeNetwork = {

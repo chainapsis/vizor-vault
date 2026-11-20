@@ -22,7 +22,7 @@ SPEC.loader.exec_module(inspector)
 
 class NativeLibraryPolicyTests(unittest.TestCase):
     def test_exact_permissions_exclude_removed_os_authentication(self):
-        signature = "com.chainapsis.seal.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        signature = "com.keplr.vizor.vault.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         self.assertEqual(inspector.expected_permissions(signature), {
             "android.permission.CAMERA",
             "android.permission.HIDE_OVERLAY_WINDOWS",
@@ -49,7 +49,7 @@ class NativeLibraryPolicyTests(unittest.TestCase):
         ):
             with self.subTest(libraries=sorted(libraries)), \
                     mock.patch.object(inspector, "run", side_effect=[
-                        "package: name='com.chainapsis.seal.inspection'\n"
+                        "package: name='com.keplr.vizor.vault.inspection'\n"
                         "minSdkVersion:'30'\ntargetSdkVersion:'36'\n"
                         "application-label:'Vizor Vault'\n",
                         "", "allowBackup=false", "", "E: full-backup-content",

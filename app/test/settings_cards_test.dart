@@ -178,7 +178,7 @@ Future<void> _show(WidgetTester tester, String label) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   setUp(
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {

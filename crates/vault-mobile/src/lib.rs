@@ -492,7 +492,7 @@ mod android {
 
     /// Returns the selected protocol `NetworkId` wire value.
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_signerNetwork<'local>(
+    pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_signerNetwork<'local>(
         _env: JNIEnv<'local>,
         _object: JObject<'local>,
     ) -> jint {
@@ -500,7 +500,7 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_supportedNetworkUpgradeName<
+    pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_supportedNetworkUpgradeName<
         'local,
     >(
         env: JNIEnv<'local>,
@@ -553,7 +553,7 @@ mod android {
             .map_err(|_| VaultNativeStatus::Internal)
     }
     #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_call<'local>(
+    pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_call<'local>(
         env: JNIEnv<'local>,
         _object: JObject<'local>,
         payload: JByteArray<'local>,

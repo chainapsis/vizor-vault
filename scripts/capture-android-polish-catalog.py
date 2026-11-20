@@ -89,16 +89,16 @@ def main():
         run(["shell", "wm", "density", "480"])
         run(["shell", "settings", "put", "system", "font_scale", "2.0" if dense else "1.0"])
         run(["shell", "cmd", "uimode", "night", "yes" if profile.endswith("dark") else "no"])
-        run(["shell", "pm", "clear", "com.chainapsis.seal.e2e"])
+        run(["shell", "pm", "clear", "com.keplr.vizor.vault.e2e"])
         parameters = ["-e", "polishAppearance", appearance] if appearance is not None else []
         text = run(["shell", "am", "instrument", "-r", "-w", "-e", "lane", lane,
                     "-e", "polishProfile", profile, *parameters,
-                    "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation"], text=True)
+                    "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"], text=True)
         label = f"{appearance}-{profile}" if appearance else profile
         log = output / "work" / f"android-{lane}-{label}-{args.attempt}.log"
         log.write_text(text)
         assert "INSTRUMENTATION_CODE: -1" in text, f"Inspect {log}"
-        packet = run(["exec-out", "run-as", "com.chainapsis.seal.e2e", "tar", "-cf", "-", f"files/{folder}"])
+        packet = run(["exec-out", "run-as", "com.keplr.vizor.vault.e2e", "tar", "-cf", "-", f"files/{folder}"])
         (output / "work" / f"android-{lane}-{label}-{args.attempt}.tar").write_bytes(packet)
         with tarfile.open(fileobj=io.BytesIO(packet)) as archive:
             for member in archive.getmembers():

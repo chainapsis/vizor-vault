@@ -300,7 +300,7 @@ class CameraReportTests(unittest.TestCase):
             "provenance": "production-camera-x",
             "syntheticCameraEvidence": False,
             "available": True,
-            "productionViewClass": "com.chainapsis.seal.QrCameraView",
+            "productionViewClass": "com.keplr.vizor.vault.QrCameraView",
             "viewCount": 1,
             "sourcePurpose": "UNIFIED",
             "sourceHandle": "1" * 64,

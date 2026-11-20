@@ -269,11 +269,11 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
 
     def test_static_adapter_is_closed_and_uses_real_boundaries(self):
         activity = (
-            MODULE.ROOT / "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EMainActivity.kt"
+            MODULE.ROOT / "app/android/app/src/e2e/kotlin/com/keplr/vizor/vault/E2EMainActivity.kt"
         ).read_text()
         instrumentation = (
             MODULE.ROOT /
-            "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt"
+            "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/RecoveryInstrumentation.kt"
         ).read_text()
         wires = re.findall(r'\("([a-z_]+)"\)', activity[activity.index("internal enum class SigningFaultScenario"):activity.index("internal enum class E2EProtectedStage")])
         self.assertEqual(wires, MODULE.CASE_ORDER)
@@ -316,8 +316,8 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
         self.assertEqual(source.count('"signing-faults"'), 1)
         self.assertIn('"clear-permission-flags"', source)
         self.assertEqual(MODULE.ALLOWED_CHANGES, {
-            "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EMainActivity.kt",
-            "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt",
+            "app/android/app/src/e2e/kotlin/com/keplr/vizor/vault/E2EMainActivity.kt",
+            "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/RecoveryInstrumentation.kt",
             "scripts/verify-android-signing-faults.py",
             "scripts/test-verify-android-signing-faults.py",
         })
@@ -352,7 +352,7 @@ class AndroidSigningFaultVerifierTest(unittest.TestCase):
 
     def test_camera_permission_snapshot_parses_api_36_dumpsys_state(self):
         raw = """Packages:
-  Package [com.chainapsis.seal.e2e] (19f6fb4):
+  Package [com.keplr.vizor.vault.e2e] (19f6fb4):
     userId=10218
     User 0: ceDataInode=17255 installed=true hidden=false suspended=false
       gids=[3002, 3003]
@@ -371,7 +371,7 @@ Dexopt state:
 
     def test_camera_permission_snapshot_rejects_ambiguous_or_unknown_state(self):
         raw = """Packages:
-  Package [com.chainapsis.seal.e2e] (19f6fb4):
+  Package [com.keplr.vizor.vault.e2e] (19f6fb4):
     User 0: installed=true
       runtime permissions:
         android.permission.CAMERA: granted=true, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
@@ -387,7 +387,7 @@ Dexopt state:
             ),
             "exactly one User 0": raw + "    User 1: installed=true\n",
             "exactly one E2E package": raw + (
-                "  Package [com.chainapsis.seal.e2e] (duplicate):\n"
+                "  Package [com.keplr.vizor.vault.e2e] (duplicate):\n"
                 "    User 0: installed=true\n"
             ),
         }
@@ -397,7 +397,7 @@ Dexopt state:
 
     def test_camera_permission_snapshot_uses_one_dumpsys_query(self):
         raw = """Packages:
-  Package [com.chainapsis.seal.e2e] (19f6fb4):
+  Package [com.keplr.vizor.vault.e2e] (19f6fb4):
     User 0: installed=true
       runtime permissions:
         android.permission.CAMERA: granted=false, flags=[ USER_FIXED]

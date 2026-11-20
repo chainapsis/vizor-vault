@@ -103,7 +103,7 @@ final class _Qr implements QrAutoCloseService {
 void main() {
   WalletSelectionSession.observe('0100000000000000');
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   if (!_enabled) {
     testWidgets('R5 network Account rows capture', (_) async {}, skip: true);
     return;

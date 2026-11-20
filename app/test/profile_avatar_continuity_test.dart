@@ -127,7 +127,7 @@ void main() {
           );
           t.platformDispatcher.accessibilityFeaturesTestValue =
               const FakeAccessibilityFeatures(disableAnimations: false);
-          const channel = MethodChannel('com.chainapsis.seal/native');
+          const channel = MethodChannel('com.keplr.vizor.vault/native');
           final messenger =
               TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
           var network = 1, epoch = signerNetworkState.epoch + 1;

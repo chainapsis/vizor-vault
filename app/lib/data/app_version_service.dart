@@ -40,7 +40,7 @@ final class AppVersionMetadata {
 }
 
 final class AppVersionService {
-  static const channel = MethodChannel('com.chainapsis.seal/native');
+  static const channel = MethodChannel('com.keplr.vizor.vault/native');
   Future<AppVersionMetadata?> read() async {
     try {
       return AppVersionMetadata.fromReply(

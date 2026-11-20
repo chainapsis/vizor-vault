@@ -464,8 +464,8 @@ final class IOSQrFrameCoordinator {
 }
 
 final class IOSQrCameraRegistration {
-  static let permissionChannelName = "com.chainapsis.seal/camera"
-  static let viewType = "com.chainapsis.seal/qr-camera"
+  static let permissionChannelName = "com.keplr.vizor.vault/camera"
+  static let viewType = "com.keplr.vizor.vault/qr-camera"
 
   let viewFactory: IOSQrCameraViewFactory
   private let permissionChannel: FlutterMethodChannel
@@ -659,8 +659,8 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
   private let channelRetirement: IOSQrCameraChannelRetirement
   private var channel: FlutterMethodChannel? { channelRetirement.channel }
   private let bridge: NativeBridge
-  private let sessionQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.session")
-  private let metadataQueue = DispatchQueue(label: "com.chainapsis.seal.qr-camera.metadata")
+  private let sessionQueue = DispatchQueue(label: "com.keplr.vizor.vault.qr-camera.session")
+  private let metadataQueue = DispatchQueue(label: "com.keplr.vizor.vault.qr-camera.metadata")
   private let captureSession = AVCaptureSession()
   private let torchSwitch = IOSQrTorchSwitch()
   private var lastTorchState: [String: Bool]?
@@ -817,7 +817,7 @@ final class IOSQrCameraPlatformView: NSObject, FlutterPlatformView,
     self.viewId = viewId
     self.bridge = bridge
     channelRetirement = IOSQrCameraChannelRetirement(FlutterMethodChannel(
-      name: "com.chainapsis.seal/qr-camera/\(viewId)",
+      name: "com.keplr.vizor.vault/qr-camera/\(viewId)",
       binaryMessenger: messenger
     ))
     if let dictionary = arguments as? [String: Any], Set(dictionary.keys) == ["handle"],

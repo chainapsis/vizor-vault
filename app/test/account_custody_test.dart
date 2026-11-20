@@ -110,7 +110,7 @@ void main() {
     'account reveal remains available with Experimental off or on',
     () async {
       TestWidgetsFlutterBinding.ensureInitialized();
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       var enabled = false;

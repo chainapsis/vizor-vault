@@ -21,7 +21,7 @@ import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 OUTPUT = ROOT / "artifacts/android-camera-path"
 REPORT = OUTPUT / "report.json"
@@ -534,7 +534,7 @@ def _validate_camera_x_runtime(value, request_frame_count):
         or value["provenance"] != "production-camera-x"
         or value["syntheticCameraEvidence"] is not False
         or value["available"] is not True
-        or value["productionViewClass"] != "com.chainapsis.seal.QrCameraView"
+        or value["productionViewClass"] != "com.keplr.vizor.vault.QrCameraView"
         or value["viewCount"] != 1
         or type(value["viewCount"]) is not int
         or value["sourcePurpose"] != "UNIFIED"
@@ -897,7 +897,7 @@ def main():
             "-e",
             "lane",
             "camera",
-            TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation",
+            TEST_PACKAGE + "/com.keplr.vizor.vault.RecoveryInstrumentation",
         ]
         driver = InstrumentationDriver(command)
         driver.wait_stage("awaiting_prefix", 90)

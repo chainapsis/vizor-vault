@@ -30,7 +30,7 @@ class _Metadata implements SetupMetadataService {
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   setUpAll(loadCaptureFonts);
   Future<void> openHowTo(WidgetTester tester) async {
     await tester.ensureVisible(find.text(ScreenCopy.details));

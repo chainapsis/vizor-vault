@@ -7,7 +7,7 @@ abstract interface class CameraService {
 }
 
 class PlatformCameraService implements CameraService {
-  static const channel = MethodChannel('com.chainapsis.seal/camera');
+  static const channel = MethodChannel('com.keplr.vizor.vault/camera');
 
   @override
   Future<bool> requestPermission() async {

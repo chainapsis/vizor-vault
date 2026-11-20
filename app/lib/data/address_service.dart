@@ -315,7 +315,7 @@ abstract interface class AddressService {
 
 class PlatformAddressService implements AddressService {
   PlatformAddressService() : _privacy = PlatformPrivacyEvents.instance;
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
   final PlatformPrivacyEvents _privacy;
   @override
   Stream<String> get privacyRevocations =>

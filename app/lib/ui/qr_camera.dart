@@ -240,7 +240,7 @@ class _QrCameraState extends State<QrCamera>
 
   void _created(int id) async {
     if (!mounted || _presentationClosed) return;
-    final channel = MethodChannel('com.chainapsis.seal/qr-camera/$id');
+    final channel = MethodChannel('com.keplr.vizor.vault/qr-camera/$id');
     final epoch = ++_viewEpoch;
     _channel = channel;
     final priorOwner = _torchOwner;
@@ -370,7 +370,7 @@ class _QrCameraState extends State<QrCamera>
   }
 
   Widget _platformView(BuildContext context) {
-    const viewType = 'com.chainapsis.seal/qr-camera';
+    const viewType = 'com.keplr.vizor.vault/qr-camera';
     final parameters = {'handle': widget.handle};
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:

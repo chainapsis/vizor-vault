@@ -698,7 +698,7 @@ Future<void> _captureUnifiedRequestSelection(
 }
 
 Future<void> _catalogSelectNetwork(int network) async {
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(channel, (call) async {
@@ -944,7 +944,7 @@ Future<void> _captureResponseExit(
 
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   messenger.setMockMethodCallHandler(channel, (call) async {
     final arguments = Map<String, dynamic>.from(call.arguments as Map);
     return switch (call.method) {
@@ -1170,7 +1170,7 @@ void main() {
   setUpAll(() async {
     if (!_captureEnabled) return;
     expect(_sourceRevision, _expectedSourceRevision);
-    const channel = MethodChannel('com.chainapsis.seal/native');
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {

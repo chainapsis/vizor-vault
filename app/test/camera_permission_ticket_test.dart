@@ -14,7 +14,7 @@ void main() {
   Future<bool> arm([Object? args = const {'version': 1}]) async {
     Object? response;
     await messenger.handlePlatformMessage(
-      'com.chainapsis.seal/native',
+      'com.keplr.vizor.vault/native',
       codec.encodeMethodCall(MethodCall('cameraPermissionTicketArmed', args)),
       (data) => response = codec.decodeEnvelope(data!),
     );

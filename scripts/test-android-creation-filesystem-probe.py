@@ -5,8 +5,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PROBE = ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/CreationFilesystemProbe.kt"
-DISPATCH = ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt"
+PROBE = ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/CreationFilesystemProbe.kt"
+DISPATCH = ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/RecoveryInstrumentation.kt"
 
 
 class CreationFilesystemProbeSourceTests(unittest.TestCase):

@@ -22,7 +22,7 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/unified_scan_fakes.dart';
 
-const _sharedChannel = MethodChannel('com.chainapsis.seal/native');
+const _sharedChannel = MethodChannel('com.keplr.vizor.vault/native');
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();

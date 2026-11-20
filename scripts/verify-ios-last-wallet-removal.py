@@ -11,7 +11,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 IOS = runpy.run_path(str(ROOT / 'scripts/signing-ui-ios.py'))
 SELECTOR = 'RunnerAppUITests/AppFlowUITests/testSystemKeychainLastWalletRemovalStartsAtWelcome'
-PACKAGE = 'com.chainapsis.seal.e2e'
+PACKAGE = 'com.keplr.vizor.vault.e2e'
 PROFILE = 'ios-keychain-device-passcode'  # Frozen profile ID; no OS-auth claim.
 EMPTY = {'version': 1, 'state': 'empty', 'recoveryEligible': False}
 

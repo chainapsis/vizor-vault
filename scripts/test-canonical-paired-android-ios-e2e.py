@@ -2413,7 +2413,7 @@ class CanonicalContractTest(unittest.TestCase):
                 MODULE.validate_response_ready(changed, native, request_frames, self.pins)
 
     def test_response_pixel_descriptor_matches_the_current_native_capture_helper(self):
-        native = (SCRIPT.parent.parent / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt").read_text()
+        native = (SCRIPT.parent.parent / "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/RecoveryInstrumentation.kt").read_text()
         helper = native[native.index("private fun captureSigningRoundResponseFrames("):
                         native.index("private fun decodeSigningRoundMatrices(")]
         descriptors = re.findall(r'\.put\("pixelDecode", "([^"]+)"\)', helper)
@@ -2562,7 +2562,7 @@ class CanonicalContractTest(unittest.TestCase):
         exchange = MODULE.AndroidExchange(
             runner, Path("/sdk/adb"), "emulator-5600", self.pins.namespace,
         )
-        remote = "/data/user/0/com.chainapsis.seal.e2e/files/name with $ shell"
+        remote = "/data/user/0/com.keplr.vizor.vault.e2e/files/name with $ shell"
         payload = b"\x00binary\r\nbytes\xff"
         completed = SimpleNamespace(returncode=0, stdout=payload, stderr=b"")
         with mock.patch.object(MODULE.subprocess, "run", return_value=completed) as run:
@@ -2603,7 +2603,7 @@ class CanonicalContractTest(unittest.TestCase):
         )
         for stderr in (
             b"cat: files/inaccessible/receipt.json: Permission denied\n",
-            b"run-as: package not debuggable: com.chainapsis.seal.e2e\n",
+            b"run-as: package not debuggable: com.keplr.vizor.vault.e2e\n",
             b"cat: files/receipt.json: No such file or directory\nextra diagnostic\n",
             b"cat: other/path: No such file or directory\n",
         ):

@@ -159,7 +159,7 @@ void main() {
   testWidgets('network amounts use TAZ or ZEC in visible and semantic copy', (
     tester,
   ) async {
-    const channel = MethodChannel('com.chainapsis.seal/native');
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
     var network = 1;
     var epoch = signerNetworkState.epoch + 1;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (

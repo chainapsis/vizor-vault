@@ -21,7 +21,7 @@ import time
 from cargo_native_cache import prepare_companion_cache
 
 ROOT = Path(__file__).resolve().parents[1]
-SIGNER_BUNDLE = "com.chainapsis.seal.e2e"
+SIGNER_BUNDLE = "com.keplr.vizor.vault.e2e"
 COMPANION_BUNDLE = "com.keplr.vizor"
 TEST = "RunnerAppUITests/AppFlowUITests/testNativeRecoveryAccountSigningAndReceiveAddressOwnership"
 FIXTURE_TEST = "wallet::sync::offline_app_fixture::export_public_wallet_and_serve_loopback_lightwalletd"

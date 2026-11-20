@@ -63,7 +63,7 @@ final class PlatformAccountAvatarStore
     ),
   );
   final PresentationNetwork? expectedNetwork;
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
   PresentationNetwork get _network =>
       expectedNetwork ??
       (kSignerNetwork == 'mainnet'

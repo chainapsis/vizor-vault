@@ -150,7 +150,7 @@ final class AppFlowUITests: XCTestCase {
       throw NSError(domain: "R3SelectionMissing", code: 1)
     }
     fixtureNetworkActivationPending = false
-    let prefix = "com.chainapsis.seal.r3-recovery.\(nonce)."
+    let prefix = "com.keplr.vizor.vault.r3-recovery.\(nonce)."
     let ready = DarwinSignal(test: self, name: prefix + "words-ready", oneShot: true)
     let closed = DarwinSignal(test: self, name: prefix + "closed", oneShot: true)
     let passed = DarwinSignal(test: self, name: prefix + "passed", oneShot: true)
@@ -719,7 +719,7 @@ final class AppFlowUITests: XCTestCase {
           !firstScanProbeAttached else { return }
     firstScanProbeAttached = true
     let observed = DispatchTime.now().uptimeNanoseconds
-    DarwinSignal.post("com.chainapsis.seal.first-scan-probe.flush")
+    DarwinSignal.post("com.keplr.vizor.vault.first-scan-probe.flush")
     let deadline = ProcessInfo.processInfo.systemUptime + 2
     var nativeEvents: [[String: Any]]?
     repeat {
@@ -790,7 +790,7 @@ final class AppFlowUITests: XCTestCase {
       ])
     }
     continueAfterFailure = false
-    app = XCUIApplication(bundleIdentifier: "com.chainapsis.seal.e2e")
+    app = XCUIApplication(bundleIdentifier: "com.keplr.vizor.vault.e2e")
     app.launchArguments = ["--seal-app-e2e"]
     if ProcessInfo.processInfo.environment["VAULT_IOS_FIRST_SCAN_DIAGNOSIS"] == "1",
        signingRoundProfile == "voting-single" ||
@@ -1132,7 +1132,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func runTwoAppDynamicOrdinarySigningRoundTrip(namespace: String) throws {
-    let signalPrefix = "com.chainapsis.seal.two-app.\(namespace)."
+    let signalPrefix = "com.keplr.vizor.vault.two-app.\(namespace)."
     restoreFixture()
 
     let ready = DarwinSignal(test: self, name: signalPrefix + "ready-written")
@@ -1919,7 +1919,7 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     tap(identifier: "vault.passphrase.entry")
     wait("Open a passphrase wallet")
-    let fill = "com.chainapsis.seal.signing-round-e2e.fill-nfkd-passphrase"
+    let fill = "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase"
     let filled = DarwinSignal(test: self, name: fill + "-written")
     DarwinSignal.post(fill)
     wait(for: [filled.expectation], timeout: 10)
@@ -1960,7 +1960,7 @@ final class AppFlowUITests: XCTestCase {
 
     let backgroundDrain = DarwinSignal(
       test: self,
-      name: "com.chainapsis.seal.signing-round-e2e.background-drain-complete")
+      name: "com.keplr.vizor.vault.signing-round-e2e.background-drain-complete")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
       app.state == .runningBackgroundSuspended)
@@ -1977,8 +1977,8 @@ final class AppFlowUITests: XCTestCase {
       NSPredicate(format: "label BEGINSWITH %@", "Response shown")).firstMatch.exists)
     XCTAssertFalse(element("Show response again").exists)
     let ownerZero = DarwinSignal(
-      test: self, name: "com.chainapsis.seal.signing-round-e2e.final-home-owner-zero")
-    DarwinSignal.post("com.chainapsis.seal.signing-round-e2e.final-home")
+      test: self, name: "com.keplr.vizor.vault.signing-round-e2e.final-home-owner-zero")
+    DarwinSignal.post("com.keplr.vizor.vault.signing-round-e2e.final-home")
     wait(for: [ownerZero.expectation], timeout: 10)
   }
 
@@ -2067,11 +2067,11 @@ final class AppFlowUITests: XCTestCase {
     }
     let nonce = app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"]!
     let held = scenario.contains("held_sign_completion")
-      ? DarwinSignal(test: self, name: "com.chainapsis.seal.signing-fault.\(runId).\(nonce).held")
+      ? DarwinSignal(test: self, name: "com.keplr.vizor.vault.signing-fault.\(runId).\(nonce).held")
       : nil
     authenticate("Allow")
     if let held { wait(for: [held.expectation], timeout: 15) }
-    let release = "com.chainapsis.seal.signing-fault.\(runId).\(nonce).release"
+    let release = "com.keplr.vizor.vault.signing-fault.\(runId).\(nonce).release"
     if scenario == "background_held_sign_completion" {
       XCUIDevice.shared.press(.home)
       Thread.sleep(forTimeInterval: 0.5)
@@ -2131,7 +2131,7 @@ final class AppFlowUITests: XCTestCase {
   private func captureSigningFaultObservation(_ action: String) throws {
     let runId = try XCTUnwrap(app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_RUN_ID"])
     let nonce = try XCTUnwrap(app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"])
-    let prefix = "com.chainapsis.seal.signing-fault.\(runId).\(nonce)."
+    let prefix = "com.keplr.vizor.vault.signing-fault.\(runId).\(nonce)."
     let written = DarwinSignal(test: self, name: prefix + action + "-written")
     DarwinSignal.post(prefix + action)
     wait(for: [written.expectation], timeout: 10)
@@ -2428,7 +2428,7 @@ final class AppFlowUITests: XCTestCase {
   func testCanonicalPairedSigningRoundFlow() throws {
     let environment = ProcessInfo.processInfo.environment
     let namespace = try XCTUnwrap(environment["VAULT_CANONICAL_PAIRED_NAMESPACE"])
-    let prefix = "com.chainapsis.seal.canonical-paired.\(namespace)."
+    let prefix = "com.keplr.vizor.vault.canonical-paired.\(namespace)."
     prepareCanonicalSigningRoundWallet()
 
     tap(identifier: "vault.home.connect_wallet")
@@ -2466,7 +2466,7 @@ final class AppFlowUITests: XCTestCase {
   private func runCurrentCorePairingRoundTrip() throws {
     let namespace = try XCTUnwrap(ProcessInfo.processInfo.environment["VAULT_CURRENT_SHARED_NAMESPACE"])
     let profile = try currentSharedProfile()
-    let prefix = "com.chainapsis.seal.current-shared.\(namespace)."
+    let prefix = "com.keplr.vizor.vault.current-shared.\(namespace)."
     restoreFixture()
 
     tap(identifier: "vault.home.connect_wallet")
@@ -3278,7 +3278,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func captureNativeProducer(_ profile: String, _ label: String) {
-    let prefix = "com.chainapsis.seal.native-producer-e2e.\(profile)."
+    let prefix = "com.keplr.vizor.vault.native-producer-e2e.\(profile)."
     let written = DarwinSignal(test: self, name: prefix + label + "-written")
     DarwinSignal.post(prefix + "capture-" + label)
     wait(for: [written.expectation], timeout: 10)
@@ -3761,9 +3761,9 @@ final class AppFlowUITests: XCTestCase {
     revealAccountQr()
     let brightnessApplied = DarwinSignal(
       test: self,
-      name: "com.chainapsis.seal.presentation-e2e.manual-brightness-applied"
+      name: "com.keplr.vizor.vault.presentation-e2e.manual-brightness-applied"
     )
-    DarwinSignal.post("com.chainapsis.seal.presentation-e2e.manual-brightness")
+    DarwinSignal.post("com.keplr.vizor.vault.presentation-e2e.manual-brightness")
     wait(for: [brightnessApplied.expectation], timeout: 10)
     finishResponseToHome()
     waitForNamedHome()
@@ -3804,7 +3804,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func captureColdEntrySnapshot(_ action: String) {
-    let prefix = "com.chainapsis.seal.presentation-e2e.custody-\(action)"
+    let prefix = "com.keplr.vizor.vault.presentation-e2e.custody-\(action)"
     let written = DarwinSignal(test: self, name: prefix + "-written")
     DarwinSignal.post(prefix)
     wait(for: [written.expectation], timeout: 10)
@@ -4089,7 +4089,7 @@ final class AppFlowUITests: XCTestCase {
       observeUnifiedExit()
     }
     let unknown = DarwinSignal(test: self,
-      name: "com.chainapsis.seal.unified-scan-e2e.unknown-observed", oneShot: true)
+      name: "com.keplr.vizor.vault.unified-scan-e2e.unknown-observed", oneShot: true)
     tap(identifier: "vault.action.scan_request")
     wait(for: [unknown.expectation], timeout: 15)
     // A Home CTA shares the title: require a non-button scan heading,
@@ -4114,8 +4114,8 @@ final class AppFlowUITests: XCTestCase {
 
   private func observeUnifiedExit() {
     let zero = DarwinSignal(test: self,
-      name: "com.chainapsis.seal.unified-scan-e2e.exit-zero", oneShot: true)
-    DarwinSignal.post("com.chainapsis.seal.unified-scan-e2e.observe-exit")
+      name: "com.keplr.vizor.vault.unified-scan-e2e.exit-zero", oneShot: true)
+    DarwinSignal.post("com.keplr.vizor.vault.unified-scan-e2e.observe-exit")
     wait(for: [zero.expectation], timeout: 10)
   }
 
@@ -4157,8 +4157,8 @@ final class AppFlowUITests: XCTestCase {
     let first = element(identifier: "vault.native.passphrase.input")
     let confirmation = element(identifier: "vault.native.passphrase.confirmation")
     XCTAssertTrue(first.waitForExistence(timeout: 10) && confirmation.exists)
-    let filled = DarwinSignal(test: self, name: "com.chainapsis.seal.passphrase-e2e.fill-public-fixture-written")
-    DarwinSignal.post("com.chainapsis.seal.passphrase-e2e.fill-public-fixture")
+    let filled = DarwinSignal(test: self, name: "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-written")
+    DarwinSignal.post("com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture")
     wait(for: [filled.expectation], timeout: 10)
     let literal = " public café passphrase "
     let fieldsPublishPlain = [first, confirmation].contains { ($0.value as? String)?.contains(literal) == true }
@@ -4195,8 +4195,8 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     tap(identifier: "vault.passphrase.entry")
     wait("Open a passphrase wallet")
-    let filled = DarwinSignal(test: self, name: "com.chainapsis.seal.passphrase-e2e.fill-public-fixture-written")
-    DarwinSignal.post("com.chainapsis.seal.passphrase-e2e.fill-public-fixture")
+    let filled = DarwinSignal(test: self, name: "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture-written")
+    DarwinSignal.post("com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture")
     wait(for: [filled.expectation], timeout: 10)
     tap(identifier: "vault.native.passphrase.open")
     authenticate("Allow")
@@ -4246,7 +4246,7 @@ final class AppFlowUITests: XCTestCase {
     capturePassphraseEvidence("mismatch")
 
     XCTAssertTrue(first.waitForExistence(timeout: 10))
-    let fill = "com.chainapsis.seal.passphrase-e2e.fill-public-fixture"
+    let fill = "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture"
     let filled = DarwinSignal(test: self, name: fill + "-written")
     DarwinSignal.post(fill)
     wait(for: [filled.expectation], timeout: 10)
@@ -5335,7 +5335,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func capturePassphraseEvidence(_ phase: String) {
-    let prefix = "com.chainapsis.seal.passphrase-e2e.capture-\(phase)"
+    let prefix = "com.keplr.vizor.vault.passphrase-e2e.capture-\(phase)"
     let written = DarwinSignal(test: self, name: prefix + "-written")
     DarwinSignal.post(prefix)
     wait(for: [written.expectation], timeout: 10)
@@ -5756,7 +5756,7 @@ final class AppFlowUITests: XCTestCase {
     selectedPINPromptCount += 1
     XCTAssertEqual(selectedPINPromptCount, expectedPrompt,
       "Each protected signing or phrase action must present exactly one fresh PIN prompt")
-    DarwinSignal.post("com.chainapsis.seal.signing-round-e2e.selected-pin-presented")
+    DarwinSignal.post("com.keplr.vizor.vault.signing-round-e2e.selected-pin-presented")
   }
 
   private func enterSelectedWalletPIN(

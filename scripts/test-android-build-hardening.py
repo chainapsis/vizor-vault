@@ -24,7 +24,7 @@ def release_output(certificate_dn, certificate_sha256):
 
 class AndroidBuildHardeningTests(unittest.TestCase):
     def test_native_back_ownership_preserves_legacy_and_predictive_paths(self):
-        source = (ROOT / "app/android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt").read_text()
+        source = (ROOT / "app/android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt").read_text()
         self.assertIn("open class MainActivity : FlutterActivity()", source)
         legacy = source.split("override fun onBackPressed() {", 1)[1].split(
             "private object RecoveryBack", 1,

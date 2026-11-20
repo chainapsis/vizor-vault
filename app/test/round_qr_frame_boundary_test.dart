@@ -11,7 +11,7 @@ import 'support/shared_spend_fixture_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   const codec = StandardMethodCodec();
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -353,7 +353,7 @@ void main() {
           .instance
           .defaultBinaryMessenger
           .handlePlatformMessage(
-            'com.chainapsis.seal/native',
+            'com.keplr.vizor.vault/native',
             const StandardMethodCodec().encodeMethodCall(
               MethodCall('sharedSpendEvent', {
                 'version': 1,

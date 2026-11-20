@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_INSPECTION_APK = ROOT / "app/build/app/outputs/apk/inspection/app-inspection-unsigned.apk"
 DEFAULT_RELEASE_APK = ROOT / "app/build/app/outputs/flutter-apk/app-release.apk"
 DEFAULT_OUTPUT = ROOT / "artifacts/android-artifact.json"
-BASE_PACKAGE = "com.chainapsis.seal"
+BASE_PACKAGE = "com.keplr.vizor.vault"
 
 
 def expected_permissions(signature_permission):

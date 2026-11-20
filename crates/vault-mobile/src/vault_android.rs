@@ -19,7 +19,7 @@ static REMOVAL_FILES: crate::vault_files::VaultFileOwners =
     crate::vault_files::VaultFileOwners::new();
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_walletCall<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_walletCall<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     command: jint,
@@ -86,7 +86,7 @@ fn qr_lifetime_lease_packet(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_oneTimeAddressVerificationPolicySet(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_oneTimeAddressVerificationPolicySet(
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
     enabled: jint,
@@ -99,7 +99,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_oneTimeAddressVerif
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_qrLifetimePolicy<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_qrLifetimePolicy<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -110,7 +110,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_qrLifetimePolicy<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_qrLifetimePolicySet<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_qrLifetimePolicySet<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     lifetime_kind: jint,
@@ -131,7 +131,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_qrLifetimePolicySet
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginVaultRemovalFiles<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_beginVaultRemovalFiles<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     directory: JByteArray<'local>,
@@ -168,7 +168,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginVaultRemovalFi
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_stepVaultRemovalFiles<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_stepVaultRemovalFiles<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -188,7 +188,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_stepVaultRemovalFil
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_closeVaultRemovalFiles<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_closeVaultRemovalFiles<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -392,7 +392,7 @@ fn direct_passphrase<'local>(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseBegin<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseBegin<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -414,7 +414,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseBegin<'lo
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseSubmit<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseSubmit<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     context: JByteArray<'local>,
@@ -444,7 +444,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseSubmit<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphrasePrepare<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphrasePrepare<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     context: JByteArray<'local>,
@@ -464,7 +464,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphrasePrepare<'
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCommit<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseCommit<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     context: JByteArray<'local>,
@@ -478,7 +478,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCommit<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCancel<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseCancel<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     context: JByteArray<'local>,
@@ -492,7 +492,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCancel<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCloseBegin<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseCloseBegin<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -531,7 +531,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCloseBegi
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCloseCommit<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseCloseCommit<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     close: JByteArray<'local>,
@@ -545,7 +545,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseCloseComm
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseStatus<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseStatus<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -557,7 +557,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_passphraseStatus<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInstallBegin<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_viewingInstallBegin<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -569,7 +569,9 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInstallBegin
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultViewingInstallPrepare<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultViewingInstallPrepare<
+    'local,
+>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     install: JByteArray<'local>,
@@ -593,7 +595,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultViewingInstall
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInstallCommit<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_viewingInstallCommit<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     install: JByteArray<'local>,
@@ -607,7 +609,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInstallCommi
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInstallCancel<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_viewingInstallCancel<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     install: JByteArray<'local>,
@@ -621,7 +623,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInstallCance
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInvalidate(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_viewingInvalidate(
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
 ) -> jint {
@@ -629,7 +631,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingInvalidate(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_viewingStatus(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_viewingStatus(
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
 ) -> jint {
@@ -653,7 +655,7 @@ fn address_bytes(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanBegin<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanBegin<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -664,7 +666,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanBegin<'loc
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanBegin<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanBegin<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -677,7 +679,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanBegin<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptAddress<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanAdoptAddress<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     neutral: JByteArray<'local>,
@@ -713,7 +715,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptAdd
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptRound<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_unifiedScanAdoptRound<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     neutral: JByteArray<'local>,
@@ -747,7 +749,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_unifiedScanAdoptRou
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanFrame<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanFrame<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     scan: JByteArray<'local>,
@@ -780,7 +782,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanFrame<'loc
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanStatus<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundScanStatus<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     scan: JByteArray<'local>,
@@ -793,7 +795,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundScanStatus<'lo
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundCameraStopped<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundCameraStopped<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     scan: JByteArray<'local>,
@@ -814,7 +816,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundCameraStopped<
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundAcknowledgeHidden<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundAcknowledgeHidden<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     hidden: JByteArray<'local>,
@@ -827,7 +829,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundAcknowledgeHid
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRoundReview<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultRoundReview<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     review: JByteArray<'local>,
@@ -866,7 +868,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRoundReview<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundApproveObserved<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundApproveObserved<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     review: JByteArray<'local>,
@@ -909,7 +911,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundApproveObserve
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundRollback<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundRollback<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     lease: JByteArray<'local>,
@@ -924,7 +926,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundRollback<'loca
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRoundFinish<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultRoundFinish<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     lease: JByteArray<'local>,
@@ -967,7 +969,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRoundFinish<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundRedisplay<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundRedisplay<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     display: JByteArray<'local>,
@@ -1013,7 +1015,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundRedisplay<'loc
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundResponseFrame<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundResponseFrame<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     display: JByteArray<'local>,
@@ -1067,7 +1069,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundResponseFrame<
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundCancelIntake<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundCancelIntake<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     scan: JByteArray<'local>,
@@ -1081,7 +1083,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundCancelIntake<'
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundConcealRequest<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundConcealRequest<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     request_retire: JByteArray<'local>,
@@ -1095,7 +1097,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundConcealRequest
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundTerminalCancel<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_roundTerminalCancel<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     terminal_cancel: JByteArray<'local>,
@@ -1109,7 +1111,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_roundTerminalCancel
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginPhraseReveal<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_beginPhraseReveal<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -1128,7 +1130,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginPhraseReveal<'
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_revealVaultPhrase<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_revealVaultPhrase<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     handle: JByteArray<'local>,
@@ -1167,7 +1169,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_revealVaultPhrase<'
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginAddressScan<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_beginAddressScan<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -1180,7 +1182,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_beginAddressScan<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_classifyAddressCandidate<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_classifyAddressCandidate<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     address: JByteArray<'local>,
@@ -1219,7 +1221,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_classifyAddressCand
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_verifyVaultAddress<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_verifyVaultAddress<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     handle: JByteArray<'local>,
@@ -1252,7 +1254,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_verifyVaultAddress<
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_cancelNativeHandle<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_cancelNativeHandle<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     handle: JByteArray<'local>,
@@ -1266,7 +1268,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_cancelNativeHandle<
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultValidate<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultValidate<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     payload: JByteArray<'local>,
@@ -1282,7 +1284,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultValidate<'loca
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultNetworkStatus<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultNetworkStatus<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     payload: JByteArray<'local>,
@@ -1341,7 +1343,7 @@ fn lease_packet(env: &JNIEnv<'_>, result: VaultNativeLeaseResult) -> jbyteArray 
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDictionary<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultDictionary<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -1352,7 +1354,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDictionary<'lo
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCreate<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultCreate<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -1363,7 +1365,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCreate<'local>
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCreateDice<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultCreateDice<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
 ) -> jbyteArray {
@@ -1374,7 +1376,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCreateDice<'lo
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceBaseWords<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultDiceBaseWords<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -1394,7 +1396,7 @@ fn dice_count_result(result: VaultDiceMutationResult) -> VaultNativeFinishResult
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceAppend<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultDiceAppend<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -1406,7 +1408,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceAppend<'lo
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceUndo<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultDiceUndo<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -1417,7 +1419,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceUndo<'loca
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceFinish<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultDiceFinish<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -1431,7 +1433,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultDiceFinish<'lo
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRestore<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultRestore<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     input: JByteArray<'local>,
@@ -1447,7 +1449,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRestore<'local
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCompleteRestore<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultCompleteRestore<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -1482,7 +1484,7 @@ fn token_buffer(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultWords<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultWords<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -1491,7 +1493,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultWords<'local>(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultChallenge<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultChallenge<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -1500,7 +1502,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultChallenge<'loc
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCheckConfirmation<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultCheckConfirmation<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -1523,7 +1525,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultCheckConfirmat
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultConfirm<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultConfirm<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -1542,7 +1544,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultConfirm<'local
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultAbort<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultAbort<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     token: JByteArray<'local>,
@@ -1556,7 +1558,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultAbort<'local>(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportBegin<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultExportBegin<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     kind: jint,
@@ -1580,7 +1582,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportBegin<'l
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportFinish<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultExportFinish<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     lease: JByteArray<'local>,
@@ -1609,7 +1611,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportFinish<'
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportCancel<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultExportCancel<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     lease: JByteArray<'local>,
@@ -1622,7 +1624,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultExportCancel<'
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_urMessageType<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_urMessageType<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     fragment: JByteArray<'local>,
@@ -1649,7 +1651,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_urMessageType<'loca
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRenderAccount<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_vaultRenderAccount<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     account: JByteArray<'local>,
@@ -1689,7 +1691,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_vaultRenderAccount<
 /// no-replace rename. App SELinux policy prohibits hard links.
 /// Status: 0 published, 1 target exists, 2 unsupported, 3 storage/input failure.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_publishVaultFile<'local>(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_publishVaultFile<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,
     directory: JByteArray<'local>,
@@ -1837,7 +1839,7 @@ fn publish_vault_file(
 
 // Runtime network control carries only opaque tokens and public namespace metadata.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkState(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkState(
     env: JNIEnv<'_>,
     _object: JObject<'_>,
 ) -> jbyteArray {
@@ -1852,7 +1854,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkState(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkBindCurrent(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkBindCurrent(
     env: JNIEnv<'_>,
     _object: JObject<'_>,
     generation: JByteArray<'_>,
@@ -1869,7 +1871,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkBindCurrent(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchBegin(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkSwitchBegin(
     env: JNIEnv<'_>,
     _object: JObject<'_>,
     target: jint,
@@ -1901,7 +1903,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchBegin(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchPrepare(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkSwitchPrepare(
     env: JNIEnv<'_>,
     _object: JObject<'_>,
     token: JByteArray<'_>,
@@ -1924,7 +1926,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchPrepar
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchCommit(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkSwitchCommit(
     env: JNIEnv<'_>,
     _object: JObject<'_>,
     token: JByteArray<'_>,
@@ -1937,7 +1939,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchCommit
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchCancel(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkSwitchCancel(
     env: JNIEnv<'_>,
     _object: JObject<'_>,
     token: JByteArray<'_>,
@@ -1950,7 +1952,7 @@ pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkSwitchCancel
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_chainapsis_seal_NativeBridge_networkWalletRemoved(
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_networkWalletRemoved(
     _env: JNIEnv<'_>,
     _object: JObject<'_>,
 ) -> jint {

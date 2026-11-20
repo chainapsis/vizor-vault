@@ -225,7 +225,7 @@ def verify_install_receipt(
         raise RuntimeError("Installed-artifact receipt network or source identity is invalid")
     if expected_head is not None and receipt["sourceHead"] != expected_head:
         raise RuntimeError("Installed artifacts were selected from another source revision")
-    for name, package in (("app", "com.chainapsis.seal.e2e"), ("test", "com.chainapsis.seal.e2e.test")):
+    for name, package in (("app", "com.keplr.vizor.vault.e2e"), ("test", "com.keplr.vizor.vault.e2e.test")):
         item = receipt.get(name)
         if not isinstance(item, dict) or set(item) != {
             "package", "installedPath", "selectedSha256", "pulledBeforeSha256",

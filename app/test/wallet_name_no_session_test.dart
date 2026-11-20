@@ -14,7 +14,7 @@ void main() {
     'failed first name read cannot open an editor with no selected session',
     (tester) async {
       expect(WalletSelectionSession.latest, isNull);
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));

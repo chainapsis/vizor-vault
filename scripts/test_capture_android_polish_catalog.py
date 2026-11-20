@@ -69,7 +69,7 @@ class CapturePreparationTests(unittest.TestCase):
                                       tracked=b"other.txt\0" if change == "tracked" else b"fixture.txt\0")
 
     def test_native_capture_has_security_omission_before_bitmap_allocation(self):
-        source = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt").read_text()
+        source = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/RecoveryInstrumentation.kt").read_text()
         body = source.split("private fun runPolishCatalog", 1)[1].split("private fun runPolishCredentialCatalog", 1)[0]
         self.assertIn('id == "recovery-words" || words.any', body)
         refusal = body.index('"not captured for security: recovery words are visible"')

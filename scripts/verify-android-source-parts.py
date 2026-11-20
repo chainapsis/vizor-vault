@@ -15,7 +15,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
 REQUEST_SHA256 = "ad73e8525988e6ff47a08cc42c10d48b3eff319f4fad51bb3178ad26a31601a8"
 REVIEW_ORACLE_SHA256 = "2e89385a782f4f82efd8e4b62c16d0f5ea498a9e4d4f31d3a03dcd87696bf1d2"
@@ -327,7 +327,7 @@ def main():
     raw = run(target + [
         "shell", "am", "instrument", "-r", "-w", "-e", "lane", "source-part-boundary",
         "-e", "fixtureNetwork", "testnet",
-        PACKAGE + ".test/com.chainapsis.seal.RecoveryInstrumentation",
+        PACKAGE + ".test/com.keplr.vizor.vault.RecoveryInstrumentation",
     ], timeout=240)
     (output / "instrumentation.txt").write_text(raw)
     if not re.search(r"^INSTRUMENTATION_CODE: -1\s*$", raw, re.MULTILINE):

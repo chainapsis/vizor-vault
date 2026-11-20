@@ -784,7 +784,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(VAULT_APP_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				VAULT_APP_BUNDLE_IDENTIFIER = com.chainapsis.seal;
+				VAULT_APP_BUNDLE_IDENTIFIER = com.keplr.vizor.vault;
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
@@ -800,7 +800,7 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.chainapsis.seal.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.keplr.vizor.vault.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -819,7 +819,7 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.chainapsis.seal.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.keplr.vizor.vault.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
@@ -835,7 +835,7 @@
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.chainapsis.seal.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.keplr.vizor.vault.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
@@ -849,7 +849,7 @@
 				CODE_SIGNING_ALLOWED = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.chainapsis.seal.e2e.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.keplr.vizor.vault.e2e.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
@@ -865,7 +865,7 @@
 				CODE_SIGNING_ALLOWED = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.chainapsis.seal.e2e.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.keplr.vizor.vault.e2e.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
@@ -1010,7 +1010,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(VAULT_APP_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				VAULT_APP_BUNDLE_IDENTIFIER = com.chainapsis.seal;
+				VAULT_APP_BUNDLE_IDENTIFIER = com.keplr.vizor.vault;
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG $(VAULT_APP_TEST_CONDITIONS)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -1044,7 +1044,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(VAULT_APP_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				VAULT_APP_BUNDLE_IDENTIFIER = com.chainapsis.seal;
+				VAULT_APP_BUNDLE_IDENTIFIER = com.keplr.vizor.vault;
 				STRIP_INSTALLED_PRODUCT = YES;
 				STRIP_STYLE = debugging;
 				STRIP_SWIFT_SYMBOLS = NO;
@@ -1061,7 +1061,7 @@
 				CODE_SIGNING_ALLOWED = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.chainapsis.seal.e2e.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.keplr.vizor.vault.e2e.uitests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;

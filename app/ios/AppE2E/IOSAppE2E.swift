@@ -32,7 +32,7 @@ private enum IOSR3RecoveryRelay {
   }
   private static let cases = ["mismatch-save", "exhaust-restart", "exhaust-close", "show-again", "words-home"]
   private static var prefix: String {
-    "com.chainapsis.seal.r3-recovery.\(ProcessInfo.processInfo.environment["VAULT_IOS_R3_NONCE"] ?? "")."
+    "com.keplr.vizor.vault.r3-recovery.\(ProcessInfo.processInfo.environment["VAULT_IOS_R3_NONCE"] ?? "")."
   }
   private final class Packet {
     let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: 51)
@@ -70,7 +70,7 @@ private enum IOSR3RecoveryRelay {
     guard enabled else { return }
     precondition(Thread.isMainThread && !begun && cases.contains(selected))
     let env = ProcessInfo.processInfo.environment
-    precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(ProcessInfo.processInfo.arguments.filter { $0.hasPrefix("--seal-") }
       == ["--seal-app-e2e", "--seal-r3-created-relay-e2e"])
     precondition(env["VAULT_R3_CAPTURE_POLICY_CHECKED"] == "1")
@@ -399,7 +399,7 @@ enum IOSFirstScanProbe {
           UUID(uuidString: String(name.dropLast(suffix.count))) != nil else { return nil }
     return url
   }()
-  private static let signal = "com.chainapsis.seal.first-scan-probe.flush" as CFString
+  private static let signal = "com.keplr.vizor.vault.first-scan-probe.flush" as CFString
   private static var events: [[String: Any]] = []
 
   static var enabled: Bool { output != nil }
@@ -473,7 +473,7 @@ private enum IOSUnifiedScanE2E {
     guard supplement || partialCancelRescan || IOSAppE2E.isSourcePartBoundaryEnabled else { return }
     snapshot = read
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
-      iosUnifiedScanExitCallback, "com.chainapsis.seal.unified-scan-e2e.observe-exit" as CFString,
+      iosUnifiedScanExitCallback, "com.keplr.vizor.vault.unified-scan-e2e.observe-exit" as CFString,
       nil, .deliverImmediately)
   }
 
@@ -506,7 +506,7 @@ private enum IOSUnifiedScanE2E {
     IOSAppE2E.flushEvidence()
     if clean && additionalReads == expectedReads {
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-        CFNotificationName("com.chainapsis.seal.unified-scan-e2e.exit-zero" as CFString), nil, nil, true)
+        CFNotificationName("com.keplr.vizor.vault.unified-scan-e2e.exit-zero" as CFString), nil, nil, true)
     }
   }
 
@@ -515,7 +515,7 @@ private enum IOSUnifiedScanE2E {
     appendLifecycle("unsupportedObserved")
     if supplement {
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-        CFNotificationName("com.chainapsis.seal.unified-scan-e2e.unknown-observed" as CFString), nil, nil, true)
+        CFNotificationName("com.keplr.vizor.vault.unified-scan-e2e.unknown-observed" as CFString), nil, nil, true)
     }
   }
 
@@ -802,7 +802,7 @@ private enum IOSCreationModeE2E {
     directory.appendingPathComponent("seal-create-mode-\(phase).json")
   }
   static func validateLaunch() {
-    precondition(enabled && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(enabled && Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(!iosPresentationE2EEnabled)
     _ = runId; _ = nonce
     if resuming {
@@ -972,7 +972,7 @@ private enum IOSDiceCreationE2E {
   }
   static var evidence: URL { directory.appendingPathComponent("seal-dice-create.json") }
   static func validateLaunch() {
-    precondition(enabled && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(enabled && Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(!IOSCreationModeE2E.enabled && !iosPresentationE2EEnabled)
     _ = runId; _ = nonce
     if FileManager.default.fileExists(atPath: evidence.path) {
@@ -1018,7 +1018,7 @@ private enum IOSSigningRoundE2E {
     finalHomeSnapshot = snapshot
     CFNotificationCenterAddObserver(
       CFNotificationCenterGetDarwinNotifyCenter(), nil, iosSigningRoundFinalHomeCallback,
-      "com.chainapsis.seal.signing-round-e2e.final-home" as CFString, nil, .deliverImmediately)
+      "com.keplr.vizor.vault.signing-round-e2e.final-home" as CFString, nil, .deliverImmediately)
   }
 
   static func observeFinalHome() {
@@ -1039,7 +1039,7 @@ private enum IOSSigningRoundE2E {
       let result = retained ? "owner-retained" : "owner-zero"
       CFNotificationCenterPostNotification(
         CFNotificationCenterGetDarwinNotifyCenter(),
-        CFNotificationName("com.chainapsis.seal.signing-round-e2e.final-home-\(result)" as CFString),
+        CFNotificationName("com.keplr.vizor.vault.signing-round-e2e.final-home-\(result)" as CFString),
         nil, nil, true)
     }
   }
@@ -1094,7 +1094,7 @@ private enum IOSSigningRoundE2E {
   }()
 
   static func validateLaunch() {
-    precondition(enabled && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(enabled && Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(!IOSCreationModeE2E.enabled && !IOSDiceCreationE2E.enabled)
     if usesHiddenContext {
       precondition(digest(pairing(caseName: "nfkd-hidden-owned-transparent-two-round"))
@@ -1110,7 +1110,7 @@ private enum IOSSigningRoundE2E {
     CFNotificationCenterAddObserver(
       CFNotificationCenterGetDarwinNotifyCenter(), nil,
       iosSigningRoundSelectedPINCallback,
-      "com.chainapsis.seal.signing-round-e2e.selected-pin-presented" as CFString,
+      "com.keplr.vizor.vault.signing-round-e2e.selected-pin-presented" as CFString,
       nil, .deliverImmediately)
   }
 
@@ -1470,7 +1470,7 @@ private final class IOSObservedSystemKeychain: IOSVaultKeychain {
 
   func prepareEmptyOwnedKeychain() {
     precondition(IOSSystemKeychainE2E.enabled
-      && Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+      && Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     let query = IOSWalletRootQueries.removal()
     precondition(matchesRootIdentity(query as! [String: Any]))
     let prior = system.copy(IOSWalletRootQueries.retrieval(returnData: false))
@@ -1629,7 +1629,7 @@ private enum IOSSystemKeychainE2E {
 
   static func validateLaunch() {
     guard enabled else { return }
-    precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(IOSSigningRoundE2E.profile == .ordinary)
     precondition(IOSSigningRoundE2E.lifecycleCase == nil)
     precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
@@ -1799,7 +1799,7 @@ enum IOSAppE2E {
     CFNotificationCenterPostNotification(
       CFNotificationCenterGetDarwinNotifyCenter(),
       CFNotificationName(
-        "com.chainapsis.seal.signing-round-e2e.background-drain-complete" as CFString),
+        "com.keplr.vizor.vault.signing-round-e2e.background-drain-complete" as CFString),
       nil, nil, true)
   }
 
@@ -1866,7 +1866,7 @@ enum IOSAppE2E {
     }
 
     func notification(_ action: String) -> CFString {
-      "com.chainapsis.seal.two-app.\(namespace).\(action)" as CFString
+      "com.keplr.vizor.vault.two-app.\(namespace).\(action)" as CFString
     }
   }
 
@@ -3561,7 +3561,7 @@ enum IOSAppE2E {
   }
 
   static func makeBridge() -> NativeBridge {
-    precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--seal-app-e2e"))
     let retiredFlatActors: Set<String> = [
       "--seal-native-producer-profile", "--seal-current-shared-pairing",
@@ -4044,17 +4044,17 @@ enum IOSAppE2E {
     presentationObserversInstalled = true
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
       iosPresentationE2ENotificationCallback,
-      "com.chainapsis.seal.presentation-e2e.manual-brightness" as CFString, nil, .deliverImmediately)
+      "com.keplr.vizor.vault.presentation-e2e.manual-brightness" as CFString, nil, .deliverImmediately)
     for action in ["cold-pending", "cold-ready", "resume-ready"] {
       CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
         iosPresentationE2ENotificationCallback,
-        "com.chainapsis.seal.presentation-e2e.custody-\(action)" as CFString, nil, .deliverImmediately)
+        "com.keplr.vizor.vault.presentation-e2e.custody-\(action)" as CFString, nil, .deliverImmediately)
     }
   }
 
   fileprivate static func handlePresentationNotification(_ name: CFNotificationName?) {
     guard iosPresentationE2EEnabled, let raw = name?.rawValue as String? else { return }
-    let custodyPrefix = "com.chainapsis.seal.presentation-e2e.custody-"
+    let custodyPrefix = "com.keplr.vizor.vault.presentation-e2e.custody-"
     if raw.hasPrefix(custodyPrefix) {
       let action = String(raw.dropFirst(custodyPrefix.count))
       guard iosColdEntryE2E, ["cold-pending", "cold-ready", "resume-ready"].contains(action) else {
@@ -4078,7 +4078,7 @@ enum IOSAppE2E {
       }
       return
     }
-    guard raw == "com.chainapsis.seal.presentation-e2e.manual-brightness" else { return }
+    guard raw == "com.keplr.vizor.vault.presentation-e2e.manual-brightness" else { return }
     DispatchQueue.main.async {
       guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
         .first(where: { $0.activationState == .foregroundActive }) else {
@@ -4089,7 +4089,7 @@ enum IOSAppE2E {
       scene.screen.brightness = 0.42
       recordPresentationSnapshot(action: "manualBrightness")
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-        CFNotificationName("com.chainapsis.seal.presentation-e2e.manual-brightness-applied" as CFString),
+        CFNotificationName("com.keplr.vizor.vault.presentation-e2e.manual-brightness-applied" as CFString),
         nil, nil, true)
     }
   }
@@ -4356,19 +4356,19 @@ enum IOSAppE2E {
       CFNotificationCenterAddObserver(
         CFNotificationCenterGetDarwinNotifyCenter(), nil,
         iosPassphraseE2ENotificationCallback,
-        "com.chainapsis.seal.passphrase-e2e.capture-\(phase)" as CFString,
+        "com.keplr.vizor.vault.passphrase-e2e.capture-\(phase)" as CFString,
         nil, .deliverImmediately)
     }
     CFNotificationCenterAddObserver(
       CFNotificationCenterGetDarwinNotifyCenter(), nil,
       iosPassphraseE2ENotificationCallback,
-      "com.chainapsis.seal.passphrase-e2e.fill-public-fixture" as CFString,
+      "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture" as CFString,
       nil, .deliverImmediately)
     if IOSSigningRoundE2E.usesHiddenContext {
       CFNotificationCenterAddObserver(
         CFNotificationCenterGetDarwinNotifyCenter(), nil,
         iosPassphraseE2ENotificationCallback,
-        "com.chainapsis.seal.signing-round-e2e.fill-nfkd-passphrase" as CFString,
+        "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase" as CFString,
         nil, .deliverImmediately)
     }
   }
@@ -4376,8 +4376,8 @@ enum IOSAppE2E {
   fileprivate static func handlePassphraseNotification(_ name: CFNotificationName?) {
     guard passphraseE2E || IOSSigningRoundE2E.usesHiddenContext,
           let raw = name?.rawValue as String? else { return }
-    let prefix = "com.chainapsis.seal.passphrase-e2e.capture-"
-    if raw == "com.chainapsis.seal.signing-round-e2e.fill-nfkd-passphrase" {
+    let prefix = "com.keplr.vizor.vault.passphrase-e2e.capture-"
+    if raw == "com.keplr.vizor.vault.signing-round-e2e.fill-nfkd-passphrase" {
       DispatchQueue.main.async {
         precondition(IOSSigningRoundE2E.usesHiddenContext)
         precondition(NativeBridge.shared.appE2EFillSigningRoundNfkdFixture())
@@ -4387,7 +4387,7 @@ enum IOSAppE2E {
       }
       return
     }
-    if raw == "com.chainapsis.seal.passphrase-e2e.fill-public-fixture" {
+    if raw == "com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture" {
       DispatchQueue.main.async {
         precondition(NativeBridge.shared.appE2EFillPassphrasePublicFixture())
         CFNotificationCenterPostNotification(
@@ -5124,7 +5124,7 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 }
 
 private enum IOSPhraseLifecycleE2E {
-  private static let prefix = "com.chainapsis.seal.phrase-lifecycle-e2e."
+  private static let prefix = "com.keplr.vizor.vault.phrase-lifecycle-e2e."
   private static let condition = NSCondition()
   private static var releaseGeneration = 0
   private static var observers: [NSObjectProtocol] = []
@@ -5757,7 +5757,7 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
     if admission.purpose == .requestReview && IOSSigningRoundE2E.enabled {
       frames = IOSUnifiedScanE2E.selectedTail(frames)
     }
-    channel = FlutterMethodChannel(name: "com.chainapsis.seal/qr-camera/\(viewId)", binaryMessenger: messenger)
+    channel = FlutterMethodChannel(name: "com.keplr.vizor.vault/qr-camera/\(viewId)", binaryMessenger: messenger)
     surface = IOSAppE2EPreviewSurface(frame: frame)
     surface.text = "Injected public UR frames. Camera sensor is not exercised."
     surface.numberOfLines = 0

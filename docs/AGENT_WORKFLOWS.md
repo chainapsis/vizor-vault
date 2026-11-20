@@ -358,7 +358,7 @@ The host CLI uses only synthetic fixtures; `generate` writes or overwrites its g
 
 ## Native public entry and recovery observations
 
-Two separate opt-in cases use the normal isolated `com.chainapsis.seal.e2e`
+Two separate opt-in cases use the normal isolated `com.keplr.vizor.vault.e2e`
 app. Both require an exact 40-character
 `VAULT_EXPECTED_SOURCE_REVISION`, a fresh Root-owned public-fixture installation,
 the ordinary profile and no two-app namespace. The normal signing verifier

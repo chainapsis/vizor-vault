@@ -225,16 +225,16 @@ final class NativeBridge {
   static let shared = NativeBridge()
   #endif
 
-  static let channelName = "com.chainapsis.seal/native"
+  static let channelName = "com.keplr.vizor.vault/native"
   static let maximumPayloadBytes = 256 * 1024
-  static let custodyAdmission = Notification.Name("com.chainapsis.seal.nativeCustodyAdmission")
-  static let custodyResumed = Notification.Name("com.chainapsis.seal.nativeCustodyResumed")
+  static let custodyAdmission = Notification.Name("com.keplr.vizor.vault.nativeCustodyAdmission")
+  static let custodyResumed = Notification.Name("com.keplr.vizor.vault.nativeCustodyResumed")
 
   static func multiWalletChannelCode(_ failure: IOSVaultFailure) -> String {
     failure == .resourceLimit ? "vault_wallet_full" : failure.channelCode
   }
 
-  private let rustQueue = DispatchQueue(label: "com.chainapsis.seal.native-rust")
+  private let rustQueue = DispatchQueue(label: "com.keplr.vizor.vault.native-rust")
   private let lifecycleGate = IOSLifecycleGate()
   private let cameraAdmissions = IOSCameraAdmissionRegistry()
   private let captureCleanupRegistry = IOSCaptureCleanupRegistry()
@@ -566,8 +566,8 @@ final class NativeBridge {
     precondition(Thread.isMainThread)
     return multiWalletBackgroundLockPending && multiWalletBackgroundLockFailed
   }
-  static let accountDisplayClosed = Notification.Name("com.chainapsis.seal.accountDisplayClosed")
-  static let accountDisplayRevoked = Notification.Name("com.chainapsis.seal.accountDisplayRevoked")
+  static let accountDisplayClosed = Notification.Name("com.keplr.vizor.vault.accountDisplayClosed")
+  static let accountDisplayRevoked = Notification.Name("com.keplr.vizor.vault.accountDisplayRevoked")
   private var custodyUnavailable: Bool {
     multiWalletBackgroundLockPending || multiWalletCleanupFault || scanPreviewPresentation.hasWork || vault.isBusy || vault.hasCleanupFault || storageGate.removalPending || cameraPermission.isPending ||
       recoveryAdmission.unavailable || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal ||
@@ -3623,10 +3623,10 @@ enum IOSCapabilityClassifier {
 }
 
 enum IOSCapabilityProbe {
-  private static let service = "com.chainapsis.seal.capability-probe"
+  private static let service = "com.keplr.vizor.vault.capability-probe"
   private static let account = "synthetic-v1"
   private static let probeQueue = DispatchQueue(
-    label: "com.chainapsis.seal.capability-probe"
+    label: "com.keplr.vizor.vault.capability-probe"
   )
 
   static func run() -> IOSCapabilityReport {

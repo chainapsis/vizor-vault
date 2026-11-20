@@ -214,7 +214,7 @@ abstract interface class VaultService {
 }
 
 class PlatformVaultService implements VaultService {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
 
   @override
   Future<void> verifyNetwork() => verifyNativeSignerNetwork();

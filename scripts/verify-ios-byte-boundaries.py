@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = runpy.run_path(str(ROOT / "scripts/verify-ios-intake-budgets.py"))
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSByteBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSByteBoundaryRecovery"

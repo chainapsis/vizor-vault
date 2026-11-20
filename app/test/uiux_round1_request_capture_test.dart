@@ -459,7 +459,7 @@ class _Rig {
     final native = service.roundReview('00' * 32);
     final first = ((native['content'] as Map)['members'] as List).first as Map;
     final network = (first['review'] as Map)['network'] == 'mainnet' ? 1 : 2;
-    const channel = MethodChannel('com.chainapsis.seal/native');
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -983,7 +983,7 @@ void main() {
     }
     // Select the public fixture network without rewriting its review facts.
     // Testnet-only captures run separately from the default Mainnet captures.
-    const channel = MethodChannel('com.chainapsis.seal/native');
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
     ) async {

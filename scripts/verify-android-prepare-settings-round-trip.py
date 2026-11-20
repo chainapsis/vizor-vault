@@ -12,8 +12,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 ANDROID = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
-PACKAGE = "com.chainapsis.seal.e2e"
-RUNNER = PACKAGE + ".test/com.chainapsis.seal.RecoveryInstrumentation"
+PACKAGE = "com.keplr.vizor.vault.e2e"
+RUNNER = PACKAGE + ".test/com.keplr.vizor.vault.RecoveryInstrumentation"
 EXPECTED_ACTIONS = {
     "Cellular": ["android.settings.panel.action.INTERNET_CONNECTIVITY",
                  "android.settings.WIRELESS_SETTINGS", "android.settings.SETTINGS"],

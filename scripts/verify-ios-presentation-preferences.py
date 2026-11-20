@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 REQUIRED_TEST = "AppFlowUITests/testAccountNameAndQrPresentationLifetime()"
 TEST_SELECTOR = "RunnerAppUITests/" + REQUIRED_TEST.removesuffix("()")
 

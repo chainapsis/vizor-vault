@@ -29,7 +29,7 @@ def find_repository_root(script: Path) -> Path:
 ROOT = find_repository_root(Path(__file__))
 DEFAULT_BUNDLE = ROOT / "app/build/ios/iphoneos/Runner.app"
 DEFAULT_REPORT = ROOT / "artifacts/ios-artifact.json"
-PRODUCTION_BUNDLE_IDENTIFIER = "com.chainapsis.seal"
+PRODUCTION_BUNDLE_IDENTIFIER = "com.keplr.vizor.vault"
 MACHO_MAGIC = {
     bytes.fromhex(value)
     for value in (

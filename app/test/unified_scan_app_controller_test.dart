@@ -35,7 +35,7 @@ Future<void> _armNativePermissionTicket() async {
   Object? ack;
   await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .handlePlatformMessage(
-        'com.chainapsis.seal/native',
+        'com.keplr.vizor.vault/native',
         codec.encodeMethodCall(
           const MethodCall('cameraPermissionTicketArmed', {'version': 1}),
         ),

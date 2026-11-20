@@ -42,7 +42,7 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/unified_scan_fakes.dart';
 
 const _approvalStatus = 'APPROVED - 2026-11-04 D1';
-const _nativeChannel = MethodChannel('com.chainapsis.seal/native');
+const _nativeChannel = MethodChannel('com.keplr.vizor.vault/native');
 const _exposureAction = 'Seed Phrase may be exposed';
 
 typedef _Scenario = ({String id, String caption, List<String> controls});

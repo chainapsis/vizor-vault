@@ -26,7 +26,7 @@ def xctestrun(path: Path) -> None:
     plist = {
         "RunnerAppUITests": {
             "TestHostPath": "__TESTROOT__/RunnerAppUITests-Runner.app",
-            "TestHostBundleIdentifier": "com.chainapsis.seal.e2e.uitests.xctrunner",
+            "TestHostBundleIdentifier": "com.keplr.vizor.vault.e2e.uitests.xctrunner",
             "UITargetAppPath": "__TESTROOT__/Runner.app",
             "TestBundlePath": "__TESTHOST__/PlugIns/RunnerAppUITests.xctest",
             "EnvironmentVariables": {}, "TestingEnvironmentVariables": {},
@@ -177,9 +177,9 @@ class SigningUiIosTest(unittest.TestCase):
             products = derived / "Build/Products"; products.mkdir(parents=True)
             manifest = products / "RunnerAppE2E_iphonesimulator.xctestrun"
             xctestrun(manifest)
-            for name, identifier in (("Runner.app", "com.chainapsis.seal.e2e"),
+            for name, identifier in (("Runner.app", "com.keplr.vizor.vault.e2e"),
                                      ("RunnerAppUITests-Runner.app",
-                                      "com.chainapsis.seal.e2e.uitests.xctrunner")):
+                                      "com.keplr.vizor.vault.e2e.uitests.xctrunner")):
                 bundle = products / name; bundle.mkdir()
                 with (bundle / "Info.plist").open("wb") as stream:
                     plistlib.dump({"CFBundleIdentifier": identifier}, stream)

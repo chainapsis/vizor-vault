@@ -19,7 +19,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     await loadCaptureFonts();
-    const channel = MethodChannel('com.chainapsis.seal/native');
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(

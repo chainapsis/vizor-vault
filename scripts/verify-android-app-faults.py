@@ -15,7 +15,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
 FIXTURE_NETWORK = "testnet"
 CASE_ORDER = [
@@ -297,7 +297,7 @@ def main():
     raw = run(target + [
         "shell", "am", "instrument", "-r", "-w", "-e", "lane", "app-faults",
         "-e", "fixtureNetwork", "testnet",
-        PACKAGE + ".test/com.chainapsis.seal.RecoveryInstrumentation",
+        PACKAGE + ".test/com.keplr.vizor.vault.RecoveryInstrumentation",
     ], timeout=240)
     (output / "instrumentation.txt").write_text(raw)
     if not re.search(r"^INSTRUMENTATION_CODE: -1\s*$", raw, re.MULTILINE):

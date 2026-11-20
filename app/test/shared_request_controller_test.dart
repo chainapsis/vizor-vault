@@ -21,7 +21,7 @@ import 'package:vault/ui/shared_request_controller.dart';
 
 import 'support/shared_spend_fixture_service.dart';
 
-const _channel = MethodChannel('com.chainapsis.seal/native');
+const _channel = MethodChannel('com.keplr.vizor.vault/native');
 const _codec = StandardMethodCodec();
 const _handle =
     'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';

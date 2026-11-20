@@ -20,7 +20,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "vizor.android-uid-network.v1"
 COUNTERS = ("rxBytes", "rxPackets", "txBytes", "txPackets")
-PACKAGES = ("com.chainapsis.seal.e2e", "com.chainapsis.seal.inspection")
+PACKAGES = ("com.keplr.vizor.vault.e2e", "com.keplr.vizor.vault.inspection")
 MAX_DUMP = 4 * 1024 * 1024
 # Android 16 NetworkStatsService.dumpAppUidStatsMapLocked and BpfDump.dumpMap.
 # https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/heads/android16-release/service-t/src/com/android/server/net/NetworkStatsService.java

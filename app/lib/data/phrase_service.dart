@@ -14,7 +14,7 @@ abstract interface class PhraseService {
 /// Only a correlation id and terminal status cross this channel. Words and
 /// native custody handles never enter Flutter or the companion protocol.
 class PlatformPhraseService implements PhraseService {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
 
   Map<String, Object> _arguments(String id) {
     if (!isPrivateOperationId(id)) {

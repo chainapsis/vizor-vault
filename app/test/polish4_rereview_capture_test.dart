@@ -410,7 +410,7 @@ final class _RequestRig {
     await _flush(tester);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-          const MethodChannel('com.chainapsis.seal/native'),
+          const MethodChannel('com.keplr.vizor.vault/native'),
           null,
         );
     await _flush(tester);
@@ -533,7 +533,7 @@ void main() {
   setUpAll(() async {
     _output.createSync(recursive: true);
     await loadCaptureFonts();
-    const channel = MethodChannel('com.chainapsis.seal/native');
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
     ) async {
@@ -560,7 +560,7 @@ void main() {
         safeArea: true,
         devicePixelRatio: 3,
       );
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final calls = <String>[];
       binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
         call,

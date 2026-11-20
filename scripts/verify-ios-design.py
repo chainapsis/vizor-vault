@@ -135,7 +135,7 @@ def main():
     output = args.output.resolve()
     output.relative_to(ROOT / "artifacts")
     output.mkdir(parents=True, exist_ok=False)
-    package = "com.chainapsis.seal.e2e"
+    package = "com.keplr.vizor.vault.e2e"
     build = ROOT / "artifacts/native-design-builds/app"
     result = output / "NativeDesign.xcresult"
     before = {key: run(["xcrun", "simctl", "ui", args.simulator, key]) for key in ("appearance", "content_size")}

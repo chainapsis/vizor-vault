@@ -41,7 +41,7 @@ void main() {
       Future<void> send(Object arguments, void Function(Object?) reply) async {
         await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .handlePlatformMessage(
-              'com.chainapsis.seal/native',
+              'com.keplr.vizor.vault/native',
               codec.encodeMethodCall(
                 MethodCall('walletSelectionRetired', arguments),
               ),
@@ -64,7 +64,7 @@ void main() {
       unawaited(
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .handlePlatformMessage(
-              'com.chainapsis.seal/native',
+              'com.keplr.vizor.vault/native',
               codec.encodeMethodCall(
                 const MethodCall('walletAdditionRetired', {
                   'version': 1,

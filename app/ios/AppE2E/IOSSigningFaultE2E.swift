@@ -95,7 +95,7 @@ enum IOSSigningFaultE2E {
 
   static func prepare(deleteMarker: @escaping () -> Bool) {
     guard let selected else { return }
-    precondition(Bundle.main.bundleIdentifier == "com.chainapsis.seal.e2e")
+    precondition(Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     runId = ProcessInfo.processInfo.environment["VAULT_IOS_SIGNING_FAULT_RUN_ID"] ?? ""
     nonce = ProcessInfo.processInfo.environment["VAULT_IOS_SIGNING_FAULT_NONCE"] ?? ""
     precondition(runId.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
@@ -159,11 +159,11 @@ enum IOSSigningFaultE2E {
 
   private static func installSnapshotObserver() {
     let center = CFNotificationCenterGetDarwinNotifyCenter()
-    let request = "com.chainapsis.seal.signing-fault.\(runId).\(nonce).snapshot" as CFString
+    let request = "com.keplr.vizor.vault.signing-fault.\(runId).\(nonce).snapshot" as CFString
     CFNotificationCenterAddObserver(
       center, nil, iosSigningFaultSnapshotCallback, request, nil, .deliverImmediately)
     for action in ["response-visible", "response-closed"] {
-      let name = "com.chainapsis.seal.signing-fault.\(runId).\(nonce).\(action)" as CFString
+      let name = "com.keplr.vizor.vault.signing-fault.\(runId).\(nonce).\(action)" as CFString
       CFNotificationCenterAddObserver(
         center, nil, iosSigningFaultResponseCallback, name, nil, .deliverImmediately)
     }
@@ -190,7 +190,7 @@ enum IOSSigningFaultE2E {
       }
       captureRuntime("drained")
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-        CFNotificationName("com.chainapsis.seal.signing-fault.\(runId).\(nonce).snapshot-written" as CFString),
+        CFNotificationName("com.keplr.vizor.vault.signing-fault.\(runId).\(nonce).snapshot-written" as CFString),
         nil, nil, true)
     }
   }
@@ -199,7 +199,7 @@ enum IOSSigningFaultE2E {
     guard let name else { return }
     DispatchQueue.main.async {
       precondition(selected == "consumed_lease_replay")
-      let prefix = "com.chainapsis.seal.signing-fault.\(runId).\(nonce)."
+      let prefix = "com.keplr.vizor.vault.signing-fault.\(runId).\(nonce)."
       let raw = name.rawValue as String
       precondition(raw.hasPrefix(prefix))
       let action = String(raw.dropFirst(prefix.count))
@@ -240,7 +240,7 @@ enum IOSSigningFaultE2E {
   private static func installReleaseObserver() {
     guard !releaseObserverInstalled else { return }
     releaseObserverInstalled = true
-    let name = "com.chainapsis.seal.signing-fault.\(runId).\(nonce).release" as CFString
+    let name = "com.keplr.vizor.vault.signing-fault.\(runId).\(nonce).release" as CFString
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
       iosSigningFaultReleaseCallback, name, nil, .deliverImmediately)
   }

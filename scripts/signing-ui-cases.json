@@ -13,8 +13,8 @@
       "implemented": true,
       "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
       "invocations": [{
-        "id": "ordinary", "testId": "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation",
-        "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation"],
+        "id": "ordinary", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
+        "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
         "forbiddenArguments": ["signingRoundProfile"], "completion": "Done then locked Home"
       }],
       "requiresOriginalPcztVerification": true
@@ -24,8 +24,8 @@
       "platform": "android", "flow": "batch", "implemented": true,
       "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
       "invocations": [{
-        "id": "continuation", "testId": "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation",
-        "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "continuation", "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation"],
+        "id": "continuation", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
+        "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "continuation", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
         "forbiddenArguments": [], "completion": "final-round Done then locked Home"
       }],
       "requiresOriginalPcztVerification": true
@@ -36,13 +36,13 @@
       "buildRequiredArguments": ["gradlew", ":app:assembleE2e", ":app:assembleE2eAndroidTest"],
       "invocations": [
         {
-          "id": "voting-single", "testId": "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation",
-          "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "voting-single", "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation"],
+          "id": "voting-single", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
+          "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "voting-single", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
           "forbiddenArguments": [], "completion": "Done then locked Home"
         },
         {
-          "id": "voting-multi", "testId": "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation",
-          "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "voting-multi", "com.chainapsis.seal.e2e.test/com.chainapsis.seal.RecoveryInstrumentation"],
+          "id": "voting-multi", "testId": "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation",
+          "requiredArguments": ["am", "instrument", "-e", "lane", "signing-round", "-e", "signingRoundProfile", "voting-multi", "com.keplr.vizor.vault.e2e.test/com.keplr.vizor.vault.RecoveryInstrumentation"],
           "forbiddenArguments": [], "completion": "Done then locked Home"
         }
       ],

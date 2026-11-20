@@ -165,7 +165,7 @@ void main() {
                   .instance
                   .defaultBinaryMessenger;
               messenger.setMockMethodCallHandler(
-                const MethodChannel('com.chainapsis.seal/native'),
+                const MethodChannel('com.keplr.vizor.vault/native'),
                 (call) async {
                   if (call.method == 'networkState') {
                     return {
@@ -180,7 +180,7 @@ void main() {
               await verifyNativeSignerNetwork();
               addTearDown(
                 () => messenger.setMockMethodCallHandler(
-                  const MethodChannel('com.chainapsis.seal/native'),
+                  const MethodChannel('com.keplr.vizor.vault/native'),
                   null,
                 ),
               );

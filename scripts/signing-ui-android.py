@@ -16,9 +16,9 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
-TEST_ID = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
+TEST_ID = TEST_PACKAGE + "/com.keplr.vizor.vault.RecoveryInstrumentation"
 HEX = set("0123456789abcdef")
 SIGNING_SYNTHETIC_ONLY = [
     "vault custody", "public fixture passcode", "decoded camera frames",

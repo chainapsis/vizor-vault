@@ -100,7 +100,7 @@ def main():
                     checkpoint_info[f"{state}-{theme}-s{segment}"] = (state, theme, segment)
         allowed = set(checkpoint_info)
     container = Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", args.device,
-                                            "com.chainapsis.seal", "data"], text=True).strip())
+                                            "com.keplr.vizor.vault", "data"], text=True).strip())
     checkpoints = container / "Documents/native-polish-keyboard"
     checkpoints.mkdir(parents=True, exist_ok=True)
     command = ["xcodebuild", "-xctestrun", str(selected), "-destination", f"platform=iOS Simulator,id={args.device}",
@@ -118,7 +118,7 @@ def main():
                 process.terminate()
                 raise RuntimeError("Owned capture runner exceeded its budget")
             current = subprocess.run(["xcrun", "simctl", "get_app_container", args.device,
-                                      "com.chainapsis.seal", "data"], capture_output=True, text=True)
+                                      "com.keplr.vizor.vault", "data"], capture_output=True, text=True)
             if current.returncode == 0:
                 checkpoints = Path(current.stdout.strip()) / "Documents/native-polish-keyboard"
             packet = checkpoints / "checkpoint.json"

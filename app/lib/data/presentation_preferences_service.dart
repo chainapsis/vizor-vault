@@ -25,7 +25,7 @@ final class PlatformPresentationActivityService
     implements PresentationActivityService {
   const PlatformPresentationActivityService();
 
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
 
   @override
   Future<void> noteUserActivity() async {
@@ -68,7 +68,7 @@ final class PlatformAccountDisplayNameStore
     ),
   );
 
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
   final PresentationNetwork? expectedNetwork;
   PresentationNetwork get _currentNetwork =>
       expectedNetwork ??
@@ -186,7 +186,7 @@ abstract interface class QrPresentationService {
 }
 
 final class PlatformQrPresentationService implements QrPresentationService {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
 
   @override
   Future<void> begin(String id, {bool boostBrightness = true}) => _invoke(

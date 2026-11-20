@@ -21,7 +21,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 RUNNER_PACKAGE = PACKAGE + ".uitests.xctrunner"
 DESTINATION_TEST_BUNDLE = "__TESTHOST__/PlugIns/RunnerAppUITests.xctest"
 TEST_ID = "AppFlowUITests/testNativeProducerSigningProfiles()"

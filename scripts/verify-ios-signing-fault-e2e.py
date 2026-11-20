@@ -17,7 +17,7 @@ import time
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 TESTNET_FIXTURE_NETWORK = "testnet"
 FROZEN_MANIFEST_SHA256 = "b5aeb9c19dea810ce6625380d51f04fb9d6af62ff97608464473c8220eb80629"
 VALID_FRAMES_SHA256 = "0a5d8c85701879714ac77c122c5fff048827a8e896c50d8f800e853dbf4f0be8"
@@ -519,7 +519,7 @@ def verify_producer_linkage(
             != sorted(replay_test.index(marker) for marker in replay_ui_markers)):
         raise RuntimeError("Replay UI does not bind shown and closed observations in order")
     replay_ui_support = (
-        'let prefix = "com.chainapsis.seal.signing-fault.\\(runId).\\(nonce)."',
+        'let prefix = "com.keplr.vizor.vault.signing-fault.\\(runId).\\(nonce)."',
         'DarwinSignal(test: self, name: prefix + action + "-written")',
         "DarwinSignal.post(prefix + action)",
     )

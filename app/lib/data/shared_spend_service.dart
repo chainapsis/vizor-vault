@@ -346,7 +346,7 @@ abstract interface class SharedSpendService {
 final class PlatformSharedSpendService implements SharedSpendService {
   PlatformSharedSpendService()
     : _privacy = PlatformPrivacyEvents.instance,
-      _channel = const MethodChannel('com.chainapsis.seal/native');
+      _channel = const MethodChannel('com.keplr.vizor.vault/native');
 
   final PlatformPrivacyEvents _privacy;
   final MethodChannel _channel;

@@ -15,13 +15,13 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
-RUNNER = TEST_PACKAGE + "/com.chainapsis.seal.CreationModeInstrumentation"
+RUNNER = TEST_PACKAGE + "/com.keplr.vizor.vault.CreationModeInstrumentation"
 PHASES = ("create", "relaunch", "restore")
-MAIN_SOURCE = "app/android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt"
-E2E_SOURCE = "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EMainActivity.kt"
-INSTRUMENTATION_SOURCE = "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/CreationModeInstrumentation.kt"
+MAIN_SOURCE = "app/android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt"
+E2E_SOURCE = "app/android/app/src/e2e/kotlin/com/keplr/vizor/vault/E2EMainActivity.kt"
+INSTRUMENTATION_SOURCE = "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/CreationModeInstrumentation.kt"
 
 
 def run(command, *, cwd=ROOT, timeout=180):
@@ -262,7 +262,7 @@ def assert_package(aapt: Path, apk: Path, expected: str) -> None:
 
 def verify_creation_instrumentation_manifest(manifest: str) -> None:
     runners = re.findall(r'^\s*A: android:name[^=]*="([^"]+)"', manifest, re.MULTILINE)
-    if runners != ["com.chainapsis.seal.CreationModeInstrumentation"]:
+    if runners != ["com.keplr.vizor.vault.CreationModeInstrumentation"]:
         raise RuntimeError("Test APK does not select only the creation-mode instrumentation")
 
 
@@ -327,7 +327,7 @@ def main() -> None:
     adb, aapt = find_build_tools()
     assert_package(aapt, e2e_apk, PACKAGE)
     assert_package(aapt, test_apk, TEST_PACKAGE)
-    assert_package(aapt, inspection_apk, "com.chainapsis.seal.inspection")
+    assert_package(aapt, inspection_apk, "com.keplr.vizor.vault.inspection")
     assert_creation_instrumentation_manifest(aapt, test_apk)
     target = [adb, "-s", args.serial]
     avd = run(target + ["emu", "avd", "name"]).splitlines()

@@ -88,7 +88,7 @@ Future<void> main() async {
     // Keep file-based rendering control in this alternate test entrypoint only.
     if (Platform.isAndroid) {
       final control = Directory(
-        '/data/user/0/com.chainapsis.seal.e2e/files/dial-capture',
+        '/data/user/0/com.keplr.vizor.vault.e2e/files/dial-capture',
       )..createSync(recursive: true);
       String? last;
       var running = false;

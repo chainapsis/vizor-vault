@@ -110,7 +110,7 @@ enabled = os.environ.get("VAULT_APP_TEST_CONDITIONS") == "VAULT_APP_E2E"
 if enabled:
     assert os.environ["CONFIGURATION"] == "Debug"
     assert os.environ["PLATFORM_NAME"] == "iphonesimulator"
-    assert os.environ["PRODUCT_BUNDLE_IDENTIFIER"] == "com.chainapsis.seal.e2e"
+    assert os.environ["PRODUCT_BUNDLE_IDENTIFIER"] == "com.keplr.vizor.vault.e2e"
 if output.is_symlink():
     raise RuntimeError("Test fixture output must not be a symlink")
 if output.exists():

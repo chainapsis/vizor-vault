@@ -84,7 +84,7 @@ void main() {
   test(
     'only allowed removal errors carry typed details, never provider text',
     () async {
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));

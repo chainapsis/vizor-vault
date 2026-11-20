@@ -605,7 +605,7 @@ void main() {
   testWidgets(
     'pause keeps the displayed shared response frame while a stale reply closes',
     (tester) async {
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final id = '11' * 32;

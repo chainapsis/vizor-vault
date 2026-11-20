@@ -157,7 +157,7 @@ abstract interface class AccountService {
 }
 
 class PlatformAccountService implements AccountService {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
   final PlatformPrivacyEvents _privacy;
   PlatformAccountService() : _privacy = PlatformPrivacyEvents.instance;
   @override

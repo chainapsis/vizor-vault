@@ -10,7 +10,7 @@ import 'package:vault/data/signer_network.dart';
 /// native tests verify the real cold-process default and activation boundary.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
     call,
   ) async {

@@ -8,7 +8,7 @@ void main() {
   testWidgets('real app startup installs framework and root-isolate handlers', (
     tester,
   ) async {
-    const channel = MethodChannel('com.chainapsis.seal/native');
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final calls = <String>[];

@@ -87,7 +87,7 @@ class UiIdentifierContractTests(unittest.TestCase):
     def test_real_android_flutter_roles_exist_in_the_production_contract(self):
         dart = source("app/lib/ui/vault_semantic_ids.dart")
         production = set(re.findall(r"static const \w+\s*=\s*'([^']+)';", dart))
-        kotlin = (ANDROID / "nativeE2eTest/kotlin/com/chainapsis/seal/FlutterSemanticIdentifiers.kt").read_text()
+        kotlin = (ANDROID / "nativeE2eTest/kotlin/com/keplr/vizor/vault/FlutterSemanticIdentifiers.kt").read_text()
         for name in ("FlutterControlId", "FlutterScreenId"):
             values = re.findall(r'"(vault\.[a-z0-9_.]+)"', enum_body(kotlin, name))
             self.assertTrue(values)
@@ -130,7 +130,7 @@ class UiIdentifierContractTests(unittest.TestCase):
         self.assertNotIn('element(label)', action)
         self.assertNotRegex(action, r'(?i)(slug|hash|replacingOccurrences)\(')
         for name in ('CreationModeInstrumentation.kt', 'RecoveryInstrumentation.kt'):
-            android = (ANDROID / 'nativeE2eTest/kotlin/com/chainapsis/seal' / name).read_text()
+            android = (ANDROID / 'nativeE2eTest/kotlin/com/keplr/vizor/vault' / name).read_text()
             with self.subTest(android=name):
                 self.assertIn('private fun clickFlutter(id: FlutterControlRole)', android)
                 self.assertNotRegex(android, r'\bclickFlutter\(\s*"')

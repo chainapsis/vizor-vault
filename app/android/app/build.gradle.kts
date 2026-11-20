@@ -56,7 +56,7 @@ val releaseSigningInputsComplete =
     releaseSigningValues.values.all(String::isNotEmpty) && releaseStoreFile?.isFile == true
 
 android {
-    namespace = "com.chainapsis.seal"
+    namespace = "com.keplr.vizor.vault"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -84,7 +84,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.chainapsis.seal"
+        applicationId = "com.keplr.vizor.vault"
         minSdk = 30
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
@@ -95,10 +95,10 @@ android {
         versionName = flutter.versionName
         if (nativeE2e.get()) {
             testInstrumentationRunner = when {
-                qrDecoderE2e.get() -> "com.chainapsis.seal.QrDecoderInstrumentation"
-                multiWalletE2e.get() -> "com.chainapsis.seal.MultiWalletInstrumentation"
-                creationModeE2e.get() -> "com.chainapsis.seal.CreationModeInstrumentation"
-                else -> "com.chainapsis.seal.RecoveryInstrumentation"
+                qrDecoderE2e.get() -> "com.keplr.vizor.vault.QrDecoderInstrumentation"
+                multiWalletE2e.get() -> "com.keplr.vizor.vault.MultiWalletInstrumentation"
+                creationModeE2e.get() -> "com.keplr.vizor.vault.CreationModeInstrumentation"
+                else -> "com.keplr.vizor.vault.RecoveryInstrumentation"
             }
         }
 

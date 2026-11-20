@@ -70,7 +70,7 @@ final class _HeldQr implements QrAutoCloseService {
 void main() {
   WalletSelectionSession.observe('0100000000000000');
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   for (final tiled in [false, true]) {
     testWidgets(
       'shared settings toggle preserves input and committed value tiled=$tiled',

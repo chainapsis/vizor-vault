@@ -21,7 +21,7 @@ class ActivityRecorder implements PresentationActivityService {
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger = binding.defaultBinaryMessenger;
 
   setUp(

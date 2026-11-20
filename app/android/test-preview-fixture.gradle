@@ -8,7 +8,7 @@ gradle.projectsEvaluated {
     def app = gradle.rootProject.findProject(':app')
     if (app == null) return
     app.tasks.named('compileDebugUnitTestKotlin').configure {
-        source(app.file('src/e2e/kotlin/com/chainapsis/seal/E2ERasterPreview.kt'))
-        source(app.file('src/testE2e/kotlin/com/chainapsis/seal/E2ERasterPreviewTest.kt'))
+        source(app.file('src/e2e/kotlin/com/keplr/vizor/vault/E2ERasterPreview.kt'))
+        source(app.file('src/testE2e/kotlin/com/keplr/vizor/vault/E2ERasterPreviewTest.kt'))
     }
 }

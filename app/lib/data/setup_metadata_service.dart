@@ -42,7 +42,7 @@ abstract interface class SetupMetadataService {
 final class PlatformSetupMetadataService implements SetupMetadataService {
   PlatformSetupMetadataService({this.expectedNetwork});
 
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
   final PresentationNetwork? expectedNetwork;
   PresentationNetwork get _currentNetwork =>
       expectedNetwork ??

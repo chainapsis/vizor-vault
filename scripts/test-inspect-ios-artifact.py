@@ -25,7 +25,7 @@ SPEC.loader.exec_module(inspector)
 
 def production_info() -> dict:
     return {
-        "CFBundleIdentifier": "com.chainapsis.seal",
+        "CFBundleIdentifier": "com.keplr.vizor.vault",
         "CFBundleExecutable": "Runner",
         "CFBundlePackageType": "APPL",
         "CFBundleSupportedPlatforms": ["iPhoneOS"],
@@ -59,7 +59,7 @@ def signed_fixture(
     dt.datetime,
 ]:
     team = "TEAM123456"
-    application_identifier = f"{team}.com.chainapsis.seal"
+    application_identifier = f"{team}.com.keplr.vizor.vault"
     leaf = b"synthetic public leaf certificate"
     app_entitlements = {
         "application-identifier": application_identifier,
@@ -74,7 +74,7 @@ def signed_fixture(
         "keychain-access-groups": [f"{team}.*"],
     }
     expectations = inspector.SignedExpectations(
-        bundle_identifier="com.chainapsis.seal",
+        bundle_identifier="com.keplr.vizor.vault",
         team_identifier=team,
         application_identifier=application_identifier,
         signing_authority="Apple Distribution: Example (TEAM123456)",
@@ -115,7 +115,7 @@ def signed_fixture(
     display = subprocess.CompletedProcess(
         args=["codesign", "--display"], returncode=0, stdout="",
         stderr=(
-            "Identifier=com.chainapsis.seal\n"
+            "Identifier=com.keplr.vizor.vault\n"
             "Authority=Apple Distribution: Example (TEAM123456)\n"
             "Authority=Apple Worldwide Developer Relations Certification Authority\n"
             "TeamIdentifier=TEAM123456\n"
@@ -249,7 +249,7 @@ class CodeSignaturePolicyTests(unittest.TestCase):
                 returncode=0,
                 stderr=(
                     f"Executable={bundle / 'Runner'}\n"
-                    "Identifier=com.chainapsis.seal\n"
+                    "Identifier=com.keplr.vizor.vault\n"
                     "Signature size=1234\n"
                 ),
             )
@@ -389,7 +389,7 @@ class SignedCodeSignaturePolicyTests(unittest.TestCase):
             )
 
             self.assertEqual(evidence["status"], "signed")
-            self.assertEqual(evidence["identifier"], "com.chainapsis.seal")
+            self.assertEqual(evidence["identifier"], "com.keplr.vizor.vault")
             self.assertEqual(evidence["teamIdentifier"], "TEAM123456")
             self.assertEqual(evidence["profile"]["distributionClass"], "ad-hoc")
             self.assertEqual(evidence["leafCertificateSha256"], expectations.signing_certificate_sha256)
@@ -427,7 +427,7 @@ class SignedCodeSignaturePolicyTests(unittest.TestCase):
                     "identifier",
                     verify,
                     completed_like(display, stderr=display.stderr.replace(
-                        "Identifier=com.chainapsis.seal", "Identifier=com.example.other",
+                        "Identifier=com.keplr.vizor.vault", "Identifier=com.example.other",
                     )),
                     certificates,
                     expectations,
@@ -568,7 +568,7 @@ class SignedCodeSignaturePolicyTests(unittest.TestCase):
             cases = (
                 expectations._replace(bundle_identifier="com.example.other"),
                 expectations._replace(team_identifier=""),
-                expectations._replace(application_identifier="com.chainapsis.seal"),
+                expectations._replace(application_identifier="com.keplr.vizor.vault"),
                 expectations._replace(signing_authority=""),
                 expectations._replace(signing_certificate_sha256="00"),
                 expectations._replace(app_entitlements={}),
@@ -596,7 +596,7 @@ class SignedCliPolicyTests(unittest.TestCase):
         result = subprocess.run(
             [
                 "python3", str(SCRIPT),
-                "--expected-bundle-identifier", "com.chainapsis.seal",
+                "--expected-bundle-identifier", "com.keplr.vizor.vault",
             ],
             cwd=inspector.ROOT,
             capture_output=True,

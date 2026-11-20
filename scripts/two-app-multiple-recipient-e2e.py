@@ -22,10 +22,10 @@ from cargo_native_cache import prepare_companion_cache
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SIGNER_PACKAGE = "com.chainapsis.seal.e2e"
+SIGNER_PACKAGE = "com.keplr.vizor.vault.e2e"
 SIGNER_TEST_PACKAGE = SIGNER_PACKAGE + ".test"
 SIGNER_INSTRUMENTATION = (
-    SIGNER_TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
+    SIGNER_TEST_PACKAGE + "/com.keplr.vizor.vault.RecoveryInstrumentation"
 )
 COMPANION_BUNDLE = "com.keplr.vizor"
 FIXTURE_TEST = (

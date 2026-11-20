@@ -329,7 +329,7 @@ void main() {
   });
 
   test('platform routes only exact selected mailbox hints', () async {
-    const channel = MethodChannel('com.chainapsis.seal/native');
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
     const codec = StandardMethodCodec();
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -360,7 +360,7 @@ void main() {
   test(
     'presentation receipt binds the exact selected identity and absence',
     () async {
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       Object? response;
@@ -583,7 +583,7 @@ void main() {
     test(
       'start input v2 explicitly binds ${purpose.name} with existing v1 reply',
       () async {
-        const channel = MethodChannel('com.chainapsis.seal/native');
+        const channel = MethodChannel('com.keplr.vizor.vault/native');
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         MethodCall? received;
@@ -610,7 +610,7 @@ void main() {
   test(
     'platform failures preserve only admitted codes and normalize unknowns',
     () async {
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       var platformCode = 'network_mismatch';
@@ -851,7 +851,7 @@ void main() {
   test(
     'platform service uses only the frozen methods and exact identities',
     () async {
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final calls = <MethodCall>[];

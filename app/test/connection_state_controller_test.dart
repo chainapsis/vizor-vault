@@ -234,7 +234,7 @@ void main() {
     'connection dispatch precedes QR preference and private busy checks',
     () {
       final source = File(
-        'android/app/src/main/kotlin/com/chainapsis/seal/MainActivity.kt',
+        'android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt',
       ).readAsStringSync();
       final handler = source.substring(
         source.indexOf('.setMethodCallHandler { call, result ->'),

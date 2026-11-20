@@ -29,7 +29,7 @@ final class RecordingSharedSpendService implements SharedSpendService {
              File('test/fixtures/spend_v2_review.json').readAsStringSync(),
            ) as Map<String, dynamic>;
 
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
   final _messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final PlatformSharedSpendService _platform;

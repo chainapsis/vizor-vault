@@ -16,7 +16,7 @@ abstract interface class OneTimeAddressVerificationService {
 /// Native policy is authoritative. Dart only presents the exact native value.
 final class PlatformOneTimeAddressVerificationService
     implements OneTimeAddressVerificationService {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
 
   @override
   Future<OneTimeAddressVerificationPreference> read() async => _parse(

@@ -24,7 +24,7 @@ void main() {
       final service = RecordingSharedSpendService()..installChannel();
       try {
         await expectLater(
-          const MethodChannel('com.chainapsis.seal/native')
+          const MethodChannel('com.keplr.vizor.vault/native')
               .invokeMethod<Object?>('acknowledgeSharedSpendHidden', {
                 'version': 1,
                 'id': id,

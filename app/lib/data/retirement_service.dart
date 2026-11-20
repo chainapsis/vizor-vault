@@ -14,7 +14,7 @@ abstract interface class RetirementService {
 /// The native final intent owns confirmation. Flutter receives only an exact
 /// terminal receipt; absence of an attempt is never evidence of vault removal.
 class PlatformRetirementService implements RetirementService {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
 
   Future<RetirementStatus> _invoke(String method, String id) async {
     if (!isPrivateOperationId(id)) {

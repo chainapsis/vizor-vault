@@ -90,15 +90,15 @@ class SignerReceiptTest(unittest.TestCase):
 
     def test_requires_exact_apk_package(self):
         MODULE.require_apk_package(
-            "package: name='com.chainapsis.seal.e2e' versionCode='1'\n",
-            "com.chainapsis.seal.e2e",
+            "package: name='com.keplr.vizor.vault.e2e' versionCode='1'\n",
+            "com.keplr.vizor.vault.e2e",
         )
-        for badging in ("", "package: name='com.chainapsis.seal'\n"):
+        for badging in ("", "package: name='com.keplr.vizor.vault'\n"):
             with self.subTest(badging=badging), self.assertRaises(RuntimeError):
-                MODULE.require_apk_package(badging, "com.chainapsis.seal.e2e")
+                MODULE.require_apk_package(badging, "com.keplr.vizor.vault.e2e")
 
     def test_requires_one_installed_base_apk(self):
-        expected = "/data/app/~~token/com.chainapsis.seal.e2e-token/base.apk"
+        expected = "/data/app/~~token/com.keplr.vizor.vault.e2e-token/base.apk"
         self.assertEqual(MODULE.require_unique_base_apk("package:" + expected), expected)
         for value in (
             "",

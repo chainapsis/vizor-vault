@@ -771,7 +771,7 @@ final class IOSWalletFiles {
 
 struct IOSWalletRootIdentity: Equatable {
   static let bound = IOSWalletRootIdentity()
-  let service = "com.chainapsis.seal.wallet-root.v1"
+  let service = "com.keplr.vizor.vault.wallet-root.v1"
   let account = "multi-wallet-root"
   let marker = Data("vizor-vault/multi-wallet-root/v1/64/device-passcode".utf8)
 }

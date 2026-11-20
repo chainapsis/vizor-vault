@@ -44,7 +44,7 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/vault_icon_finders.dart';
 
-const _channel = MethodChannel('com.chainapsis.seal/native');
+const _channel = MethodChannel('com.keplr.vizor.vault/native');
 const _codec = StandardMethodCodec();
 const _handle =
     'efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef';

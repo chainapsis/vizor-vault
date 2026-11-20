@@ -32,7 +32,7 @@ void main() {
   WalletSelectionSession.observe('0100000000000000');
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   late AppController app;
   late VaultController signer;
   late PassphraseFake passphrase;

@@ -100,7 +100,7 @@ void main() {
   setUp(
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-          const MethodChannel('com.chainapsis.seal/native'),
+          const MethodChannel('com.keplr.vizor.vault/native'),
           (call) async {
             if (call.method == 'appVersion') {
               return {
@@ -117,7 +117,7 @@ void main() {
   tearDown(
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-          const MethodChannel('com.chainapsis.seal/native'),
+          const MethodChannel('com.keplr.vizor.vault/native'),
           null,
         ),
   );

@@ -27,7 +27,7 @@ final class WalletSelectionSession {
   }
 
   static Future<String> capture() async {
-    final response = await const MethodChannel('com.chainapsis.seal/native')
+    final response = await const MethodChannel('com.keplr.vizor.vault/native')
         .invokeMethod<Object?>('walletSelectionSession', const {'version': 1});
     if (response is! Map ||
         response.length != 2 ||

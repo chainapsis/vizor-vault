@@ -57,7 +57,7 @@ void main() {
   setUp(() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('com.chainapsis.seal/native'),
+      const MethodChannel('com.keplr.vizor.vault/native'),
       (call) async {
         final arguments = Map<String, dynamic>.from(call.arguments as Map);
         return switch (call.method) {
@@ -78,7 +78,7 @@ void main() {
   });
   tearDown(
     () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('com.chainapsis.seal/native'),
+      const MethodChannel('com.keplr.vizor.vault/native'),
       null,
     ),
   );

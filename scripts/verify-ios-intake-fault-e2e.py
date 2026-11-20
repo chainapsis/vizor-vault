@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 REQUIRED_BASE = "0f0050b388ee3709aca62aad9d065f40283d68dd"
 FROZEN_COMMIT = "af2a2bd67c3a3190e5e8fd2e286904316e3749a6"

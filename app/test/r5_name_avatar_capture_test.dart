@@ -129,7 +129,7 @@ void main() {
         const String.fromEnvironment('PROFILE_CAPTURE_DIRECTORY'),
         const String.fromEnvironment('VAULT_CAPTURE_SOURCE_REVISION'),
       );
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {

@@ -9,7 +9,7 @@ abstract interface class AppAppearanceStore {
 
 /// Non-secret, app-wide presentation preference. Native storage owns the ACK.
 final class PlatformAppAppearanceStore implements AppAppearanceStore {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
 
   @override
   Future<AppAppearance> read() async => _parse(

@@ -116,7 +116,7 @@ void main() {
   testWidgets(
     'an in-flight Save is refused by its original session while the editor is alive',
     (tester) async {
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));

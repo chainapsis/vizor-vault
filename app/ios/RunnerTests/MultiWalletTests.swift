@@ -107,7 +107,7 @@ private struct MultiWalletSystemKeychainFixture {
     let nonce = UUID().uuidString
     identity = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "com.chainapsis.seal.tests.multi-wallet-root.\(label).\(nonce)",
+      kSecAttrService as String: "com.keplr.vizor.vault.tests.multi-wallet-root.\(label).\(nonce)",
       kSecAttrAccount as String: "multi-wallet-root-\(nonce)",
       kSecAttrSynchronizable as String: false,
       kSecUseDataProtectionKeychain as String: true,

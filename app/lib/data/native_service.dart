@@ -36,7 +36,7 @@ class NativeFailure implements Exception {
 }
 
 class PlatformNativeService implements NativeService {
-  static const channel = MethodChannel('com.chainapsis.seal/native');
+  static const channel = MethodChannel('com.keplr.vizor.vault/native');
 
   @override
   Future<Map<String, dynamic>> probe() async {

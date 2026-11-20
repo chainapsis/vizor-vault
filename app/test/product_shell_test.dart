@@ -1921,7 +1921,7 @@ void main() {
       'experimental toggle is disabled while native read is pending',
       (tester) async {
         await pumpLockedHome(tester);
-        const channel = MethodChannel('com.chainapsis.seal/native');
+        const channel = MethodChannel('com.keplr.vizor.vault/native');
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         final read = Completer<Object?>();
@@ -1970,7 +1970,7 @@ void main() {
     testWidgets(
       'experimental toggle stays closed after a failed read and offers a recheck',
       (tester) async {
-        const channel = MethodChannel('com.chainapsis.seal/native');
+        const channel = MethodChannel('com.keplr.vizor.vault/native');
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         var reads = 0, writes = 0;

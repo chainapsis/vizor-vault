@@ -310,7 +310,7 @@ class OutputBoundaryTests(unittest.TestCase):
         waitForLockedHome()
         try captureSigningFaultObservation("response-closed")
         try proveSigningFaultReplacement(fromHome: true)
-        let prefix = "com.chainapsis.seal.signing-fault.\(runId).\(nonce)."
+        let prefix = "com.keplr.vizor.vault.signing-fault.\(runId).\(nonce)."
         DarwinSignal(test: self, name: prefix + action + "-written")
         DarwinSignal.post(prefix + action)
         """

@@ -100,7 +100,7 @@ class AndroidSourcePartTests(unittest.TestCase):
                 API["verify_apk"](apk, files)
 
     def test_neutral_limit_rejection_observes_home_without_a_request_close(self):
-        source = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt").read_text()
+        source = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/RecoveryInstrumentation.kt").read_text()
         lane = source.split("private fun runSourcePartBoundary(", 1)[1].split("\n    private fun", 1)[0]
         scan = lane.split('stage = "source-part boundary ${scenario.wireName} scan"', 1)[1]
         rejection = scan.split("if (scenario == SourcePartBoundaryScenario.OVER_SOURCE_LIMIT) {", 1)[1].split("} else {", 1)[0]
@@ -120,7 +120,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn('!runtime.getBoolean("cleanupFault")', home)
 
     def test_cleanup_poll_reuses_await_main_dispatch(self):
-        source = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt").read_text()
+        source = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/RecoveryInstrumentation.kt").read_text()
         await_body = source.split("private fun await(predicate:", 1)[1].split("\n    private fun", 1)[0]
         self.assertIn("mainNow { done = predicate() }", await_body)
         self.assertIn("repeat(300)", await_body)
@@ -143,9 +143,9 @@ class AndroidSourcePartTests(unittest.TestCase):
 
     def test_gradle_and_adapter_keep_the_lane_isolated_and_use_the_shared_parser(self):
         gradle = (ROOT / "app/android/app/build.gradle.kts").read_text()
-        activity = (ROOT / "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EMainActivity.kt").read_text()
-        view = (ROOT / "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EReviewQrView.kt").read_text()
-        instrumentation = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt").read_text()
+        activity = (ROOT / "app/android/app/src/e2e/kotlin/com/keplr/vizor/vault/E2EMainActivity.kt").read_text()
+        view = (ROOT / "app/android/app/src/e2e/kotlin/com/keplr/vizor/vault/E2EReviewQrView.kt").read_text()
+        instrumentation = (ROOT / "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/RecoveryInstrumentation.kt").read_text()
         self.assertIn('providers.gradleProperty("vaultSourcePartBoundaryE2e")', gradle)
         conditional = gradle.split("if (sourcePartBoundaryE2e.get()) {", 1)[1]
         self.assertIn("addGeneratedSourceDirectory", conditional)

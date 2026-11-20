@@ -31,10 +31,10 @@ from typing import Callable, Iterable, Sequence
 # pins are always explicit because the checked integrated candidate can advance.
 OBSERVER_REFERENCE_COMMIT = "9e8f4dec12fd6260c536cb5f6ffe8cf88406a6ee"
 OBSERVER_REFERENCE_TREE = "6eda08df55a5cd517b751f7e11a32c69385a915d"
-VAULT_PACKAGE = "com.chainapsis.seal.e2e"
+VAULT_PACKAGE = "com.keplr.vizor.vault.e2e"
 VAULT_TEST_PACKAGE = VAULT_PACKAGE + ".test"
 VAULT_INSTRUMENTATION = (
-    VAULT_TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
+    VAULT_TEST_PACKAGE + "/com.keplr.vizor.vault.RecoveryInstrumentation"
 )
 COMPANION_BUNDLE = "com.keplr.vizor"
 MAX_JSON = 512 * 1024

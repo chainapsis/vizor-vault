@@ -37,7 +37,7 @@ def prepare(source: Path, destination: Path, case: str) -> None:
 
     manifest = relocate(manifest)
     target = manifest["RunnerAppUITests"]
-    if target.get("TestHostBundleIdentifier") != "com.chainapsis.seal.e2e.uitests.xctrunner":
+    if target.get("TestHostBundleIdentifier") != "com.keplr.vizor.vault.e2e.uitests.xctrunner":
         raise RuntimeError("Unexpected iOS UI test host")
     for key in ("EnvironmentVariables", "TestingEnvironmentVariables"):
         values = target.setdefault(key, {})

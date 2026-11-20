@@ -21,7 +21,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "01a12dcd-51a3-7272-ae10-76b0e3f9cfe6"
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 TEST_ID = "AppFlowUITests/testNativeRecoveryAccountSigningAndReceiveAddressOwnership()"
 PROFILES = {
@@ -363,7 +363,7 @@ class ExpandedOneAppRun:
         command(target + ["shell", "pm", "grant", PACKAGE, "android.permission.CAMERA"])
         raw = command(target + [
             "shell", "am", "instrument", "-r", "-w", "-e", "lane", "app", "-e", "profile", self.profile,
-            TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation",
+            TEST_PACKAGE + "/com.keplr.vizor.vault.RecoveryInstrumentation",
         ], timeout=240)
         (self.output / "instrumentation.txt").write_text(raw)
         if re.search(r"^INSTRUMENTATION_CODE: -1\s*$", raw, re.MULTILINE) is None:

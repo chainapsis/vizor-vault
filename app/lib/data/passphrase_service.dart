@@ -18,7 +18,7 @@ abstract interface class PassphraseService {
 /// Flutter receives only correlation IDs, terminal outcomes and the selected
 /// context kind. Text entry, normalization, custody and tokens stay native.
 final class PlatformPassphraseService implements PassphraseService {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
 
   Map<String, Object> _arguments(String id) {
     if (!isPrivateOperationId(id)) {

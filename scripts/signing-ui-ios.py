@@ -18,7 +18,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "scripts/signing-ui-cases.json"
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 RUNNER_PACKAGE = PACKAGE + ".uitests.xctrunner"
 SOURCE = ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift"
 DESTINATION_RE = re.compile(

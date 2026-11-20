@@ -41,7 +41,7 @@ void main() {
   testWidgets('support details include current version and network', (
     tester,
   ) async {
-    const channel = MethodChannel('com.chainapsis.seal/native');
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
     final epoch = signerNetworkState.epoch + 1;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       channel,

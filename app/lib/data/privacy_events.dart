@@ -141,7 +141,7 @@ class PlatformPrivacyEvents implements WalletSelectionEvents {
   }
 
   static final instance = PlatformPrivacyEvents._();
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
   final _events = StreamController<PrivacyRevocation>.broadcast(sync: true);
   final _sharedSpendEvents = StreamController<Object?>.broadcast(sync: true);
   final _unifiedScanEvents = StreamController<Object?>.broadcast(sync: true);

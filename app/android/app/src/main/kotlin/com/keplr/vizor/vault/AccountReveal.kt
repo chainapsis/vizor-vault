@@ -1,0 +1,30 @@
+package com.keplr.vizor.vault
+
+internal object AccountReveal {
+    fun parse(arguments: Any?): String? {
+        val source = arguments as? Map<*, *> ?: return null
+        if (source.keys != setOf("version", "id") || source["version"] !is Int || source["version"] != 1) return null
+        val id = source["id"] as? String ?: return null
+        return id.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+    }
+
+    fun validateOwnedDisplay(display: ByteArray): ByteArray = try {
+        validateDisplay(display)
+    } catch (failure: Throwable) {
+        display.fill(0)
+        throw failure
+    }
+
+    fun validateDisplay(display: ByteArray): ByteArray {
+        // Rust serializes AccountDisplay deterministically with these first two
+        // fields. Keeping this check byte-exact avoids reparsing a native-owned
+        // QR frame array on the platform boundary and rejects error envelopes.
+        val prefix = "{\"ok\":true,\"kind\":\"account\",".encodeToByteArray()
+        if (display.size !in (prefix.size + 1)..(96 * 1024) ||
+            !display.copyOfRange(0, prefix.size).contentEquals(prefix) ||
+            display.last() != '}'.code.toByte()) {
+            throw VaultFailure(VaultFailureCode.NATIVE)
+        }
+        return display
+    }
+}

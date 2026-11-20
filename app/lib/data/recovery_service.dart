@@ -27,7 +27,7 @@ abstract interface class RecoveryService {
 /// Launches native secret UI independently of the serialized review channel.
 /// No words, draft tokens, confirmation answers or protected bytes are returned.
 class PlatformRecoveryService implements RecoveryService {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
 
   @override
   Future<RecoveryOutcome> launch(

@@ -157,7 +157,7 @@ void main() {
           : Brightness.light;
       tester.platformDispatcher.platformBrightnessTestValue = os;
       final epoch = signerNetworkState.epoch + 1;
-      const channel = MethodChannel('com.chainapsis.seal/native');
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {

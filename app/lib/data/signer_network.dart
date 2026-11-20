@@ -46,7 +46,7 @@ abstract interface class NetworkService {
 }
 
 final class PlatformNetworkService implements NetworkService {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
   @override
   Future<RuntimeNetworkState> refresh() async {
     await verifyNativeSignerNetwork();
@@ -100,7 +100,7 @@ final class PlatformNetworkService implements NetworkService {
 Future<void> verifyNativeSignerNetwork() async {
   try {
     final state = RuntimeNetworkState.parse(
-      await const MethodChannel('com.chainapsis.seal/native')
+      await const MethodChannel('com.keplr.vizor.vault/native')
           .invokeMethod<Object?>('networkState'),
     );
     if (state.epoch < _selected.epoch ||

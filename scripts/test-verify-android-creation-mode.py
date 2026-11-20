@@ -202,7 +202,7 @@ class ArtifactBoundaryTests(unittest.TestCase):
     def test_manifest_selects_only_creation_mode_runner(self):
         creation = '''
     E: instrumentation (line=9)
-      A: android:name(0x01010003)="com.chainapsis.seal.CreationModeInstrumentation" (Raw: "com.chainapsis.seal.CreationModeInstrumentation")
+      A: android:name(0x01010003)="com.keplr.vizor.vault.CreationModeInstrumentation" (Raw: "com.keplr.vizor.vault.CreationModeInstrumentation")
 '''
         lane["verify_creation_instrumentation_manifest"](creation)
         for changed in (

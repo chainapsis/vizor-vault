@@ -97,7 +97,7 @@ class IOSPassphraseVerifierTests(unittest.TestCase):
         expected = "testnet"
         self.assertIn("VAULT_E2E_FIXTURE_NETWORK=" + expected, command)
         self.assertIn("CODE_SIGNING_ALLOWED=NO", command)
-        self.assertIn("VAULT_APP_BUNDLE_IDENTIFIER=com.chainapsis.seal.e2e", command)
+        self.assertIn("VAULT_APP_BUNDLE_IDENTIFIER=com.keplr.vizor.vault.e2e", command)
 
     def test_source_identity_covers_rust_dart_ios_and_verifier(self):
         paths = {str(path.relative_to(ROOT)) for path in MODULE["source_paths"]()}

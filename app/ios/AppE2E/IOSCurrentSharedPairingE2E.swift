@@ -114,7 +114,7 @@ enum IOSCanonicalPairedE2E {
       self.namespace = namespace
       self.protectedReads = protectedReads
       self.authenticationEvents = authenticationEvents
-      notificationPrefix = "com.chainapsis.seal.canonical-paired.\(namespace)."
+      notificationPrefix = "com.keplr.vizor.vault.canonical-paired.\(namespace)."
       let environment = ProcessInfo.processInfo.environment
       let selectedSource = [
         "network": environment["VAULT_CANONICAL_PAIRED_NETWORK"] ?? "",

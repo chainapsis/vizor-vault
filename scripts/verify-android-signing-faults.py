@@ -16,10 +16,10 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = "com.chainapsis.seal.e2e"
+PACKAGE = "com.keplr.vizor.vault.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
 TEST_PACKAGE = PACKAGE + ".test"
-INSTRUMENTATION = TEST_PACKAGE + "/com.chainapsis.seal.RecoveryInstrumentation"
+INSTRUMENTATION = TEST_PACKAGE + "/com.keplr.vizor.vault.RecoveryInstrumentation"
 OWNED_SERIAL = "emulator-5582"
 OWNED_AVD = "vizor_offline_basic_01a12dcd_20261017"
 FIXTURE_NETWORK = "testnet"
@@ -201,8 +201,8 @@ FORBIDDEN_KEYS = {
     "responseBytes", "frames", "qr", "seed", "mnemonic", "protectedPayload",
 }
 ALLOWED_CHANGES = {
-    "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EMainActivity.kt",
-    "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt",
+    "app/android/app/src/e2e/kotlin/com/keplr/vizor/vault/E2EMainActivity.kt",
+    "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/RecoveryInstrumentation.kt",
     "scripts/verify-android-signing-faults.py",
     "scripts/test-verify-android-signing-faults.py",
 }

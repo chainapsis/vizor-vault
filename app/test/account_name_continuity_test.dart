@@ -74,7 +74,7 @@ class _Rig {
   Completer<Object?>? networkAck;
 
   Future<void> mount(WidgetTester t, {String name = 'Main'}) async {
-    const channel = MethodChannel('com.chainapsis.seal/native');
+    const channel = MethodChannel('com.keplr.vizor.vault/native');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {

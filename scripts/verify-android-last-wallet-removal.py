@@ -17,8 +17,8 @@ PHASES = ("create", "remove", "reopen", "restore", "open-restored",
 EMPTY_PHASES = {"remove", "reopen", "remove-restored"}
 SETUP_PHASES = {"create", "restore", "create-again"}
 COLD_PIN_PHASES = {"remove", "open-restored", "remove-restored", "open-created"}
-PACKAGE = "com.chainapsis.seal.e2e"
-RUNNER = PACKAGE + ".test/com.chainapsis.seal.MultiWalletInstrumentation"
+PACKAGE = "com.keplr.vizor.vault.e2e"
+RUNNER = PACKAGE + ".test/com.keplr.vizor.vault.MultiWalletInstrumentation"
 EMPTY = {"version": 1, "state": "empty", "recoveryEligible": False}
 FIELDS = {"phase", "pid", "namespace", "inventory", "viewingStatus",
           "realAndroidKeyStore", "securityLevel", "productHardwarePolicyAccepted",

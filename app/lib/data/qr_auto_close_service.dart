@@ -43,7 +43,7 @@ abstract interface class QrAutoCloseService {
 /// Native storage and its exact preference transaction are authoritative. A lost
 /// reply is resolved by reading native state, never by replaying a write.
 final class PlatformQrAutoCloseService implements QrAutoCloseService {
-  static const _channel = MethodChannel('com.chainapsis.seal/native');
+  static const _channel = MethodChannel('com.keplr.vizor.vault/native');
 
   @override
   Future<QrAutoClosePreference> read() async => _parse(

@@ -125,11 +125,11 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
         gradle = (MODULE.ROOT / "app/android/app/build.gradle.kts").read_text()
         instrumentation = (
             MODULE.ROOT
-            / "app/android/app/src/nativeE2eTest/kotlin/com/chainapsis/seal/RecoveryInstrumentation.kt"
+            / "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/RecoveryInstrumentation.kt"
         ).read_text()
         camera = (
             MODULE.ROOT
-            / "app/android/app/src/e2e/kotlin/com/chainapsis/seal/E2EReviewQrView.kt"
+            / "app/android/app/src/e2e/kotlin/com/keplr/vizor/vault/E2EReviewQrView.kt"
         ).read_text()
         self.assertEqual(len(MODULE.CASES), 6)
         for case in MODULE.CASES:
@@ -223,13 +223,13 @@ class AndroidNativeCorpusEvidenceTest(unittest.TestCase):
             "network": "mainnet",
             "sourceHead": "cd" * 20,
             "app": {
-                "package": "com.chainapsis.seal.e2e",
+                "package": "com.keplr.vizor.vault.e2e",
                 "installedPath": "/data/app/token/app/base.apk",
                 "selectedSha256": sha, "pulledBeforeSha256": sha,
                 "pulledAfterSha256": sha, "localAfterSha256": sha,
             },
             "test": {
-                "package": "com.chainapsis.seal.e2e.test",
+                "package": "com.keplr.vizor.vault.e2e.test",
                 "installedPath": "/data/app/token/test/base.apk",
                 "selectedSha256": sha, "pulledBeforeSha256": sha,
                 "pulledAfterSha256": sha, "localAfterSha256": sha,

@@ -35,7 +35,7 @@ const _diagnostic = <String, Object>{
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.chainapsis.seal/native');
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger = binding.defaultBinaryMessenger;
   setUpAll(loadCaptureFonts);
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));

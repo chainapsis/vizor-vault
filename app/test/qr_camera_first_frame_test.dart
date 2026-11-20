@@ -31,7 +31,7 @@ class _CameraPlatform {
         final id = (call.arguments as Map)['id'] as int;
         ids.add(id);
         messenger.setMockMethodCallHandler(
-          MethodChannel('com.chainapsis.seal/qr-camera/$id'),
+          MethodChannel('com.keplr.vizor.vault/qr-camera/$id'),
           (call) async {
             calls.add(call);
             return null;
@@ -45,7 +45,7 @@ class _CameraPlatform {
       await tester.pump();
       for (final id in ids) {
         messenger.setMockMethodCallHandler(
-          MethodChannel('com.chainapsis.seal/qr-camera/$id'),
+          MethodChannel('com.keplr.vizor.vault/qr-camera/$id'),
           null,
         );
       }
@@ -83,7 +83,7 @@ class _CameraPlatform {
 
   Future<void> emit(Object? payload, {String method = 'firstVideoFrame'}) =>
       messenger.handlePlatformMessage(
-        'com.chainapsis.seal/qr-camera/${ids.single}',
+        'com.keplr.vizor.vault/qr-camera/${ids.single}',
         _codec.encodeMethodCall(MethodCall(method, payload)),
         (_) {},
       );

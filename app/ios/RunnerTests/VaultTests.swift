@@ -4431,7 +4431,7 @@ final class VaultTests: XCTestCase {
 #if targetEnvironment(simulator)
     let suffix = UUID().uuidString.lowercased()
     let identity = IOSVaultIdentity(
-      service: "com.chainapsis.seal.tests.vault.\(suffix)",
+      service: "com.keplr.vizor.vault.tests.vault.\(suffix)",
       account: "public-synthetic-\(suffix)",
       marker: Data("seal-tests/attribute-measurement/\(suffix)".utf8))
     XCTAssertFalse(IOSVaultIdentity.known.contains(identity))
@@ -6631,7 +6631,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(metadata[kSecAttrSynchronizable as String] as? Bool, false)
     XCTAssertEqual(metadata[kSecUseDataProtectionKeychain as String] as? Bool, true)
     // Fresh custody uses only the identity bound to the build network.
-    XCTAssertEqual(metadata[kSecAttrService as String] as? String, "com.chainapsis.seal.vault.v3")
+    XCTAssertEqual(metadata[kSecAttrService as String] as? String, "com.keplr.vizor.vault.vault.v3")
     XCTAssertEqual(metadata[kSecAttrAccount as String] as? String,
                    "bip39-english-24-\(IOSVaultNetwork.selected.label)-0")
     XCTAssertNotNil(metadata[kSecAttrAccessControl as String])
@@ -6851,7 +6851,7 @@ final class VaultTests: XCTestCase {
   func testObsoleteCustodyIsOutsideInventoryAndDoesNotBlockRestoration() throws {
     let legacyKeychain = NetworkVaultKeychain()
     let current = IOSVaultIdentity.bound
-    let obsolete = IOSVaultIdentity(service: "com.chainapsis.seal.vault.v2",
+    let obsolete = IOSVaultIdentity(service: "com.keplr.vizor.vault.vault.v2",
       account: current.account, marker: Data("obsolete-user-presence".utf8))
     let previous = Data(repeating: 9, count: 80)
     legacyKeychain.seed(obsolete, previous)
@@ -10740,8 +10740,8 @@ final class QrCameraTeardownTests: XCTestCase {
           viewId: 4101, arguments: nil, messenger: messenger, bridge: bridge())
         platform = box.value; preview = box.value?.view()
         if explicitStop {
-          messenger.stop("com.chainapsis.seal/qr-camera/4101")
-          messenger.stop("com.chainapsis.seal/qr-camera/4101")
+          messenger.stop("com.keplr.vizor.vault/qr-camera/4101")
+          messenger.stop("com.keplr.vizor.vault/qr-camera/4101")
         }
       }
     }
@@ -10753,7 +10753,7 @@ final class QrCameraTeardownTests: XCTestCase {
     }
     if let queue { queue.async(execute: drop) } else { onMain(drop) }
     wait(for: [released, retired, messengerReleased], timeout: 8)
-    XCTAssertEqual(record.retirements.map { $0.0 }, ["com.chainapsis.seal/qr-camera/4101"])
+    XCTAssertEqual(record.retirements.map { $0.0 }, ["com.keplr.vizor.vault/qr-camera/4101"])
     XCTAssertEqual(record.retirements.map { $0.1 }, [true], "Flutter connection removal must use the platform thread")
     XCTAssertEqual(record.releaseThreads, [true], "The final channel-owned messenger reference must be released on main")
     let previewReleased = expectation(description: "native preview and empty capture shutdown drain")
@@ -10793,15 +10793,15 @@ final class QrCameraTeardownTests: XCTestCase {
     DispatchQueue(label: "vault.qr.preview.test-successor").async {
       autoreleasepool { old.value = nil }
       DispatchQueue.main.async {
-        XCTAssertFalse(messenger.hasHandler("com.chainapsis.seal/qr-camera/4102"))
-        XCTAssertTrue(messenger.hasHandler("com.chainapsis.seal/qr-camera/4103"))
-        messenger.stop("com.chainapsis.seal/qr-camera/4103")
+        XCTAssertFalse(messenger.hasHandler("com.keplr.vizor.vault/qr-camera/4102"))
+        XCTAssertTrue(messenger.hasHandler("com.keplr.vizor.vault/qr-camera/4103"))
+        messenger.stop("com.keplr.vizor.vault/qr-camera/4103")
         next.value = nil; firstRetired.fulfill()
       }
     }
     wait(for: [firstRetired, retired], timeout: 8)
     XCTAssertEqual(record.retirements.map { $0.0 }.sorted(),
-      ["com.chainapsis.seal/qr-camera/4102", "com.chainapsis.seal/qr-camera/4103"])
+      ["com.keplr.vizor.vault/qr-camera/4102", "com.keplr.vizor.vault/qr-camera/4103"])
     XCTAssertTrue(record.retirements.allSatisfy { $0.1 })
     onMain { messenger = nil }
   }

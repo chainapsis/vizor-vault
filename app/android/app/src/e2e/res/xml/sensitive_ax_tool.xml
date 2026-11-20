@@ -4,5 +4,5 @@
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
     android:canRetrieveWindowContent="true"
     android:notificationTimeout="0"
-    android:packageNames="com.chainapsis.seal.e2e"
+    android:packageNames="com.keplr.vizor.vault.e2e"
     android:isAccessibilityTool="true" />
