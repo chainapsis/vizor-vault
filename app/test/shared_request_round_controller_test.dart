@@ -8,6 +8,7 @@ import 'package:vault/data/presentation_preferences_service.dart';
 import 'package:vault/data/shared_spend_service.dart';
 import 'package:vault/ui/request_phase.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/shared_request_controller.dart';
 import 'package:vault/ui/shared_request_screen.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
@@ -218,12 +219,81 @@ void main() {
       expect(find.text('Part 1 of $count'), findsOneWidget);
       expect(service.frameRequests.last.index, slot);
     }
-    expect(fallback, findsNothing);
+    expect(fallback.hitTestable(), findsNothing);
     expect(service.approvals, hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
     final closing = controller.close(terminal: true);
     await _pumpWidgetFrames(tester);
     await closing;
+  });
+
+  testWidgets('response instruction and plate stay put through all densities', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+    addTearDown(tester.view.reset);
+
+    late final RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: true,
+      roundReviewBuilder: (id) {
+        final review = service.defaultRoundReview(id);
+        review['projected_response_geometry'] = {
+          ...review['projected_response_geometry'] as Map<String, dynamic>,
+          'fragment_count': 1,
+        };
+        return review;
+      },
+    )..installChannel();
+    service.transformReply = (method, reply) {
+      final value = Map<Object?, Object?>.from(reply as Map);
+      if (method == 'finishSharedSpend') {
+        value['frameCount'] = 1;
+        value['coarserFrameCounts'] = [2, 3];
+      }
+      if (method == 'sharedSpendResponseFrame') {
+        final index = value['index'] as int;
+        value['count'] = index == 0
+            ? 1
+            : index < 3
+            ? 2
+            : 3;
+      }
+      return value;
+    };
+    final controller = SharedRequestController(
+      service,
+      waitForHiddenFrame: () async {},
+      camera: _AllowedCamera(),
+    );
+    addTearDown(() async {
+      if (controller.hasOwner) await controller.close(terminal: true);
+      controller.dispose();
+      await service.dispose();
+    });
+    await tester.pumpWidget(_screen(controller));
+    await _reachRoundReviewWidget(tester, controller, service);
+    await controller.approve();
+    await _pumpWidgetFrames(tester);
+
+    final instruction = find.text(ScreenCopy.responseSendingInstruction);
+    final plate = find.byKey(const ValueKey('qr-plate-square'));
+    final fallback = find.text(ScreenCopy.scanNotWorking);
+    expect(find.text('Part 1 of 1').hitTestable(), findsNothing);
+    final initialInstruction = tester.getRect(instruction);
+    final initialPlate = tester.getRect(plate);
+
+    for (final count in [2, 3]) {
+      await tester.tap(fallback);
+      await _pumpWidgetFrames(tester);
+      expect(find.text('Part 1 of $count'), findsOneWidget);
+      expect(tester.getRect(instruction), initialInstruction);
+      expect(tester.getRect(plate), initialPlate);
+    }
+    expect(fallback.hitTestable(), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('canonical single round keeps the ordinary payment title', (

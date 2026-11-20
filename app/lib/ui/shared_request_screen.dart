@@ -719,6 +719,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 ),
                                             preparing: LazyQrFramePlayer(
                                               source: source,
+                                              playbackLayoutCount: response
+                                                  .coarserFrameCounts
+                                                  .lastOrNull,
                                               label:
                                                   ScreenCopy.signedResponseQr,
                                               maximumFrameCount:
@@ -750,6 +753,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                             child: LazyQrFramePlayer(
                                               plateKey: widget.responsePlateKey,
                                               source: source,
+                                              playbackLayoutCount: response
+                                                  .coarserFrameCounts
+                                                  .lastOrNull,
                                               maxSide: double.infinity,
                                               platePadding: 20,
                                               label:
@@ -778,13 +784,21 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   ),
                                             ),
                                           ),
-                                          if (source.canAdvanceDensity)
-                                            Center(
-                                              child: TextButton(
-                                                onPressed: controller
-                                                    .advanceResponseQrDensity,
-                                                child: const Text(
-                                                  ScreenCopy.scanNotWorking,
+                                          if (response
+                                              .coarserFrameCounts
+                                              .isNotEmpty)
+                                            Visibility(
+                                              visible: source.canAdvanceDensity,
+                                              maintainState: true,
+                                              maintainAnimation: true,
+                                              maintainSize: true,
+                                              child: Center(
+                                                child: TextButton(
+                                                  onPressed: controller
+                                                      .advanceResponseQrDensity,
+                                                  child: const Text(
+                                                    ScreenCopy.scanNotWorking,
+                                                  ),
                                                 ),
                                               ),
                                             ),

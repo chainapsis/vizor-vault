@@ -7,6 +7,7 @@ import '../data/qr_frame.dart';
 import '../data/qr_frame_source.dart';
 import '../data/native_service.dart';
 import 'copy/screen_copy.dart';
+import 'design_tokens.dart';
 import 'qr_frame_player.dart';
 import 'task_components.dart';
 
@@ -25,6 +26,7 @@ class LazyQrFramePlayer extends StatefulWidget {
     this.frameInterval = const Duration(milliseconds: 500),
     this.semanticsIdentifierForPosition,
     this.timeLeft,
+    this.playbackLayoutCount,
   });
 
   final QrFrameSource source;
@@ -36,6 +38,7 @@ class LazyQrFramePlayer extends StatefulWidget {
   final bool preparing;
   final String Function(int position)? semanticsIdentifierForPosition;
   final Duration? timeLeft;
+  final int? playbackLayoutCount;
 
   /// Admission limit from the already validated response profile.
   final int maximumFrameCount;
@@ -70,6 +73,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
 
   QrFrame? _frame;
   Timer? _timer;
+  Timer? _preparingLabelDelay;
   _LoadRequest? _queuedLoad;
   bool _loadInFlight = false;
   bool _pendingAutomatic = false;
@@ -103,7 +107,8 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   @override
   void didUpdateWidget(LazyQrFramePlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.source, widget.source) ||
+    final replacedSource = !identical(oldWidget.source, widget.source);
+    if (replacedSource ||
         oldWidget.maximumFrameCount != widget.maximumFrameCount ||
         oldWidget.frameInterval != widget.frameInterval) {
       _invalidate(closeFrame: true);
@@ -114,6 +119,13 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       _failed = false;
       _unavailableReported = false;
       _configureSource();
+      if (replacedSource && !_failed && !widget.preparing) {
+        // The old matrix is already gone. Wait briefly before adding copy
+        // and a screen-reader label while the replacement frame loads.
+        _preparingLabelDelay = Timer(VaultMotion.loadingDelay, () {
+          setState(() => _preparingLabelDelay = null);
+        });
+      }
     }
     _refreshEligibility(rebuild: false);
   }
@@ -217,11 +229,17 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     _generation++;
     _timer?.cancel();
     _timer = null;
+    _clearPreparingLabelDelay();
     _queuedLoad = null;
     if (closeFrame) {
       _frame?.close();
       _frame = null;
     }
+  }
+
+  void _clearPreparingLabelDelay() {
+    _preparingLabelDelay?.cancel();
+    _preparingLabelDelay = null;
   }
 
   void _fail({required bool rebuild, required NativeFailure failure}) {
@@ -296,6 +314,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         final previous = _frame;
         _frame = loaded;
         _index = request.index;
+        _clearPreparingLabelDelay();
         previous?.close();
         setState(() {});
         _scheduleTick();
@@ -405,8 +424,10 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
             dimension: side,
           );
         }
+        final showPreparing = _preparingLabelDelay == null;
         return ResponseQrPresentation(
           side: side,
+          playbackLayoutCount: widget.playbackLayoutCount,
           index: _index,
           count: _frameCount,
           playing: _playing,
@@ -414,7 +435,9 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
           onNext: visible ? _showNext : null,
           timeLeft: widget.timeLeft,
           plate: Semantics(
-            identifier: widget.semanticsIdentifierForPosition?.call(_index + 1),
+            identifier: visible || showPreparing
+                ? widget.semanticsIdentifierForPosition?.call(_index + 1)
+                : null,
             container: true,
             label: visible
                 ? ScreenCopy.qrFrameSemantics(
@@ -422,7 +445,9 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
                     _index + 1,
                     _frameCount,
                   )
-                : ScreenCopy.preparingQr,
+                : showPreparing
+                ? ScreenCopy.preparingQr
+                : null,
             image: visible,
             child: ExcludeSemantics(
               child: Center(
@@ -438,7 +463,9 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
                             quietZoneOutside: widget.platePadding,
                           ),
                         )
-                      : null,
+                      : showPreparing
+                      ? null
+                      : const SizedBox.expand(),
                 ),
               ),
             ),

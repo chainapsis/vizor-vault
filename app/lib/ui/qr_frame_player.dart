@@ -301,6 +301,7 @@ class ResponseQrPresentation extends StatelessWidget {
     required this.onTogglePlaying,
     required this.onNext,
     this.timeLeft,
+    this.playbackLayoutCount,
   });
   final Widget plate;
   final double side;
@@ -308,19 +309,23 @@ class ResponseQrPresentation extends StatelessWidget {
   final bool playing;
   final VoidCallback? onTogglePlaying, onNext;
   final Duration? timeLeft;
+  final int? playbackLayoutCount;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
+      final hasControls = count > 1;
+      final reserveControls = playbackLayoutCount != null;
+      final decoration = BoxDecoration(
+        color: AppColors.lightBase,
+        borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
+        boxShadow: VaultDraftSurface.shadows,
+      );
       final card = Container(
         key: const ValueKey('response-qr-card'),
         width: side,
-        decoration: BoxDecoration(
-          color: AppColors.lightBase,
-          borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
-          boxShadow: VaultDraftSurface.shadows,
-        ),
-        child: count > 1
+        decoration: hasControls || !reserveControls ? decoration : null,
+        child: hasControls || reserveControls
             ? Stack(
                 children: [
                   PositionedDirectional(
@@ -328,18 +333,27 @@ class ResponseQrPresentation extends StatelessWidget {
                     start: 0,
                     end: 0,
                     height: side,
-                    child: plate,
+                    child: hasControls
+                        ? plate
+                        : DecoratedBox(decoration: decoration, child: plate),
                   ),
                   Padding(
                     padding: EdgeInsets.only(
                       top: side - ResponseQrControls.overlap,
                     ),
-                    child: ResponseQrControls(
-                      index: index,
-                      count: count,
-                      playing: playing,
-                      onTogglePlaying: onTogglePlaying,
-                      onNext: onNext,
+                    child: Visibility(
+                      visible: hasControls,
+                      maintainState: true,
+                      maintainAnimation: true,
+                      maintainSize: true,
+                      child: ResponseQrControls(
+                        index: index,
+                        count: count,
+                        playing: playing,
+                        layoutCount: playbackLayoutCount,
+                        onTogglePlaying: onTogglePlaying,
+                        onNext: onNext,
+                      ),
                     ),
                   ),
                 ],
@@ -376,8 +390,10 @@ class ResponseQrControls extends StatelessWidget {
     required this.playing,
     required this.onTogglePlaying,
     required this.onNext,
+    this.layoutCount,
   });
   final int index, count;
+  final int? layoutCount;
   final bool playing;
   final VoidCallback? onTogglePlaying, onNext;
   static const overlap = 22.0;
@@ -464,7 +480,11 @@ class ResponseQrControls extends StatelessWidget {
       builder: (context, bounds) {
         final labelSize = textSize(label);
         final nextSize = textSize(ScreenCopy.next);
-        final partSize = textSize(part);
+        final partSize = textSize(
+          layoutCount == null
+              ? part
+              : ScreenCopy.qrPart(layoutCount!, layoutCount!),
+        );
         final visibleActionHeight = math
             .max(
               16.0,
@@ -504,9 +524,14 @@ class ResponseQrControls extends StatelessWidget {
           part,
           style: textStyle.copyWith(color: foreground),
         );
-        final actionWidth =
-            math.max(44.0, 22 + labelSize.width) +
-            (playing ? 0 : 18 + math.max(44.0, 22 + nextSize.width));
+        double buttonWidth(Size size) => math.max(44.0, 22 + size.width);
+        final nextWidth = 18 + buttonWidth(nextSize);
+        final actionWidth = layoutCount != null
+            ? math.max(
+                buttonWidth(textSize(ScreenCopy.pause)),
+                buttonWidth(textSize(ScreenCopy.play)) + nextWidth,
+              )
+            : buttonWidth(labelSize) + (playing ? 0 : nextWidth);
         final wraps = partSize.width + 12 + actionWidth > bounds.maxWidth - 40;
         if (wraps) {
           return Padding(

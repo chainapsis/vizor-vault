@@ -782,6 +782,40 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('switching sources delays the loading label until 300 ms', (
+    tester,
+  ) async {
+    final first = _FakeSource(1);
+    final quick = _FakeSource(2);
+    final slow = _FakeSource(3);
+    await _showFirst(tester, first);
+    final plate = find.byKey(const ValueKey('qr-plate-square'));
+    final preparing = find.text('Preparing QR…');
+
+    await tester.pumpWidget(_host(quick, onUnavailable: (_) {}));
+    expect(plate, findsOneWidget);
+    expect(_plate, findsNothing);
+    expect(preparing, findsNothing);
+    await tester.pump(const Duration(milliseconds: 70));
+    quick.calls.single.completer.complete(_frame(1));
+    await tester.pump();
+    expect(_plate, findsOneWidget);
+    expect(preparing, findsNothing);
+
+    await tester.pumpWidget(_host(slow, onUnavailable: (_) {}));
+    await tester.pump(const Duration(milliseconds: 299));
+    expect(plate, findsOneWidget);
+    expect(_plate, findsNothing);
+    expect(preparing, findsNothing);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(preparing, findsOneWidget);
+    slow.calls.single.completer.complete(_frame(2));
+    await tester.pump();
+    expect(_plate, findsOneWidget);
+    expect(preparing, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('dispose closes both the current and a late pending frame', (
     tester,
   ) async {

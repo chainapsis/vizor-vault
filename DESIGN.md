@@ -388,8 +388,14 @@ original deadline. Never draw or request OS credentials. A timed session uses th
 
 **Scan not working?** is the text action under a displayed response or account
 QR when a coarser cycle is available. It starts the new cycle at its first
-frame, with the same plate, quiet zone, playback cadence and deadline. Every
-new presentation starts at the original density.
+frame with the same quiet zone, playback cadence and deadline. Every new
+presentation starts at the original density. The response reserves space for
+the playback row and density action across all levels, keeping the plate and
+instruction fixed. A replacement response frame starts on an empty plate and
+shows the preparing label only after 300 ms. Account QR layouts with coarser
+cycles keep the wallet-start line and viewing warning in view at 375×812 and
+393×852 at standard text size. The plate fits the remaining body space up to
+313 points, and shorter or enlarged layouts can scroll.
 
 On final **Done**, remove the response matrix immediately. Any fully visible
 plate keeps its position with an empty interior and no loading label. After

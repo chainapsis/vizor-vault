@@ -14,6 +14,7 @@ import 'copy/app_copy.dart';
 import 'copy/app_messages.dart';
 import 'copy/model_copy.dart';
 import 'copy/screen_copy.dart';
+import 'design_tokens.dart';
 import 'vault_components.dart';
 import 'qr_frame_player.dart';
 import 'qr_presentation_surface.dart';
@@ -41,6 +42,7 @@ class AccountScreen extends StatefulWidget {
 
 class _AccountScreenState extends State<AccountScreen> {
   static final _platformPresentation = PlatformQrPresentationService();
+  static const _preferredPlateSide = 313.0;
 
   AppController get controller => widget.controller;
   AccountDisplay? _currentDisplay;
@@ -99,6 +101,7 @@ class _AccountScreenState extends State<AccountScreen> {
         ),
       );
     }
+    final offersCoarserDensity = display.coarserFrames.isNotEmpty;
     final frames = _density == 0
         ? display.frames
         : display.coarserFrames[_density - 1];
@@ -120,6 +123,50 @@ class _AccountScreenState extends State<AccountScreen> {
     final birthdate = controller.hasPassphraseWallet
         ? null
         : _birthdateMonth(context, controller.accountStartMetadata);
+    final qr = displayId == null
+        ? null
+        : QrPresentationSurface(
+            boostBrightness: false,
+            key: ObjectKey(display),
+            service: widget.presentationService ?? _platformPresentation,
+            id: displayId,
+            onAvailable: () {
+              controller.accountPresentationShown(displayId, display);
+            },
+            preparing: QrFramePlayer(
+              key: ValueKey(('account-qr-preparing', _density)),
+              frames: frames,
+              isClosed: () => display.isClosed,
+              label: ScreenCopy.accountQr,
+              preparing: true,
+              semanticsIdentifierForPosition: VaultSemanticIds.qrAccountFrame,
+              maxSide: _preferredPlateSide,
+              quietZoneInPlate: true,
+              platePadding: 20,
+              showControls: frames.length > 1,
+            ),
+            onUnavailable: (_) {
+              if (controller.accountDisplayId == displayId &&
+                  identical(controller.accountDisplay, display)) {
+                unawaited(
+                  controller.closeAccountReveal(
+                    message: AppMessage.accountQrPresentationFailed,
+                  ),
+                );
+              }
+            },
+            child: QrFramePlayer(
+              key: ValueKey(_density),
+              frames: frames,
+              isClosed: () => display.isClosed,
+              label: ScreenCopy.accountQr,
+              maxSide: _preferredPlateSide,
+              quietZoneInPlate: true,
+              platePadding: 20,
+              showControls: frames.length > 1,
+              semanticsIdentifierForPosition: VaultSemanticIds.qrAccountFrame,
+            ),
+          );
     return Semantics(
       identifier: VaultSemanticIds.screenAccountQr,
       container: true,
@@ -136,62 +183,24 @@ class _AccountScreenState extends State<AccountScreen> {
         body: SafeArea(
           child: VaultPage(
             verticalInset: 0,
-            child: ScrollAffordance(
-              builder: (scroll) => SingleChildScrollView(
-                controller: scroll,
-                padding: const EdgeInsets.only(top: 42, bottom: 8),
-                child: Column(
+            child: LayoutBuilder(
+              builder: (context, viewport) {
+                final padding = EdgeInsets.only(
+                  top: offersCoarserDensity ? VaultSpacing.md : 42,
+                  bottom: VaultSpacing.xs,
+                );
+                // Fit the plate in the space left by the real controls and
+                // metadata at regular sizes. Short or enlarged layouts scroll.
+                final fitBody =
+                    offersCoarserDensity &&
+                    viewport.maxWidth >= 320 &&
+                    viewport.maxHeight >= 560 &&
+                    MediaQuery.textScalerOf(context).scale(16) <= 16;
+                final content = Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (displayId != null)
-                      QrPresentationSurface(
-                        boostBrightness: false,
-                        key: ObjectKey(display),
-                        service:
-                            widget.presentationService ?? _platformPresentation,
-                        id: displayId,
-                        onAvailable: () {
-                          controller.accountPresentationShown(
-                            displayId,
-                            display,
-                          );
-                        },
-                        preparing: QrFramePlayer(
-                          key: ValueKey(('account-qr-preparing', _density)),
-                          frames: frames,
-                          isClosed: () => display.isClosed,
-                          label: ScreenCopy.accountQr,
-                          preparing: true,
-                          semanticsIdentifierForPosition:
-                              VaultSemanticIds.qrAccountFrame,
-                          maxSide: 313,
-                          quietZoneInPlate: true,
-                          platePadding: 20,
-                          showControls: frames.length > 1,
-                        ),
-                        onUnavailable: (_) {
-                          if (controller.accountDisplayId == displayId &&
-                              identical(controller.accountDisplay, display)) {
-                            unawaited(
-                              controller.closeAccountReveal(
-                                message: AppMessage.accountQrPresentationFailed,
-                              ),
-                            );
-                          }
-                        },
-                        child: QrFramePlayer(
-                          key: ValueKey(_density),
-                          frames: frames,
-                          isClosed: () => display.isClosed,
-                          label: ScreenCopy.accountQr,
-                          maxSide: 313,
-                          quietZoneInPlate: true,
-                          platePadding: 20,
-                          showControls: frames.length > 1,
-                          semanticsIdentifierForPosition:
-                              VaultSemanticIds.qrAccountFrame,
-                        ),
-                      ),
+                    if (qr != null) Flexible(flex: fitBody ? 1 : 0, child: qr),
                     if (controller.hasTimedAccountDisplay) ...[
                       const SizedBox(height: 8),
                       Center(child: _AccountQrTimeLeft(controller: controller)),
@@ -204,7 +213,9 @@ class _AccountScreenState extends State<AccountScreen> {
                           child: const Text(ScreenCopy.scanNotWorking),
                         ),
                       ),
-                    const SizedBox(height: 62),
+                    SizedBox(
+                      height: offersCoarserDensity ? VaultSpacing.sm : 62,
+                    ),
                     scope,
                     const SizedBox(height: 9),
                     if (birthdate != null)
@@ -226,10 +237,16 @@ class _AccountScreenState extends State<AccountScreen> {
                           height: display.walletStartHeight,
                         ),
                       ),
-                    const SizedBox(height: 49),
+                    SizedBox(
+                      height: offersCoarserDensity ? VaultSpacing.sm : 49,
+                    ),
                     Center(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 252),
+                        constraints: BoxConstraints(
+                          maxWidth: offersCoarserDensity
+                              ? _preferredPlateSide
+                              : 252,
+                        ),
                         child: Text(
                           ScreenCopy.accountQrAccessCaution,
                           textAlign: TextAlign.center,
@@ -241,8 +258,22 @@ class _AccountScreenState extends State<AccountScreen> {
                       ),
                     ),
                   ],
-                ),
-              ),
+                );
+                return ScrollAffordance(
+                  builder: (scroll) => SingleChildScrollView(
+                    controller: scroll,
+                    padding: padding,
+                    child: ConstrainedBox(
+                      constraints: fitBody
+                          ? BoxConstraints(
+                              maxHeight: viewport.maxHeight - padding.vertical,
+                            )
+                          : const BoxConstraints(),
+                      child: content,
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ),

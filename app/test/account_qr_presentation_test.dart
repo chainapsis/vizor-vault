@@ -172,6 +172,58 @@ void main() {
     );
   });
 
+  for (final size in [const Size(375, 812), const Size(393, 852)]) {
+    testWidgets('all account densities fit the safe viewport at $size', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+      addTearDown(tester.view.reset);
+      final rig = _Rig();
+      addTearDown(rig.dispose);
+      rig.account.onReveal = () async {
+        final display = fixture();
+        final frame = (display['frames'] as List).single;
+        display['coarserFrames'] = [
+          List.filled(2, frame),
+          List.filled(4, frame),
+        ];
+        return AccountDisplay.fromNative(display, lifetime: rig.lifetime);
+      };
+      await rig.open();
+      await rig.reveal();
+      await tester.pumpWidget(_host(rig));
+      await _pump(tester);
+
+      final scrollable = find.byType(Scrollable);
+      final start = find.byKey(const ValueKey('account-wallet-start'));
+      final caution = find.text(ScreenCopy.accountQrAccessCaution);
+      final fallback = find.text(ScreenCopy.scanNotWorking);
+      for (var level = 0; level < 3; level++) {
+        final viewport = tester.getRect(scrollable);
+        expect(
+          tester.getRect(start).bottom,
+          lessThanOrEqualTo(viewport.bottom),
+        );
+        expect(
+          tester.getRect(caution).bottom,
+          lessThanOrEqualTo(viewport.bottom),
+        );
+        final position = tester.state<ScrollableState>(scrollable).position;
+        expect(position.maxScrollExtent, 0, reason: 'density $level');
+        if (level < 2) {
+          await tester.tap(fallback);
+          await _pump(tester);
+          expect(find.text('Part 1 of ${2 << level}'), findsOneWidget);
+        }
+      }
+      expect(fallback, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   late _Rig rig;
 
