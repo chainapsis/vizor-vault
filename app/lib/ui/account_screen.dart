@@ -105,6 +105,9 @@ class _AccountScreenState extends State<AccountScreen> {
     final frames = _density == 0
         ? display.frames
         : display.coarserFrames[_density - 1];
+    final changeDensity = _density < display.coarserFrames.length
+        ? () => setState(() => _density++)
+        : null;
     final scope = Text.rich(
       TextSpan(
         children: [
@@ -144,6 +147,8 @@ class _AccountScreenState extends State<AccountScreen> {
               quietZoneInPlate: true,
               platePadding: 20,
               showControls: frames.length > 1,
+              compactControls: offersCoarserDensity,
+              onCoarserDensity: changeDensity,
             ),
             onUnavailable: (_) {
               if (controller.accountDisplayId == displayId &&
@@ -164,6 +169,8 @@ class _AccountScreenState extends State<AccountScreen> {
               quietZoneInPlate: true,
               platePadding: 20,
               showControls: frames.length > 1,
+              compactControls: offersCoarserDensity,
+              onCoarserDensity: changeDensity,
               semanticsIdentifierForPosition: VaultSemanticIds.qrAccountFrame,
             ),
           );
@@ -205,14 +212,6 @@ class _AccountScreenState extends State<AccountScreen> {
                       const SizedBox(height: 8),
                       Center(child: _AccountQrTimeLeft(controller: controller)),
                     ],
-                    if (displayId != null &&
-                        _density < display.coarserFrames.length)
-                      Center(
-                        child: TextButton(
-                          onPressed: () => setState(() => _density++),
-                          child: const Text(ScreenCopy.scanNotWorking),
-                        ),
-                      ),
                     SizedBox(
                       height: offersCoarserDensity ? VaultSpacing.sm : 62,
                     ),

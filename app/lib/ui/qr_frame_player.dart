@@ -21,6 +21,8 @@ class QrFramePlayer extends StatefulWidget {
     this.maxSide = 360,
     this.preparing = false,
     this.showControls,
+    this.compactControls = false,
+    this.onCoarserDensity,
     this.quietZoneInPlate = false,
     this.platePadding = VaultQrPlate.quietZonePadding,
     this.semanticsIdentifierForPosition,
@@ -39,6 +41,8 @@ class QrFramePlayer extends StatefulWidget {
   /// Overrides the default multipart-only control policy for a caller whose
   /// authoritative frame count is owned outside this widget.
   final bool? showControls;
+  final bool compactControls;
+  final VoidCallback? onCoarserDensity;
   @override
   State<QrFramePlayer> createState() => _QrFramePlayerState();
 }
@@ -75,11 +79,12 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
   @override
   Widget build(BuildContext context) {
     final count = widget.frames.length;
+    final showPlayback = widget.showControls ?? count > 1;
     return LayoutBuilder(
       builder: (context, constraints) {
         final side = math.min(widget.maxSide, constraints.maxWidth);
         return QrPresentationLayout(
-          maxSide: side,
+          maxSide: widget.compactControls ? constraints.maxWidth : side,
           plate: Semantics(
             identifier: widget.semanticsIdentifierForPosition?.call(_index + 1),
             container: true,
@@ -107,12 +112,16 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
               ),
             ),
           ),
-          controls: (widget.showControls ?? count > 1)
+          controls: showPlayback || widget.compactControls
               ? QrPlaybackControls(
-                  part: ScreenCopy.qrPart(_index + 1, count),
+                  part: showPlayback
+                      ? ScreenCopy.qrPart(_index + 1, count)
+                      : null,
                   playing: _playing,
                   onTogglePlaying: widget.preparing ? null : _togglePlaying,
                   onNext: widget.preparing ? null : _showNext,
+                  compact: widget.compactControls,
+                  onCoarserDensity: widget.onCoarserDensity,
                 )
               : null,
         );
@@ -121,7 +130,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
   }
 }
 
-/// One rounded segmented row beneath a multi-part QR plate.
+/// A rounded row of controls beneath a QR plate.
 ///
 /// It sits below the plate and never overlays it. At large text the buttons
 /// wrap under the part text instead of shrinking the plate.
@@ -133,13 +142,17 @@ class QrPlaybackControls extends StatelessWidget {
     required this.onTogglePlaying,
     required this.onNext,
     this.timeLeft,
+    this.compact = false,
+    this.onCoarserDensity,
   });
 
-  final String part;
+  final String? part;
   final bool playing;
   final VoidCallback? onTogglePlaying;
   final VoidCallback? onNext;
   final Duration? timeLeft;
+  final bool compact;
+  final VoidCallback? onCoarserDensity;
 
   @override
   Widget build(BuildContext context) {
@@ -163,74 +176,96 @@ class QrPlaybackControls extends StatelessWidget {
                 : null,
           ),
         );
+    Widget playbackButton({
+      required String id,
+      required Key key,
+      required VaultGlyph icon,
+      required String label,
+      required String semanticsLabel,
+      required VoidCallback? onPressed,
+    }) => VaultIdentifiedSemantics(
+      identifier: id,
+      child: compact
+          ? TextButton(
+              key: key,
+              style: style,
+              onPressed: onPressed,
+              child: Semantics(label: semanticsLabel, child: VaultIcon(icon)),
+            )
+          : TextButton.icon(
+              key: key,
+              style: style,
+              onPressed: onPressed,
+              icon: VaultIcon(icon),
+              label: Text(label, semanticsLabel: semanticsLabel),
+            ),
+    );
+    final playback = [
+      playbackButton(
+        id: playing ? VaultSemanticIds.qrPause : VaultSemanticIds.qrPlay,
+        key: const ValueKey('qr-frame-play-pause'),
+        icon: playing ? VaultGlyph.pause : VaultGlyph.play,
+        label: playing ? ScreenCopy.pause : ScreenCopy.play,
+        semanticsLabel: playing ? ScreenCopy.pauseQr : ScreenCopy.playQr,
+        onPressed: onTogglePlaying,
+      ),
+      playbackButton(
+        id: VaultSemanticIds.qrNextFrame,
+        key: const ValueKey('qr-frame-next'),
+        icon: VaultGlyph.skipNext,
+        label: ScreenCopy.next,
+        semanticsLabel: ScreenCopy.nextFrame,
+        onPressed: onNext,
+      ),
+    ];
     return Container(
       key: const ValueKey('qr-frame-controls'),
       decoration: BoxDecoration(
         color: context.groupedSurface,
         borderRadius: BorderRadius.circular(VaultRadii.pill),
       ),
-      padding: const EdgeInsetsDirectional.fromSTEB(
-        VaultSpacing.sm,
-        VaultSpacing.xxs,
-        VaultSpacing.xxs,
-        VaultSpacing.xxs,
-      ),
+      padding: compact
+          ? const EdgeInsets.symmetric(vertical: VaultSpacing.xxs)
+          : const EdgeInsetsDirectional.fromSTEB(
+              VaultSpacing.sm,
+              VaultSpacing.xxs,
+              VaultSpacing.xxs,
+              VaultSpacing.xxs,
+            ),
       child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
+        alignment: compact ? WrapAlignment.center : WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
         runSpacing: VaultSpacing.xxs,
         children: [
-          Wrap(
-            spacing: VaultSpacing.xs,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                part,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: context.secondaryText,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              if (timeLeft case final timeLeft?)
-                QrTimeLeftPill(remaining: timeLeft),
-            ],
-          ),
-          Wrap(
-            spacing: VaultSpacing.xxs,
-            runSpacing: VaultSpacing.xxs,
-            children: [
-              VaultIdentifiedSemantics(
-                identifier: playing
-                    ? VaultSemanticIds.qrPause
-                    : VaultSemanticIds.qrPlay,
-                child: TextButton.icon(
-                  key: const ValueKey('qr-frame-play-pause'),
-                  style: style,
-                  onPressed: onTogglePlaying,
-                  icon: VaultIcon(playing ? VaultGlyph.pause : VaultGlyph.play),
-                  label: Text(
-                    playing ? ScreenCopy.pause : ScreenCopy.play,
-                    semanticsLabel: playing
-                        ? ScreenCopy.pauseQr
-                        : ScreenCopy.playQr,
+          if (part != null || timeLeft != null)
+            Wrap(
+              spacing: VaultSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (part case final part?)
+                  Text(
+                    part,
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      color: context.secondaryText,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
-              ),
-              VaultIdentifiedSemantics(
-                identifier: VaultSemanticIds.qrNextFrame,
-                child: TextButton.icon(
-                  key: const ValueKey('qr-frame-next'),
-                  style: style,
-                  onPressed: onNext,
-                  icon: const VaultIcon(VaultGlyph.skipNext),
-                  label: const Text(
-                    ScreenCopy.next,
-                    semanticsLabel: ScreenCopy.nextFrame,
-                  ),
-                ),
-              ),
-            ],
-          ),
+                if (timeLeft case final timeLeft?)
+                  QrTimeLeftPill(remaining: timeLeft),
+              ],
+            ),
+          if (part != null)
+            Wrap(
+              spacing: VaultSpacing.xxs,
+              runSpacing: VaultSpacing.xxs,
+              children: playback,
+            ),
+          if (onCoarserDensity case final changeDensity?)
+            TextButton(
+              style: style,
+              onPressed: changeDensity,
+              child: const Text(ScreenCopy.scanNotWorking),
+            ),
         ],
       ),
     );

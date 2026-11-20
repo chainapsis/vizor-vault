@@ -172,8 +172,13 @@ void main() {
     );
   });
 
-  for (final size in [const Size(375, 812), const Size(393, 852)]) {
-    testWidgets('all account densities fit the safe viewport at $size', (
+  for (final (size, timed) in [
+    (const Size(375, 812), false),
+    (const Size(393, 852), false),
+    (const Size(375, 812), true),
+    (const Size(393, 852), true),
+  ]) {
+    testWidgets('all account densities fit at $size, timed: $timed', (
       tester,
     ) async {
       tester.view.devicePixelRatio = 1;
@@ -183,6 +188,7 @@ void main() {
       addTearDown(tester.view.reset);
       final rig = _Rig();
       addTearDown(rig.dispose);
+      if (!timed) rig.lifetime = const UntimedQrLifetime();
       rig.account.onReveal = () async {
         final display = fixture();
         final frame = (display['frames'] as List).single;
@@ -201,7 +207,15 @@ void main() {
       final start = find.byKey(const ValueKey('account-wallet-start'));
       final caution = find.text(ScreenCopy.accountQrAccessCaution);
       final fallback = find.text(ScreenCopy.scanNotWorking);
+      final plate = find.byKey(const ValueKey('qr-plate-square'));
+      final initialPlateSize = tester.getSize(plate);
+      if (!timed) expect(initialPlateSize, const Size.square(313));
       for (var level = 0; level < 3; level++) {
+        expect(
+          tester.getSize(plate),
+          initialPlateSize,
+          reason: 'density $level',
+        );
         final viewport = tester.getRect(scrollable);
         expect(
           tester.getRect(start).bottom,
@@ -213,6 +227,19 @@ void main() {
         );
         final position = tester.state<ScrollableState>(scrollable).position;
         expect(position.maxScrollExtent, 0, reason: 'density $level');
+        if (level > 0) {
+          final pause = find.byKey(const ValueKey('qr-frame-play-pause'));
+          final next = find.byKey(const ValueKey('qr-frame-next'));
+          expect(find.bySemanticsLabel(ScreenCopy.pauseQr), findsOneWidget);
+          expect(find.bySemanticsLabel(ScreenCopy.nextFrame), findsOneWidget);
+          expect(tester.getSize(pause).shortestSide, greaterThanOrEqualTo(48));
+          expect(tester.getSize(next).shortestSide, greaterThanOrEqualTo(48));
+          await tester.tap(pause);
+          await tester.tap(next);
+          await _pump(tester);
+          expect(find.text('Part 2 of ${1 << level}'), findsOneWidget);
+          expect(tester.getSize(plate), initialPlateSize);
+        }
         if (level < 2) {
           await tester.tap(fallback);
           await _pump(tester);
