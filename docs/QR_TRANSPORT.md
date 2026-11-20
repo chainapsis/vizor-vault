@@ -52,6 +52,10 @@ cleanup. Old view/copy/first-frame callbacks cannot affect a successor. The
 existing finite camera-start budget bounds presentation startup; it does not
 renew any QR lifetime. Physical no-blink acceptance remains separate.
 
+The iOS bundle identifier and Android application ID are local platform identities. The QR message types, hash domains and encoders are defined independently in the protocol crate.
+
+The published source-part fixtures and the producer-backed intake-budget and byte-boundary fixtures replay with their original synthetic labels. Those labels are inputs to the pinned fixture digests or appear in the serialized test payloads. The fixture verifiers check those identities independently of the app ID.
+
 ## QR presentation lifetime
 
 **Close QR screens automatically** is one app-wide setting, OFF by default and
