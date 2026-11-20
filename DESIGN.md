@@ -391,9 +391,10 @@ QR when a coarser cycle is available. It starts the new cycle at its first
 frame, with the same plate, quiet zone, playback cadence and deadline. Every
 new presentation starts at the original density.
 
-On final **Done**, remove the response matrix immediately. After the hidden
-acknowledgement and owner drain, the concealed response surface uses the
-scan card's exit over stationary Home. Reduced motion fades without
+On final **Done**, remove the response matrix immediately. Any fully visible
+plate keeps its position with an empty interior and no loading label. After
+the hidden acknowledgement and owner drain, the concealed response surface
+uses the scan card's exit over stationary Home. Reduced motion fades without
 translation.
 
 ## Basic screen contracts

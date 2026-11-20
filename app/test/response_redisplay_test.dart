@@ -383,6 +383,7 @@ void main() {
       expect(surface, findsOneWidget);
       final source = find.byKey(const ValueKey('response-qr-card'));
       expect(source, findsNothing);
+      expect(find.text('Preparing QR…'), findsNothing);
       expect(app.requests.response, isNull);
       var opacity = 1.0;
       for (var frame = 0; frame < 10 && opacity == 1; frame++) {

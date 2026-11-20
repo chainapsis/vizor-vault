@@ -19,6 +19,7 @@ class LazyQrFramePlayer extends StatefulWidget {
     required this.onUnavailable,
     this.maxSide = 360,
     this.platePadding = VaultQrPlate.quietZonePadding,
+    this.plateKey,
     this.preparing = false,
     this.maximumFrameCount = 12,
     this.frameInterval = const Duration(milliseconds: 500),
@@ -31,6 +32,7 @@ class LazyQrFramePlayer extends StatefulWidget {
   final void Function(NativeFailure failure) onUnavailable;
   final double maxSide;
   final double platePadding;
+  final Key? plateKey;
   final bool preparing;
   final String Function(int position)? semanticsIdentifierForPosition;
   final Duration? timeLeft;
@@ -426,6 +428,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
               child: Center(
                 heightFactor: 1,
                 child: VaultQrPlate(
+                  key: widget.plateKey,
                   size: side,
                   padding: widget.platePadding,
                   child: visible

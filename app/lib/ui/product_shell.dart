@@ -10,6 +10,7 @@ import 'copy/model_copy.dart';
 
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
 import 'vault_draft_asset.dart';
@@ -180,6 +181,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   final _scanCardKey = GlobalKey<ScanCardTransitionState>();
   bool _closingScan = false;
   final _responseExitKey = GlobalKey<ScanCardTransitionState>();
+  final _responsePlateKey = GlobalKey();
+  Rect? _responseExitPlateBounds;
   bool _closingResponse = false;
   late int _seenSetupSerial;
   int _entrySerial = 0;
@@ -314,7 +317,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       return;
     }
     if (controller.requests.response == null) return;
-    setState(() => _closingResponse = true);
+    setState(() {
+      _responseExitPlateBounds = _visibleResponsePlateBounds();
+      _closingResponse = true;
+    });
     try {
       await controller.completeRequestResponse(
         afterHidden: () async {
@@ -327,8 +333,27 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         },
       );
     } finally {
-      if (mounted) setState(() => _closingResponse = false);
+      if (mounted) {
+        setState(() {
+          _closingResponse = false;
+          _responseExitPlateBounds = null;
+        });
+      }
     }
+  }
+
+  Rect? _visibleResponsePlateBounds() {
+    final plate = _responsePlateKey.currentContext?.findRenderObject();
+    final page = context.findRenderObject();
+    if (plate is! RenderBox || !plate.hasSize || page is! RenderBox) {
+      return null;
+    }
+    final viewport = RenderAbstractViewport.maybeOf(plate);
+    if (viewport == null) return null;
+    final shown =
+        plate.localToGlobal(Offset.zero, ancestor: viewport) & plate.size;
+    if (shown.intersect(viewport.paintBounds) != shown) return null;
+    return plate.localToGlobal(Offset.zero, ancestor: page) & plate.size;
   }
 
   Future<void> _closeScanCard() =>
@@ -611,14 +636,17 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               animateEntry: false,
               backdrop: ExcludeSemantics(
                 child: IgnorePointer(
-                  child: HomeScreen(
-                    key: _homeKey,
-                    controller: controller,
-                    connectionState: widget.connectionState,
+                  child: Scaffold(
+                    body: HomeScreen(
+                      key: _homeKey,
+                      controller: controller,
+                      connectionState: widget.connectionState,
+                    ),
                   ),
                 ),
               ),
-              card: (context, _) => const ResponseExitSurface(),
+              card: (context, _) =>
+                  ResponseExitSurface(plateBounds: _responseExitPlateBounds),
             ),
             AppStage.requestReview
                 when _closingScan ||
@@ -644,6 +672,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               cameraBuilder: widget.cameraBuilder,
               onExit: () => _requestRequestExit(_closeRequestReview),
               onResponseDone: _completeResponse,
+              responsePlateKey: _responsePlateKey,
               onOpenVaultSettings: _openRequestVaultSettings,
               onOpenApplicationSettings: _openRequestApplicationSettings,
             ),

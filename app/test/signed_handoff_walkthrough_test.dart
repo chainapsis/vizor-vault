@@ -7,6 +7,7 @@ import 'package:vault/main.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/lazy_qr_frame_player.dart';
+import 'package:vault/ui/task_components.dart' show VaultQrPlate;
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/qr_frame_player.dart';
 import 'package:vault/ui/vault_controller.dart';
@@ -188,10 +189,16 @@ void main() {
         expect(find.byType(LazyQrFramePlayer), findsOneWidget);
         expect(find.text('Done').hitTestable(), findsOneWidget);
 
+        final plate = find.byType(VaultQrPlate);
+        final plateBounds = tester.getRect(plate);
         await tester.tap(vaultControl(VaultSemanticIds.responseDone));
         await tester.pump();
         expect(find.byType(LazyQrFramePlayer), findsNothing);
         expect(find.text('Try again'), findsNothing);
+        expect(find.text('Preparing QR…'), findsNothing);
+        if (viewport.textScale == 1) {
+          expect(tester.getRect(plate), plateBounds);
+        }
         await tester.pumpAndSettle();
         expect(find.text('Account 0'), findsOneWidget);
         expect(find.text('Show response again'), findsNothing);

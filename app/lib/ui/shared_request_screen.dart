@@ -42,6 +42,7 @@ class SharedRequestScreen extends StatefulWidget {
     required this.controller,
     required this.onExit,
     this.onResponseDone,
+    this.responsePlateKey,
     this.accountName = AccountDisplayName.defaultAccount0,
     this.isPassphraseWallet = false,
     this.cameraBuilder,
@@ -53,6 +54,7 @@ class SharedRequestScreen extends StatefulWidget {
   final SharedRequestController controller;
   final Future<void> Function() onExit;
   final Future<void> Function()? onResponseDone;
+  final Key? responsePlateKey;
   final AccountDisplayName accountName;
   final bool isPassphraseWallet;
   final CameraBuilder? cameraBuilder;
@@ -67,37 +69,35 @@ class SharedRequestScreen extends StatefulWidget {
 /// Noninteractive response chrome for the exit. The QR and its playback state
 /// cannot be rebuilt here, even while the native owner is still draining.
 class ResponseExitSurface extends StatelessWidget {
-  const ResponseExitSurface({super.key});
+  const ResponseExitSurface({super.key, required this.plateBounds});
+
+  final Rect? plateBounds;
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
     child: IgnorePointer(
-      child: Scaffold(
-        appBar: vaultAppBar(
-          context,
-          title: const Text(ScreenCopy.scanResponse),
-        ),
-        body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, bounds) {
-              final inset = VaultSpacing.pageInset(
-                MediaQuery.sizeOf(context).width,
-              );
-              final width = (bounds.maxWidth - 2 * inset).clamp(
-                0.0,
-                VaultSizing.contentWidth,
-              );
-              final side = width.clamp(0.0, bounds.maxHeight);
-              return Align(
-                alignment: VaultQrPlate.groupAlignment,
-                child: VaultQrPlate(size: side, padding: 20),
-              );
-            },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Scaffold(
+            appBar: vaultAppBar(
+              context,
+              title: const Text(ScreenCopy.scanResponse),
+            ),
+            bottomNavigationBar: const VaultActionDock(
+              child: VaultButton(label: ScreenCopy.done, onPressed: null),
+            ),
           ),
-        ),
-        bottomNavigationBar: const VaultActionDock(
-          child: VaultButton(label: ScreenCopy.done, onPressed: null),
-        ),
+          if (plateBounds case final bounds?)
+            Positioned.fromRect(
+              rect: bounds,
+              child: VaultQrPlate(
+                size: bounds.width,
+                padding: 20,
+                child: const SizedBox.expand(),
+              ),
+            ),
+        ],
       ),
     ),
   );
@@ -748,6 +748,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   ),
                                             ),
                                             child: LazyQrFramePlayer(
+                                              plateKey: widget.responsePlateKey,
                                               source: source,
                                               maxSide: double.infinity,
                                               platePadding: 20,
