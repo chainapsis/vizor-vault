@@ -2,19 +2,21 @@ import 'package:material_ui/material_ui.dart';
 
 import 'design_tokens.dart';
 
-/// The ordinary Home is never part of either animated layer. A native camera
-/// may exist only after entry, and is removed before the first exit frame.
+/// The ordinary Home is never part of either animated layer. Native camera
+/// and QR surfaces are removed before their card exits.
 class ScanCardTransition extends StatefulWidget {
   const ScanCardTransition({
     super.key,
     required this.backdrop,
     required this.card,
     this.animate = true,
+    this.animateEntry = true,
   });
 
   final Widget backdrop;
   final Widget Function(BuildContext context, bool cameraReady) card;
   final bool animate;
+  final bool animateEntry;
 
   @override
   State<ScanCardTransition> createState() => ScanCardTransitionState();
@@ -26,13 +28,13 @@ class ScanCardTransitionState extends State<ScanCardTransition>
     vsync: this,
     duration: VaultMotion.page,
     animationBehavior: AnimationBehavior.preserve,
-    value: widget.animate ? 0 : 1,
+    value: widget.animate && widget.animateEntry ? 0 : 1,
   );
   late final _scrim = AnimationController(
     vsync: this,
     duration: VaultMotion.page,
     animationBehavior: AnimationBehavior.preserve,
-    value: widget.animate ? 0 : 1,
+    value: widget.animate && widget.animateEntry ? 0 : 1,
   );
   bool _closing = false;
   bool _cameraEntered = false;
@@ -46,7 +48,7 @@ class ScanCardTransitionState extends State<ScanCardTransition>
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _active = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
-    if (widget.animate) {
+    if (widget.animate && widget.animateEntry) {
       _card.animateTo(1, curve: VaultMotion.enter);
       _scrim.animateTo(1, curve: VaultMotion.enter);
     }

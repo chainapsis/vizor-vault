@@ -64,6 +64,45 @@ class SharedRequestScreen extends StatefulWidget {
   State<SharedRequestScreen> createState() => _SharedRequestScreenState();
 }
 
+/// Noninteractive response chrome for the exit. The QR and its playback state
+/// cannot be rebuilt here, even while the native owner is still draining.
+class ResponseExitSurface extends StatelessWidget {
+  const ResponseExitSurface({super.key});
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: IgnorePointer(
+      child: Scaffold(
+        appBar: vaultAppBar(
+          context,
+          title: const Text(ScreenCopy.scanResponse),
+        ),
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final inset = VaultSpacing.pageInset(
+                MediaQuery.sizeOf(context).width,
+              );
+              final width = (bounds.maxWidth - 2 * inset).clamp(
+                0.0,
+                VaultSizing.contentWidth,
+              );
+              final side = width.clamp(0.0, bounds.maxHeight);
+              return Align(
+                alignment: VaultQrPlate.groupAlignment,
+                child: VaultQrPlate(size: side, padding: 20),
+              );
+            },
+          ),
+        ),
+        bottomNavigationBar: const VaultActionDock(
+          child: VaultButton(label: ScreenCopy.done, onPressed: null),
+        ),
+      ),
+    ),
+  );
+}
+
 class _SharedRequestScreenState extends State<SharedRequestScreen>
     with WidgetsBindingObserver {
   final _scroll = ScrollController();

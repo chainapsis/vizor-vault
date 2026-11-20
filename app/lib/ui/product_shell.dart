@@ -179,6 +179,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   final _homeKey = GlobalKey();
   final _scanCardKey = GlobalKey<ScanCardTransitionState>();
   bool _closingScan = false;
+  final _responseExitKey = GlobalKey<ScanCardTransitionState>();
+  bool _closingResponse = false;
   late int _seenSetupSerial;
   int _entrySerial = 0;
   bool _showHomeIntroduction = false;
@@ -251,7 +253,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Future<void> _goBack() async {
-    if (_closingScan) return;
+    if (_closingScan || _closingResponse) return;
     if (controller.stage == AppStage.unifiedScan) {
       await _closeUnifiedScan();
       return;
@@ -302,6 +304,30 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       );
     } finally {
       if (mounted && scanning) setState(() => _closingScan = false);
+    }
+  }
+
+  Future<void> _completeResponse() async {
+    if (_closingResponse) return;
+    if (controller.requests.responseHasNextRound) {
+      await controller.completeRequestResponse();
+      return;
+    }
+    if (controller.requests.response == null) return;
+    setState(() => _closingResponse = true);
+    try {
+      await controller.completeRequestResponse(
+        afterHidden: () async {
+          // Commit the concealed surface before animating even when the
+          // acknowledgement arrived within the same Flutter frame.
+          if (_responseExitKey.currentState == null) {
+            await WidgetsBinding.instance.endOfFrame;
+          }
+          if (mounted) await _responseExitKey.currentState?.close();
+        },
+      );
+    } finally {
+      if (mounted) setState(() => _closingResponse = false);
     }
   }
 
@@ -409,6 +435,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       controller.setupIntroductionPending,
     ),
     AppStage.unifiedScan => 'shared-scan',
+    AppStage.requestReview when _closingResponse => 'response-exit',
     AppStage.requestReview
         when _closingScan || controller.requests.showsUnifiedScanPresentation =>
       'shared-scan',
@@ -479,6 +506,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           instant:
               controller.setupReadyPending ||
               _pageIdentity == 'shared-scan' ||
+              _pageIdentity == 'response-exit' ||
               (controller.stage == AppStage.requestReview &&
                   (controller.requests.phase == RequestPhase.permission ||
                       isScanPermissionNotice(
@@ -578,6 +606,20 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               onExit: _closeUnifiedScan,
               onOpenApplicationSettings: _openUnifiedApplicationSettings,
             ),
+            AppStage.requestReview when _closingResponse => ScanCardTransition(
+              key: _responseExitKey,
+              animateEntry: false,
+              backdrop: ExcludeSemantics(
+                child: IgnorePointer(
+                  child: HomeScreen(
+                    key: _homeKey,
+                    controller: controller,
+                    connectionState: widget.connectionState,
+                  ),
+                ),
+              ),
+              card: (context, _) => const ResponseExitSurface(),
+            ),
             AppStage.requestReview
                 when _closingScan ||
                     controller.requests.showsUnifiedScanPresentation =>
@@ -601,7 +643,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               isPassphraseWallet: controller.hasPassphraseWallet,
               cameraBuilder: widget.cameraBuilder,
               onExit: () => _requestRequestExit(_closeRequestReview),
-              onResponseDone: controller.completeRequestResponse,
+              onResponseDone: _completeResponse,
               onOpenVaultSettings: _openRequestVaultSettings,
               onOpenApplicationSettings: _openRequestApplicationSettings,
             ),

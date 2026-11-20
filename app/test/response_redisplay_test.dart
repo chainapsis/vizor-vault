@@ -370,8 +370,6 @@ void main() {
       expect(service.redisplays, hasLength(1));
       final staleRedisplay = app.redisplayRequestResponse;
       final reads = vault.inspections;
-      await app.hideRequestResponse();
-      expect(app.stage, AppStage.shell);
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
@@ -379,6 +377,24 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      final surface = find.byKey(const ValueKey('scan-card-opacity'));
+      expect(surface, findsOneWidget);
+      final source = find.byKey(const ValueKey('response-qr-card'));
+      expect(source, findsNothing);
+      expect(app.requests.response, isNull);
+      var opacity = 1.0;
+      for (var frame = 0; frame < 10 && opacity == 1; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        opacity = tester.widget<FadeTransition>(surface).opacity.value;
+      }
+      expect(opacity, inExclusiveRange(0, 1));
+      expect(service.terminated, hasLength(1));
+      expect(find.text('Try again'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(app.stage, AppStage.shell);
+
       expect(
         find.text('Response shown. Finish in your wallet app.'),
         findsNothing,

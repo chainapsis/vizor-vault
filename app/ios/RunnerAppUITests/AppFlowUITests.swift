@@ -4728,6 +4728,14 @@ final class AppFlowUITests: XCTestCase {
   private func runFlowMotionSigning(flow: String) {
     awaitFlowMotionRecorder(flow: flow)
     flowMotionEvent("home-ready")
+    let captureDensity = ProcessInfo.processInfo.environment["VAULT_FLOW_CAPTURE_QR_DENSITY"] == "1"
+    if captureDensity {
+      tap(identifier: "vault.home.connect_wallet")
+      tapAccountExportButton()
+      captureFlowMotionQrDensities(surface: "account", counts: [1, 2, 4])
+      tap(identifier: "vault.account_export.hide")
+      waitForFlowMotionHome()
+    }
     flowMotionEvent("scan-request-action-start")
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
@@ -4749,6 +4757,9 @@ final class AppFlowUITests: XCTestCase {
     waitForScreen(identifier: "vault.screen.response", expectedText: "Scan response")
     waitForQrFrame(identifierPrefix: "vault.qr.response.frame.")
     flowMotionEvent("response-qr-ready")
+    if captureDensity {
+      captureFlowMotionQrDensities(surface: "response", counts: [1, 2, 3])
+    }
     flowMotionEvent("done-action-start")
     finishResponseToHome()
     waitForFlowMotionHome()
@@ -5044,6 +5055,24 @@ final class AppFlowUITests: XCTestCase {
     print("VAULT_FLOW_PIN_DIAGNOSTIC " +
       "zero=\(zero.exists)/\(zero.isEnabled)/\(zero.isHittable)")
     return false
+  }
+
+  private func captureFlowMotionQrDensities(surface: String, counts: [Int]) {
+    let fallback = app.buttons["Scan not working?"]
+    for (level, count) in counts.enumerated() {
+      if level > 0 {
+        XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+        fallback.tap()
+      }
+      waitForQrFrame(identifierPrefix: "vault.qr.\(surface).frame.")
+      if count > 1 {
+        let part = app.staticTexts.matching(
+          NSPredicate(format: "label BEGINSWITH 'Part ' AND label ENDSWITH %@", " of \(count)"))
+        XCTAssertTrue(part.firstMatch.waitForExistence(timeout: 5))
+      }
+      flowMotionCaptureCheckpoint("density-\(surface)-\(level)")
+    }
+    XCTAssertFalse(fallback.exists)
   }
 
   private func awaitFlowMotionRecorder(flow: String) {

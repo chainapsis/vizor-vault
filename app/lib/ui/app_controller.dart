@@ -2918,7 +2918,9 @@ class AppController extends ChangeNotifier {
     await unified.start(purpose: purpose);
   }
 
-  Future<void> _awaitScanExit(Future<void> Function() afterHidden) async {
+  Future<void> _awaitPresentationExit(
+    Future<void> Function() afterHidden,
+  ) async {
     try {
       await afterHidden().timeout(VaultMotion.scanCardExit);
     } catch (_) {
@@ -2946,7 +2948,7 @@ class AppController extends ChangeNotifier {
       } else {
         // Presentation only: native hidden ACK and lease settlement are done.
         if (afterHidden != null) {
-          await _awaitScanExit(afterHidden);
+          await _awaitPresentationExit(afterHidden);
           if (_disposed || epoch != _navigationEpoch) return;
         }
         _dispatch(AppEvent.closeUnifiedScan, from: route);
@@ -2976,7 +2978,10 @@ class AppController extends ChangeNotifier {
     await requests.start();
   }
 
-  Future<void> hideRequestResponse({bool completedNormally = true}) async {
+  Future<void> hideRequestResponse({
+    bool completedNormally = true,
+    Future<void> Function()? afterHidden,
+  }) async {
     if (_disposed || stage != AppStage.requestReview) return;
     final route = _state.stamp;
     final lease = _privateOwner.current;
@@ -2992,15 +2997,21 @@ class AppController extends ChangeNotifier {
       recoveryMessage = AppMessage.sharedRequestCleanup;
       _dispatch(AppEvent.storageFault);
     } else {
+      if (afterHidden != null) {
+        await _awaitPresentationExit(afterHidden);
+        if (_disposed || epoch != _navigationEpoch) return;
+      }
       _dispatch(AppEvent.closeRequest, from: route);
     }
     notifyListeners();
     await _drainInventory();
   }
 
-  Future<void> completeRequestResponse() async {
+  Future<void> completeRequestResponse({
+    Future<void> Function()? afterHidden,
+  }) async {
     if (!requests.responseHasNextRound) {
-      await hideRequestResponse();
+      await hideRequestResponse(afterHidden: afterHidden);
       return;
     }
     if (_disposed || stage != AppStage.requestReview) return;
@@ -3085,7 +3096,7 @@ class AppController extends ChangeNotifier {
       _dispatch(AppEvent.storageFault);
     } else {
       if (afterHidden != null) {
-        await _awaitScanExit(afterHidden);
+        await _awaitPresentationExit(afterHidden);
         if (_disposed || epoch != _navigationEpoch) return;
       }
       _dispatch(AppEvent.closeRequest, from: route);
