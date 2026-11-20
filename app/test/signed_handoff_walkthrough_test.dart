@@ -189,7 +189,10 @@ void main() {
         expect(find.text('Done').hitTestable(), findsOneWidget);
 
         await tester.tap(vaultControl(VaultSemanticIds.responseDone));
-        await _pumpSharedRoute(tester);
+        await tester.pump();
+        expect(find.byType(LazyQrFramePlayer), findsNothing);
+        expect(find.text('Try again'), findsNothing);
+        await tester.pumpAndSettle();
         expect(find.text('Account 0'), findsOneWidget);
         expect(find.text('Show response again'), findsNothing);
         expect(

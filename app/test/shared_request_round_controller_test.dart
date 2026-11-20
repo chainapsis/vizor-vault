@@ -150,7 +150,7 @@ void main() {
     },
   );
 
-  testWidgets('round screen passes the admitted thirty-two-frame capacity', (
+  testWidgets('round screen plays the 32, 64 and 128 frame cycles', (
     tester,
   ) async {
     late final RecordingSharedSpendService service;
@@ -167,8 +167,18 @@ void main() {
     )..installChannel();
     service.transformReply = (method, reply) {
       final value = Map<Object?, Object?>.from(reply as Map);
-      if (method == 'finishSharedSpend') value['frameCount'] = 32;
-      if (method == 'sharedSpendResponseFrame') value['count'] = 32;
+      if (method == 'finishSharedSpend') {
+        value['frameCount'] = 32;
+        value['coarserFrameCounts'] = [64, 128];
+      }
+      if (method == 'sharedSpendResponseFrame') {
+        final index = value['index'] as int;
+        value['count'] = index < 32
+            ? 32
+            : index < 96
+            ? 64
+            : 128;
+      }
       return value;
     };
     final controller = SharedRequestController(
@@ -189,10 +199,27 @@ void main() {
     final player = tester.widget<LazyQrFramePlayer>(
       find.byType(LazyQrFramePlayer),
     );
-    expect(player.maximumFrameCount, 32);
+    expect(player.maximumFrameCount, 128);
     expect(player.frameInterval, const Duration(milliseconds: 250));
     expect(player.source.frameCount, 32);
     expect(service.frameRequests.single.index, 0);
+    final fallback = find.text('Scan not working?');
+    for (final (count, slot) in [(64, 32), (128, 96)]) {
+      await tester.ensureVisible(fallback);
+      await tester.tap(fallback);
+      await _pumpWidgetFrames(tester);
+      expect(
+        tester
+            .widget<LazyQrFramePlayer>(find.byType(LazyQrFramePlayer))
+            .source
+            .frameCount,
+        count,
+      );
+      expect(find.text('Part 1 of $count'), findsOneWidget);
+      expect(service.frameRequests.last.index, slot);
+    }
+    expect(fallback, findsNothing);
+    expect(service.approvals, hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
     final closing = controller.close(terminal: true);
     await _pumpWidgetFrames(tester);
