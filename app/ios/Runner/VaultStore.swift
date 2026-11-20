@@ -2564,7 +2564,7 @@ final class IOSVaultCoordinator {
                          completion: @escaping (Result<(IOSSharedSpendFrame, IOSQrLifetime), IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     diagnostics.mark("signing-response-frame-0")
-    guard fence.isCurrent, (0..<metadata.frameCount).contains(index),
+    guard fence.isCurrent, metadata.countForSlot(index) != nil,
       originalLifetime.failure(now: now()) == nil else {
       diagnostics.fail("cancelled")
       completion(.failure(.cancelled)); return
