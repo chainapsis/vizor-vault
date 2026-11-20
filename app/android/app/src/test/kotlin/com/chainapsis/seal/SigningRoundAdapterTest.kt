@@ -612,9 +612,11 @@ class SigningRoundAdapterTest {
         for (count in listOf(1, 12, 13, 32)) {
             val f = Fixture()
             f.native.responseCount = count
-            val display = f.response()["displayId"] as String
+            val response = f.response()
+            val display = response["displayId"] as String
+            val coarseCount = (response["coarserFrameCounts"] as List<*>).sumOf { it as Int }
             assertNotNull(f.frame(display, count - 1))
-            assertNull(f.frame(display, count))
+            assertNull(f.frame(display, count + coarseCount))
             assertEquals(1, f.native.frameCalls)
             assertTrue(f.conceal(display))
             val redisplay = f.coordinator.redisplay(f.id).getOrThrow()["displayId"] as String
