@@ -684,7 +684,9 @@ final class SharedSpendTests: XCTestCase {
     }
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(0))?.displayId, displayId)
     XCTAssertEqual(IOSSigningRoundRequest.frame(frame(31))?.index, 31)
-    XCTAssertNil(IOSSigningRoundRequest.frame(frame(32)))
+    XCTAssertEqual(IOSSigningRoundRequest.frame(frame(32))?.index, 32)
+    XCTAssertEqual(IOSSigningRoundRequest.frame(frame(223))?.index, 223)
+    XCTAssertNil(IOSSigningRoundRequest.frame(frame(224)))
     for malformed: Any in [true, 1.5, "0", -1] {
       XCTAssertNil(IOSSigningRoundRequest.frame(frame(malformed)))
     }

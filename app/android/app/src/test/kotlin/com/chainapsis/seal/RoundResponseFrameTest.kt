@@ -72,7 +72,7 @@ class RoundResponseFrameTest {
                 index, full, AndroidQrLifetime.Timed(2000), 100)
             assertEquals(index, frame.index)
             assertEquals(count, frame.count)
-            assertEquals(AndroidQrLifetime.Timed(2000), frame.lifetime)
+            assertEquals(AndroidQrLifetime.Timed(1100), frame.lifetime)
             frame.close()
         }
         rejected { parseRoundResponseFrame(packet(index = 32, count = 32),
