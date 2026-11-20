@@ -6353,7 +6353,7 @@ final class VaultTests: XCTestCase {
     )
     XCTAssertEqual(Set(display.keys), [
       "ok", "kind", "protocolVersion", "network", "accountIndex", "frames",
-      "walletStartHeight",
+      "walletStartHeight", "coarserFrames",
     ])
     XCTAssertEqual(display["ok"] as? Bool, true)
     XCTAssertEqual(display["kind"] as? String, "account")
@@ -6365,6 +6365,14 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(display["accountCommitment"])
     XCTAssertNil(display["seedFingerprint"])
     let frames = try XCTUnwrap(display["frames"] as? [[String: Any]])
+    XCTAssertEqual(frames.count, 1)
+    let coarse = try XCTUnwrap(display["coarserFrames"] as? [[[String: Any]]])
+    XCTAssertEqual(coarse.map(\.count), [2, 4])
+    for cycle in coarse {
+      for (index, frame) in cycle.enumerated() {
+        try TestPairingQr.validateFrame(frame, index: index)
+      }
+    }
     let evidence = try TestPairingQr.evidence(frames: frames, expected: pairingBytes)
     let attachment = XCTAttachment(data: evidence, uniformTypeIdentifier: "public.json")
     attachment.name = "native-pairing-qr-evidence.json"
@@ -10615,7 +10623,7 @@ private enum TestPairingQr {
     ], options: [.prettyPrinted, .sortedKeys])
   }
 
-  private static func validateFrame(_ frame: [String: Any], index: Int) throws {
+  static func validateFrame(_ frame: [String: Any], index: Int) throws {
     let keys = frame.keys.sorted()
     guard Set(keys) == ["size", "modules"] else {
       throw TestPairingDecodeError.frameKeys(index: index, keys: keys)
