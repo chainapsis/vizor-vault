@@ -55,7 +55,7 @@ enum IOSSigningRoundRequest {
           let index = source["index"] as? NSNumber,
           CFGetTypeID(index) != CFBooleanGetTypeID(),
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: index.objCType)),
-          index.int64Value >= 0, index.int64Value < Int64(IOSSigningRoundLimits.maximumFrames)
+          index.int64Value >= 0, index.int64Value < Int64(32 + 64 + 128)
     else { return nil }
     return (id, displayId, index.intValue)
   }
@@ -487,6 +487,31 @@ final class IOSSigningRoundMetadata {
     let canonicalBytes: Int
     let frameCount: Int
     let maxSide: Int
+
+    var coarserFrameCounts: [Int] {
+      var counts: [Int] = []
+      var previous = frameCount
+      for pieceSize in [200, 100] {
+        let count = (canonicalBytes + pieceSize - 1) / pieceSize
+        if count > 128 { break }
+        if count > previous {
+          counts.append(count)
+          previous = count
+        }
+      }
+      return counts
+    }
+
+    func countForSlot(_ index: Int) -> Int? {
+      guard index >= 0 else { return nil }
+      var position = index
+      for count in [frameCount] + coarserFrameCounts {
+        if position < count { return count }
+        position -= count
+      }
+      return nil
+    }
+
   }
   private static let fields: Set<String> = [
     "ok", "kind", "protocolVersion", "operationId", "roundIndex", "roundDigest",
@@ -588,9 +613,10 @@ final class IOSSigningRoundFrameBuffer {
       default: return .failure(IOSVaultFailure.requestRefusal(result.status) ?? .native)
       }
     }
-    guard result.index == index, result.frame_count == metadata.frameCount,
-      index >= 0, index < metadata.frameCount,
-      (21...metadata.maxSide).contains(Int(result.side)), result.side % 4 == 1,
+    let maximumSide = index < metadata.frameCount ? metadata.maxSide : IOSSigningRoundLimits.maximumSide
+    guard let count = metadata.countForSlot(index),
+      result.index == index, result.frame_count == count,
+      (21...maximumSide).contains(Int(result.side)), result.side % 4 == 1,
       let data = result.modules.data, result.modules.len == Int(result.side) * Int(result.side),
       let observed = lifetime.tightened(kind: result.lifetime_kind, remainingMs: result.remaining_ms, now: now),
       observed.failure(now: now) == nil else { return .failure(.native) }
@@ -1182,7 +1208,7 @@ final class IOSSigningRoundCoordinator {
               return
             }
             guard var descriptor = self.responseDescriptor(
-              current, displayId: displayId, count: metadata.count,
+              current, displayId: displayId, metadata: metadata.identity,
               lifetime: committedLifetime, outcome: "replay") else {
               metadata.close(); completion(.failure(.expired)); self.terminateCurrent(.expired); return
             }
@@ -1367,7 +1393,7 @@ final class IOSSigningRoundCoordinator {
                                         lifetime: originalLifetime,
                                         roundIndex: review.roundIndex, diagnostics: diagnostics)
             guard let descriptor = self.responseDescriptor(
-              current, displayId: displayId, count: metadata.count, lifetime: originalLifetime) else {
+              current, displayId: displayId, metadata: metadata.identity, lifetime: originalLifetime) else {
               diagnostics.mark("signing-lifetime")
               diagnostics.fail("expired", nativeStatus: 0)
               metadata.close(); completion(.failure(.expired)); self.terminateCurrent(.expired); return
@@ -1385,7 +1411,7 @@ final class IOSSigningRoundCoordinator {
     guard let current = operation, current.id == id, !current.lifecycleTerminating,
       let response = current.response, response.displayId == displayId,
       let metadata = response.metadata, !metadata.isClosed, !response.framePending,
-      (0..<metadata.count).contains(index), foreground(),
+      let count = metadata.identity.countForSlot(index), foreground(),
       current.storageOwner.isCurrent, response.lifetime.failure(now: now()) == nil else {
       reply(.failure(operation == nil ? .cancelled : .native)); return
     }
@@ -1433,7 +1459,7 @@ final class IOSSigningRoundCoordinator {
         response.lifetime = lifetime
         reply(.success([
           "version": 1, "id": id, "displayId": displayId,
-          "index": index, "count": metadata.count, "size": frame.size, "modules": modules,
+          "index": index, "count": count, "size": frame.size, "modules": modules,
         ]))
       }
     }
@@ -1489,7 +1515,7 @@ final class IOSSigningRoundCoordinator {
         response.metadata = metadata; response.displayId = displayId; response.frameFence = IOSSigningRoundFrameFence()
         response.lifetime = lifetime
         guard let descriptor = self.responseDescriptor(
-          current, displayId: displayId, count: metadata.count, lifetime: lifetime) else {
+          current, displayId: displayId, metadata: metadata.identity, lifetime: lifetime) else {
           metadata.close(); completion(.failure(.expired)); return
         }
         completion(.success(descriptor))
@@ -1710,12 +1736,13 @@ final class IOSSigningRoundCoordinator {
     pending?.completion(.failure(.cancelled))
   }
 
-  private func responseDescriptor(_ current: Operation, displayId: String, count: Int,
+  private func responseDescriptor(_ current: Operation, displayId: String, metadata: IOSSigningRoundMetadata.Identity,
                                   lifetime: IOSQrLifetime, outcome: String? = nil) -> [String: Any]? {
     guard let channelLifetime = lifetime.channelValue(now: now()) else { return nil }
     var value: [String: Any] = [
       "version": 1, "id": current.id, "phase": "response",
-      "displayId": displayId, "frameCount": count, "lifetime": channelLifetime,
+      "displayId": displayId, "frameCount": metadata.frameCount,
+      "coarserFrameCounts": metadata.coarserFrameCounts, "lifetime": channelLifetime,
     ]
     if let outcome { value["outcome"] = outcome }
     return value

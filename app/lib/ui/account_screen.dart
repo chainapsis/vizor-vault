@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../data/account_service.dart';
 import '../data/presentation_preferences_service.dart';
 import '../data/signer_network.dart';
 import '../data/setup_metadata_service.dart';
@@ -24,21 +25,35 @@ import 'vault_semantic_ids.dart';
 import 'vault_identified_semantics.dart';
 import 'vault_icon.dart';
 
-class AccountScreen extends StatelessWidget {
+class AccountScreen extends StatefulWidget {
   const AccountScreen({
     super.key,
     required this.controller,
     this.presentationService,
   });
 
-  static final _platformPresentation = PlatformQrPresentationService();
   final AppController controller;
   final QrPresentationService? presentationService;
+
+  @override
+  State<AccountScreen> createState() => _AccountScreenState();
+}
+
+class _AccountScreenState extends State<AccountScreen> {
+  static final _platformPresentation = PlatformQrPresentationService();
+
+  AppController get controller => widget.controller;
+  AccountDisplay? _currentDisplay;
+  int _density = 0;
 
   @override
   Widget build(BuildContext context) {
     final display = controller.accountDisplay;
     final displayId = controller.accountDisplayId;
+    if (!identical(_currentDisplay, display)) {
+      _currentDisplay = display;
+      _density = 0;
+    }
     if (display == null) {
       return Semantics(
         identifier: VaultSemanticIds.screenAccountExport,
@@ -84,6 +99,9 @@ class AccountScreen extends StatelessWidget {
         ),
       );
     }
+    final frames = _density == 0
+        ? display.frames
+        : display.coarserFrames[_density - 1];
     final scope = Text.rich(
       TextSpan(
         children: [
@@ -129,7 +147,8 @@ class AccountScreen extends StatelessWidget {
                       QrPresentationSurface(
                         boostBrightness: false,
                         key: ObjectKey(display),
-                        service: presentationService ?? _platformPresentation,
+                        service:
+                            widget.presentationService ?? _platformPresentation,
                         id: displayId,
                         onAvailable: () {
                           controller.accountPresentationShown(
@@ -138,8 +157,8 @@ class AccountScreen extends StatelessWidget {
                           );
                         },
                         preparing: QrFramePlayer(
-                          key: const ValueKey('account-qr-preparing'),
-                          frames: display.frames,
+                          key: ValueKey(('account-qr-preparing', _density)),
+                          frames: frames,
                           isClosed: () => display.isClosed,
                           label: ScreenCopy.accountQr,
                           preparing: true,
@@ -148,7 +167,7 @@ class AccountScreen extends StatelessWidget {
                           maxSide: 313,
                           quietZoneInPlate: true,
                           platePadding: 20,
-                          showControls: display.frameCount > 1,
+                          showControls: frames.length > 1,
                         ),
                         onUnavailable: (_) {
                           if (controller.accountDisplayId == displayId &&
@@ -161,13 +180,14 @@ class AccountScreen extends StatelessWidget {
                           }
                         },
                         child: QrFramePlayer(
-                          frames: display.frames,
+                          key: ValueKey(_density),
+                          frames: frames,
                           isClosed: () => display.isClosed,
                           label: ScreenCopy.accountQr,
                           maxSide: 313,
                           quietZoneInPlate: true,
                           platePadding: 20,
-                          showControls: display.frameCount > 1,
+                          showControls: frames.length > 1,
                           semanticsIdentifierForPosition:
                               VaultSemanticIds.qrAccountFrame,
                         ),
@@ -176,6 +196,14 @@ class AccountScreen extends StatelessWidget {
                       const SizedBox(height: 8),
                       Center(child: _AccountQrTimeLeft(controller: controller)),
                     ],
+                    if (displayId != null &&
+                        _density < display.coarserFrames.length)
+                      Center(
+                        child: TextButton(
+                          onPressed: () => setState(() => _density++),
+                          child: const Text(ScreenCopy.scanNotWorking),
+                        ),
+                      ),
                     const SizedBox(height: 62),
                     scope,
                     const SizedBox(height: 9),

@@ -4958,7 +4958,7 @@ pub fn response_frame(
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }
-    let (response, claim, lifetime) = {
+    let (response, claim, lifetime, frame_count) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
             .accepted_round
@@ -5002,12 +5002,12 @@ pub fn response_frame(
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        if index >= value.response.geometry.fragment_count {
-            return Err(VaultNativeStatus::InvalidInput);
-        }
+        let (_, frame_count, _) =
+            display::signing_round_response_slot(value.response.geometry.canonical_bytes, index)
+                .ok_or(VaultNativeStatus::InvalidInput)?;
         let response = Arc::clone(&value.response);
         let claim = arm_worker(&mut viewing, identity, None)?;
-        (response, claim, value.lifetime)
+        (response, claim, value.lifetime, frame_count)
     };
     let worker = RedisplayWorker::new(response, claim);
     let expected = display::SigningRoundResponseGeometry {
@@ -5070,7 +5070,6 @@ pub fn response_frame(
         }
         current.lifetime.remaining_ms()
     };
-    let frame_count = worker.response().geometry.fragment_count;
     let claim = worker.into_claim();
     Ok(RoundResponseFrameSnapshot {
         frame: Some(frame),
@@ -7101,8 +7100,20 @@ mod tests {
         assert_eq!(last.frame_count(), count);
         assert!(last.side() <= max_side);
         drop(last);
+        let bytes = value["canonicalBytes"].as_u64().unwrap() as usize;
+        let mut index = count;
+        while let Some((_, cycle_count, position)) =
+            display::signing_round_response_slot(bytes, index)
+        {
+            let coarse = response_frame(response, index).unwrap();
+            assert_eq!(coarse.index(), index);
+            assert_eq!(coarse.frame_count(), cycle_count);
+            assert_eq!(position, 0);
+            index += cycle_count;
+        }
+        assert!(index > count);
         assert!(matches!(
-            response_frame(response, count),
+            response_frame(response, index),
             Err(VaultNativeStatus::InvalidInput)
         ));
         terminal_cancel(begun.terminal_cancel()).unwrap();

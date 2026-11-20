@@ -421,6 +421,13 @@ final class SharedRequestController extends ChangeNotifier {
   SharedReviewReady? get review => _review;
   SharedSpendResponse? get response => _response;
   SharedResponseFrameSource? get responseSource => _responseSource;
+  void advanceResponseQrDensity() {
+    final next = _responseSource?.advanceDensity();
+    if (next == null) return;
+    _responseSource = next;
+    _notify();
+  }
+
   bool get responseHasNextRound => switch (_operation?.responseReview) {
     SharedRoundReviewReady(review: final review) =>
       phase == RequestPhase.responded && !review.finalRound,

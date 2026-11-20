@@ -37,6 +37,7 @@ struct AccountDisplay {
     account_index: u32,
     wallet_start_height: Option<u32>,
     frames: Vec<QrFrame>,
+    coarser_frames: [Vec<QrFrame>; 2],
 }
 
 #[derive(Serialize)]
@@ -127,6 +128,13 @@ fn account_message_display(
         return Err(StableError::InvalidAccount);
     }
     let frames = account_qr_frames(message)?;
+    let half = bytes.len().div_ceil(2);
+    let quarter = half.div_ceil(2);
+    let coarse = |size, count| {
+        let encoder = UrFragmentEncoder::for_account_multipart(message, size)
+            .map_err(|_| StableError::TransportLimit)?;
+        qr_frames_from_encoder(encoder, count)
+    };
     let display = AccountDisplay {
         ok: true,
         kind: "account",
@@ -138,6 +146,7 @@ fn account_message_display(
         account_index: account.account_index,
         wallet_start_height: account.wallet_start_height,
         frames,
+        coarser_frames: [coarse(half, 2)?, coarse(quarter, 4)?],
     };
     bounded_output(&display)
 }
@@ -247,16 +256,39 @@ pub(crate) fn signing_round_response_display(
     Ok(Zeroizing::new(bytes))
 }
 
+/// Maps an indexed display slot to its cycle without changing the primary
+/// cycle's indices or the response handle. Equal-sized single cycles are omitted.
+pub(crate) fn signing_round_response_slot(
+    canonical_bytes: usize,
+    mut index: usize,
+) -> Option<(usize, usize, usize)> {
+    let mut previous_count = 0;
+    for piece_size in [SPEND_RESPONSE_FRAGMENT_BYTES, 200, 100] {
+        let count = canonical_bytes.div_ceil(piece_size);
+        if count > vault_protocol::MAX_FRAGMENT_COUNT as usize {
+            break;
+        }
+        if count > previous_count {
+            if index < count {
+                return Some((piece_size, count, index));
+            }
+            index -= count;
+            previous_count = count;
+        }
+    }
+    None
+}
+
 pub(crate) fn signing_round_response_frame(
     response: &SigningRoundResponse,
     expected: SigningRoundResponseGeometry,
     index: usize,
 ) -> Result<SigningRoundQrFrame, StableError> {
-    if index >= expected.fragment_count {
-        return Err(StableError::InvalidInput);
-    }
-    let mut encoder = signing_round_encoder(response)?;
-    if encoder.fragment_count() != expected.fragment_count {
+    let (piece_size, count, index) = signing_round_response_slot(expected.canonical_bytes, index)
+        .ok_or(StableError::InvalidInput)?;
+    let mut encoder = UrFragmentEncoder::for_signing_round_response(response, piece_size)
+        .map_err(|_| StableError::TransportLimit)?;
+    if encoder.fragment_count() != count {
         return Err(StableError::TransportLimit);
     }
     for current in 0..=index {
@@ -267,14 +299,11 @@ pub(crate) fn signing_round_response_frame(
         );
         if current == index {
             let frame = signing_round_qr_frame(&fragment)?;
-            drop(fragment);
-            drop(encoder);
-            if frame.side > expected.max_side {
+            if piece_size == SPEND_RESPONSE_FRAGMENT_BYTES && frame.side > expected.max_side {
                 return Err(StableError::TransportLimit);
             }
             return Ok(frame);
         }
-        drop(fragment);
     }
     Err(StableError::TransportLimit)
 }
@@ -350,6 +379,23 @@ mod tests {
     };
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
+
+    #[test]
+    fn response_slots_span_three_bounded_cycles() {
+        // Largest response accepted by the primary frame cap.
+        let bytes = SPEND_RESPONSE_FRAGMENT_BYTES * MAX_SIGNING_ROUND_RESPONSE_FRAMES;
+        for (start, size, count) in [(0, 400, 32), (32, 200, 64), (96, 100, 128)] {
+            assert_eq!(
+                signing_round_response_slot(bytes, start),
+                Some((size, count, 0))
+            );
+            assert_eq!(
+                signing_round_response_slot(bytes, start + count - 1),
+                Some((size, count, count - 1))
+            );
+        }
+        assert_eq!(signing_round_response_slot(bytes, 224), None);
+    }
 
     #[test]
     fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
@@ -608,15 +654,35 @@ mod tests {
                 }
                 _ => unreachable!("bounded public height fixture"),
             };
+            let mut display: serde_json::Value = serde_json::from_slice(&value).unwrap();
+            let coarse = display
+                .as_object_mut()
+                .unwrap()
+                .remove("coarserFrames")
+                .unwrap();
             assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(&value).unwrap(),
+                display,
                 serde_json::from_str::<serde_json::Value>(frozen).unwrap()
             );
+            let half = bytes.len().div_ceil(2);
+            for (level, piece_size) in [half, half.div_ceil(2)].into_iter().enumerate() {
+                let matrices = coarse[level].as_array().unwrap();
+                let encoder =
+                    UrFragmentEncoder::for_account_multipart(&message, piece_size).unwrap();
+                let expected = qr_frames_from_encoder(encoder, 2 << level).unwrap();
+                assert_eq!(matrices.len(), 2 << level);
+                assert!(expected.iter().all(|frame| frame.size < frames[0].size));
+                assert_eq!(coarse[level], serde_json::to_value(expected).unwrap());
+            }
             if let Some(output) = std::env::var_os("VAULT_WALLET_START_DISPLAY_DIRECTORY") {
                 let stem = height.map_or_else(|| "none".to_owned(), |v| v.to_string());
                 let output = std::path::PathBuf::from(output);
                 std::fs::create_dir_all(&output).unwrap();
-                std::fs::write(output.join(format!("{stem}.json")), value).unwrap();
+                std::fs::write(
+                    output.join(format!("{stem}.json")),
+                    serde_json::to_vec(&display).unwrap(),
+                )
+                .unwrap();
                 std::fs::write(output.join(format!("{stem}.cbor")), bytes).unwrap();
             }
         }

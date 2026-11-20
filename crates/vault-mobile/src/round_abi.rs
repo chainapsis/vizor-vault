@@ -1725,7 +1725,7 @@ mod tests {
         assert!((1..=12).contains(&frame_count));
         assert!(metadata["maxSide"].as_u64().is_some_and(|side| side <= 117));
 
-        let invalid = vault_round_response_frame(finished.response, frame_count);
+        let invalid = vault_round_response_frame(finished.response, 32 + 64 + 128);
         assert_eq!(invalid.status, VaultNativeStatus::InvalidInput);
         assert!(invalid.modules.data.is_null());
         assert_eq!(invalid.modules.len, 0);

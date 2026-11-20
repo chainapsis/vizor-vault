@@ -6,6 +6,7 @@ import '../review_presentation.dart' show reviewAddressGroups;
 /// Keep protocol identifiers, diagnostic codes, asset paths, and internal
 /// bindings at their point of use; this catalog owns display copy only.
 abstract final class ScreenCopy {
+  static const scanNotWorking = 'Scan not working?';
   // Approved Figma-first display copy; existing semantic action IDs stay stable.
   static const vaultInYourHands = 'Vault in your hands';
   static const newVault = 'New Vault';

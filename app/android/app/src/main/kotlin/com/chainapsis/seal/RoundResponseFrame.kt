@@ -17,6 +17,28 @@ internal data class RoundResponseMetadata(
     val frameCount: Int,
     val maxSide: Int,
 ) {
+    val coarserFrameCounts: List<Int> = buildList {
+        var previous = frameCount
+        for (pieceSize in listOf(200, 100)) {
+            val count = (canonicalBytes + pieceSize - 1) / pieceSize
+            if (count > 128) break
+            if (count > previous) {
+                add(count)
+                previous = count
+            }
+        }
+    }
+
+    fun countForSlot(index: Int): Int? {
+        if (index < 0) return null
+        var position = index
+        for (count in listOf(frameCount) + coarserFrameCounts) {
+            if (position < count) return count
+            position -= count
+        }
+        return null
+    }
+
     companion object {
         fun parse(root: Map<String, Any?>, operation: String, round: Long): RoundResponseMetadata {
             fun invalid(): Nothing = throw VaultFailure(VaultFailureCode.NATIVE)
@@ -68,9 +90,11 @@ internal fun parseRoundResponseFrame(
             else -> VaultFailureCode.NATIVE
         })
     }
+    val expectedCount = metadata.countForSlot(requested) ?: invalid()
+    val maximumSide = if (requested < metadata.frameCount) metadata.maxSide else 117
     if (!signingRoundResponseFrameCountAllowed(metadata.frameCount) ||
-        requested !in 0 until metadata.frameCount || index != requested || count != metadata.frameCount ||
-        side !in 21..minOf(117, metadata.maxSide) || side % 4 != 1 || packet.size != 24 + side * side) invalid()
+        index != requested || count != expectedCount ||
+        side !in 21..minOf(117, maximumSide) || side % 4 != 1 || packet.size != 24 + side * side) invalid()
     val observed = AndroidQrLifetime.capture(kind, remaining, now) ?: invalid()
     when (retained) {
         AndroidQrLifetime.Untimed -> if (observed !is AndroidQrLifetime.Untimed) invalid()

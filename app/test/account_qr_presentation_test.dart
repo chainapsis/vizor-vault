@@ -133,6 +133,45 @@ VaultInventory _lockedInventory() => VaultInventory.fromNative({
 });
 
 void main() {
+  testWidgets('density cycles restart without reacquiring the account lease', (
+    tester,
+  ) async {
+    final rig = _Rig();
+    rig.account.onReveal = () async {
+      final display = fixture();
+      final frame = (display['frames'] as List).single;
+      display['coarserFrames'] = [List.filled(2, frame), List.filled(4, frame)];
+      return AccountDisplay.fromNative(display, lifetime: rig.lifetime);
+    };
+    await rig.open();
+    await rig.reveal();
+    await tester.pumpWidget(_host(rig));
+    await _pump(tester);
+    final fallback = find.text('Scan not working?');
+    expect(fallback, findsOneWidget);
+    await tester.ensureVisible(fallback);
+    await tester.tap(fallback);
+    await _pump(tester);
+    expect(find.text('Part 1 of 2'), findsOneWidget);
+    await tester.ensureVisible(fallback);
+    await tester.tap(fallback);
+    await _pump(tester);
+    expect(find.text('Part 1 of 4'), findsOneWidget);
+    expect(fallback, findsNothing);
+    expect(rig.presentation.begins, hasLength(1));
+    expect(rig.presentation.ends, isEmpty);
+
+    final display = rig.app.accountDisplay!;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await rig.dispose();
+    expect(
+      display.coarserFrames
+          .expand((frames) => frames)
+          .every((frame) => frame.isClosed),
+      isTrue,
+    );
+  });
+
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   late _Rig rig;
 

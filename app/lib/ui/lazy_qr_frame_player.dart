@@ -64,7 +64,7 @@ class _LoadRequest {
 class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     with WidgetsBindingObserver {
   static const _minimumFrameCount = 1;
-  static const _maximumFrameCount = 32;
+  static const _maximumFrameCount = 128;
 
   QrFrame? _frame;
   Timer? _timer;

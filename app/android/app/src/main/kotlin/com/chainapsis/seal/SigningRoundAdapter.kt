@@ -521,7 +521,7 @@ internal class AndroidSigningRoundAdapter(
             try { completion(failure(code)) } finally { originalUse.close() }
         }
         if (current == null || response == null || metadata == null || response.displayId != displayId ||
-            !originalCurrent() || !live(current, response.lifetime) || index !in 0 until metadata.frameCount) {
+            !originalCurrent() || !live(current, response.lifetime) || metadata.countForSlot(index) == null) {
             reject(VaultFailureCode.CANCELLED); return
         }
         if (current.frameRunning) { reject(VaultFailureCode.BUSY); return }
@@ -765,7 +765,8 @@ internal class AndroidSigningRoundAdapter(
             response.displayId = randomId()
             arm(current)
             return mapOf("version" to 1, "id" to current.id, "phase" to "response", "displayId" to response.displayId,
-                "frameCount" to metadata.frameCount, "lifetime" to channel(response.lifetime))
+                "frameCount" to metadata.frameCount, "coarserFrameCounts" to metadata.coarserFrameCounts,
+                "lifetime" to channel(response.lifetime))
         } finally { packet.fill(0) }
     }
 

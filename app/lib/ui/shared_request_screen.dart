@@ -684,7 +684,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   ScreenCopy.signedResponseQr,
                                               maximumFrameCount:
                                                   response.isSigningRound
-                                                  ? 32
+                                                  ? 128
                                                   : 12,
                                               frameInterval: Duration(
                                                 milliseconds:
@@ -716,7 +716,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   ScreenCopy.signedResponseQr,
                                               maximumFrameCount:
                                                   response.isSigningRound
-                                                  ? 32
+                                                  ? 128
                                                   : 12,
                                               frameInterval: Duration(
                                                 milliseconds:
@@ -738,6 +738,16 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                   ),
                                             ),
                                           ),
+                                          if (source.canAdvanceDensity)
+                                            Center(
+                                              child: TextButton(
+                                                onPressed: controller
+                                                    .advanceResponseQrDensity,
+                                                child: const Text(
+                                                  ScreenCopy.scanNotWorking,
+                                                ),
+                                              ),
+                                            ),
                                         ] else if (showingReview) ...[
                                           if (roundLabel != null ||
                                               (roundReview?.isPayment == true &&

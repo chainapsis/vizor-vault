@@ -368,20 +368,32 @@ No telemetry or ML Kit package is included. Google's [ML Kit data disclosure](ht
 
 ## Account QR display
 
-Protected **Show account** uses the native reveal channel described in [G2_MOBILE.md](G2_MOBILE.md#protected-account-reveal). Rust's non-authorizing JSON operation `{"op":"displayaccount","account":"<canonical AccountExport CBOR hex>"}` verifies the native-selected account-0 export, key and derived account commitment before encoding primary `ur:bytes` frames. This operation creates presentation only; it cannot export a seed, approve a transaction or advance the signing owner. The protected export itself is a separate direct-native operation.
+The native reveal validates the selected account-0 export before rendering
+typed `vv-account` QR matrices. This is a viewing-only presentation. It does
+not grant signing authority or export recovery material.
 
-The exact presentation object has eight keys: `ok:true`, `kind:"account"`, `protocolVersion:1`, the native-selected `network`, `accountIndex:0`, lowercase 64-character `accountCommitment` and `seedFingerprint`, and `frames`. Each frame has exactly `size` and a row-major binary `modules` string. Flutter receives private viewing data as matrices rather than plaintext keys/fragments, but matrices are recoverable account data and have the same privacy requirements. No matrices or identifiers enter production diagnostics.
+The account presentation object contains `ok`, `kind`, `protocolVersion:2`,
+`network`, `accountIndex`, `walletStartHeight`, `frames` and
+`coarserFrames`. Each frame has exactly `size` and a row-major binary
+`modules` string. Matrices contain recoverable viewing data and stay out of
+production diagnostics.
 
 | Account display limit | Software cap |
 | --- | ---: |
-| Canonical account CBOR | 1,536 bytes |
-| UR source fragment data | 256 bytes |
-| Primary frames | 6 |
+| Canonical account CBOR | 2 KiB |
+| Frame counts by density | 1, 2, 4 |
 | QR side | 117 modules |
 | Typed presentation JSON | 96 KiB |
 | Original reveal lifetime, including native preparation and publication | Untimed by default; 120 seconds when automatic closing is ON |
 
-The display uses error-correction level M, black square modules on white and an explicit four-module quiet zone. It cycles every 500 ms and offers pause/play, next frame and hide. There is no decorative QR styling, clipboard or share action. It shows full account commitment and seed fingerprint; it does not add a hardware identity; optional Mainnet wallet-start key 22 is informational and does not change the account identity. Hiding cannot revoke a copied viewing key. Native expiry/privacy cover, hidden-frame acknowledgement and owned-buffer cleanup remain mandatory even when animation is paused.
+The display uses error correction M, black square modules on white and a
+four-module quiet zone. **Scan not working?** starts the next cycle at frame 1
+within the existing display lease. Multipart account playback advances every
+500 ms with pause/play and next-frame controls. A new display starts at the
+original density. Optional Mainnet wallet-start key 22 is an information
+field outside the account identity. Hiding cannot revoke a copied viewing
+key. Native expiry, privacy cover, hidden acknowledgement and owned-buffer
+cleanup apply at every density.
 
 `python3 scripts/verify-account-qr.py` regenerates the public synthetic account frames, checks the frozen Dart-test presentation against Rust, captures actual Flutter QR pixels at three display widths, decodes those pixels independently with macOS Vision and reassembles the decoded fragments through the bounded host receiver. Success requires exact byte equality with the original canonical public account CBOR. Reports are ignored local artifacts and distinguish pixel decoding from physical camera usability and companion import. The fixture is test-only and is not a production account or runtime asset.
 

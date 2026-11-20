@@ -37,13 +37,19 @@ void main() {
   Completer<Object?>? heldFrame;
   Object? frameFailure;
   var frameCalls = 0;
+  var coarse = false;
+  final requestedSlots = <int>[];
 
   Map<String, Object> frame(int index) => {
     'version': 1,
     'id': id,
     'displayId': displayId,
     'index': index,
-    'count': 2,
+    'count': !coarse || index < 2
+        ? 2
+        : index < 6
+        ? 4
+        : 8,
     'size': 21,
     'modules': Uint8List.fromList(('1' * (21 * 21)).codeUnits),
   };
@@ -55,6 +61,8 @@ void main() {
 
   setUp(() {
     frameCalls = 0;
+    coarse = false;
+    requestedSlots.clear();
     heldFrame = null;
     frameFailure = null;
     // This scripts the channel boundary only. It does not admit a native
@@ -67,11 +75,13 @@ void main() {
           'phase': 'response',
           'displayId': displayId,
           'frameCount': 2,
+          if (coarse) 'coarserFrameCounts': [4, 8],
           'lifetime': {'kind': 'timed', 'remainingMs': 120000},
         };
       }
       if (call.method == 'sharedSpendResponseFrame') {
         frameCalls++;
+        requestedSlots.add((call.arguments as Map)['index'] as int);
         if (frameFailure != null) throw frameFailure!;
         if (heldFrame != null) return heldFrame!.future;
         return frame((call.arguments as Map)['index'] as int);
@@ -80,6 +90,45 @@ void main() {
     });
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test(
+    'density replacement erases old matrices and waits for the old native load',
+    () async {
+      coarse = true;
+      final primary = await source();
+      final issued = await primary.load(0);
+      final hold = Completer<Object?>();
+      heldFrame = hold;
+      final retired = expectLater(
+        primary.load(1),
+        throwsA(isA<NativeFailure>()),
+      );
+
+      final medium = primary.advanceDensity()!;
+      expect(primary.isClosed, isTrue);
+      expect(issued.isClosed, isTrue);
+      expect(medium.frameCount, 4);
+      final superseded = expectLater(
+        medium.load(0),
+        throwsA(isA<NativeFailure>()),
+      );
+      final low = medium.advanceDensity()!;
+      final ready = low.load(0);
+
+      expect(requestedSlots, [0, 1]);
+      expect(low.frameCount, 8);
+      expect(low.advanceDensity(), isNull);
+      heldFrame = null;
+      hold.complete(frame(1));
+      await retired;
+      await superseded;
+      final finalFrame = await ready;
+      expect(requestedSlots, [0, 1, 6]);
+      expect(identical(low.response, primary.response), isTrue);
+      low.close();
+      expect(finalFrame.isClosed, isTrue);
+    },
+  );
 
   test('keeps issued frames caller-owned and erases all on close', () async {
     final response = await source();

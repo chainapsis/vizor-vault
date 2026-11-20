@@ -384,7 +384,9 @@ final class SharedSpendTests: XCTestCase {
 
   func testSigningRoundIndexedCFrameChecksASCIIShapeLifetimeAndDisposesOnce() {
     var envelope=roundFrameEnvelope();envelope["frameCount"]=32;envelope["maxSide"]=117
+    envelope["canonicalBytes"] = 12_800
     let metadata=parseRoundFrames(envelope)!.identity
+    XCTAssertEqual(metadata.coarserFrameCounts, [64, 128])
     func check(
       _ index:Int, mutate:(inout VaultRoundFrameResult)->Void = {_ in},
       lifetime: IOSQrLifetime = .timed(deadline: 103), expect:IOSVaultFailure?=nil
@@ -411,6 +413,11 @@ final class SharedSpendTests: XCTestCase {
     }
     for index in [0,15,31] {check(index)}
     check(32,expect:.native)
+    check(32,mutate:{$0.frame_count=64})
+    check(95,mutate:{$0.frame_count=64})
+    check(96,mutate:{$0.frame_count=128})
+    check(223,mutate:{$0.frame_count=128})
+    check(224,mutate:{$0.frame_count=128},expect:.native)
     check(0,mutate:{$0.index=1},expect:.native)
     check(0,mutate:{$0.frame_count=31},expect:.native)
     check(0,mutate:{$0.side=113},expect:.native)

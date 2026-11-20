@@ -12,9 +12,15 @@ import 'signer_network.dart';
 /// Private viewing data, never a spending key. Only mutable owned module copies
 /// are erased; garbage-collected strings/engine copies have no erasure guarantee.
 class AccountDisplay {
-  AccountDisplay._(this.frames, this.lifetime, this.walletStartHeight);
+  AccountDisplay._(
+    this.frames,
+    this.coarserFrames,
+    this.lifetime,
+    this.walletStartHeight,
+  );
   final int? walletStartHeight;
   final List<QrFrame> frames;
+  final List<List<QrFrame>> coarserFrames;
   final QrLifetime lifetime;
   int get frameCount => frames.length;
   bool _closed = false;
@@ -62,6 +68,7 @@ class AccountDisplay {
     required QrLifetime lifetime,
   }) {
     final frames = <QrFrame>[];
+    final coarser = <List<QrFrame>>[];
     try {
       const keys = {
         'ok',
@@ -74,8 +81,11 @@ class AccountDisplay {
       };
       final rawFrames = source['frames'];
       final height = source['walletStartHeight'];
-      if (source.length != keys.length ||
-          !source.keys.every(keys.contains) ||
+      final rawCoarser = source['coarserFrames'];
+      if (!keys.every(source.containsKey) ||
+          source.keys.any(
+            (key) => !keys.contains(key) && key != 'coarserFrames',
+          ) ||
           source['ok'] != true ||
           source['kind'] != 'account' ||
           source['protocolVersion'] is! int ||
@@ -95,14 +105,35 @@ class AccountDisplay {
       for (final value in rawFrames) {
         frames.add(QrFrame.fromNative(value));
       }
+      if (source.containsKey('coarserFrames')) {
+        if (rawCoarser is! List || rawCoarser.length > 2) {
+          throw const NativeFailure('invalid_account_display');
+        }
+        for (var level = 0; level < rawCoarser.length; level++) {
+          final values = rawCoarser[level];
+          if (values is! List || values.length != (2 << level)) {
+            throw const NativeFailure('invalid_account_display');
+          }
+          final levelFrames = <QrFrame>[];
+          coarser.add(levelFrames);
+          for (final value in values) {
+            levelFrames.add(QrFrame.fromNative(value));
+          }
+        }
+      }
       return AccountDisplay._(
         List.unmodifiable(frames),
+        List.unmodifiable(
+          coarser.map((value) => List<QrFrame>.unmodifiable(value)),
+        ),
         lifetime,
         height as int?,
       );
     } catch (_) {
-      for (final frame in frames) {
-        frame.close();
+      for (final level in [frames, ...coarser]) {
+        for (final frame in level) {
+          frame.close();
+        }
       }
       throw const NativeFailure('invalid_account_display');
     }
@@ -111,8 +142,10 @@ class AccountDisplay {
   void close() {
     if (_closed) return;
     _closed = true;
-    for (final frame in frames) {
-      frame.close();
+    for (final level in [frames, ...coarserFrames]) {
+      for (final frame in level) {
+        frame.close();
+      }
     }
   }
 }

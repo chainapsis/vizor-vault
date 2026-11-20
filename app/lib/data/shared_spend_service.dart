@@ -130,6 +130,7 @@ final class SharedSpendResponse {
     required this.id,
     required this.displayId,
     required this.frameCount,
+    required this.coarserFrameCounts,
     required this.lifetime,
     required this.isSigningRound,
   });
@@ -137,7 +138,19 @@ final class SharedSpendResponse {
   final String displayId;
   final bool isSigningRound;
   final int frameCount;
+  final List<int> coarserFrameCounts;
   final QrLifetime lifetime;
+
+  int? countForSlot(int index) {
+    if (index < 0) return null;
+    if (index < frameCount) return frameCount;
+    var position = index - frameCount;
+    for (final count in coarserFrameCounts) {
+      if (position < count) return count;
+      position -= count;
+    }
+    return null;
+  }
 }
 
 final class SharedSpendResponseFrame {
@@ -416,16 +429,21 @@ final class PlatformSharedSpendService implements SharedSpendService {
           replaced: value['outcome'] == 'replaced',
         );
       case 'replay':
-        final fields = _reply(value, const {
-          'version',
-          'id',
-          'outcome',
-          'phase',
-          'ownerId',
-          'displayId',
-          'frameCount',
-          'lifetime',
-        }, 'shared_spend_cleanup');
+        final fields = _reply(
+          value,
+          const {
+            'version',
+            'id',
+            'outcome',
+            'phase',
+            'ownerId',
+            'displayId',
+            'frameCount',
+            'lifetime',
+          },
+          'shared_spend_cleanup',
+          optional: const {'coarserFrameCounts'},
+        );
         if (fields['phase'] != 'response') {
           throw const NativeFailure('shared_spend_cleanup');
         }
@@ -471,7 +489,8 @@ final class PlatformSharedSpendService implements SharedSpendService {
     int index,
   ) async {
     _requireId(id, 'invalid_shared_spend_frame');
-    if (response.id != id || index < 0 || index >= response.frameCount) {
+    final count = response.countForSlot(index);
+    if (response.id != id || count == null) {
       throw const NativeFailure('invalid_shared_spend_frame');
     }
     final value = await _invoke('sharedSpendResponseFrame', {
@@ -500,7 +519,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
           reply['index'] is! int ||
           reply['index'] != index ||
           reply['count'] is! int ||
-          reply['count'] != response.frameCount) {
+          reply['count'] != count) {
         throw const NativeFailure('invalid_shared_spend_frame');
       }
       try {
@@ -524,7 +543,7 @@ final class PlatformSharedSpendService implements SharedSpendService {
           id: id,
           displayId: response.displayId,
           index: index,
-          count: response.frameCount,
+          count: count,
           frame: frame,
         );
       } catch (_) {
@@ -740,15 +759,13 @@ SharedSpendResponse _response(
   Object? value, {
   required bool signingRound,
 }) {
-  final reply = _exactMap(value, const {
-    'version',
-    'id',
-    'phase',
-    'displayId',
-    'frameCount',
-    'lifetime',
-  });
+  final reply = _exactMap(
+    value,
+    const {'version', 'id', 'phase', 'displayId', 'frameCount', 'lifetime'},
+    optional: const {'coarserFrameCounts'},
+  );
   final frameCount = reply['frameCount'];
+  final rawCoarser = reply['coarserFrameCounts'];
   if (reply['version'] is! int ||
       reply['version'] != 1 ||
       reply['id'] != id ||
@@ -759,11 +776,29 @@ SharedSpendResponse _response(
       frameCount > 32) {
     throw const FormatException();
   }
+  final coarser = <int>[];
+  if (reply.containsKey('coarserFrameCounts')) {
+    if (rawCoarser is! List || rawCoarser.length > 2) {
+      throw const FormatException();
+    }
+    var previous = frameCount;
+    for (final count in rawCoarser) {
+      if (count is! int || count <= previous || count > 128) {
+        throw const FormatException();
+      }
+      coarser.add(count);
+      previous = count;
+    }
+    if (coarser.length == 2 && coarser.first > 64) {
+      throw const FormatException();
+    }
+  }
   return SharedSpendResponse._(
     id: id,
     isSigningRound: signingRound,
     displayId: _hex64(reply['displayId']),
     frameCount: frameCount,
+    coarserFrameCounts: List.unmodifiable(coarser),
     lifetime: _lifetime(reply['lifetime']),
   );
 }
@@ -777,18 +812,30 @@ void _throwMethodError(Object? value, String id) {
   throw event.failure;
 }
 
-Map<String, dynamic> _reply(Object? value, Set<String> keys, String code) {
+Map<String, dynamic> _reply(
+  Object? value,
+  Set<String> keys,
+  String code, {
+  Set<String> optional = const {},
+}) {
   try {
-    return _exactMap(value, keys);
+    return _exactMap(value, keys, optional: optional);
   } catch (_) {
     throw NativeFailure(code);
   }
 }
 
-Map<String, dynamic> _exactMap(Object? value, Set<String> keys) {
+Map<String, dynamic> _exactMap(
+  Object? value,
+  Set<String> keys, {
+  Set<String> optional = const {},
+}) {
   if (value is! Map ||
-      value.length != keys.length ||
-      value.keys.any((key) => key is! String || !keys.contains(key))) {
+      !keys.every(value.containsKey) ||
+      value.keys.any(
+        (key) =>
+            key is! String || (!keys.contains(key) && !optional.contains(key)),
+      )) {
     throw const FormatException();
   }
   return Map<String, dynamic>.from(value);
