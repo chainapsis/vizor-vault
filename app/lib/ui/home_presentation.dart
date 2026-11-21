@@ -29,10 +29,12 @@ class HomePresentation extends StatelessWidget {
     required this.connect,
     required this.receive,
     required this.scan,
+    this.headerHasBadge = false,
     this.firstRun = false,
     this.onDismissIntroduction,
   });
   final Widget header, network, connect, receive, scan;
+  final bool headerHasBadge;
   final bool firstRun;
   final VoidCallback? onDismissIntroduction;
 
@@ -48,66 +50,28 @@ class HomePresentation extends StatelessWidget {
         color: Theme.of(context).scaffoldBackgroundColor,
         child: LayoutBuilder(
           builder: (context, bounds) {
-            final width = math.min(360.0, bounds.maxWidth - 33);
-            final scale = width / 360;
-            final compactLayout = _compactHome(context);
-            final compact = compactLayout;
-            const captionGap = 38.0;
-            final dialSize = compact ? 190.0 : 254.0 * scale;
-            final dialTop = compact
-                ? math.max(
-                    100.0,
-                    32.0 +
-                        math.max(
-                          48.0,
-                          MediaQuery.textScalerOf(context).scale(25),
-                        ) +
-                        4 +
-                        math.max(
-                          24,
-                          MediaQuery.textScalerOf(context).scale(16) + 8,
-                        ) +
-                        12,
-                  )
-                : 120.0;
-            final top = math.max(
-              MediaQuery.paddingOf(context).top + 20,
-              math.min(108.0, bounds.maxHeight * 108 / 852),
-            );
-            final bottom = math.max(
-              24.0,
-              MediaQuery.paddingOf(context).bottom + 1,
-            );
-            final minimumCard =
-                dialTop +
-                dialSize +
-                captionGap +
-                MediaQuery.textScalerOf(context).scale(25) +
-                31;
-            final cardHeight = compact
-                ? minimumCard + 1
-                : math.max(
-                    minimumCard,
-                    math.min(
-                      494 * scale,
-                      bounds.maxHeight - top - (19 + 134 + 37 + 25 + bottom),
-                    ),
-                  );
-            // Convert the exported CSS angle to physical endpoints before
-            // normalizing each axis for Flutter's rectangular Alignment space.
-            final angle = 220.2512224258416 * math.pi / 180;
-            final gradientX = math.sin(angle), gradientY = -math.cos(angle);
-            final gradientLength =
-                width * gradientX.abs() + cardHeight * gradientY.abs();
-            final gradientBegin = Alignment(
-              -gradientX * gradientLength / width,
-              -gradientY * gradientLength / cardHeight,
-            );
-            final dialRect = Rect.fromLTWH(
-              (bounds.maxWidth - dialSize) / 2 + 1.5,
-              top + dialTop,
-              dialSize,
-              dialSize,
+            final compact = _compactHome(context);
+            final textScaler = MediaQuery.textScalerOf(context);
+            final stackedHeader = textScaler.scale(1) > 1.5;
+            final pageWidth = math.min(361.0, bounds.maxWidth - 32);
+            final widthScale = math.min(1.0, pageWidth / 361);
+            final visualScale = compact
+                ? math.min(widthScale, 350 / 438)
+                : widthScale;
+            final accountHeight = math.max(70.0, 45 + textScaler.scale(25));
+            final badgeHeight = headerHasBadge ? 8 + textScaler.scale(22) : 0.0;
+            final networkTop = accountHeight + badgeHeight + 8;
+            final headerHeight = stackedHeader
+                ? networkTop + textScaler.scale(42)
+                : accountHeight + badgeHeight;
+            final heroHeight = compact ? 350.0 : 438.0 * visualScale;
+            final top = MediaQuery.paddingOf(context).top + 24;
+            final bottom = math.max(24.0, MediaQuery.paddingOf(context).bottom);
+            final lockRect = Rect.fromLTWH(
+              (bounds.maxWidth - 186 * visualScale) / 2,
+              top + headerHeight + 32 + 58.5 * visualScale,
+              186 * visualScale,
+              239 * visualScale,
             );
             final content = Padding(
               padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
@@ -121,113 +85,61 @@ class HomePresentation extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        SizedBox(
-                          height: top - MediaQuery.paddingOf(context).top,
-                        ),
-                        // The 393-point export has 17 left / 16 right insets.
-                        Padding(
-                          padding: const EdgeInsets.only(left: 1),
-                          child: Center(
-                            child: SizedBox(
-                              width: width,
-                              height: cardHeight,
-                              child: DecoratedBox(
-                                key: const ValueKey('home-vault-card'),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(43),
-                                  gradient: LinearGradient(
-                                    begin: gradientBegin,
-                                    end: -gradientBegin,
-                                    colors: const [
-                                      Color(0xFF101112),
-                                      Color(0xFF242526),
-                                      Color(0xFF080909),
-                                    ],
-                                    stops: [.13157, .55332, .87412],
+                        const SizedBox(height: 24),
+                        Center(
+                          child: SizedBox(
+                            width: pageWidth,
+                            height: headerHeight,
+                            child: Stack(
+                              children: [
+                                Positioned.fill(child: header),
+                                if (stackedHeader)
+                                  Positioned(
+                                    top: networkTop,
+                                    left: 0,
+                                    right: 0,
+                                    child: Align(
+                                      alignment: Alignment.topCenter,
+                                      child: network,
+                                    ),
+                                  )
+                                else
+                                  Positioned(
+                                    top: 0,
+                                    right: 0,
+                                    width: 120,
+                                    child: Align(
+                                      alignment: Alignment.topRight,
+                                      child: network,
+                                    ),
                                   ),
-                                  boxShadow: VaultSheetTokens.shadows,
-                                ),
-                                child: Stack(
-                                  children: [
-                                    Positioned.fill(
-                                      left: 17,
-                                      right: 17,
-                                      top: 19,
-                                      bottom: 19,
-                                      child: IgnorePointer(
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            border: Border.all(
-                                              color: const Color(0xFF3E3E3E),
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              29,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const Positioned.fill(
-                                      child: IgnorePointer(
-                                        child: CustomPaint(
-                                          painter: _DraftInnerEdge(),
-                                        ),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      left: compact ? 16 : 37,
-                                      right: compact ? 16 : 25,
-                                      top: 32,
-                                      child: header,
-                                    ),
-                                    Positioned(
-                                      top: dialTop,
-                                      left: 0,
-                                      right: 0,
-                                      child: Center(
-                                        child: _HomeDialSize(
-                                          size: dialSize,
-                                          captionGap: captionGap,
-                                          child: scan,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              ],
                             ),
                           ),
                         ),
+                        const SizedBox(height: 32),
+                        Center(
+                          child: SizedBox(
+                            key: const ValueKey('home-vault-card'),
+                            width: pageWidth,
+                            height: heroHeight,
+                            child: _HomeHeroMetrics(
+                              scale: visualScale,
+                              height: heroHeight,
+                              child: scan,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 32),
                         Padding(
                           key: const ValueKey('home-action-panel'),
-                          padding: EdgeInsets.fromLTRB(24, 19, 16, bottom),
+                          padding: EdgeInsets.fromLTRB(16, 0, 16, bottom),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (compactLayout)
-                                Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    connect,
-                                    const SizedBox(height: 11),
-                                    receive,
-                                  ],
-                                )
-                              else
-                                IntrinsicHeight(
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      Expanded(flex: 169, child: connect),
-                                      const SizedBox(width: 11),
-                                      Expanded(flex: 173, child: receive),
-                                    ],
-                                  ),
-                                ),
-                              const SizedBox(height: 37),
-                              Center(child: network),
+                              connect,
+                              const SizedBox(height: 10),
+                              receive,
                             ],
                           ),
                         ),
@@ -240,6 +152,64 @@ class HomePresentation extends StatelessWidget {
             return Stack(
               fit: StackFit.expand,
               children: [
+                Positioned(
+                  top: 0,
+                  left: (bounds.maxWidth - 1080) / 2,
+                  width: 1080,
+                  height: 520,
+                  child: IgnorePointer(
+                    child: ExcludeSemantics(
+                      child: Opacity(
+                        opacity: dark ? .12 : .1,
+                        child: ShaderMask(
+                          key: const ValueKey('home-castle-fade'),
+                          blendMode: BlendMode.dstIn,
+                          shaderCallback: (bounds) => const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.black,
+                              Colors.black,
+                              Colors.transparent,
+                            ],
+                            stops: [0, .72, 1],
+                          ).createShader(bounds),
+                          child: dark
+                              ? ColorFiltered(
+                                  // Preserve the source illustration's grey
+                                  // values while reversing them for the dark
+                                  // ground. A srcIn tint would collapse every
+                                  // wall, brick and window to one silhouette.
+                                  colorFilter: const ColorFilter.matrix([
+                                    -1,
+                                    0,
+                                    0,
+                                    0,
+                                    255,
+                                    0,
+                                    -1,
+                                    0,
+                                    0,
+                                    255,
+                                    0,
+                                    0,
+                                    -1,
+                                    0,
+                                    255,
+                                    0,
+                                    0,
+                                    0,
+                                    1,
+                                    0,
+                                  ]),
+                                  child: _castleImage(),
+                                )
+                              : _castleImage(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
                 ExcludeFocus(
                   excluding: showIntroduction,
                   child: IgnorePointer(
@@ -289,13 +259,13 @@ class HomePresentation extends StatelessWidget {
                                   children: [
                                     Positioned.fill(
                                       child: CustomPaint(
-                                        painter: _IntroductionScrim(dialRect),
+                                        painter: _IntroductionScrim(lockRect),
                                       ),
                                     ),
                                     Positioned(
                                       top: math.max(
                                         MediaQuery.paddingOf(context).top + 16,
-                                        dialRect.top - 91,
+                                        lockRect.top - 91,
                                       ),
                                       left: 32,
                                       right: 32,
@@ -315,7 +285,7 @@ class HomePresentation extends StatelessWidget {
                                       ),
                                     ),
                                     Positioned(
-                                      top: dialRect.bottom + 22,
+                                      top: lockRect.bottom + 22,
                                       left: bounds.maxWidth / 2,
                                       height: compact ? 64 : 132,
                                       width: 1,
@@ -325,7 +295,7 @@ class HomePresentation extends StatelessWidget {
                                     ),
                                     Positioned(
                                       top:
-                                          dialRect.bottom +
+                                          lockRect.bottom +
                                           (compact ? 105 : 177),
                                       left: 40,
                                       right: 40,
@@ -359,6 +329,12 @@ class HomePresentation extends StatelessWidget {
       ),
     );
   }
+
+  Widget _castleImage() => Image.asset(
+    'assets/figma/home-castle.webp',
+    fit: BoxFit.fill,
+    filterQuality: FilterQuality.high,
+  );
 }
 
 class _CompactIntroduction extends StatelessWidget {
@@ -386,26 +362,10 @@ class _CompactIntroduction extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 24),
-            SizedBox.square(
-              dimension: 190,
-              child: FittedBox(
-                child: SizedBox.square(
-                  dimension: 254,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    clipBehavior: Clip.none,
-                    children: [
-                      OverflowBox(
-                        maxWidth: 257,
-                        maxHeight: 257,
-                        child: VaultDraftAsset('home-dial-ticks'),
-                      ),
-                      VaultDraftAsset('home-dial-ring'),
-                      VaultDraftAsset('icon-qr'),
-                    ],
-                  ),
-                ),
-              ),
+            const SizedBox(
+              width: 149,
+              height: 192,
+              child: FittedBox(child: _HomeLockArtwork()),
             ),
             const SizedBox(height: 24),
             const SizedBox(
@@ -432,31 +392,6 @@ class _CompactIntroduction extends StatelessWidget {
   );
 }
 
-class _DraftInnerEdge extends CustomPainter {
-  const _DraftInnerEdge();
-  @override
-  void paint(Canvas canvas, Size size) {
-    final outline = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      const Radius.circular(43),
-    );
-    canvas.save();
-    canvas.clipRRect(outline);
-    canvas.drawRRect(
-      outline,
-      Paint()
-        ..color = const Color(0x26FFFFFF)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1),
-    );
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_DraftInnerEdge oldDelegate) => false;
-}
-
 class _IntroductionScrim extends CustomPainter {
   const _IntroductionScrim(this.dial);
   final Rect dial;
@@ -473,16 +408,16 @@ class _IntroductionScrim extends CustomPainter {
       oldDelegate.dial != dial;
 }
 
-class _HomeDialSize extends InheritedWidget {
-  const _HomeDialSize({
-    required this.size,
-    this.captionGap = 38,
+class _HomeHeroMetrics extends InheritedWidget {
+  const _HomeHeroMetrics({
+    required this.scale,
+    required this.height,
     required super.child,
   });
-  final double size, captionGap;
+  final double scale, height;
   @override
-  bool updateShouldNotify(_HomeDialSize oldWidget) =>
-      size != oldWidget.size || captionGap != oldWidget.captionGap;
+  bool updateShouldNotify(_HomeHeroMetrics oldWidget) =>
+      scale != oldWidget.scale || height != oldWidget.height;
 }
 
 /// The unavailable state occupies the dial slot, leaving the account and cog.
@@ -497,11 +432,9 @@ class HomeAccessPanel extends StatelessWidget {
   final Widget action;
   @override
   Widget build(BuildContext context) {
-    final layout = context.dependOnInheritedWidgetOfExactType<_HomeDialSize>();
-    final height =
-        (layout?.size ?? 190) +
-        (layout?.captionGap ?? 38) +
-        MediaQuery.textScalerOf(context).scale(25);
+    final layout = context
+        .dependOnInheritedWidgetOfExactType<_HomeHeroMetrics>();
+    final height = layout?.height ?? 350;
     return Theme(
       data: Theme.of(context).brightness == Brightness.dark
           ? Theme.of(context)
@@ -510,7 +443,7 @@ class HomeAccessPanel extends StatelessWidget {
         builder: (context) => SizedBox(
           height: height,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32),
+            padding: const EdgeInsets.fromLTRB(32, 56, 32, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -564,7 +497,7 @@ class HomeAccessPanel extends StatelessWidget {
   }
 }
 
-/// One semantic/pointer action over the entire approved 96-pixel Home tile.
+/// One semantic/pointer action over the complete Figma Home row.
 class HomeActionTile extends StatelessWidget {
   const HomeActionTile({
     super.key,
@@ -580,36 +513,6 @@ class HomeActionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final text = Text(
-      label,
-      style: const TextStyle(
-        fontFamily: 'Geist',
-        fontSize: 16,
-        height: 25 / 16,
-        letterSpacing: -.21,
-        fontWeight: FontWeight.w500,
-      ).copyWith(color: dark ? Colors.white : const Color(0xFF0E0E0E)),
-    );
-    final content = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Align(
-          alignment: Alignment.topRight,
-          child: SizedBox.square(
-            dimension: 24,
-            child: Center(
-              child: VaultDraftAsset(
-                icon == VaultGlyph.link ? 'icon-link' : 'icon-shield-outline',
-                color: dark ? Colors.white : null,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 32),
-        text,
-      ],
-    );
     return Semantics(
       key: ValueKey(identifier),
       identifier: identifier,
@@ -644,15 +547,53 @@ class HomeActionTile extends StatelessWidget {
                     : null,
               ),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 134),
+                constraints: const BoxConstraints(minHeight: 72),
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    icon == VaultGlyph.link ? 15 : 17,
-                    14,
-                    icon == VaultGlyph.link ? 19 : 12,
-                    17,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
                   ),
-                  child: content,
+                  child: Row(
+                    children: [
+                      SizedBox.square(
+                        dimension: 24,
+                        child: Center(
+                          child: VaultDraftAsset(
+                            icon == VaultGlyph.link
+                                ? 'icon-link'
+                                : 'icon-shield-outline',
+                            color: dark ? Colors.white : null,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          label,
+                          style:
+                              const TextStyle(
+                                fontFamily: 'Geist',
+                                fontSize: 16,
+                                height: 25 / 16,
+                                letterSpacing: -.21,
+                                fontWeight: FontWeight.w500,
+                              ).copyWith(
+                                color: dark
+                                    ? Colors.white
+                                    : const Color(0xFF0E0E0E),
+                              ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      VaultIcon(
+                        VaultGlyph.chevronRight,
+                        size: 20,
+                        color: dark
+                            ? Colors.white.withValues(alpha: .55)
+                            : AppColors.lightControlOutline,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -663,7 +604,7 @@ class HomeActionTile extends StatelessWidget {
   }
 }
 
-/// The entire vector dial is one scan action; its caption is decorative.
+/// Figma lock artwork and the approved request action share one Home hero slot.
 class HomeDialButton extends StatefulWidget {
   const HomeDialButton({
     super.key,
@@ -682,117 +623,102 @@ class HomeDialButton extends StatefulWidget {
 }
 
 class _HomeDialButtonState extends State<HomeDialButton> {
-  bool _pressed = false;
-
-  @override
-  void didUpdateWidget(covariant HomeDialButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.onTap == null) _pressed = false;
-  }
-
   @override
   Widget build(BuildContext context) {
-    final side =
-        context.dependOnInheritedWidgetOfExactType<_HomeDialSize>()?.size ??
-        (_compactHome(context) ? 190.0 : 254.0);
+    final metrics = context
+        .dependOnInheritedWidgetOfExactType<_HomeHeroMetrics>();
+    final scale = metrics?.scale ?? 1;
     final enabled = widget.onTap != null;
     final dimmed = !enabled && !widget.loading;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        // The exported dial sits one point right of the card's center.
-        Transform.translate(
-          offset: const Offset(1, 0),
-          child: Semantics(
-            key: ValueKey(widget.identifier),
-            identifier: widget.identifier,
-            button: true,
-            enabled: enabled,
-            label: ScreenCopy.scanRequest,
-            onTap: widget.onTap,
-            excludeSemantics: true,
-            child: SizedBox.square(
-              dimension: side,
-              child: ClipOval(
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: widget.onTap,
-                    excludeFromSemantics: true,
-                    customBorder: const CircleBorder(),
-                    splashFactory: NoSplash.splashFactory,
-                    overlayColor: const WidgetStatePropertyAll(
-                      Colors.transparent,
-                    ),
-                    onHighlightChanged: (value) =>
-                        setState(() => _pressed = value),
-                    child: Opacity(
-                      opacity: dimmed ? .35 : 1,
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          FittedBox(
-                            child: SizedBox.square(
-                              dimension: 254,
-                              child: Stack(
-                                alignment: Alignment.center,
-                                clipBehavior: Clip.none,
-                                children: [
-                                  OverflowBox(
-                                    maxWidth: 257,
-                                    maxHeight: 257,
-                                    child: VaultDraftAsset('home-dial-ticks'),
-                                  ),
-                                  VaultDraftAsset('home-dial-ring'),
-                                  if (!widget.loading)
-                                    VaultDraftAsset('icon-qr'),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (widget.loading)
-                            const SizedBox.square(
-                              dimension: 28,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            ),
-                          Positioned.fill(
-                            child: CustomPaint(
-                              painter: HomeDialPainter(
-                                pressed: enabled && _pressed,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+        Positioned(
+          top: 58.5 * scale,
+          left: 0,
+          right: 0,
+          child: Center(
+            child: Opacity(
+              opacity: dimmed ? .35 : 1,
+              child: SizedBox(
+                width: 186 * scale,
+                height: 239 * scale,
+                child: const FittedBox(child: _HomeLockArtwork()),
               ),
             ),
           ),
         ),
-        SizedBox(
-          height:
-              context
-                  .dependOnInheritedWidgetOfExactType<_HomeDialSize>()
-                  ?.captionGap ??
-              38,
-        ),
-        ExcludeSemantics(
-          child: Opacity(
-            opacity: dimmed ? .45 : 1,
-            child: Text(
-              widget.label,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                fontSize: 16,
-                height: 25 / 16,
-                letterSpacing: -.21,
-                fontWeight: FontWeight.w500,
-                color: Colors.white.withValues(alpha: .5),
+        Positioned(
+          top: 329.5 * scale,
+          left: 0,
+          right: 0,
+          child: Center(
+            child: Semantics(
+              key: ValueKey(widget.identifier),
+              identifier: widget.identifier,
+              button: true,
+              enabled: enabled,
+              label: ScreenCopy.scanRequest,
+              onTap: widget.onTap,
+              excludeSemantics: true,
+              child: Opacity(
+                opacity: dimmed ? .4 : 1,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 185,
+                    minHeight: 50,
+                  ),
+                  child: Material(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white
+                        : const Color(0xFF2D3130),
+                    borderRadius: BorderRadius.circular(28),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: widget.onTap,
+                      excludeFromSemantics: true,
+                      splashFactory: NoSplash.splashFactory,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (widget.loading)
+                              const SizedBox.square(
+                                dimension: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            else
+                              const VaultIcon(VaultGlyph.qr, size: 20),
+                            const SizedBox(width: 8),
+                            Text(
+                              widget.label,
+                              style:
+                                  const TextStyle(
+                                    fontFamily: 'Geist',
+                                    fontSize: 16,
+                                    height: 25 / 16,
+                                    fontWeight: FontWeight.w500,
+                                  ).copyWith(
+                                    color:
+                                        Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? const Color(0xFF1E2221)
+                                        : Colors.white,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -802,24 +728,37 @@ class _HomeDialButtonState extends State<HomeDialButton> {
   }
 }
 
-/// The interaction overlay is independent of the immutable exported dial art.
-class HomeDialPainter extends CustomPainter {
-  const HomeDialPainter({required this.pressed});
-  final bool pressed;
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (pressed) {
-      canvas.drawCircle(
-        size.center(Offset.zero),
-        size.width / 2,
-        Paint()..color = Colors.white.withValues(alpha: .08),
-      );
-    }
-  }
+class _HomeLockArtwork extends StatelessWidget {
+  const _HomeLockArtwork();
 
   @override
-  bool shouldRepaint(HomeDialPainter oldDelegate) =>
-      pressed != oldDelegate.pressed;
+  Widget build(BuildContext context) => const SizedBox(
+    key: ValueKey('home-lock-artwork'),
+    width: 186,
+    height: 239,
+    child: Stack(
+      children: [
+        Positioned(
+          left: 20,
+          top: 0,
+          child: VaultDraftAsset('home-lock-shackle'),
+        ),
+        Positioned(
+          left: 21,
+          top: 127,
+          child: RotatedBox(
+            quarterTurns: 2,
+            child: VaultDraftAsset('home-lock-highlight'),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          top: 95.722,
+          child: VaultDraftAsset('home-lock-body'),
+        ),
+      ],
+    ),
+  );
 }
 
 class HomeNetworkChip extends StatelessWidget {
@@ -830,6 +769,7 @@ class HomeNetworkChip extends StatelessWidget {
   Widget build(BuildContext context) => Text(
     label,
     textAlign: TextAlign.center,
+    maxLines: 2,
     style: TextStyle(
       fontFamily: 'Geist',
       fontSize: 16,

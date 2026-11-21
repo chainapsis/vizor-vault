@@ -2,9 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/passphrase_service.dart';
 import 'package:vault/ui/app_theme.dart';
-import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/ui/passphrase_wallet_badge.dart';
 import 'package:vault/ui/product_shell.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/design_capture.dart';
@@ -51,21 +51,11 @@ void main() {
                 find.byType(PassphraseWalletBadge),
                 badge ? findsOneWidget : findsNothing,
               );
-              final home = t.widget<HomePresentation>(
-                find.byType(HomePresentation),
+              final request = find.byKey(
+                const ValueKey(VaultSemanticIds.actionScanRequest),
               );
-              final dial = t.getRect(find.byType(HomeDialButton));
-              final compact = size.height < 747;
-              expect(
-                dial.width,
-                closeTo(compact ? 190 : 254 * (size.width - 33) / 360, .01),
-              );
-              if (!compact) {
-                expect(
-                  dial.top - t.getRect(find.byWidget(home.header)).bottom,
-                  greaterThanOrEqualTo(12),
-                );
-              }
+              expect(t.getSize(request).width, greaterThanOrEqualTo(185));
+              expect(t.getSize(request).height, greaterThanOrEqualTo(50));
               for (final text in ['Connect wallet', 'Check address']) {
                 await t.ensureVisible(find.text(text));
                 await t.pumpAndSettle();
@@ -107,9 +97,14 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
+      final hero = t.getRect(find.byKey(const ValueKey('home-vault-card')));
+      expect(hero.width, closeTo(size.width - 32, .01));
+      expect(hero.height, config.compact ? 350 : greaterThan(350));
       expect(
-        t.getSize(find.byType(HomeDialButton)).width,
-        closeTo(config.compact ? 190 : 254 * (size.width - 33) / 360, .01),
+        find
+            .byKey(const ValueKey(VaultSemanticIds.actionScanRequest))
+            .hitTestable(),
+        findsOneWidget,
       );
     });
   }

@@ -1,4 +1,3 @@
-import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/data/wallet_selection_session.dart';
 
 import 'dart:async';
@@ -166,10 +165,13 @@ void main() {
             badge.top,
             greaterThanOrEqualTo(tester.getRect(avatar).bottom),
           );
-          expect(badge.left, tester.getRect(avatar).left);
-          expect(badge.right, lessThanOrEqualTo(settings.right));
+          expect(badge.center.dx, closeTo(tester.getRect(avatar).center.dx, 1));
           expect(
-            tester.getRect(find.byType(HomeDialButton)).top,
+            badge.right,
+            lessThanOrEqualTo(tester.view.physicalSize.width),
+          );
+          expect(
+            tester.getRect(find.byKey(const ValueKey('home-lock-artwork'))).top,
             greaterThanOrEqualTo(badge.bottom + 12),
           );
           expect(tester.takeException(), isNull);

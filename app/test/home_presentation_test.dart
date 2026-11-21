@@ -1,11 +1,13 @@
-import 'dart:ui' show SemanticsAction;
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/ui/scroll_affordance.dart';
+import 'package:vault/ui/vault_draft_asset.dart';
 import 'package:vault/ui/vault_icon.dart';
 
 import 'support/design_capture.dart';
@@ -187,33 +189,128 @@ void main() {
     }
   });
 
-  testWidgets('reference dark card and tiles use the exact draft sizes', (
-    t,
-  ) async {
+  testWidgets('reference castle Home uses the exact draft sizes', (t) async {
     viewport(t, const Size(393, 852));
     await t.pumpWidget(_home(logicalSize: const Size(393, 852), action: () {}));
     await t.pumpAndSettle();
     expect(
       t.getSize(find.byKey(const ValueKey('home-vault-card'))),
-      const Size(360, 494),
+      const Size(361, 438),
+    );
+    expect(t.getSize(find.byKey(const ValueKey('scan'))), const Size(185, 50));
+    expect(t.getSize(find.byKey(const ValueKey('connect'))).height, 72);
+    expect(t.getSize(find.byKey(const ValueKey('receive'))).height, 72);
+    expect(
+      t.getRect(find.byKey(const ValueKey('scan'))).top,
+      closeTo(
+        t.getRect(find.byKey(const ValueKey('home-vault-card'))).top + 329.5,
+        .01,
+      ),
+    );
+    expect(t.getRect(find.byKey(const ValueKey('home-vault-card'))).left, 16);
+    expect(t.getRect(find.byKey(const ValueKey('scan'))).left, 104);
+  });
+  testWidgets('lock highlight keeps the hidden Figma layer order', (t) async {
+    viewport(t, const Size(393, 852));
+    await t.pumpWidget(_home(logicalSize: const Size(393, 852)));
+    await t.pumpAndSettle();
+    final artwork = find.byKey(const ValueKey('home-lock-artwork'));
+    final layers = t
+        .widgetList<VaultDraftAsset>(
+          find.descendant(of: artwork, matching: find.byType(VaultDraftAsset)),
+        )
+        .map((asset) => asset.name)
+        .toList();
+    expect(layers, [
+      'home-lock-shackle',
+      'home-lock-highlight',
+      'home-lock-body',
+    ]);
+    final highlight = find.descendant(
+      of: artwork,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is VaultDraftAsset && widget.name == 'home-lock-highlight',
+      ),
     );
     expect(
-      t.getSize(find.byKey(const ValueKey('scan'))),
-      const Size.square(254),
+      t
+          .widget<RotatedBox>(
+            find.ancestor(of: highlight, matching: find.byType(RotatedBox)),
+          )
+          .quarterTurns,
+      2,
     );
-    expect(t.getSize(find.byKey(const ValueKey('connect'))).height, 134);
-    expect(t.getSize(find.byKey(const ValueKey('receive'))).height, 134);
-    expect(t.getRect(find.byKey(const ValueKey('scan'))).top, 228);
-    expect(t.getRect(find.byKey(const ValueKey('home-vault-card'))).left, 17);
-    expect(t.getRect(find.byKey(const ValueKey('scan'))).left, 71);
-    final box = t.widget<DecoratedBox>(
-      find.byKey(const ValueKey('home-vault-card')),
-    );
-    final gradient =
-        (box.decoration as BoxDecoration).gradient! as LinearGradient;
-    expect((gradient.begin as Alignment).x, closeTo(1.094, .002));
-    expect((gradient.begin as Alignment).y, closeTo(-.942, .002));
   });
+  for (final brightness in Brightness.values) {
+    testWidgets('castle fades into the $brightness ground without an edge', (
+      t,
+    ) async {
+      viewport(t, const Size(393, 852));
+      final boundaryKey = GlobalKey();
+      await t.pumpWidget(
+        RepaintBoundary(
+          key: boundaryKey,
+          child: _home(
+            logicalSize: const Size(393, 852),
+            brightness: brightness,
+          ),
+        ),
+      );
+      await t.runAsync(
+        () => precacheImage(
+          const AssetImage('assets/figma/home-castle.webp'),
+          t.element(find.byType(HomePresentation)),
+        ),
+      );
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-castle-fade')), findsOneWidget);
+      final boundary =
+          boundaryKey.currentContext!.findRenderObject()!
+              as RenderRepaintBoundary;
+      final raster = (await t.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: 1);
+        try {
+          return (
+            width: image.width,
+            data: (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!,
+          );
+        } finally {
+          image.dispose();
+        }
+      }))!;
+      List<int> pixel(int x, int y) {
+        final offset = (y * raster.width + x) * 4;
+        return List<int>.generate(
+          4,
+          (channel) => raster.data.getUint8(offset + channel),
+        );
+      }
+
+      for (final x in [4, 64, 328, 388]) {
+        final inside = pixel(x, 519);
+        final ground = pixel(x, 521);
+        for (var channel = 0; channel < 3; channel++) {
+          expect(
+            (inside[channel] - ground[channel]).abs(),
+            lessThanOrEqualTo(3),
+            reason: 'x=$x channel=$channel inside=$inside ground=$ground',
+          );
+        }
+      }
+      final wall = pixel(232, 150);
+      final window = pixel(282, 150);
+      int luminance(List<int> rgba) => rgba.take(3).reduce((a, b) => a + b);
+      expect(
+        (luminance(wall) - luminance(window)).abs(),
+        greaterThanOrEqualTo(24),
+        reason:
+            'the composited castle must retain internal wall/window tones: '
+            'wall=$wall window=$window',
+      );
+    });
+  }
   for (final brightness in Brightness.values) {
     testWidgets('Home action tile ink and disabled opacity: $brightness', (
       tester,
@@ -251,7 +348,7 @@ void main() {
                 .opacity,
             enabled ? 1 : .4,
           );
-          expect(tester.getSize(tile).height, 134);
+          expect(tester.getSize(tile).height, 72);
         }
       }
       expect(tester.takeException(), isNull);
@@ -259,46 +356,34 @@ void main() {
   }
 
   for (final reduced in [false, true]) {
-    testWidgets(
-      'Home dial press keeps geometry and only changes its stroke: $reduced',
-      (tester) async {
-        viewport(tester);
-        tester.platformDispatcher.accessibilityFeaturesTestValue =
-            FakeAccessibilityFeatures(disableAnimations: reduced);
-        addTearDown(
-          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-        );
-        var calls = 0;
-        await tester.pumpWidget(_home(action: () => calls++, reduced: reduced));
-        await tester.pumpAndSettle();
-        final scan = find.byKey(const ValueKey('scan'));
-        final labelBefore = tester.getRect(find.text('Scan Request'));
-        final pointer = await tester.startGesture(tester.getCenter(scan));
-        await tester.pump(const Duration(milliseconds: 110));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 140));
-        HomeDialPainter paint() =>
-            tester
-                    .widget<CustomPaint>(
-                      find.byWidgetPredicate(
-                        (w) => w is CustomPaint && w.painter is HomeDialPainter,
-                      ),
-                    )
-                    .painter!
-                as HomeDialPainter;
-        expect(paint().pressed, isTrue);
-        expect(tester.getRect(find.text('Scan Request')), labelBefore);
-        expect(find.byType(AnimatedScale), findsNothing);
-        expect(calls, 0);
-        await pointer.up();
-        await tester.pumpAndSettle();
-        expect(calls, 1);
-        expect(paint().pressed, isFalse);
-      },
-    );
+    testWidgets('Home request button press keeps geometry: $reduced', (
+      tester,
+    ) async {
+      viewport(tester);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          FakeAccessibilityFeatures(disableAnimations: reduced);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      var calls = 0;
+      await tester.pumpWidget(_home(action: () => calls++, reduced: reduced));
+      await tester.pumpAndSettle();
+      final scan = find.byKey(const ValueKey('scan'));
+      final labelBefore = tester.getRect(find.text('Scan Request'));
+      final pointer = await tester.startGesture(tester.getCenter(scan));
+      await tester.pump(const Duration(milliseconds: 110));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(tester.getRect(find.text('Scan Request')), labelBefore);
+      expect(find.byType(AnimatedScale), findsNothing);
+      expect(calls, 0);
+      await pointer.up();
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+    });
   }
 
-  testWidgets('dial activates inside the circle only and exposes one tap', (
+  testWidgets('request pill exposes one bounded semantic action', (
     tester,
   ) async {
     viewport(tester);
@@ -313,31 +398,14 @@ void main() {
         tester
             .getSemantics(scan)
             .getSemanticsData()
-            .hasAction(SemanticsAction.tap),
+            .hasAction(ui.SemanticsAction.tap),
         isTrue,
       );
-      await tester.tapAt(rect.topLeft + const Offset(12, 12));
-      await tester.tapAt(rect.bottomRight - const Offset(12, 12));
+      await tester.tapAt(rect.center);
       await tester.pump();
-      expect(taps, 0, reason: 'The square corners are outside the dial.');
-      await tester.tapAt(rect.center - const Offset(0, 118));
-      await tester.pump();
-      expect(taps, 1, reason: 'The tick ring belongs to the dial.');
+      expect(taps, 1);
       final gesture = await tester.startGesture(rect.center);
       await tester.pump(const Duration(milliseconds: 200));
-      expect(
-        (tester
-                    .widget<CustomPaint>(
-                      find.descendant(
-                        of: scan,
-                        matching: find.byType(CustomPaint),
-                      ),
-                    )
-                    .painter!
-                as HomeDialPainter)
-            .pressed,
-        isTrue,
-      );
       await gesture.up();
       await tester.pumpAndSettle();
       expect(taps, 2);
@@ -358,7 +426,7 @@ void main() {
       final opacity = tester.widget<Opacity>(
         find.descendant(of: scan, matching: find.byType(Opacity)).first,
       );
-      expect(opacity.opacity, .35);
+      expect(opacity.opacity, .4);
       expect(
         tester.getSemantics(scan).getSemanticsData().label,
         'Scan Request',
@@ -367,25 +435,10 @@ void main() {
         tester
             .getSemantics(scan)
             .getSemanticsData()
-            .hasAction(SemanticsAction.tap),
+            .hasAction(ui.SemanticsAction.tap),
         isFalse,
       );
-      final gesture = await tester.startGesture(tester.getCenter(scan));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(
-        (tester
-                    .widget<CustomPaint>(
-                      find.descendant(
-                        of: scan,
-                        matching: find.byType(CustomPaint),
-                      ),
-                    )
-                    .painter!
-                as HomeDialPainter)
-            .pressed,
-        isFalse,
-      );
-      await gesture.up();
+      await tester.tap(scan);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     } finally {

@@ -143,7 +143,7 @@ void main() {
       };
       await rig.app.launchRecovery(RecoveryMode.create);
       await t.pumpAndSettle();
-      expect(find.text(ScreenCopy.vaultIsReady), findsOneWidget);
+      expect(find.text(ScreenCopy.yourVaultIsReady), findsOneWidget);
       rig.app.onLifecycle(AppLifecycleState.hidden);
       rig.app.onLifecycle(AppLifecycleState.paused);
       rig.app.onLifecycle(AppLifecycleState.resumed);

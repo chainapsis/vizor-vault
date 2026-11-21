@@ -9,6 +9,7 @@ import 'copy/controller_copy.dart';
 import 'copy/model_copy.dart';
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
@@ -18,8 +19,8 @@ import 'how_it_works_screen.dart';
 import 'prepare_screen.dart';
 import 'readiness_check_screen.dart';
 import 'readiness_result_screen.dart';
-import 'vault_ready_screen.dart';
 import 'setup_components.dart';
+import 'vault_ready_screen.dart';
 export 'prepare_screen.dart' show PreparationScreen;
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -29,8 +30,8 @@ import '../data/capability.dart';
 import '../data/app_version_service.dart';
 import '../data/native_service.dart';
 import '../data/recovery_service.dart';
-import '../data/signer_network.dart';
 import '../data/screen_lock_advice_service.dart';
+import '../data/signer_network.dart';
 import 'account_screen.dart';
 import 'account_name_editor.dart';
 import 'account_avatar_picker.dart';
@@ -803,11 +804,11 @@ class ProtectionScreen extends StatelessWidget {
     required this.controller,
     this.setupMode = RecoveryMode.create,
     this.connectionState,
-  });
     this.screenLockAdvice = const PlatformScreenLockAdviceService(),
+  });
   final AppController controller;
-  final RecoveryMode setupMode;
   final ScreenLockAdviceService screenLockAdvice;
+  final RecoveryMode setupMode;
   final ConnectionStateController? connectionState;
 
   Future<void> _otherOptions(BuildContext context) async {
@@ -903,8 +904,8 @@ class ProtectionScreen extends StatelessWidget {
       controller: controller,
       setupMode: setupMode,
       connectionState: connectionState,
-      onDetails: () => unawaited(
       screenLockAdvice: screenLockAdvice,
+      onDetails: () => unawaited(
         showVaultDetailsSheet<void>(
           context,
           title: ScreenCopy.aboutThisCheck,
@@ -1266,7 +1267,7 @@ class _HomeScreenState extends State<HomeScreen> {
           receive: HomeActionTile(
             label: ScreenCopy.checkAddress,
             icon: VaultGlyph.shieldCheck,
-            identifier: 'vault.home.check_receive_address',
+            identifier: VaultSemanticIds.homeCheckReceiveAddress,
             onTap: enabled
                 ? () => controller.openUnifiedScan(
                     purpose: UnifiedScanPurpose.address,
@@ -1288,6 +1289,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   loading: controller.busy,
                   onTap: enabled ? controller.openUnifiedScan : null,
                 ),
+          headerHasBadge:
+              !controller.homeAccessUnavailable &&
+              controller.homeAccountLabel != null &&
+              controller.homeShowsPassphraseBadge,
         );
       },
     );
@@ -1314,106 +1319,99 @@ class _HomeScreenState extends State<HomeScreen> {
             controller.pendingHomeAttention != null
         ? null
         : () => controller.selectSection(AppSection.settings);
-    final titleStyle = const TextStyle(
-      fontFamily: 'Geist',
-      fontSize: 16,
-      height: 25 / 16,
-      letterSpacing: -.21,
-      fontWeight: FontWeight.w500,
-      color: Colors.white,
-    );
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final titleStyle =
+        const TextStyle(
+          fontFamily: 'Geist',
+          fontSize: 16,
+          height: 25 / 16,
+          letterSpacing: -.21,
+          fontWeight: FontWeight.w500,
+        ).copyWith(
+          color: Theme.of(context).brightness == Brightness.dark
+              ? Colors.white
+              : AppColors.lightHeading,
+        );
+    final iconInk = Theme.of(context).brightness == Brightness.dark
+        ? Colors.white
+        : AppColors.lightHeading;
+    final headerWidth = MediaQuery.textScalerOf(context).scale(1) > 1.5
+        ? math.min(220.0, MediaQuery.sizeOf(context).width - 64)
+        : 150.0;
+    return Stack(
+      clipBehavior: Clip.none,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Semantics(
-                button: true,
-                enabled: openSettings != null,
-                label: showBadge ? '$name, ${AppCopy.passphraseWallet}' : name,
-                onTap: openSettings,
-                excludeSemantics: true,
-                child: GestureDetector(
-                  onTap: openSettings,
-                  excludeFromSemantics: true,
-                  behavior: HitTestBehavior.opaque,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: SizedBox.square(
-                            dimension: 40,
-                            child: controller.homeAvatarReady
-                                ? AccountAvatarImage(
-                                    avatar: showBadge
-                                        ? null
-                                        : controller.homeAvatar,
-                                    size: 40,
-                                  )
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(width: 17),
-                        Expanded(
-                          child: Padding(
-                            padding: EdgeInsets.only(
-                              top:
-                                  ((48 -
-                                              MediaQuery.textScalerOf(context)
-                                                  .scale(25)) /
-                                          2)
-                                      .clamp(0, 12),
-                            ),
-                            child: Text(
-                              name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: titleStyle,
-                            ),
-                          ),
-                        ),
-                      ],
+        Positioned(
+          left: 0,
+          top: 0,
+          child: VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.settingsEntry,
+            child: IconButton(
+              tooltip: ShellCopy.settings,
+              constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+              style: IconButton.styleFrom(
+                foregroundColor: iconInk,
+                padding: EdgeInsets.zero,
+                disabledForegroundColor: iconInk.withValues(alpha: .38),
+              ),
+              onPressed: openSettings,
+              icon: Opacity(
+                opacity: controller.busy ? .38 : .55,
+                child: SizedBox.square(
+                  dimension: 22,
+                  child: Center(
+                    child: VaultDraftAsset('icon-cog', color: iconInk),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Align(
+          alignment: Alignment.topCenter,
+          child: Semantics(
+            button: true,
+            enabled: openSettings != null,
+            label: showBadge ? '$name, ${AppCopy.passphraseWallet}' : name,
+            onTap: openSettings,
+            excludeSemantics: true,
+            child: GestureDetector(
+              onTap: openSettings,
+              excludeFromSemantics: true,
+              behavior: HitTestBehavior.opaque,
+              child: SizedBox(
+                width: headerWidth,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox.square(
+                      dimension: 40,
+                      child: controller.homeAvatarReady
+                          ? AccountAvatarImage(
+                              avatar: showBadge ? null : controller.homeAvatar,
+                              size: 40,
+                            )
+                          : null,
                     ),
-                  ),
+                    const SizedBox(height: 4),
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: titleStyle,
+                    ),
+                  ],
                 ),
               ),
             ),
-            VaultIdentifiedSemantics(
-              identifier: VaultSemanticIds.settingsEntry,
-              child: IconButton(
-                tooltip: ShellCopy.settings,
-                constraints: const BoxConstraints.tightFor(
-                  width: 48,
-                  height: 48,
-                ),
-                style: IconButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  padding: EdgeInsets.zero,
-                  disabledForegroundColor: Colors.white.withValues(alpha: .38),
-                ),
-                onPressed: openSettings,
-                icon: Opacity(
-                  opacity: controller.busy ? .38 : .55,
-                  child: const SizedBox.square(
-                    dimension: 22,
-                    child: Center(child: VaultDraftAsset('icon-cog')),
-                  ),
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
         if (showBadge)
-          const Padding(
-            padding: EdgeInsets.only(top: 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
+          Positioned(
+            top: math.max(74, 44 + MediaQuery.textScalerOf(context).scale(25)),
+            left: 0,
+            right: 0,
+            child: const Center(
               child: ExcludeSemantics(child: PassphraseWalletBadge()),
             ),
           ),
