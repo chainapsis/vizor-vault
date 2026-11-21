@@ -41,6 +41,10 @@ enum IOSNativeCopy {
   }
   static var phraseVoiceOverWarning: String { text("native_phrase_voiceover_warning") }
   static var doneViewing: String { text("native_phrase_done") }
+  static var nextSeedPhrasePage: String { text("native_phrase_next_page") }
+  static func seedPhrasePage(_ page: Int) -> String {
+    text(page == 0 ? "native_phrase_words_1_12" : "native_phrase_words_13_24")
+  }
   static func recoveryWord(_ position: Int) -> String {
     format("native_recovery_word_number", position)
   }
@@ -93,6 +97,12 @@ enum IOSNativeCopy {
   static var writeDownRecoveryWords: String { text("native_recovery_write_title") }
   static var writeDownRecoveryWordsDetail: String {
     text("native_recovery_write_body")
+  }
+  static var writeDownRecoveryWordsPaper: String {
+    text("native_recovery_write_paper")
+  }
+  static var writeDownRecoveryWordsWarning: String {
+    text("native_recovery_write_warning")
   }
   static var wroteAllRecoveryWords: String { text("native_recovery_write_done") }
   static var protectingVault: String { text("native_recovery_protecting_title") }

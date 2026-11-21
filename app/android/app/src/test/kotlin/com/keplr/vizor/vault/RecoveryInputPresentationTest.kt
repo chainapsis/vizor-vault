@@ -1092,6 +1092,15 @@ class RecoveryInputPresentationTest {
 
             val unlock = overlay(WalletPasscodePurpose.UNLOCK)
             assertTrue(descendants(unlock).filterIsInstance<ImageButton>().isEmpty())
+            val unlockHeadings = descendants(unlock).filterIsInstance<TextView>()
+                .filter { it.isShown && it.isAccessibilityHeading && it.text.isNotEmpty() }
+            assertEquals(
+                listOf(
+                    activity.getString(R.string.native_wallet_brand),
+                    activity.getString(R.string.native_wallet_enter),
+                ),
+                unlockHeadings.map { it.text.toString() },
+            )
             unlock.close()
             shadowOf(Looper.getMainLooper()).idle()
 
@@ -1636,6 +1645,9 @@ class RecoveryInputPresentationTest {
         }
         try {
             overlay.present(parent)
+            parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
+            parent.layout(0, 0, 375, 812)
             assertEquals(listOf("This screen hides your Seed Phrase from TalkBack."), privacyAnnouncements)
             assertFalse(descendants(overlay).filterIsInstance<TextView>().any {
                 it.text.toString() == activity.getString(R.string.native_phrase_talkback_warning)
@@ -1737,8 +1749,25 @@ class RecoveryInputPresentationTest {
             val parent = card.parent as ViewGroup
             val warningBlock = if (mode == AndroidRecoverySession.Mode.CREATE) warning.parent as ViewGroup else warning
             assertSame(parent, warningBlock.parent)
-            assertTrue(parent.indexOfChild(warningBlock) < parent.indexOfChild(card))
+            assertEquals(mode == AndroidRecoverySession.Mode.CREATE,
+                parent.indexOfChild(warningBlock) > parent.indexOfChild(card))
             if (mode == AndroidRecoverySession.Mode.CREATE) {
+                assertTrue("Keep all 24 words in order on paper." in labels)
+                assertTrue("Anyone with them can spend your funds. Do not photograph or share this screen." in labels)
+                assertEquals(12, descendants(card).filterIsInstance<NativeSecretWordCell>().size)
+                assertEquals("Words 1-12", descendants(card).filterIsInstance<TextView>()
+                    .single { it.text.toString().startsWith("Words ") }.text.toString())
+                val next = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                assertEquals("Next, words 13-24", next.text.toString())
+                assertTrue(next.performClick())
+                parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
+                parent.layout(0, 0, 375, 812)
+                assertEquals(12, descendants(overlay).filterIsInstance<NativeSecretWordCell>().size)
+                assertTrue(descendants(overlay).filterIsInstance<TextView>().any { it.text.toString() == "Words 13-24" })
+                assertEquals("Continue", overlay.findViewById<Button>(R.id.vault_native_recovery_primary).text.toString())
+                assertTrue(overlay.findViewById<View>(R.id.vault_native_recovery_close).performClick())
+                assertTrue(descendants(overlay).filterIsInstance<TextView>().any { it.text.toString() == "Words 1-12" })
                 val icon = descendants(warningBlock).filterIsInstance<ImageView>().single()
                 assertNotNull(icon.drawable)
                 assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, icon.importantForAccessibility)
@@ -1922,6 +1951,9 @@ class RecoveryInputPresentationTest {
                 assertEquals(AndroidRecoverySession.Phase.REVEALING, session.phase)
                 assertEquals(0, session.answerCount)
                 assertEquals(1, native.challenges)
+                overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick()
+                assertEquals("Words 13-24", descendants(overlay).filterIsInstance<TextView>()
+                    .single { it.text.toString().startsWith("Words ") }.text.toString())
                 overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick()
                 val nextInput = overlay.findViewById<EditText>(R.id.vault_native_recovery_word_input)
                 assertEquals(View.VISIBLE, nextInput.visibility)

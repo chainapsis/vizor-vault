@@ -3,6 +3,7 @@ package com.keplr.vizor.vault
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
@@ -33,6 +34,7 @@ internal abstract class NativeSecretWordCell(
     private val heading: Int,
     private val secondary: Int,
     private val inPhraseCard: Boolean = false,
+    private val inPhrasePage: Boolean = false,
 ) : View(context) {
     private val wordPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = face
@@ -65,7 +67,12 @@ internal abstract class NativeSecretWordCell(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val lines = word()?.let { NativeRecoveryWordLayout.lineCount(wordPaint, it, width - wordX - sideInset) } ?: 1
-        setMeasuredDimension(width, maxOf(if (inPhraseCard) ceil(46.75f * resources.displayMetrics.density).toInt() else dp(if (isClickable) 48 else 40),
+        val minimum = when {
+            inPhrasePage -> dp(38)
+            inPhraseCard -> ceil(46.75f * resources.displayMetrics.density).toInt()
+            else -> dp(if (isClickable) 48 else 40)
+        }
+        setMeasuredDimension(width, maxOf(minimum,
             ceil(wordPaint.fontSpacing * lines + dp(16)).toInt()))
     }
     override fun onDraw(canvas: Canvas) {
@@ -77,6 +84,12 @@ internal abstract class NativeSecretWordCell(
         canvas.drawText((position + 1).toString().padStart(2, '0'), sideInset.toFloat(), baseline, numberPaint)
         wordPaint.color = heading
         NativeRecoveryWordLayout.draw(canvas, wordPaint, word, wordX, baseline, width - wordX - sideInset)
+        if (inPhrasePage) {
+            numberPaint.color = secondary
+            numberPaint.strokeWidth = maxOf(1f, resources.displayMetrics.density)
+            canvas.drawLine(wordX, minOf(height - dp(3).toFloat(), baseline + dp(6)),
+                width - sideInset.toFloat(), minOf(height - dp(3).toFloat(), baseline + dp(6)), numberPaint)
+        }
     }
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
@@ -91,7 +104,12 @@ internal abstract class NativeSecretWordCell(
     private fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
 }
 
-internal class NativeSecretWordGrid(context: Context, private val cells: List<View>, private val inPhraseCard: Boolean = false) : LinearLayout(context) {
+internal class NativeSecretWordGrid(
+    context: Context,
+    private val cells: List<View>,
+    private val inPhraseCard: Boolean = false,
+    private val phrasePageColumns: Boolean = false,
+) : LinearLayout(context) {
     private var columns = 0
     init {
         orientation = VERTICAL
@@ -102,12 +120,18 @@ internal class NativeSecretWordGrid(context: Context, private val cells: List<Vi
     }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec) / resources.displayMetrics.density
-        val count = columnCount(width, resources.configuration.fontScale)
+        val count = if (phrasePageColumns) {
+            minOf(2, columnCount(width, resources.configuration.fontScale))
+        } else columnCount(width, resources.configuration.fontScale)
         if (count != columns) {
             columns = count
             cells.forEach { (it.parent as? LinearLayout)?.removeView(it) }
             removeAllViews()
-            cells.chunked(columns).forEachIndexed { rowIndex, group ->
+            val rows = if (phrasePageColumns && columns > 1) {
+                val rowCount = ceil(cells.size.toDouble() / columns).toInt()
+                List(rowCount) { row -> List(columns) { column -> cells.getOrNull(row + column * rowCount) } }
+            } else cells.chunked(columns).map { group -> List(columns) { group.getOrNull(it) } }
+            rows.forEachIndexed { rowIndex, group ->
                 val row = LinearLayout(context).apply { orientation = HORIZONTAL; isSaveEnabled = false }
                 repeat(columns) { index ->
                     row.addView(group.getOrNull(index) ?: View(context), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -128,7 +152,12 @@ internal class NativeSecretWordGrid(context: Context, private val cells: List<Vi
     }
 }
 
-internal class NativeSeedPhraseCard(context: Context, title: String?, cells: List<View>) : LinearLayout(context) {
+internal class NativeSeedPhraseCard(
+    context: Context,
+    title: String?,
+    cells: List<View>,
+    pageProgress: Float? = null,
+) : LinearLayout(context) {
     init {
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
         val style = NativeVizorStyle(context)
@@ -141,18 +170,82 @@ internal class NativeSeedPhraseCard(context: Context, title: String?, cells: Lis
         background = GradientDrawable().apply { setColor(style.phraseCard); cornerRadius = dp(32).toFloat() }
         elevation = dp(2).toFloat()
         if (title != null) {
-            minimumHeight = dp(488)
-            addView(NativeVizorText(context, 18f, 26f).apply {
+            minimumHeight = dp(if (pageProgress == null) 488 else 342)
+            val titleRow = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            titleRow.addView(NativeVizorText(context, 18f, 26f).apply {
                 text = title
                 typeface = Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
                 letterSpacing = -0.24f / 18f
                 setTextColor(style.phraseWord)
                 isAccessibilityHeading = true
                 isSaveEnabled = false
-            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(24) })
+            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            pageProgress?.let { progress ->
+                titleRow.addView(NativePhrasePageProgress(context, progress), LayoutParams(dp(34), dp(34)).apply {
+                    marginStart = dp(12)
+                })
+            }
+            addView(titleRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(18)
+            })
         }
-        addView(NativeSecretWordGrid(context, cells, inPhraseCard = true))
+        addView(NativeSecretWordGrid(context, cells, inPhraseCard = true,
+            phrasePageColumns = pageProgress != null))
     }
+}
+
+internal class NativeSeedPhraseIntroduction(context: Context) : LinearLayout(context) {
+    init {
+        fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+        val style = NativeVizorStyle(context)
+        orientation = VERTICAL
+        gravity = android.view.Gravity.CENTER_HORIZONTAL
+        isSaveEnabled = false
+        addView(NativeVizorTitle(context, 28f).apply {
+            text = resources.getString(R.string.native_recovery_words)
+            typeface = style.title
+            gravity = android.view.Gravity.CENTER
+            setTextColor(style.heading)
+            isAccessibilityHeading = true
+            isSaveEnabled = false
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(NativeVizorText(context, 16f, 24f).apply {
+            text = resources.getString(R.string.native_recovery_write_paper)
+            typeface = Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
+            gravity = android.view.Gravity.CENTER
+            setTextColor(style.body)
+            isSaveEnabled = false
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(12)
+        })
+    }
+}
+
+private class NativePhrasePageProgress(context: Context, private val progress: Float) : View(context) {
+    private val style = NativeVizorStyle(context)
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = dp(4).toFloat()
+        color = android.graphics.Color.argb(76, 255, 255, 255)
+    }
+    private val value = Paint(track).apply {
+        color = this@NativePhrasePageProgress.style.phraseProgress
+    }
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        isSaveEnabled = false
+    }
+    override fun onDraw(canvas: Canvas) {
+        val inset = track.strokeWidth / 2f
+        val bounds = RectF(inset, inset, width - inset, height - inset)
+        canvas.drawArc(bounds, -90f, 360f, false, track)
+        canvas.drawArc(bounds, -90f, 360f * progress.coerceIn(0f, 1f), false, value)
+    }
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
 
 internal class NativeSecretWordHeader(context: Context, title: View, close: View) : LinearLayout(context) {

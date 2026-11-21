@@ -80,7 +80,8 @@
     <string name="native_recovery_word_replaced">Word %1$d replaced</string>
     <string name="native_recovery_word_suggestion_number">Word suggestion %1$d</string>
     <string name="native_recovery_words">Seed Phrase</string>
-    <string name="native_recovery_write_body">Keep all 24 words in order on paper. Anyone with them can spend your funds. Do not photograph or share this screen.</string>
+    <string name="native_recovery_write_paper">Keep all 24 words in order on paper.</string>
+    <string name="native_recovery_write_warning">Anyone with them can spend your funds. Do not photograph or share this screen.</string>
     <string name="native_recovery_write_done">Continue</string>
     <string name="native_recovery_write_title">Seed Phrase</string>
     <string name="native_wallet_start_title">When was this wallet first used?</string>
@@ -105,6 +106,8 @@
     <string name="native_wallet_lock_unconfirmed">Close and reopen this app before another protected action.</string>
     <string name="native_passphrase_too_long_retry">This passphrase is too long. Enter a shorter passphrase.</string>
     <string name="native_phrase_talkback_warning">This screen hides your Seed Phrase from TalkBack.</string>
+    <string name="native_phrase_page_range">Words %1$d-%2$d</string>
+    <string name="native_phrase_next_page">Next, words 13-24</string>
 
     <string name="native_wallet_back">Back</string>
     <string name="native_wallet_remove_body">This removes %1$s from this phone. Other passcodes won’t work here.</string>

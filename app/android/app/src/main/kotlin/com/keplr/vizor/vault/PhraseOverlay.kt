@@ -48,6 +48,7 @@ internal class AndroidPhraseOverlay(
     private val wordPrivacyNotice = NativeWordPrivacyNotice()
     private val scroll = NativeEdgeFadeScrollView(context, ground)
     private var words: AndroidPhraseWords? = null
+    private var phrasePage = 0
     private var phraseHeading: TextView? = null
     private val wakeOwner = Any()
     private var closing = false
@@ -154,14 +155,32 @@ internal class AndroidPhraseOverlay(
         val bar = NativeRecoveryTitleBar(context, resources.getString(R.string.native_phrase_title), close, leading = false)
         phraseHeading = bar.title.apply { id = R.id.vault_native_phrase_title }
         header.addView(bar)
+        column.addView(NativeSeedPhraseIntroduction(context), rowParams(24))
+        val first = phrasePage * 12
+        column.addView(NativeSeedPhraseCard(activity,
+            resources.nativeFormat(R.string.native_phrase_page_range, first + 1, first + 12),
+            List(12) { WordView(first + it) }, pageProgress = (phrasePage + 1) / 2f), rowParams(8))
         column.addView(nativeRecoveryNotice(context, resources.getString(R.string.native_phrase_warning),
-            NativeVizorGlyph.WARNING, style.warning))
-        column.addView(NativeSeedPhraseCard(activity, resources.getString(R.string.native_recovery_seed_phrase_card),
-            List(24) { WordView(it) }), rowParams(20))
+            NativeVizorGlyph.WARNING, style.warning), rowParams(16))
         dock.visibility = View.VISIBLE
-        dock.addView(button(resources.getString(R.string.native_phrase_done), true) {
-            finish(Result.success(Unit))
-        }.apply { id = R.id.vault_native_phrase_done }, rowParams(0))
+        if (phrasePage == 0) {
+            dock.addView(button(resources.getString(R.string.native_phrase_next_page), true) {
+                phrasePage = 1
+                render()
+            }.apply { id = R.id.vault_native_phrase_next }, rowParams(0))
+        } else {
+            val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            actions.addView(button(resources.getString(R.string.native_wallet_back), false) {
+                phrasePage = 0
+                render()
+            }.apply { id = R.id.vault_native_phrase_back }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            actions.addView(button(resources.getString(R.string.native_phrase_done), true) {
+                finish(Result.success(Unit))
+            }.apply { id = R.id.vault_native_phrase_done }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8)
+            })
+            dock.addView(actions, rowParams(0))
+        }
     }
 
     private fun finish(result: Result<Unit>) {
@@ -198,7 +217,7 @@ internal class AndroidPhraseOverlay(
 
     private inner class WordView(private val position: Int) :
         NativeSecretWordCell(activity, position, medium, style.phraseCard, style.phraseWord, style.phraseNumber,
-            inPhraseCard = true) {
+            inPhraseCard = true, inPhrasePage = true) {
         override fun word(): String? = words?.wordIndex(position)?.let { dictionary[it] }
     }
 

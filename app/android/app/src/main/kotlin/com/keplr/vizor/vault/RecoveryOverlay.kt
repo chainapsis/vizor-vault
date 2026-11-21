@@ -120,6 +120,7 @@ internal class AndroidRecoveryOverlay(
     private var walletStartMonthDialog: Dialog? = null
     private var imeVisible = false
     private var revealHeading: TextView? = null
+    private var revealPage = 0
     private var revealRange: TextView? = null
     private val wakeOwner = Any()
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
@@ -397,13 +398,28 @@ internal class AndroidRecoveryOverlay(
 
     private fun renderReveal() {
         column.setPadding(dp(16), dp(20), dp(16), dp(16))
-        revealHeading = mountRecoveryBar(R.string.native_recovery_write_title, leading = true, action = ::close)
-        column.addView(nativeRecoveryNotice(context, resources.getString(R.string.native_recovery_write_body),
-            NativeVizorGlyph.WARNING, style.warning))
-        column.addView(NativeSeedPhraseCard(activity, resources.getString(R.string.native_recovery_seed_phrase_card),
-            List(24) { WordView(it, inPhraseCard = true) }), rowParams(20))
-        pinPrimary(button(resources.getString(R.string.native_recovery_write_done), true) {
-            mutate {
+        revealHeading = mountRecoveryBar(R.string.native_recovery_write_title, leading = true, action = {
+            if (revealPage == 0) close() else {
+                revealPage = 0
+                render()
+            }
+        })
+        column.addView(NativeSeedPhraseIntroduction(context), rowParams(24))
+        val first = revealPage * 12
+        column.addView(NativeSeedPhraseCard(activity,
+            resources.nativeFormat(R.string.native_phrase_page_range, first + 1, first + 12),
+            List(12) { WordView(first + it, inPhraseCard = true, inPhrasePage = true) },
+            pageProgress = (revealPage + 1) / 2f), rowParams(8))
+        column.addView(nativeRecoveryNotice(context, resources.getString(R.string.native_recovery_write_warning),
+            NativeVizorGlyph.WARNING, style.warning), rowParams(16))
+        val label = if (revealPage == 0) R.string.native_phrase_next_page else R.string.native_recovery_write_done
+        pinPrimary(button(resources.getString(label), true) {
+            if (revealPage == 0) {
+                revealPage = 1
+                render()
+                scroll.scrollTo(0, 0)
+            } else mutate {
+                revealPage = 0
                 session.beginConfirmation()
                 render()
                 scroll.scrollTo(0, 0)
@@ -1609,10 +1625,15 @@ internal class AndroidRecoveryOverlay(
         if (!closed) close()
     }.apply { id = R.id.vault_native_recovery_close }
 
-    private inner class WordView(private val position: Int, editable: Boolean = false, inPhraseCard: Boolean = false) :
+    private inner class WordView(
+        private val position: Int,
+        editable: Boolean = false,
+        inPhraseCard: Boolean = false,
+        inPhrasePage: Boolean = false,
+    ) :
         NativeSecretWordCell(activity, position, if (inPhraseCard) medium else style.mono, base,
             if (inPhraseCard) style.phraseWord else heading, if (inPhraseCard) style.phraseNumber else secondary,
-            inPhraseCard) {
+            inPhraseCard, inPhrasePage) {
         init {
             if (editable) {
                 isClickable = true

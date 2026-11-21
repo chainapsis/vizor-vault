@@ -4,6 +4,8 @@
     <item name="vault_native_phrase_overlay" type="id" />
     <item name="vault_native_phrase_title" type="id" />
     <item name="vault_native_phrase_done" type="id" />
+    <item name="vault_native_phrase_next" type="id" />
+    <item name="vault_native_phrase_back" type="id" />
     <item name="vault_native_phrase_close" type="id" />
 
     <item name="vault_native_passphrase_overlay" type="id" />

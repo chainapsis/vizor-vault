@@ -302,8 +302,17 @@ final class NativeRecoveryTestUI {
   }
   func hide() { controller.close(); window.isHidden = true; previousKeyWindow?.makeKey() }
   func click(_ label: String) throws {
-    let button = try XCTUnwrap(Self.descendants(controller.view).compactMap { $0 as? UIButton }
-      .first { $0.configuration?.title == label || $0.currentTitle == label })
+    func matchingButton() -> UIButton? {
+      Self.descendants(controller.view).compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == label || $0.currentTitle == label }
+    }
+    if label == IOSNativeCopy.wroteAllRecoveryWords, matchingButton() == nil,
+       let next = Self.descendants(controller.view).compactMap({ $0 as? UIButton })
+         .first(where: { $0.configuration?.title == IOSNativeCopy.nextSeedPhrasePage }) {
+      XCTAssertTrue(next.isEnabled)
+      next.sendActions(for: .touchUpInside)
+    }
+    let button = try XCTUnwrap(matchingButton())
     XCTAssertTrue(button.isEnabled)
     button.sendActions(for: .touchUpInside)
   }
@@ -334,6 +343,12 @@ final class NativeRecoveryTestUI {
     controller.view.layoutIfNeeded()
     return UIGraphicsImageRenderer(bounds: controller.view.bounds).image { _ in
       controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+    }.pngData()!
+  }
+  func captureVerifiedPublicFixture() -> Data {
+    controller.view.layoutIfNeeded()
+    return UIGraphicsImageRenderer(bounds: controller.view.bounds).image { context in
+      controller.view.layer.render(in: context.cgContext)
     }.pngData()!
   }
   static func descendants(_ view: UIView) -> [UIView] {
@@ -1040,7 +1055,7 @@ final class RecoveryTests: XCTestCase {
         .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryShowWords })
       XCTAssertEqual(back.accessibilityLabel, IOSNativeCopy.showWordsAgain)
       back.sendActions(for: .touchUpInside)
-      XCTAssertEqual(descendants().compactMap { $0 as? IOSSecretWordCell }.count, 24)
+      XCTAssertEqual(descendants().compactMap { $0 as? IOSSecretWordCell }.count, 12)
       try ui.click(IOSNativeCopy.wroteAllRecoveryWords)
       let fresh = try XCTUnwrap(descendants().compactMap { $0 as? UITextField }.first)
       XCTAssertEqual(fresh.accessibilityLabel, IOSNativeCopy.enterWord(5))
@@ -1160,9 +1175,15 @@ final class RecoveryTests: XCTestCase {
       }
       wait(for: [shown], timeout: 8)
       try onMain {
+        let intro = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+          .compactMap { $0 as? IOSSeedPhraseIntro }.first)
+        XCTAssertEqual(NativeRecoveryTestUI.descendants(intro)
+          .compactMap { ($0 as? UILabel)?.text },
+          [IOSNativeCopy.phraseTitle, IOSNativeCopy.writeDownRecoveryWordsPaper])
         let notice = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
           .compactMap { $0 as? IOSNativeNoticeRow }.first)
-        XCTAssertEqual(notice.arrangedSubviews.compactMap { ($0 as? UILabel)?.text }, [IOSNativeCopy.writeDownRecoveryWordsDetail])
+        XCTAssertEqual(notice.arrangedSubviews.compactMap { ($0 as? UILabel)?.text },
+          [IOSNativeCopy.writeDownRecoveryWordsWarning])
         XCTAssertNotNil(notice.arrangedSubviews.compactMap { $0 as? UIImageView }.first?.image)
         try ui.click(IOSNativeCopy.wroteAllRecoveryWords)
         ui.controller.view.setNeedsLayout(); ui.controller.view.layoutIfNeeded()
@@ -1190,6 +1211,59 @@ final class RecoveryTests: XCTestCase {
       }
       wait(for: [done], timeout: 8)
     }
+  }
+
+  func testCreatedSeedPhraseUsesTwoTwelveWordPagesWithoutCopyingThePhrase() throws {
+    let shown = expectation(description: "public native seed phrase shown")
+    let done = expectation(description: "public native seed phrase closed")
+    let native = RecoveryFaultNative()
+    native.publicDisplay = true
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .create, native: native,
+        committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
+      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+    }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      func assertPage(_ page: Int) throws {
+        ui.controller.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        ui.controller.view.layoutIfNeeded()
+        let descendants = NativeRecoveryTestUI.descendants(ui.controller.view)
+        let cells = descendants.compactMap { $0 as? IOSSecretWordCell }
+        let first = page * 12 + 1
+        XCTAssertEqual(cells.compactMap(\.accessibilityIdentifier),
+          (0..<6).flatMap { [first + $0, first + 6 + $0] }
+            .map(IOSNativeAccessibilityID.recoveryWord))
+        XCTAssertEqual(cells.map(\.accessibilityValue),
+          (page == 0 ? Array(repeating: "abandon", count: 12)
+            : Array(repeating: "abandon", count: 11) + ["art"]).map(Optional.some))
+        let pages = try XCTUnwrap(descendants.compactMap { $0 as? IOSSeedPhrasePageIndicator }.first)
+        XCTAssertEqual(pages.page, page)
+        XCTAssertEqual(pages.accessibilityValue, IOSNativeCopy.seedPhrasePage(page))
+        XCTAssertTrue(pages.accessibilityTraits.contains(.adjustable))
+        XCTAssertGreaterThanOrEqual(pages.bounds.width, 44)
+        XCTAssertGreaterThanOrEqual(pages.bounds.height, 44)
+        let grid = try XCTUnwrap(descendants.compactMap { $0 as? IOSSecretWordGrid }.first)
+        XCTAssertEqual(grid.columns, 2)
+        XCTAssertEqual((grid.accessibilityElements as? [UIView])?.compactMap(\.accessibilityIdentifier),
+          (first..<(first + 12)).map(IOSNativeAccessibilityID.recoveryWord))
+      }
+
+      try assertPage(0)
+      try ui.click(IOSNativeCopy.nextSeedPhrasePage)
+      try assertPage(1)
+      let pageControl = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? IOSSeedPhrasePageIndicator }.first)
+      pageControl.accessibilityDecrement()
+      try assertPage(0)
+      try ui.click(IOSNativeCopy.nextSeedPhrasePage)
+      try ui.click(IOSNativeCopy.wroteAllRecoveryWords)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? IOSSecretWordCell }.isEmpty)
+      ui.hide()
+    }
+    wait(for: [done], timeout: 8)
   }
 
   func testPublicTitleUsesApprovedLineBoxesWithoutClippingGlyphs() throws {
@@ -3062,8 +3136,8 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(size.height, lineHeight, accuracy: 1)
       XCTAssertFalse(header.titleLabel.adjustsFontSizeToFitWidth)
       let cells = NativeRecoveryTestUI.descendants(ui!.controller.view).filter { $0 is IOSSecretWordCell }
-      XCTAssertEqual(cells.count, 24)
-      XCTAssertEqual((cells.first?.superview?.superview as? IOSSecretWordGrid)?.columns, 3)
+      XCTAssertEqual(cells.count, 12)
+      XCTAssertEqual((cells.first?.superview?.superview as? IOSSecretWordGrid)?.columns, 2)
       try ui!.click(IOSNativeCopy.wroteAllRecoveryWords)
     }
     wait(for: [confirmationFocused], timeout: 2)
@@ -3192,7 +3266,7 @@ final class RecoveryTests: XCTestCase {
     wait(for: [backupFocused], timeout: 2)
     try onMain {
       let texts = NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }
-      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view).filter { $0 is IOSSecretWordCell }.count, 24)
+      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view).filter { $0 is IOSSecretWordCell }.count, 12)
       XCTAssertFalse(texts.contains { $0.contains("recomputation base") })
       XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
       ui!.hide()
@@ -3661,8 +3735,22 @@ final class RecoveryTests: XCTestCase {
             let publicRoles = Set(publicWords.keys)
             let allowed: Bool
             switch name {
-            case "create-grid", "dice-base-grid":
+            case "dice-base-grid":
               allowed = cells.count == 24 && Set(roles) == publicRoles &&
+                cells.allSatisfy { cell in
+                  guard let role = cell.accessibilityIdentifier, let word = publicWords[role] else { return false }
+                  return cell.accessibilityValue == word
+                }
+            case "create-grid-1-12":
+              let expected = Set((1...12).map(IOSNativeAccessibilityID.recoveryWord))
+              allowed = cells.count == 12 && Set(roles) == expected &&
+                cells.allSatisfy { cell in
+                  guard let role = cell.accessibilityIdentifier, let word = publicWords[role] else { return false }
+                  return cell.accessibilityValue == word
+                }
+            case "create-grid-13-24":
+              let expected = Set((13...24).map(IOSNativeAccessibilityID.recoveryWord))
+              allowed = cells.count == 12 && Set(roles) == expected &&
                 cells.allSatisfy { cell in
                   guard let role = cell.accessibilityIdentifier, let word = publicWords[role] else { return false }
                   return cell.accessibilityValue == word
@@ -3680,12 +3768,15 @@ final class RecoveryTests: XCTestCase {
             guard allowed else {
               controller.close(); XCTFail("Public display fixture did not match \(name); no screenshot retained"); return false
             }
-            let attachment = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
+            let attachment = XCTAttachment(data: ui!.captureVerifiedPublicFixture(),
+              uniformTypeIdentifier: "public.png")
             attachment.name = "native-\(name)-\(profile).png"; attachment.lifetime = .keepAlways; add(attachment)
             return true
           }
           if mode == .create {
-            guard capture("create-grid") else { return }
+            guard capture("create-grid-1-12") else { return }
+            try ui!.click(IOSNativeCopy.nextSeedPhrasePage)
+            guard capture("create-grid-13-24") else { return }
             try ui!.click(IOSNativeCopy.wroteAllRecoveryWords)
             guard capture("create-backup-challenge") else { return }
           } else {

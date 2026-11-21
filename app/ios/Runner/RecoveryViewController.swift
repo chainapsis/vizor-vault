@@ -101,6 +101,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var submission: IOSRecoverySubmission?
   private var showingPasscodeDraftWords = false
   private var showingPasscodeWalletStart = false
+  private var seedPhrasePage = 0
   private var closed = false
   private var started = false
   private var disappearanceStarted = false
@@ -374,14 +375,21 @@ final class IOSRecoveryViewController: UIViewController {
     case .diceEntry: focusTarget = renderDiceEntry(session)
     case .revealing:
       focusTarget = addRecoveryBar(IOSNativeCopy.writeDownRecoveryWords, backLabel: IOSNativeCopy.cancel) { [weak self] in self?.close() }
-      addWordCard(session, notice: IOSNativeNoticeRow(text: IOSNativeCopy.writeDownRecoveryWordsDetail,
-        icon: .warning, ink: IOSRecoveryStyle.warning, large: true), title: IOSNativeCopy.seedPhraseCard)
-      let written = addPinnedPrimary(IOSNativeCopy.wroteAllRecoveryWords, minimumHeight: 50) {
-        self.mutate {
-          try session.beginConfirmation()
-          try self.render(); self.scroll.setContentOffset(.zero, animated: false)
+      addSeedPhrasePage(session, notice: IOSNativeNoticeRow(text: IOSNativeCopy.writeDownRecoveryWordsWarning,
+        icon: .warning, ink: IOSRecoveryStyle.warning, large: false))
+      let written = addPinnedPrimary(
+        seedPhrasePage == 0 ? IOSNativeCopy.nextSeedPhrasePage : IOSNativeCopy.wroteAllRecoveryWords,
+        minimumHeight: 50) {
+          self.mutate {
+            if self.seedPhrasePage == 0 {
+              self.seedPhrasePage = 1
+            } else {
+              self.seedPhrasePage = 0
+              try session.beginConfirmation()
+            }
+            try self.render(); self.scroll.setContentOffset(.zero, animated: false)
+          }
         }
-      }
       written.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryBackupWritten
     case .entering, .confirming: focusTarget = try renderInput(session)
     case .reviewingRestoredDraft: focusTarget = renderRestoredDraftReview(session)
@@ -1024,12 +1032,37 @@ final class IOSRecoveryViewController: UIViewController {
       cells: (0..<24).map { IOSRecoveryWordView(session, $0, inPhraseCard: true) }))
   }
 
+  private func addSeedPhrasePage(_ session: IOSRecoverySession, notice: UIView) {
+    columnBottom.constant = -16
+    column.addArrangedSubview(IOSSeedPhraseIntro(body: IOSNativeCopy.writeDownRecoveryWordsPaper))
+    column.setCustomSpacing(20, after: column.arrangedSubviews.last!)
+    if displayIsSafe() { voiceOverNotice.announceIfNeeded() }
+    let start = seedPhrasePage * 12
+    let card = IOSSeedPhraseCard(
+      page: seedPhrasePage,
+      cells: (start..<(start + 12)).map {
+        IOSRecoveryWordView(session, $0, inPhraseCard: true, compactPhrasePage: true)
+      },
+      pageChanged: { [weak self] page in
+        guard let self, page != self.seedPhrasePage else { return }
+        self.seedPhrasePage = page
+        self.mutate {
+          try self.render()
+          self.scroll.setContentOffset(.zero, animated: false)
+        }
+      })
+    column.addArrangedSubview(card)
+    column.setCustomSpacing(20, after: card)
+    column.addArrangedSubview(notice)
+  }
+
   private func wordGrid(_ cells: [UIView]) -> IOSSecretWordGrid {
     if !cells.isEmpty, displayIsSafe() { voiceOverNotice.announceIfNeeded() }
     return IOSSecretWordGrid(cells)
   }
 
   private func showWordsAgain(_ session: IOSRecoverySession) {
+    seedPhrasePage = 0
     mutate { try session.showWordsAgain(); try render(); scroll.setContentOffset(.zero, animated: false) }
   }
 
@@ -1519,26 +1552,129 @@ final class IOSRecoveryTitleBar: UIStackView {
 final class IOSSeedPhraseCard: UIStackView {
   init(title: String?, cells: [UIView]) {
     super.init(frame: .zero)
-    axis = .vertical; spacing = 24
+    configureCard(title: title, cells: cells, maxColumns: 3)
+  }
+
+  init(page: Int, cells: [UIView], pageChanged: @escaping (Int) -> Void) {
+    super.init(frame: .zero)
+    precondition((0...1).contains(page) && cells.count == 12)
+    let heading = IOSNativeTextLabel(size: 18, weight: "SemiBold", lineHeight: 26, tracking: -0.24)
+    heading.text = IOSNativeCopy.seedPhrasePage(page)
+    heading.textColor = IOSRecoveryStyle.phraseWord
+    heading.accessibilityTraits.insert(.header)
+    let pages = IOSSeedPhrasePageIndicator(page: page, changed: pageChanged)
+    let pageHeader = UIStackView(arrangedSubviews: [heading, pages])
+    pageHeader.axis = .horizontal
+    pageHeader.alignment = .center
+    pageHeader.spacing = 16
+    heading.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    pages.setContentHuggingPriority(.required, for: .horizontal)
+    configureCard(title: nil, cells: cells, maxColumns: 2, pageHeader: pageHeader,
+                  columnMajor: true)
+  }
+
+  private func configureCard(
+    title: String?, cells: [UIView], maxColumns: Int, pageHeader: UIView? = nil,
+    columnMajor: Bool = false
+  ) {
+    axis = .vertical; spacing = columnMajor ? 16 : 24
     isLayoutMarginsRelativeArrangement = true
-    directionalLayoutMargins = NSDirectionalEdgeInsets(top: 32, leading: 24, bottom: 32, trailing: 24)
+    directionalLayoutMargins = NSDirectionalEdgeInsets(
+      top: columnMajor ? 24 : 32, leading: 24, bottom: columnMajor ? 24 : 32, trailing: 24)
     backgroundColor = IOSRecoveryStyle.phraseCard
     layer.cornerRadius = 32
     layer.shadowColor = UIColor.black.cgColor
     layer.shadowOpacity = 0.10
     layer.shadowRadius = 8
     layer.shadowOffset = CGSize(width: 0, height: 2)
-    if let title {
+    if let pageHeader {
+      addArrangedSubview(pageHeader)
+    } else if let title {
       let heading = IOSNativeTextLabel(size: 18, weight: "SemiBold", lineHeight: 26, tracking: -0.24)
       heading.text = title; heading.textColor = IOSRecoveryStyle.phraseWord
       heading.accessibilityTraits.insert(.header)
       addArrangedSubview(heading)
       heightAnchor.constraint(greaterThanOrEqualToConstant: 488).isActive = true
     }
-    addArrangedSubview(IOSSecretWordGrid(cells, inPhraseCard: true))
+    addArrangedSubview(IOSSecretWordGrid(cells, inPhraseCard: true,
+      maxColumns: maxColumns, columnMajor: columnMajor))
   }
 
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
+}
+
+final class IOSSeedPhraseIntro: UIStackView {
+  init(body: String) {
+    super.init(frame: .zero)
+    axis = .vertical
+    alignment = .fill
+    spacing = 12
+    let title = IOSNativeTitleLabel(size: 28)
+    title.text = IOSNativeCopy.phraseTitle
+    title.textAlignment = .center
+    title.accessibilityTraits.insert(.header)
+    let detail = IOSNativeTextLabel(size: 14, lineHeight: 20)
+    detail.text = body
+    detail.textColor = IOSRecoveryStyle.body
+    detail.textAlignment = .center
+    detail.numberOfLines = 0
+    addArrangedSubview(title)
+    addArrangedSubview(detail)
+  }
+  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
+}
+
+final class IOSSeedPhrasePageIndicator: UIControl {
+  private let track = CAShapeLayer()
+  private let progress = CAShapeLayer()
+  private let changed: (Int) -> Void
+  private(set) var page: Int
+
+  init(page: Int, changed: @escaping (Int) -> Void) {
+    precondition((0...1).contains(page))
+    self.page = page
+    self.changed = changed
+    super.init(frame: .zero)
+    isAccessibilityElement = true
+    accessibilityLabel = IOSNativeCopy.phraseTitle
+    accessibilityTraits = [.adjustable, .button]
+    widthAnchor.constraint(equalToConstant: 44).isActive = true
+    heightAnchor.constraint(equalToConstant: 44).isActive = true
+    [track, progress].forEach {
+      $0.fillColor = UIColor.clear.cgColor
+      $0.lineWidth = 5
+      $0.lineCap = .round
+      layer.addSublayer($0)
+    }
+    track.strokeColor = IOSRecoveryStyle.phraseNumber.withAlphaComponent(0.35).cgColor
+    progress.strokeColor = IOSRecoveryStyle.success.cgColor
+    addAction(UIAction { [weak self] _ in
+      guard let self else { return }
+      self.changed(self.page == 0 ? 1 : 0)
+    }, for: .touchUpInside)
+    updateAccessibility()
+  }
+  required init?(coder: NSCoder) { nil }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let ring = bounds.insetBy(dx: 4, dy: 4)
+    let path = UIBezierPath(ovalIn: ring).cgPath
+    track.path = path
+    progress.path = path
+    progress.strokeEnd = page == 0 ? 0.5 : 1
+  }
+  override func accessibilityIncrement() {
+    guard page == 0 else { return }
+    changed(1)
+  }
+  override func accessibilityDecrement() {
+    guard page == 1 else { return }
+    changed(0)
+  }
+  private func updateAccessibility() {
+    accessibilityValue = IOSNativeCopy.seedPhrasePage(page)
+    accessibilityHint = page == 0 ? IOSNativeCopy.nextSeedPhrasePage : IOSNativeCopy.walletPINBack
+  }
 }
 
 final class IOSSecretWordHeader: UIStackView {
@@ -2674,14 +2810,18 @@ class IOSSecretWordCell: UIControl {
   private var measuredWidth: CGFloat = 0
   private var currentInput = false
   private let inPhraseCard: Bool
+  private let compactPhrasePage: Bool
   func setCurrentInput(_ active: Bool) {
     currentInput = active
     layer.borderWidth = inPhraseCard ? (isFocused && activation != nil ? 2 : 0) : (active ? 2 : 1)
     layer.borderColor = (inPhraseCard ? IOSRecoveryStyle.phraseWord : active ? IOSRecoveryStyle.heading : IOSRecoveryStyle.divider)
       .resolvedColor(with: traitCollection).cgColor
   }
-  init(position: Int, label: String, inPhraseCard: Bool = false, readWord: @escaping () -> String?, activation: (() -> Void)? = nil) {
+  init(position: Int, label: String, inPhraseCard: Bool = false,
+       compactPhrasePage: Bool = false, readWord: @escaping () -> String?,
+       activation: (() -> Void)? = nil) {
     self.inPhraseCard = inPhraseCard
+    self.compactPhrasePage = compactPhrasePage
     self.position = position; self.readWord = readWord; self.activation = activation
     super.init(frame: .zero)
     backgroundColor = inPhraseCard ? .clear : IOSRecoveryStyle.base
@@ -2724,7 +2864,7 @@ class IOSSecretWordCell: UIControl {
     return attributes
   }
   override var intrinsicContentSize: CGSize {
-    let minimum: CGFloat = inPhraseCard ? 46.75 : (activation == nil ? 40 : 44)
+    let minimum: CGFloat = inPhraseCard ? (compactPhrasePage ? 32 : 46.75) : (activation == nil ? 40 : 44)
     guard bounds.width > 0 else { return CGSize(width: UIView.noIntrinsicMetric, height: inPhraseCard ? minimum : 44) }
     let measured = ((readWord() ?? "") as NSString).boundingRect(
       with: CGSize(width: max(1, bounds.width - wordX - sideInset), height: .greatestFiniteMagnitude),
@@ -2773,6 +2913,14 @@ class IOSSecretWordCell: UIControl {
       withAttributes: [.font: numberFont, .foregroundColor: inPhraseCard ? IOSRecoveryStyle.phraseNumber : IOSRecoveryStyle.secondary])
     word.draw(in: CGRect(x: wordX, y: top, width: width,
       height: max(wordFont.lineHeight, bounds.height - top - 8)), withAttributes: wordAttributes)
+    if inPhraseCard {
+      let divider = UIBezierPath()
+      divider.move(to: CGPoint(x: wordX, y: bounds.height - 0.5))
+      divider.addLine(to: CGPoint(x: bounds.width, y: bounds.height - 0.5))
+      IOSRecoveryStyle.phraseNumber.withAlphaComponent(0.35).setStroke()
+      divider.lineWidth = 1
+      divider.stroke()
+    }
   }
 
 }
@@ -2780,13 +2928,18 @@ class IOSSecretWordCell: UIControl {
 final class IOSSecretWordGrid: UIStackView {
   private let cells: [UIView]
   private let inPhraseCard: Bool
+  private let maxColumns: Int
+  private let columnMajor: Bool
   private(set) var columns = 0
-  init(_ cells: [UIView], inPhraseCard: Bool = false) {
+  init(_ cells: [UIView], inPhraseCard: Bool = false, maxColumns: Int = 3,
+       columnMajor: Bool = false) {
     self.cells = cells
     self.inPhraseCard = inPhraseCard
+    self.maxColumns = max(1, min(3, maxColumns))
+    self.columnMajor = columnMajor
     super.init(frame: .zero)
     axis = .vertical; spacing = inPhraseCard ? 0 : 8
-    rebuild(columns: 3)
+    rebuild(columns: self.maxColumns)
   }
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
   static func columnCount(width: CGFloat, fontScale: CGFloat) -> Int {
@@ -2794,7 +2947,7 @@ final class IOSSecretWordGrid: UIStackView {
   }
   override func layoutSubviews() {
     let scale = IOSRecoveryStyle.font(15, "Medium", compatibleWith: traitCollection).pointSize / 15
-    let count = Self.columnCount(width: bounds.width, fontScale: scale)
+    let count = min(maxColumns, Self.columnCount(width: bounds.width, fontScale: scale))
     if bounds.width > 0, count != columns { rebuild(columns: count) }
     super.layoutSubviews()
   }
@@ -2802,21 +2955,26 @@ final class IOSSecretWordGrid: UIStackView {
     self.columns = columns
     cells.forEach { $0.removeFromSuperview() }
     arrangedSubviews.forEach { removeArrangedSubview($0); $0.removeFromSuperview() }
-    for start in stride(from: 0, to: cells.count, by: columns) {
+    let rows = Int(ceil(Double(cells.count) / Double(columns)))
+    for rowIndex in 0..<rows {
       let row = UIStackView(); row.axis = .horizontal; row.spacing = inPhraseCard ? 4 : 8; row.distribution = .fillEqually
-      for position in start..<min(start + columns, cells.count) { row.addArrangedSubview(cells[position]) }
-      for _ in min(start + columns, cells.count)..<(start + columns) { row.addArrangedSubview(UIView()) }
+      for columnIndex in 0..<columns {
+        let position = columnMajor ? columnIndex * rows + rowIndex : rowIndex * columns + columnIndex
+        row.addArrangedSubview(position < cells.count ? cells[position] : UIView())
+      }
       addArrangedSubview(row)
     }
+    accessibilityElements = cells
   }
 }
 
 private final class IOSRecoveryWordView: IOSSecretWordCell {
   init(_ session: IOSRecoverySession, _ position: Int,
-       passcodeBackDraft: Bool = false, inPhraseCard: Bool = false, activation: (() -> Void)? = nil) {
+       passcodeBackDraft: Bool = false, inPhraseCard: Bool = false,
+       compactPhrasePage: Bool = false, activation: (() -> Void)? = nil) {
     super.init(position: position,
       label: session.phase == .diceBase ? IOSNativeCopy.startingWord(position + 1) : IOSNativeCopy.recoveryWord(position + 1),
-      inPhraseCard: inPhraseCard, readWord: {
+      inPhraseCard: inPhraseCard, compactPhrasePage: compactPhrasePage, readWord: {
         let index = passcodeBackDraft
           ? try? session.passcodeBackWordIndex(at: position)
           : try? session.wordIndex(at: position)

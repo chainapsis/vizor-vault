@@ -342,14 +342,32 @@ class MainActivitySecretLockTest {
         f.parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
         f.parent.layout(0, 0, 375, 812)
-        val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
-        assertEquals(24, cells.size)
+        var cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
+        assertEquals(12, cells.size)
         cells.forEach { cell ->
             assertNull(cell.createAccessibilityNodeInfo().text)
             assertFalse(cell.isSaveEnabled)
             assertFalse(cell.isSaveFromParentEnabled)
         }
         assertEquals("Hide Seed Phrase", overlay.findViewById<View>(R.id.vault_native_phrase_close).contentDescription)
+        assertTrue(descendants(overlay).filterIsInstance<android.widget.TextView>().any {
+            it.text.toString() == "Keep all 24 words in order on paper."
+        })
+        assertEquals("Words 1-12", descendants(overlay).filterIsInstance<android.widget.TextView>()
+            .single { it.text.toString().startsWith("Words ") }.text.toString())
+        assertEquals("Next, words 13-24",
+            overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_next).text)
+        assertTrue(overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_next).performClick())
+        f.parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
+        f.parent.layout(0, 0, 375, 812)
+        cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
+        assertEquals(12, cells.size)
+        assertEquals(listOf(13, 19, 14, 20, 15, 21, 16, 22, 17, 23, 18, 24).map { "Word $it" },
+            cells.map { it.createAccessibilityNodeInfo().contentDescription.toString() })
+        assertEquals("Words 13-24", descendants(overlay).filterIsInstance<android.widget.TextView>()
+            .single { it.text.toString().startsWith("Words ") }.text.toString())
+        assertEquals("Back", overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_back).text)
         assertEquals("Done viewing", overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_done).text)
         f.lock()
         assertTrue(packet.all { it == 0.toByte() })

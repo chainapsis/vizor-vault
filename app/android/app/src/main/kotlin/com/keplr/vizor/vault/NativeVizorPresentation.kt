@@ -37,6 +37,7 @@ internal class NativeVizorStyle(context: Context) {
     val warning = Color.parseColor(if (dark) "#D7B481" else "#825B29")
     val error = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
     val phraseCard = Color.parseColor("#2E3232")
+    val phraseProgress = Color.parseColor("#00A460")
     val controlOutline = Color.rgb(133, 134, 134)
     val crimson = Color.parseColor(if (dark) "#D9718F" else "#A83861")
     val phraseWord = Color.WHITE
@@ -408,8 +409,8 @@ internal fun addNativeVizorCoverMark(cover: FrameLayout) {
             val saved = canvas.save()
             // Keep the public tile identical in hardware and native View.draw captures.
             canvas.clipPath(tileClip)
-            super.onDraw(canvas)
             canvas.drawColor(context.getColor(R.color.vault_launcher_background))
+            super.onDraw(canvas)
             canvas.restoreToCount(saved)
         }
     }.apply {

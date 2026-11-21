@@ -452,6 +452,17 @@
         }
       }
     },
+    "native_phrase_next_page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next, words 13–24"
+          }
+        }
+      }
+    },
     "native_phrase_title": {
       "extractionState": "manual",
       "localizations": {
@@ -481,6 +492,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Anyone with these words can spend your funds. Keep them private and in order. Do not photograph or share this screen."
+          }
+        }
+      }
+    },
+    "native_phrase_words_1_12": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Words 1–12"
+          }
+        }
+      }
+    },
+    "native_phrase_words_13_24": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Words 13–24"
           }
         }
       }
@@ -1185,6 +1218,17 @@
         }
       }
     },
+    "native_recovery_write_paper": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep all 24 words in order on paper."
+          }
+        }
+      }
+    },
     "native_recovery_write_title": {
       "extractionState": "manual",
       "localizations": {
@@ -1192,6 +1236,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Seed Phrase"
+          }
+        }
+      }
+    },
+    "native_recovery_write_warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anyone with them can spend your funds. Do not photograph or share this screen."
           }
         }
       }

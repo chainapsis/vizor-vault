@@ -18,6 +18,7 @@ final class IOSPhraseViewController: UIViewController {
   private var startScheduled = false
   private var started = false
   private var hasShownWords = false
+  private var seedPhrasePage = 0
   private(set) var cancelledByUser = false
   private let voiceOverNotice = IOSRecoveryVoiceOverNotice()
   private var disappearanceStarted = false
@@ -344,10 +345,29 @@ final class IOSPhraseViewController: UIViewController {
     self.header.addArrangedSubview(header)
     let heading = header.titleLabel
     heading.accessibilityIdentifier = IOSNativeAccessibilityID.phraseScreen
-    column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.phraseWarning,
-      icon: .warning, ink: IOSRecoveryStyle.warning, large: true))
-    column.addArrangedSubview(IOSSeedPhraseCard(title: IOSNativeCopy.seedPhraseCard, cells: (0..<24).map { IOSPhraseWordView(words, dictionary, $0) }))
-    let done = button(IOSNativeCopy.doneViewing, filled: true) { self.finish(.success(())) }
+    column.addArrangedSubview(IOSSeedPhraseIntro(body: IOSNativeCopy.writeDownRecoveryWordsPaper))
+    let start = seedPhrasePage * 12
+    let card = IOSSeedPhraseCard(
+      page: seedPhrasePage,
+      cells: (start..<(start + 12)).map { IOSPhraseWordView(words, dictionary, $0) },
+      pageChanged: { [weak self] page in
+        guard let self, page != self.seedPhrasePage else { return }
+        self.seedPhrasePage = page
+        self.render()
+      })
+    column.addArrangedSubview(card)
+    column.addArrangedSubview(IOSNativeNoticeRow(text: IOSNativeCopy.writeDownRecoveryWordsWarning,
+      icon: .warning, ink: IOSRecoveryStyle.warning, large: false))
+    let done = button(seedPhrasePage == 0 ? IOSNativeCopy.nextSeedPhrasePage : IOSNativeCopy.doneViewing,
+      filled: true) { [weak self] in
+        guard let self else { return }
+        if self.seedPhrasePage == 0 {
+          self.seedPhrasePage = 1
+          self.render()
+        } else {
+          self.finish(.success(()))
+        }
+      }
     dock.addArrangedSubview(done)
     done.accessibilityIdentifier = IOSNativeAccessibilityID.phraseDone
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
@@ -448,7 +468,8 @@ final class IOSPhraseViewController: UIViewController {
 }
 private final class IOSPhraseWordView: IOSSecretWordCell {
   init(_ words: IOSPhraseWords, _ dictionary: [String], _ position: Int) {
-    super.init(position: position, label: IOSNativeCopy.recoveryWord(position + 1), inPhraseCard: true, readWord: {
+    super.init(position: position, label: IOSNativeCopy.recoveryWord(position + 1),
+      inPhraseCard: true, compactPhrasePage: true, readWord: {
       guard let index = words.wordIndex(at: position) else { return nil }; return dictionary[index]
     })
     accessibilityIdentifier = IOSNativeAccessibilityID.phraseWord(position + 1)
