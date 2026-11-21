@@ -192,17 +192,20 @@ class VaultSurface extends StatelessWidget {
         );
 }
 
-/// Approved seal artwork, decorative within an explicitly named surface.
+/// Vault lock artwork, decorative within an explicitly named surface.
 class VaultBrandMark extends StatelessWidget {
   const VaultBrandMark({this.size = 40, super.key});
   final double size;
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
-    child: Image.asset(
-      'assets/marks/vault-seal.webp',
-      width: size,
-      height: size,
-      fit: BoxFit.contain,
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(size * .289),
+      child: Image.asset(
+        'assets/marks/vault-lock.webp',
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+      ),
     ),
   );
 }

@@ -20,7 +20,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/figma/
-    - assets/marks/vault-seal.webp
+    - assets/marks/vault-lock.webp
+    - assets/marks/vault-lock-symbol.webp
     - assets/fonts/YoungSerif-OFL.txt
     - assets/artwork/welcome-paper.webp
     - assets/artwork/welcome-night.webp

@@ -73,18 +73,18 @@ final class IOSPrivacyCoverAppearance {
       // This bundled public mark contains no captured or private content.
       if let frameworks = Bundle.main.privateFrameworksURL,
          let mark = UIImage(contentsOfFile: frameworks.appendingPathComponent(
-          "App.framework/flutter_assets/assets/marks/vault-seal.webp").path) {
-        let seal = UIImageView(image: mark)
-        seal.contentMode = .scaleAspectFit
-        seal.layer.cornerRadius = 20; seal.clipsToBounds = true
-        seal.translatesAutoresizingMaskIntoConstraints = false
-        seal.isAccessibilityElement = false
-        cover.addSubview(seal)
+          "App.framework/flutter_assets/assets/marks/vault-lock.webp").path) {
+        let markView = UIImageView(image: mark)
+        markView.contentMode = .scaleAspectFit
+        markView.layer.cornerRadius = 20; markView.clipsToBounds = true
+        markView.translatesAutoresizingMaskIntoConstraints = false
+        markView.isAccessibilityElement = false
+        cover.addSubview(markView)
         NSLayoutConstraint.activate([
-          seal.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
-          seal.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
-          seal.widthAnchor.constraint(equalToConstant: 88),
-          seal.heightAnchor.constraint(equalToConstant: 88),
+          markView.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+          markView.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+          markView.widthAnchor.constraint(equalToConstant: 88),
+          markView.heightAnchor.constraint(equalToConstant: 88),
         ])
       }
     }

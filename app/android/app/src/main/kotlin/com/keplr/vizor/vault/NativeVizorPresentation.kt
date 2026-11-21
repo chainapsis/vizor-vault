@@ -396,10 +396,9 @@ internal fun addNativeVizorCoverMark(cover: FrameLayout) {
             val radius = 20 * resources.displayMetrics.density
             tileClip.reset()
             tileClip.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, Path.Direction.CW)
-            // The approved launcher export has a 186px seal tile centered in 432px
-            // transparent padding. Crop only that padding at draw time.
+            // The adaptive foreground places a 72dp brand tile in its 108dp viewport.
             val image = drawable ?: return
-            val scale = w / (image.intrinsicWidth * (186f / 432f))
+            val scale = w / (image.intrinsicWidth * (72f / 108f))
             imageMatrix = android.graphics.Matrix().apply {
                 setScale(scale, scale)
                 postTranslate((w - image.intrinsicWidth * scale) / 2, (h - image.intrinsicHeight * scale) / 2)
@@ -410,6 +409,7 @@ internal fun addNativeVizorCoverMark(cover: FrameLayout) {
             // Keep the public tile identical in hardware and native View.draw captures.
             canvas.clipPath(tileClip)
             super.onDraw(canvas)
+            canvas.drawColor(context.getColor(R.color.vault_launcher_background))
             canvas.restoreToCount(saved)
         }
     }.apply {
