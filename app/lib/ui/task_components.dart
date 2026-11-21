@@ -490,6 +490,7 @@ class VaultQrPlate extends StatelessWidget {
       final available = math.min(bounds.maxWidth, bounds.maxHeight);
       final extent = math.min(size, available);
       return Center(
+        widthFactor: 1,
         heightFactor: 1,
         child: SizedBox.square(
           key: const ValueKey('qr-plate-square'),

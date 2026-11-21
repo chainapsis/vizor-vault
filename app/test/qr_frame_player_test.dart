@@ -129,6 +129,34 @@ void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
 }
 
 void main() {
+  testWidgets('account frame accessibility bounds match the visible QR plate', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: SizedBox(
+            width: 343,
+            child: QrFramePlayer(
+              frames: _frames(1),
+              label: 'Account QR',
+              isClosed: () => false,
+              maxSide: 244,
+              compactControls: true,
+              semanticsIdentifierForPosition: VaultSemanticIds.qrAccountFrame,
+            ),
+          ),
+        ),
+      ),
+    );
+    final frame = find.bySemanticsIdentifier(
+      VaultSemanticIds.qrAccountFrame(1),
+    );
+    final plate = find.byKey(const ValueKey('qr-plate-square'));
+    expect(tester.getSemantics(frame).rect.size, tester.getSize(plate));
+  });
+
   test(
     'account QR counts plate whitespace once and keeps four modules',
     () async {

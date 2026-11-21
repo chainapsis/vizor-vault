@@ -85,16 +85,22 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
         final side = math.min(widget.maxSide, constraints.maxWidth);
         return QrPresentationLayout(
           maxSide: widget.compactControls ? constraints.maxWidth : side,
-          plate: Semantics(
-            identifier: widget.semanticsIdentifierForPosition?.call(_index + 1),
-            container: true,
-            label: widget.preparing
-                ? ScreenCopy.preparingQr
-                : ScreenCopy.qrFrameSemantics(widget.label, _index + 1, count),
-            image: !widget.preparing,
-            child: ExcludeSemantics(
-              child: Center(
-                heightFactor: 1,
+          plate: Center(
+            heightFactor: 1,
+            child: Semantics(
+              identifier: widget.semanticsIdentifierForPosition?.call(
+                _index + 1,
+              ),
+              container: true,
+              label: widget.preparing
+                  ? ScreenCopy.preparingQr
+                  : ScreenCopy.qrFrameSemantics(
+                      widget.label,
+                      _index + 1,
+                      count,
+                    ),
+              image: !widget.preparing,
+              child: ExcludeSemantics(
                 child: VaultQrPlate(
                   size: side,
                   padding: widget.platePadding,
