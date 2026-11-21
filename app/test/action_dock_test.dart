@@ -47,7 +47,7 @@ void main() {
       ('phrase', 'Slide to view Seed Phrase', 'View Seed Phrase'),
       ('address', 'Close', null),
       ('request', 'Cancel scan', null),
-      ('preparation', 'Check my phone protection', null),
+      ('preparation', 'Continue', null),
       ('protection', 'Create Wallet', null),
       ('removal', 'Slide to remove', 'Remove wallet'),
       ('storage', 'Check again', null),

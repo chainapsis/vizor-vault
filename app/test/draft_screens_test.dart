@@ -120,7 +120,7 @@ void main() {
     expect(
       t.getRect(find.byKey(const ValueKey('receive'))).top,
       greaterThanOrEqualTo(
-        t.getRect(find.byKey(const ValueKey('connect'))).bottom + 11,
+        t.getRect(find.byKey(const ValueKey('connect'))).bottom + 10,
       ),
     );
     for (final title in ['Connect wallet', 'Check address']) {

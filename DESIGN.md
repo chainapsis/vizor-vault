@@ -62,7 +62,7 @@ Typography follows the approved Vizor visual language: locally bundled Young Ser
 Young Serif is the Google Fonts `ofl/youngserif/YoungSerif-Regular.ttf` build at commit `447b80922b0da6c69353c337337590dd8e24217a`, pinned with its SHA-256 and OFL in `app/assets/fonts/YoungSerif-source.md`. Flutter and both native platforms load the same bundled bytes; board parity renders must use this file rather than a remote CSS font or a different upstream build.
 
 - **Brand display:** Figma-migrated Welcome uses the supplied Vizor logo and Geist Medium20 Vault lockup on #0F0F0F, followed by **Vault in your hands** in bundled Young Serif Regular56/1.02 with -1.68 tracking. Its New Vault and Import Vault actions use Geist Medium16 and preserve the existing create/restore destinations. The Seed Phrase and Confirm backup screens use the shared title bar and the native recovery styles below. The native recovery bar wraps its title in both appearances and grows for large text.
-- **Screen title bars:** Geist SemiBold 18/26, letter spacing -0.24, centered on the screen ground in a minimum74-point bar. The existing title and action meanings are unchanged. Back uses the exported24-point chevron in a44×50 slot12points from the leading edge; X task-close actions keep their position and labels. Titles wrap between symmetric control clearances. The bar grows to fit larger text. Content headings retain Young Serif regular and section/supporting headings retain Geist. Home uses the approved vector dial while retaining the compact account header; it does not add balances, activity or a Welcome headline.
+- **Screen title bars:** Geist SemiBold 18/26, letter spacing -0.24, centered on the screen ground in a minimum74-point bar. The existing title and action meanings are unchanged. Back uses the exported24-point chevron in a44×50 slot12points from the leading edge; X task-close actions keep their position and labels. Titles wrap between symmetric control clearances. The bar grows to fit larger text. Content headings retain Young Serif regular and section/supporting headings retain Geist. Home keeps its compact account header above the castle-and-lock hero; it does not add balances, activity or a Welcome headline.
 - **Reading and controls:** Geist regular 16/24 for instructions and 16/22 for support, with medium 16 action labels. Headline amounts use Young Serif regular 32/38. Supporting monetary values use Geist Mono 14; all monetary rendering preserves exact integer-zatoshi facts and tabular figures where supported.
 - **Verified values:** Geist Mono, LTR for addresses and identifiers; primary full addresses use 15/24 and supporting identifiers retain 13/1.6. Full values wrap; never ellipsize a value the user must verify.
 - **Status display:** Young Serif regular 28/32 with lining figures for status, warning and error titles, with a separate status mark and cause. It scales with text; a title never supplies evidence of a completed native operation.
@@ -189,7 +189,7 @@ No scroll indicator is displayed anywhere, including platform-injected indicator
 
 ## Welcome composition
 
-Welcome has full-bleed #0F0F0F ground with the supplied Vizor logo and the catalogue's Vault lockup word in Geist Medium20. The approved headline **Vault in your hands** is Young Serif Regular56/1.02 with -1.68 tracking, centered in 313 points on the 393x852 reference. This is the current Welcome-only exception to the security-slogan restriction; the old catchphrase and knight composition are retired.
+Welcome has full-bleed #0F0F0F ground with the supplied Vizor logo and the catalogue's Vault lockup word in Geist Medium20. The approved headline **Vault in your hands** is Young Serif Regular56/1.02 with -1.68 tracking, centered within 361 points on the 393×852 reference. At the default text size the first line reads **Vault in your** and the second reads **hands**. On smaller screens the available width is the viewport minus 32 points, and enlarged text can wrap further. This is the current Welcome-only exception to the security-slogan restriction; the old catchphrase and knight composition are retired.
 
 **New Vault** and **Import Vault** are centered, 240 wide and at least50 high with a16-point gap. They use Geist Medium16. New Vault has the approved #9CA1AE→#3C3C43 gradient, 2-point white border and #E5E6E9 label; Import Vault has rgba(247,247,247,.12) fill and #F7F7F7 label. Controls grow with platform text scale. Testnet retains its centered caution treatment on this dark ground. All normal-size actions clear the bottom safe inset without scrolling; long notices and large text scroll below the status safe area.
 
@@ -547,48 +547,33 @@ key retains its glyph. Press feedback starts on touch-down.
 
 ### Setup introduction
 
-Create and Import both show **How Vizor Vault works**, then Prepare, before the
-existing protection check and native recovery entry. The introduction uses the
-exported wallet icon, offline/online badges and arrows; the blank Vault app icon
-is intentional. Informational reading text uses Geist16/25 and section titles
-Geist18/26. SetupPage keeps the shared top bar and a fixed action dock outside
-its edge-faded scrollable content. SetupButton uses the migrated50-point minimum
-and one identified semantics owner for label, enabled state, focus and tap; the
-shared button retains pointer/keyboard activation. Large text grows and scrolls
-without clipping.
-These presentation steps do not claim setup authority or change native admission.
+New Vault and Import Vault share the two-phone introduction. Above the role
+descriptions, show the supplied illustration of the two phones. Phone 1 is the
+online Vizor Wallet that views balances and transactions. Phone 2 is Vizor
+Vault, which holds the Seed Phrase offline and signs requests. Use each app’s
+own icon and a separate status badge in the explanation. Keep reading text at
+Geist 16/25, section titles at Geist 18/26 and the primary action in a fixed
+dock. Content can scroll when type grows.
 
-Prepare uses three32-point advice marks: screen-lock configuration is observed,
-while OS-update and paper checks are local tap acknowledgements only. Its dark
-offline card has tappable50-point radio controls. Only observed On/Off states
-are named; unknown radios have no state label. Android derives Cellular Off
-only from airplane mode On. iPhone retains unknown state and shows the approved
-Control Center instruction. These checks never gate key protection or setup.
+Prepare uses the Vault icon above a vertical checklist. Screen-lock status
+comes from the operating system. The OS update and paper checks are local
+acknowledgements. Each connection row opens its existing settings action.
+Continue opens an offline confirmation sheet. Android shows available radio
+observations. iPhone offers Control Center guidance and leaves radio values
+unknown. Acknowledging the sheet starts the existing protection probe. The
+acknowledgement never supplies a radio observation or a protection profile.
 
-The device-readiness screen displays the existing capability probe with a234-point
-ring and centered Geist18/26 status; at large text the circle grows within the page width so every word stays whole. It introduces no scoring, extra probe or
-timeout. Reduced motion keeps a static quarter ring. The result is presented only
-after that same native probe settles.
+While the probe runs, show the pink lock in a 258-point progress ring on dark
+ground. Reduced motion uses a static quarter ring. The scoreless result groups
+the observed phone screen lock and radio settings under **Checked**, with unknown settings under **Check manually**. The native protection profile appears with a shield below the headline. **About this check** opens a sheet explaining the observation limits and showing the measured profile and its recheck action.
+Display the actual protection profile or failure status in full. Only the
+original native key-protection result controls admission. Keep retry, details
+and alternate creation options available through their existing actions.
 
-
-The readiness result has no numeric score. **Device protected** alone decides
-pass/fail from the current capability result; connection rows are advice. Not ready and an On value on Prepare include the warning glyph in their caution ink; color alone is not their status.
-The half-ring shows the share of four confirmed-fine rows (or a short caution
-segment on failure), with Good/Not ready in the corresponding accessible ink. The status label follows below the arc rather than overlapping its caps, and may grow with text.
-The full observed protection name stacks under its label when necessary; no
-verified value is shrunk or truncated. Check again refreshes both the same
-capability probe and connection observations; existing Details and Other options
-remain reachable. Create Wallet/Import Wallet retain native admission checks.
-
-
-After the existing native setup and opened-inventory proof, **Vault is ready**
-replaces the former Home setup-completed notice. By user decision, it has no
-Back action and no route to the already committed setup steps. Open my vault enters Home and shows
-the existing first-wallet introduction when eligible. The exported184-point
-shield-circle composition and two SetupAdviceRow blocks use approved text;
-Open my vault uses the shared button with its chevron after the label. This
-screen adds no read, persistence or claim of new custody authority.
-
+After native setup and the opened-inventory check succeed, center the pink
+lock above the two-line **Your Vault is Ready**. The fixed **Continue** button opens Home and
+the existing first-wallet introduction when eligible. The saved-wallet
+completion page has no Back action.
 
 Connect Vizor Wallet uses the draft's three phone groups. Its primary reveal
 control is a50-point button, with the same selected-wallet/viewing, busy,

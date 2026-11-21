@@ -7,7 +7,7 @@ import 'package:vault/data/screen_lock_advice_service.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/connection_state_controller.dart';
 import 'package:vault/ui/prepare_screen.dart';
-import 'package:vault/ui/vault_icon.dart';
+import 'package:vault/ui/app_controller.dart' show AppStage;
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/connection_state_fake.dart';
@@ -102,6 +102,9 @@ void main() {
     testWidgets(
       'Prepare keeps manual checks advisory and all radio controls reachable $brightness',
       (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
         tester.view.physicalSize = const Size(393, 852);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
@@ -132,13 +135,13 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(
-          find.text('Check my phone protection').hitTestable(),
-          findsOneWidget,
-        );
+        expect(find.text('Continue').hitTestable(), findsOneWidget);
         final action = tester.widget<FilledButton>(find.byType(FilledButton));
         expect(action.onPressed, isNotNull);
-        for (final label in ['Update the OS', 'Prepare pen & paper']) {
+        for (final label in [
+          'Check the latest system update',
+          'Prepare pen & paper',
+        ]) {
           final row = find.ancestor(
             of: find.text(label),
             matching: find.byType(InkWell),
@@ -149,8 +152,8 @@ void main() {
         await tester.pump();
         for (final label in [
           'Cellular',
-          'Bluetooth',
           'Wi-Fi',
+          'Bluetooth',
           'Airplane Mode',
         ]) {
           await tester.tap(find.bySemanticsLabel(label));
@@ -158,23 +161,72 @@ void main() {
         }
         expect(fake.targets, [
           ConnectionSettingsTarget.cellular,
-          ConnectionSettingsTarget.bluetooth,
           ConnectionSettingsTarget.wifi,
+          ConnectionSettingsTarget.bluetooth,
           ConnectionSettingsTarget.airplane,
         ]);
-        expect(
-          find.byWidgetPredicate(
-            (widget) =>
-                widget is VaultIcon && widget.glyph == VaultGlyph.warning,
-          ),
-          findsOneWidget,
-          reason: 'Airplane Mode On is a caution value.',
-        );
+        final phase = rig.app.stage;
+        await tester.tap(find.text('Continue'));
+        await tester.pumpAndSettle();
+        expect(find.text('Did you set your phone offline?'), findsOneWidget);
+        expect(rig.app.stage, phase);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, phase);
+        await tester.tap(find.text('Continue'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('My phone is offline'));
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.protection);
         expect(rig.recovery.calls, isEmpty);
         expect(tester.takeException(), isNull);
       },
     );
   }
+  testWidgets(
+    'confirmed radio activity keeps a neutral action reachable at 200 percent',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final rig = RetirementRig()..empty();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      await rig.app.begin();
+      rig.app.continueSetupIntroduction();
+      final fake = ConnectionFake()
+        ..result = const ConnectionObservation(
+          support: ConnectionSupport.observed,
+          airplaneMode: ConnectionSetting.off,
+          wifi: ConnectionSetting.on,
+          bluetooth: ConnectionSetting.unknown,
+          usbDebugging: UsbDebuggingSetting.unknown,
+        );
+      final connection = ConnectionStateController(fake)
+        ..onLifecycle(AppLifecycleState.resumed);
+      addTearDown(connection.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: PreparationScreen(
+            controller: rig.app,
+            connectionState: connection,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('My phone is offline'), findsNothing);
+      await tester.tap(find.text('Continue').hitTestable());
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.protection);
+      expect(connection.observation.wifi, ConnectionSetting.on);
+    },
+  );
   testWidgets(
     'iPhone unknown icons make no On/Off claim and show Control Center advice',
     (tester) async {

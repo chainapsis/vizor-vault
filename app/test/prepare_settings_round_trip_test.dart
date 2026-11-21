@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/connection_state_service.dart';
 import 'package:vault/ui/app_controller.dart';
@@ -10,7 +13,6 @@ import 'dart:async';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/connection_state_controller.dart';
 import 'package:vault/ui/product_shell.dart';
-import 'package:vault/ui/setup_components.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/connection_state_fake.dart';
@@ -72,7 +74,10 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          for (final text in ['Update the OS', 'Prepare pen & paper']) {
+          for (final text in [
+            'Check the latest system update',
+            'Prepare pen & paper',
+          ]) {
             await tester.tap(find.text(text));
           }
           await tester.pump();
@@ -99,17 +104,26 @@ void main() {
           expect(rig.app.setupIntroductionPending, isFalse);
           expect(rig.app.setupMode, mode);
           expect(find.byType(PreparationScreen), findsOneWidget);
-          for (final text in ['Update the OS', 'Prepare pen & paper']) {
+          for (final text in [
+            'Check the latest system update',
+            'Prepare pen & paper',
+          ]) {
+            final step = find.ancestor(
+              of: find.text(text),
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is Semantics && widget.properties.checked != null,
+                description: 'checked setup step semantics',
+              ),
+            );
+            expect(step, findsOneWidget);
             expect(
               tester
-                  .widget<SetupAdviceRow>(
-                    find.ancestor(
-                      of: find.text(text),
-                      matching: find.byType(SetupAdviceRow),
-                    ),
-                  )
-                  .checked,
-              isTrue,
+                  .getSemantics(step)
+                  .getSemanticsData()
+                  .flagsCollection
+                  .isChecked,
+              CheckedState.isTrue,
             );
           }
           expect(service.reads, reads + 1);

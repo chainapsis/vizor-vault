@@ -10,10 +10,12 @@ import 'connection_state_controller.dart';
 import 'copy/controller_copy.dart';
 import 'copy/screen_copy.dart';
 import 'design_tokens.dart';
+import 'how_it_works_screen.dart' show SetupPhoneIcon;
 import 'setup_components.dart';
 import 'task_components.dart';
 import 'vault_icon.dart';
 import 'vault_semantic_ids.dart';
+import 'vault_sheet.dart';
 
 class PreparationScreen extends StatefulWidget {
   const PreparationScreen({
@@ -34,6 +36,7 @@ class _PreparationScreenState extends State<PreparationScreen>
   ScreenLockAdvice _lock = ScreenLockAdvice.unknown;
   bool _updated = false, _paper = false;
   int _epoch = 0;
+  bool _showingConfirmation = false;
   @override
   void initState() {
     super.initState();
@@ -65,50 +68,222 @@ class _PreparationScreenState extends State<PreparationScreen>
     super.dispose();
   }
 
+  Future<void> _confirmOffline() async {
+    if (_showingConfirmation || widget.controller.busy) return;
+    _showingConfirmation = true;
+    try {
+      final accepted = await showVaultSheet<bool>(
+        context,
+        builder: (sheetContext, onClose) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
+              child: VaultSheetContents(
+                title: ScreenCopy.confirmOffline,
+                onClose: onClose,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      ScreenCopy.offlineExplanation,
+                      style: setupBodyStyle(sheetContext),
+                    ),
+                    const SizedBox(height: 16),
+                    _OfflineAdvice(
+                      state: widget.connectionState,
+                      openSettings: widget.controller.openPreparationSettings,
+                      enabled: !widget.controller.busy,
+                      horizontal: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                VaultSheetTokens.side,
+                0,
+                VaultSheetTokens.side,
+                VaultSheetTokens.bottom,
+              ),
+              child: ListenableBuilder(
+                listenable:
+                    widget.connectionState ?? const AlwaysStoppedAnimation(0),
+                builder: (context, _) {
+                  final observation = widget.connectionState?.observation;
+                  final radioOn =
+                      observation != null &&
+                      [
+                        observation.wifi,
+                        observation.bluetooth,
+                        observation.cellular,
+                      ].contains(ConnectionSetting.on);
+                  return SetupButton(
+                    label: radioOn
+                        ? ScreenCopy.continueAction
+                        : ScreenCopy.offlineAcknowledgement,
+                    identifier: VaultSemanticIds.setupConfirmOffline,
+                    onPressed: () => Navigator.of(sheetContext).pop(true),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true ||
+          !mounted ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+          widget.controller.busy ||
+          widget.controller.stage != AppStage.checklist ||
+          widget.controller.setupIntroductionPending) {
+        return;
+      }
+      await widget.controller.inspectProtection();
+    } finally {
+      _showingConfirmation = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) => SetupPage(
     title: ScreenCopy.prepareVaultPhone,
     onBack: () => unawaited(widget.controller.goBack()),
     action: SetupButton(
-      label: ScreenCopy.checkMyPhoneProtection,
+      label: ScreenCopy.continueAction,
       identifier: VaultSemanticIds.setupCheckProtection,
-      onPressed: widget.controller.busy
-          ? null
-          : widget.controller.inspectProtection,
+      onPressed: widget.controller.busy ? null : _confirmOffline,
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SetupAdviceRow(
-          title: ScreenCopy.setPhonePasscode,
-          description: ScreenCopy.setScreenLockAdvice,
-          checked: _lock == ScreenLockAdvice.unknown
-              ? null
-              : _lock == ScreenLockAdvice.set,
+        const Center(
+          child: SetupPhoneIcon(online: false, badge: true, size: 76),
         ),
         const SizedBox(height: 20),
-        SetupAdviceRow(
-          title: ScreenCopy.updatePhoneOs,
-          description: ScreenCopy.updatePhoneOsAdvice,
-          checked: _updated,
-          onTap: () => setState(() => _updated = !_updated),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 260),
+            child: Text(
+              ScreenCopy.increaseVaultSecurity,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: VaultType.brandFamily,
+                fontSize: 34,
+                height: 1.08,
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+            ),
+          ),
         ),
         const SizedBox(height: 20),
-        SetupAdviceRow(
-          title: ScreenCopy.preparePaper,
-          description: ScreenCopy.preparePaperAdvice,
-          checked: _paper,
-          onTap: () => setState(() => _paper = !_paper),
-        ),
-        const SizedBox(height: 28),
-        _OfflineAdvice(
-          state: widget.connectionState,
-          openSettings: widget.controller.openPreparationSettings,
-          enabled: !widget.controller.busy,
+        Stack(
+          children: [
+            Positioned(
+              left: 19,
+              top: 24,
+              bottom: 24,
+              width: 2,
+              child: ColoredBox(color: context.mutedIcon),
+            ),
+            Column(
+              children: [
+                _StepRow(
+                  glyph: VaultGlyph.lock,
+                  label: ScreenCopy.setPhonePasscode,
+                  description: ScreenCopy.setScreenLockAdvice,
+                  checked: _lock == ScreenLockAdvice.unknown
+                      ? null
+                      : _lock == ScreenLockAdvice.set,
+                ),
+                _StepRow(
+                  glyph: VaultGlyph.settings,
+                  label: ScreenCopy.updatePhoneOs,
+                  checked: _updated,
+                  onTap: () => setState(() => _updated = !_updated),
+                ),
+                _StepRow(
+                  glyph: VaultGlyph.document,
+                  label: ScreenCopy.preparePaper,
+                  checked: _paper,
+                  onTap: () => setState(() => _paper = !_paper),
+                ),
+                _OfflineAdvice(
+                  state: widget.connectionState,
+                  openSettings: widget.controller.openPreparationSettings,
+                  enabled: !widget.controller.busy,
+                ),
+              ],
+            ),
+          ],
         ),
       ],
     ),
   );
+}
+
+class _StepRow extends StatelessWidget {
+  const _StepRow({
+    required this.glyph,
+    required this.label,
+    this.description,
+    this.checked,
+    this.onTap,
+  });
+  final VaultGlyph glyph;
+  final String label;
+  final String? description;
+  final bool? checked;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final row = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 50),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 20,
+              backgroundColor: checked == true
+                  ? colors.primary
+                  : context.raisedSurface,
+              child: VaultIcon(
+                checked == true ? VaultGlyph.check : glyph,
+                size: 23,
+                color: checked == true ? colors.onPrimary : colors.onSurface,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: setupBodyStyle(context, weight: FontWeight.w500),
+                  ),
+                  if (description != null)
+                    Text(
+                      description!,
+                      style: setupBodyStyle(context, secondary: true),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return Semantics(
+      checked: checked,
+      button: onTap == null ? null : true,
+      child: onTap == null ? row : InkWell(onTap: onTap, child: row),
+    );
+  }
 }
 
 class _OfflineAdvice extends StatelessWidget {
@@ -116,9 +291,11 @@ class _OfflineAdvice extends StatelessWidget {
     required this.state,
     required this.openSettings,
     required this.enabled,
+    this.horizontal = false,
   });
   final ConnectionStateController? state;
   final bool enabled;
+  final bool horizontal;
   final Future<void> Function(Future<bool> Function()) openSettings;
   void _open(BuildContext context, ConnectionSettingsTarget target) {
     if (state?.service.support == ConnectionSupport.observed) {
@@ -149,83 +326,82 @@ class _OfflineAdvice extends StatelessWidget {
       final observation =
           state?.observation ??
           const ConnectionObservation.unknown(ConnectionSupport.staticOnly);
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: AppColors.lightPrimary,
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: VaultSheetTokens.shadows,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                ScreenCopy.setPhoneOffline,
-                style: setupHeadingStyle(context)
-                    .copyWith(color: AppColors.lightBase),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                ScreenCopy.phoneOfflineAdvice,
-                style: setupBodyStyle(context)
-                    .copyWith(color: AppColors.darkBody),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final (target, glyph, label, value) in [
-                    (
-                      ConnectionSettingsTarget.cellular,
-                      VaultGlyph.cellular,
-                      ScreenCopy.cellular,
-                      observation.cellular,
-                    ),
-                    (
-                      ConnectionSettingsTarget.bluetooth,
-                      VaultGlyph.bluetooth,
-                      ScreenCopy.bluetooth,
-                      observation.bluetooth,
-                    ),
-                    (
-                      ConnectionSettingsTarget.wifi,
-                      VaultGlyph.wifi,
-                      ScreenCopy.wifi,
-                      observation.wifi,
-                    ),
-                    (
-                      ConnectionSettingsTarget.airplane,
-                      VaultGlyph.airplane,
-                      ScreenCopy.airplaneMode,
-                      observation.airplaneMode,
-                    ),
-                  ])
-                    Expanded(
-                      child: _ConnectionControl(
-                        target: target,
-                        glyph: glyph,
-                        label: label,
-                        value: value,
-                        onTap: enabled ? () => _open(context, target) : null,
-                      ),
-                    ),
-                ],
-              ),
-              if (state?.settingsFailure case final failure?) ...[
-                const SizedBox(height: 12),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    controllerMessageText(failure),
-                    style: setupBodyStyle(context)
-                        .copyWith(color: AppColors.lightBase),
-                  ),
-                ),
-              ],
-            ],
+      final controls = [
+        for (final (target, glyph, label, instruction, value) in [
+          (
+            ConnectionSettingsTarget.cellular,
+            VaultGlyph.cellular,
+            ScreenCopy.cellular,
+            ScreenCopy.turnOffCellular,
+            observation.cellular,
           ),
-        ),
+          (
+            ConnectionSettingsTarget.wifi,
+            VaultGlyph.wifi,
+            ScreenCopy.wifi,
+            ScreenCopy.turnOffWifi,
+            observation.wifi,
+          ),
+          (
+            ConnectionSettingsTarget.bluetooth,
+            VaultGlyph.bluetooth,
+            ScreenCopy.bluetooth,
+            ScreenCopy.turnOffBluetooth,
+            observation.bluetooth,
+          ),
+          (
+            ConnectionSettingsTarget.airplane,
+            VaultGlyph.airplane,
+            ScreenCopy.airplaneMode,
+            ScreenCopy.turnOnAirplane,
+            observation.airplaneMode,
+          ),
+        ])
+          _ConnectionControl(
+            target: target,
+            glyph: glyph,
+            label: label,
+            instruction: instruction,
+            value: value,
+            horizontal: horizontal,
+            onTap: enabled ? () => _open(context, target) : null,
+          ),
+      ];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (horizontal)
+            LayoutBuilder(
+              builder: (context, bounds) {
+                final columns =
+                    bounds.maxWidth /
+                            MediaQuery.textScalerOf(context).scale(16) <
+                        15
+                    ? 2
+                    : 4;
+                return Wrap(
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final control in controls)
+                      SizedBox(
+                        width: bounds.maxWidth / columns,
+                        child: control,
+                      ),
+                  ],
+                );
+              },
+            )
+          else
+            ...controls,
+          if (state?.settingsFailure case final failure?)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                controllerMessageText(failure),
+                style: setupBodyStyle(context),
+              ),
+            ),
+        ],
       );
     },
   );
@@ -236,12 +412,15 @@ class _ConnectionControl extends StatelessWidget {
     required this.target,
     required this.glyph,
     required this.label,
+    required this.instruction,
+    required this.horizontal,
     required this.value,
     required this.onTap,
   });
   final ConnectionSettingsTarget target;
   final VaultGlyph glyph;
-  final String label;
+  final String label, instruction;
+  final bool horizontal;
   final ConnectionSetting value;
   final VoidCallback? onTap;
   @override
@@ -261,48 +440,55 @@ class _ConnectionControl extends StatelessWidget {
       enabled: onTap != null,
       excludeSemantics: true,
       onTap: onTap,
-      child: Opacity(
-        opacity: onTap == null ? .38 : 1,
-        child: Column(
-          children: [
-            Material(
-              color: airplaneOn
-                  ? AppColors.offlineAirplaneFill
-                  : AppColors.cameraTrack,
-              shape: const CircleBorder(),
-              child: InkWell(
-                onTap: onTap,
-                customBorder: const CircleBorder(),
-                child: SizedBox.square(
-                  dimension: 50,
-                  child: VaultIcon(glyph, size: 30, color: AppColors.lightBase),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Flex(
+            direction: horizontal ? Axis.vertical : Axis.horizontal,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircleAvatar(
+                radius: horizontal ? 24 : 20,
+                backgroundColor: airplaneOn
+                    ? AppColors.offlineAirplaneFill
+                    : context.raisedSurface,
+                child: VaultIcon(
+                  glyph,
+                  size: 23,
+                  color: airplaneOn
+                      ? AppColors.lightHeading
+                      : Theme.of(context).colorScheme.onSurface,
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            if (status != null)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (value == ConnectionSetting.on) ...[
-                    const VaultIcon(
-                      VaultGlyph.warning,
-                      size: 14,
-                      color: AppColors.cautionInkDark,
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  Text(
-                    status,
-                    style: setupBodyStyle(context).copyWith(
-                      color: value == ConnectionSetting.on
-                          ? AppColors.cautionInkDark
-                          : AppColors.darkBody,
-                    ),
+              if (horizontal) ...[
+                const SizedBox(height: 6),
+                Text(
+                  status ?? label,
+                  textAlign: TextAlign.center,
+                  style: setupBodyStyle(context, secondary: true),
+                ),
+              ] else ...[
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    instruction,
+                    style: setupBodyStyle(context, weight: FontWeight.w500),
                   ),
+                ),
+                if (status != null) ...[
+                  if (value == ConnectionSetting.on && !airplaneOn)
+                    VaultIcon(
+                      VaultGlyph.warning,
+                      size: 16,
+                      color: context.warningMark,
+                    ),
+                  const SizedBox(width: 4),
+                  Text(status, style: setupBodyStyle(context, secondary: true)),
                 ],
-              ),
-          ],
+              ],
+            ],
+          ),
         ),
       ),
     );

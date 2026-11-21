@@ -20,19 +20,12 @@ abstract final class ScreenCopy {
   static const verificationSetting = 'One-time address verification';
   static const settingOff = 'Off';
   static const prepareVaultPhone = 'Prepare Vault Phone';
-  static const setPhonePasscode = 'Set a passcode';
+  static const setPhonePasscode = 'Set a system passcode';
   static const setScreenLockAdvice =
       'Set a screen lock for this phone before you create a wallet.';
-  static const updatePhoneOs = 'Update the OS';
-  static const updatePhoneOsAdvice =
-      'Check the latest system update for your system.';
+  static const updatePhoneOs = 'Check the latest system update';
   static const preparePaper = 'Prepare pen & paper';
-  static const preparePaperAdvice =
-      'Vault won’t let you copy a Seed Phrase, so you will need to write this down.';
   static const setPhoneOffline = 'Set this phone offline';
-  static const phoneOfflineAdvice =
-      'This phone must stay offline for a proper security, so your Keys stay safe.';
-  static const checkMyPhoneProtection = 'Check my phone protection';
   static const openControlCenterAdvice =
       'Open Control Center and turn on Airplane Mode.';
   static const settingOn = 'On';
@@ -41,15 +34,16 @@ abstract final class ScreenCopy {
   static const wifi = 'Wi-Fi';
   static const airplaneMode = 'Airplane Mode';
   static const readinessResult = 'Readiness check result';
-  static const readinessGood = 'Good';
-  static const readinessNotReady = 'Not ready';
-  static const phoneCanBeVault = 'This phone can be a vault';
+  static const phoneCanBeVault = 'This phone\nis ready to be a Vault';
   static const phoneCannotBeVault = 'This phone can’t be a vault yet';
   static const disabled = 'Disabled';
   static const checkInSettings = 'Check in Settings';
-  static const deviceProtected = 'Device protected';
+  static const phoneScreenLock = 'Phone screen lock';
+  static const enabled = 'Enabled';
   static const checkAgain = 'Check again';
-  static const seeDetails = 'See details';
+  static const aboutThisCheck = 'About this check';
+  static const aboutReadiness =
+      'Use this phone only for Vault. Install system updates, then turn off Wi-Fi, mobile data and Bluetooth. Vault can’t tell whether this phone is fully offline or has been tampered with.';
   static const extraSecurityOptions = 'Extra security options';
   static const createWalletAction = 'Create Wallet';
   static const importWalletAction = 'Import Wallet';
@@ -71,34 +65,30 @@ abstract final class ScreenCopy {
       "Point Vizor Wallet's camera at this screen.";
   static String setBirthdate(String month) => 'Set the birth date to $month';
   static const importWalletFromVault = 'Import Wallet from the Vault';
-  static const vaultIsReady = 'Vault is ready';
-  static const yourVaultIsReady = 'Your vault is ready';
-  static const keepReadyPhoneOffline = 'Keep this phone offline';
-  static const keepReadyPhoneOfflineAdvice =
-      'Leave airplane mode on. Vault never needs a connection.';
-  static const phoneHoldsSeedphrase = 'This phone holds the Seed Phrase';
-  static const phoneHoldsSeedphraseAdvice =
-      'Your keys stay on this phone. Keep your written backup somewhere safe.';
-  static const openMyVault = 'Open my vault';
+  static const yourVaultIsReady = 'Your Vault is Ready';
   static const deviceReadinessCheck = 'Device readiness check';
-  static const checkingYourDevice = 'Checking your device';
-  static const checkingPhoneProtection =
-      'Checking how this phone can protect your keys';
+  static const checkingPhoneProtection = 'Checking your phone readiness…';
+  static const viewBalanceAndTransactions =
+      'Can view your balance and transactions';
+  static const cannotSignOrSpend = 'Can’t sign or spend';
+  static const cannotViewSeedPhrase = 'Can’t view your Seed Phrase';
+  static const increaseVaultSecurity = 'Increase your Vault Security';
+  static const turnOffCellular = 'Turn off Cellular';
+  static const turnOffWifi = 'Turn off Wi-Fi';
+  static const turnOffBluetooth = 'Turn off Bluetooth';
+  static const turnOnAirplane = 'Turn Airplane Mode ON';
+  static const offlineExplanation =
+      'The security of your Vizor Vault depends on your device remaining disconnected. For your own safety, keep your device disconnected from the network & other devices via Bluetooth.';
+  static const confirmOffline = 'Did you set your phone offline?';
+  static const offlineAcknowledgement = 'My phone is offline';
+  static const checkedByPhone = 'Checked';
+  static const checkManually = 'Check manually';
   static const howVaultWorks = 'How Vizor Vault works';
-  static const vaultPhone = 'Phone 1: Vizor Vault';
-  static const vaultPhoneDescription = 'Holds your keys offline, on this phone';
+  static const vaultPhone = 'Phone 2: Vizor Vault';
   static const holdsSeedPhrase = 'Holds your Seed Phrase offline';
   static const noBalanceAccess = 'No access to balance';
-  static const noTransactionAccess = 'No access to transactions';
-  static const offlineSigningQr = 'Offline signing QR Codes';
-  static const onlyBetweenPhones =
-      'The only thing that passes between the two phones.';
-  static const walletPhone = 'Phone 2: Vizor Wallet';
-  static const walletPhoneDescription = 'Stays online, view-only access';
-  static const balanceAccess = 'Access to balance';
-  static const transactionAccess = 'Access to transactions';
-  static const addressAccess = 'Access to addresses';
-  static const cannotSpend = 'Can’t spend';
+  static const noTransactionAccess = 'Doesn’t sync transaction history';
+  static const walletPhone = 'Phone 1: Vizor Wallet';
   static String get amountUnit => reviewAmountUnit;
   static String amountWithUnit(String amount) => '$amount $amountUnit';
   static String approvingAmount(String action, String amount) =>

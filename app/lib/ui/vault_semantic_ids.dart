@@ -19,6 +19,9 @@ abstract final class VaultSemanticIds {
 
   static const setupCreate = 'vault.setup.create';
   static const setupRestore = 'vault.setup.restore';
+  static const setupHowContinue = 'vault.setup.how_continue';
+  static const setupOpenVault = 'vault.setup.open_vault';
+  static const setupConfirmOffline = 'vault.setup.confirm_offline';
   static const setupCheckProtection = 'vault.setup.check_protection';
   static const setupOtherOptions = 'vault.setup.other_options';
   static const setupCreateWithDice = 'vault.setup.create_with_dice';
@@ -57,6 +60,7 @@ abstract final class VaultSemanticIds {
   static const settingsRecheck = 'vault.settings.recheck';
   static const connectionSettingsOpen = 'vault.connection_settings.open';
 
+  static const homeCheckReceiveAddress = 'vault.home.check_receive_address';
   static const homeConnectWallet = 'vault.home.connect_wallet';
   static const homeDismissIntroduction = 'vault.home.dismiss_introduction';
   static const actionScanRequest = 'vault.action.scan_request';

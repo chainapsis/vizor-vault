@@ -17,6 +17,37 @@ import 'support/design_capture.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets('Welcome keeps "Vault in your" on the first line at 393', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, (
+      name: '393',
+      size: const Size(393, 852),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ), safeArea: true);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WelcomeScreen(onCreate: () {}, onRestore: () {}),
+      ),
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.text('Vault in your hands'),
+    );
+    double topOf(String word) {
+      final start = paragraph.text.toPlainText().indexOf(word);
+      return paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: start, extentOffset: start + word.length),
+          )
+          .first
+          .top;
+    }
+
+    expect(topOf('your'), topOf('Vault'));
+    expect(topOf('hands'), greaterThan(topOf('your')));
+  });
+
   for (final viewport in [
     ...captureViewports,
     (

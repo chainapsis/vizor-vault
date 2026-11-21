@@ -94,14 +94,16 @@ void main() {
           ),
         );
         expect(find.text('How Vizor Vault works'), findsOneWidget);
-        expect(find.text('Phone 1: Vizor Vault'), findsOneWidget);
-        expect(find.text('Phone 2: Vizor Wallet'), findsOneWidget);
         expect(
-          find.text('The only thing that passes between the two phones.'),
+          tester.getTopLeft(find.text('Phone 1: Vizor Wallet')).dy,
+          lessThan(tester.getTopLeft(find.text('Phone 2: Vizor Vault')).dy),
+        );
+        expect(
+          find.text('Can view your balance and transactions'),
           findsOneWidget,
         );
-        expect(find.text('No access to transactions'), findsOneWidget);
-        expect(find.text('Can’t spend'), findsOneWidget);
+        expect(find.text('Doesn’t sync transaction history'), findsOneWidget);
+        expect(find.text('Can’t sign or spend'), findsOneWidget);
         expect(find.text('Continue').hitTestable(), findsOneWidget);
         await tester.tap(find.text('Continue'));
         expect(continued, 1);

@@ -1,70 +1,79 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import 'app_theme.dart';
 import 'copy/screen_copy.dart';
 import 'setup_components.dart';
 import 'design_tokens.dart';
 
-/// Displays the existing native probe; animation never schedules another probe.
+/// The ring follows the public probe's lifetime. Reduced motion is static.
 class ReadinessCheckScreen extends StatelessWidget {
   const ReadinessCheckScreen({super.key, required this.onBack});
   final VoidCallback onBack;
+
   @override
-  Widget build(BuildContext context) => SetupPage(
-    title: ScreenCopy.deviceReadinessCheck,
-    onBack: onBack,
-    child: Column(
-      children: [
-        const SizedBox(height: 132),
-        Center(
-          child: LayoutBuilder(
-            builder: (context, bounds) {
-              final largeText = MediaQuery.textScalerOf(context).scale(18) > 27;
-              final dimension = math.min(
-                bounds.maxWidth,
-                largeText ? 288.0 : 234.0,
-              );
-              return SizedBox.square(
-                dimension: dimension,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Positioned.fill(
-                      child: CircularProgressIndicator(
-                        strokeWidth: 6,
-                        backgroundColor: context.secondaryText.withValues(
-                          alpha: .4,
+  Widget build(BuildContext context) {
+    final dark = buildAppTheme(Brightness.dark);
+    return Theme(
+      data: dark.copyWith(
+        scaffoldBackgroundColor: AppColors.readinessGround,
+        appBarTheme: dark.appBarTheme.copyWith(
+          backgroundColor: AppColors.readinessGround,
+          foregroundColor: AppColors.darkHeading,
+          systemOverlayStyle: SystemUiOverlayStyle.light,
+        ),
+      ),
+      child: Builder(
+        builder: (context) => SetupPage(
+          title: ScreenCopy.deviceReadinessCheck,
+          onBack: onBack,
+          contentAlignment: const Alignment(0, -.55),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LayoutBuilder(
+                builder: (context, bounds) => SizedBox.square(
+                  dimension: math.min(bounds.maxWidth, 258),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Positioned.fill(
+                        child: CircularProgressIndicator(
+                          strokeWidth: 3,
+                          backgroundColor: context.mutedIcon,
+                          color: AppColors.vaultLockPink,
+                          value: VaultMotion.reduced(context) ? .25 : null,
                         ),
-                        color: Theme.of(context).colorScheme.onSurface,
-                        value: VaultMotion.reduced(context) ? .25 : null,
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(40),
-                      child: Text(
-                        ScreenCopy.checkingYourDevice,
-                        textAlign: TextAlign.center,
-                        style: setupHeadingStyle(context),
+                      Image.asset(
+                        'assets/marks/vault-lock-symbol.webp',
+                        height: 113,
+                        excludeFromSemantics: true,
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              );
-            },
+              ),
+              const SizedBox(height: 92),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.textScalerOf(context).scale(196),
+                ),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    ScreenCopy.checkingPhoneProtection,
+                    textAlign: TextAlign.center,
+                    style: setupHeadingStyle(context),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 56),
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            ScreenCopy.checkingPhoneProtection,
-            textAlign: TextAlign.center,
-            style: setupHeadingStyle(context),
-          ),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }

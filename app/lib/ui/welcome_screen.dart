@@ -65,12 +65,13 @@ class WelcomeScreen extends StatelessWidget {
                   32.0 + MediaQuery.paddingOf(context).bottom,
                   85.0 * math.min(bounds.maxHeight / 852, 1.0),
                 );
+                final headingWidth = math.min(361.0, bounds.maxWidth - 32);
                 final headingStyle = balancedTitleLayout(
                   title: ScreenCopy.vaultInYourHands,
                   style: _heading,
                   scaler: scaler,
                   direction: Directionality.of(context),
-                  maxWidth: math.min(313, bounds.maxWidth - 32),
+                  maxWidth: headingWidth,
                 ).style;
                 final heading = TextPainter(
                   text: TextSpan(
@@ -79,7 +80,7 @@ class WelcomeScreen extends StatelessWidget {
                   ),
                   textDirection: Directionality.of(context),
                   textScaler: scaler,
-                )..layout(maxWidth: math.min(313, bounds.maxWidth - 32));
+                )..layout(maxWidth: headingWidth);
                 final headingHeight = heading.height;
                 heading.dispose();
                 final brand = TextPainter(
@@ -198,7 +199,7 @@ class WelcomeScreen extends StatelessWidget {
                               Semantics(
                                 header: true,
                                 child: SizedBox(
-                                  width: 313,
+                                  width: headingWidth,
                                   child: Text(
                                     ScreenCopy.vaultInYourHands,
                                     textAlign: TextAlign.center,

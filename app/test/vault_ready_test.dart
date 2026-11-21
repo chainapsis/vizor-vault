@@ -55,26 +55,26 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byTooltip('Back'), findsNothing);
-      expect(find.text('Vault is ready'), findsOneWidget);
+      expect(find.text('Your Vault is Ready'), findsOneWidget);
       expect(
         find.text('Leave airplane mode on. Vault never needs a connection.'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.text(
           'Your keys stay on this phone. Keep your written backup somewhere safe.',
         ),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.text('Vault setup completed. Keep your Seed Phrase safe.'),
         findsNothing,
       );
       if (viewport.textScale == 1) {
-        expect(find.text('Open my vault').hitTestable(), findsOneWidget);
+        expect(find.text('Continue').hitTestable(), findsOneWidget);
       }
-      await tester.ensureVisible(find.text('Open my vault'));
-      await tester.tap(find.text('Open my vault'));
+      await tester.ensureVisible(find.text('Continue'));
+      await tester.tap(find.text('Continue'));
       expect(opened, 1);
       expect(tester.takeException(), isNull);
     });

@@ -113,8 +113,8 @@ Scan request opens the camera directly. After capture stops, Verifying request c
 | ID | Purpose and content | Actions | Back / cancel | States |
 | --- | --- | --- | --- | --- |
 | ONB-01 | Vizor Vault heading; Your Zcash, under seal. subtitle; approved dark seal scene | Create wallet / Restore wallet | None | Light, dark, large text, removal notice |
-| ONB-02 | Creation-only guidance: screen lock and staying offline; OS updates and private space in Details | Continue to device protection | ONB-01 | Native protection inspection may block setup |
-| ONB-03 | Measured key profile result; restore lands here only when its single probe cannot safely continue | Continue / Open screen lock settings, Check again | ONB-02 for creation, ONB-01 for restore fallback | StrongBox, TEE, iOS Keychain, unsupported |
+| ONB-02 | Two-phone setup, screen lock, OS update, written backup and radio checklist | Confirm offline and run the protection check | ONB-01 | Native protection inspection may block setup |
+| ONB-03 | Measured protection and connection facts for create and restore | Create or import with an available profile, Check again, About this check | ONB-02 | StrongBox, TEE, iOS Keychain, unsupported |
 | VLT-01 | Selected setup intent and exact observed protection profile | Create wallet or Restore wallet; deliberate alternate intent | ONB-03 | Available profile, native busy, cancelled, failed |
 | VLT-02 | Native secure screen handoff; no words in wireframe | Finish (simulated) | Cancel to origin | Create, restore, view |
 | VLT-03 | Backup confirmation on native screen | Confirm, Show words again | VLT-02 | Ask, mismatch, confirmed |

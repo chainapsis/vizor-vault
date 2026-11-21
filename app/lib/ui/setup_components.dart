@@ -15,51 +15,83 @@ import 'vault_semantic_ids.dart';
 class SetupPage extends StatelessWidget {
   const SetupPage({
     super.key,
-    required this.title,
+    this.title,
     required this.child,
     this.onBack,
     this.action,
     this.trailing,
+    this.contentAlignment,
+    this.backdrop,
   });
-  final String title;
+  final String? title;
   final Widget child;
   final VoidCallback? onBack;
   final Widget? action;
   final Widget? trailing;
+  final Alignment? contentAlignment;
+  final DecorationImage? backdrop;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: vaultAppBar(
-      context,
-      title: Text(title),
-      trailing: trailing,
-      leading: onBack == null
+  Widget build(BuildContext context) {
+    final page = Scaffold(
+      backgroundColor: backdrop == null ? null : Colors.transparent,
+      appBar: title == null
           ? null
-          : VaultIdentifiedSemantics(
-              identifier: VaultSemanticIds.actionBack,
-              child: IconButton(
-                tooltip: ScreenCopy.back,
-                onPressed: onBack,
-                icon: const VaultIcon.headerBack(),
+          : vaultAppBar(
+              context,
+              title: Text(title!),
+              trailing: trailing,
+              leading: onBack == null
+                  ? null
+                  : VaultIdentifiedSemantics(
+                      identifier: VaultSemanticIds.actionBack,
+                      child: IconButton(
+                        tooltip: ScreenCopy.back,
+                        onPressed: onBack,
+                        icon: const VaultIcon.headerBack(),
+                      ),
+                    ),
+            ),
+      body: SafeArea(
+        child: VaultPage(
+          verticalInset: 0,
+          child: LayoutBuilder(
+            builder: (context, bounds) => ScrollAffordance(
+              builder: (scroll) => SingleChildScrollView(
+                controller: scroll,
+                padding: const EdgeInsets.only(top: 24, bottom: 24),
+                child: contentAlignment != null
+                    ? ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: (bounds.maxHeight - 48).clamp(
+                            0.0,
+                            double.infinity,
+                          ),
+                        ),
+                        child: Align(
+                          alignment: contentAlignment!,
+                          child: child,
+                        ),
+                      )
+                    : child,
               ),
             ),
-    ),
-    body: SafeArea(
-      child: VaultPage(
-        verticalInset: 0,
-        child: ScrollAffordance(
-          builder: (scroll) => SingleChildScrollView(
-            controller: scroll,
-            padding: const EdgeInsets.only(top: 24, bottom: 24),
-            child: child,
           ),
         ),
       ),
-    ),
-    bottomNavigationBar: action == null
-        ? null
-        : VaultActionDock(child: action!),
-  );
+      bottomNavigationBar: action == null
+          ? null
+          : VaultActionDock(child: action!),
+    );
+    if (backdrop == null) return page;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        image: backdrop,
+      ),
+      child: page,
+    );
+  }
 }
 
 /// The draft changes only the minimum height; the shared action owns semantics.
@@ -136,76 +168,3 @@ TextStyle setupBodyStyle(
 
 TextStyle setupHeadingStyle(BuildContext context) =>
     VaultType.topBar.copyWith(color: Theme.of(context).colorScheme.onSurface);
-
-class SetupAdviceRow extends StatelessWidget {
-  const SetupAdviceRow({
-    super.key,
-    required this.title,
-    required this.description,
-    required this.checked,
-    this.onTap,
-  });
-  final String title, description;
-  final bool? checked;
-  final VoidCallback? onTap;
-  @override
-  Widget build(BuildContext context) {
-    final child = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ExcludeSemantics(
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: checked == true
-                    ? context.positiveText
-                    : context.raisedSurface,
-              ),
-              child: checked == true
-                  ? VaultIcon(
-                      VaultGlyph.check,
-                      size: 18,
-                      color: Theme.of(context).scaffoldBackgroundColor,
-                    )
-                  : null,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: Text(title, style: setupHeadingStyle(context)),
-                ),
-                Text(
-                  description,
-                  style: setupBodyStyle(context, secondary: true),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-    return Semantics(
-      checked: checked,
-      button: onTap == null ? null : true,
-      child: onTap == null
-          ? child
-          : Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(16),
-                child: child,
-              ),
-            ),
-    );
-  }
-}

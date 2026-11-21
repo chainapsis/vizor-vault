@@ -19,6 +19,7 @@ import 'prepare_screen.dart';
 import 'readiness_check_screen.dart';
 import 'readiness_result_screen.dart';
 import 'vault_ready_screen.dart';
+import 'setup_components.dart';
 export 'prepare_screen.dart' show PreparationScreen;
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -29,6 +30,7 @@ import '../data/app_version_service.dart';
 import '../data/native_service.dart';
 import '../data/recovery_service.dart';
 import '../data/signer_network.dart';
+import '../data/screen_lock_advice_service.dart';
 import 'account_screen.dart';
 import 'account_name_editor.dart';
 import 'account_avatar_picker.dart';
@@ -802,8 +804,10 @@ class ProtectionScreen extends StatelessWidget {
     this.setupMode = RecoveryMode.create,
     this.connectionState,
   });
+    this.screenLockAdvice = const PlatformScreenLockAdviceService(),
   final AppController controller;
   final RecoveryMode setupMode;
+  final ScreenLockAdviceService screenLockAdvice;
   final ConnectionStateController? connectionState;
 
   Future<void> _otherOptions(BuildContext context) async {
@@ -840,13 +844,48 @@ class ProtectionScreen extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(ShellCopy.useADedicatedPhoneKeepTheOSCurrentAndTurn),
+        Text(
+          ScreenCopy.aboutReadiness,
+          style: setupBodyStyle(context, secondary: true),
+        ),
         const SizedBox(height: 16),
-        if (controller.signer.capability case final assessment?)
-          _CapabilityReport(assessment: assessment, framed: false),
+        if (controller.signer.capability case final assessment?) ...[
+          ReadinessValueRow(
+            label: assessment.platformLabel,
+            value: assessment.physicalValidation
+                ? ShellCopy.physicallyChecked
+                : ShellCopy.checkedByTheApp,
+            color: context.secondaryText,
+          ),
+          for (final profile in assessment.profiles) ...[
+            const SizedBox(height: 12),
+            ReadinessValueRow(
+              label: profile.name,
+              value: profile.statusLabel,
+              color: profile.status == CapabilityStatus.available
+                  ? context.positiveText
+                  : context.warningMark,
+            ),
+            Text(
+              profile.reason,
+              style: setupBodyStyle(context, secondary: true),
+            ),
+            if (profile.securityLevel case final level?)
+              Text(
+                ShellCopy.reportedLevel(level),
+                style: setupBodyStyle(context, secondary: true),
+              ),
+          ],
+          for (final detail in assessment.presentationDetails)
+            if (!assessment.profiles.any((profile) => profile.reason == detail))
+              Text(
+                ShellCopy.capabilityDetail(detail),
+                style: setupBodyStyle(context, secondary: true),
+              ),
+        ],
         const SizedBox(height: 16),
         VaultButton(
-          label: ShellCopy.checkProtectionAgain,
+          label: ScreenCopy.checkAgain,
           semanticsIdentifier: VaultSemanticIds.settingsRecheck,
           kind: VaultButtonKind.secondary,
           onPressed: controller.busy ? null : controller.runCapabilityProbe,
@@ -865,9 +904,10 @@ class ProtectionScreen extends StatelessWidget {
       setupMode: setupMode,
       connectionState: connectionState,
       onDetails: () => unawaited(
+      screenLockAdvice: screenLockAdvice,
         showVaultDetailsSheet<void>(
           context,
-          title: ShellCopy.details,
+          title: ScreenCopy.aboutThisCheck,
           child: _details(context),
         ),
       ),

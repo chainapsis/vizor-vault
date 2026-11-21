@@ -152,7 +152,7 @@ void main() {
       manifest.listAssets(),
       containsAll([
         'assets/figma/welcome-logo.webp',
-        'assets/marks/vault-seal.webp',
+        'assets/marks/vault-lock.webp',
       ]),
     );
     expect(

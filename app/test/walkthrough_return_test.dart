@@ -6,6 +6,7 @@ import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_controller.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 import 'package:vault/ui/welcome_screen.dart';
 
 import 'account_name_app_controller_test.dart'
@@ -13,6 +14,7 @@ import 'account_name_app_controller_test.dart'
 import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 
 void main() {
   testWidgets('completed setup cannot retain Welcome behind Home reveal', (
@@ -55,12 +57,12 @@ void main() {
     expect(app.stage, AppStage.shell);
     await tester.pump();
     expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);
-    expect(find.text('Continue', skipOffstage: false), findsNothing);
+    expect(vaultControl(VaultSemanticIds.setupOpenVault), findsOneWidget);
     await tester.pumpAndSettle();
-    expect(find.text('Vault is ready'), findsOneWidget);
+    expect(find.text('Your Vault is Ready'), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
-    await tester.ensureVisible(find.text('Open my vault'));
-    await tester.tap(find.text('Open my vault'));
+    await tester.ensureVisible(vaultControl(VaultSemanticIds.setupOpenVault));
+    await tester.tap(vaultControl(VaultSemanticIds.setupOpenVault));
     await tester.pumpAndSettle();
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);

@@ -29,7 +29,7 @@ void main() {
       ),
     );
     await tester.pump();
-    const label = 'Checking your device';
+    const label = 'Checking your phone readiness…';
     final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
     for (final word in RegExp(r'\S+').allMatches(label)) {
       expect(
@@ -37,7 +37,7 @@ void main() {
           TextSelection(baseOffset: word.start, extentOffset: word.end),
         ),
         hasLength(1),
-        reason: 'The checking circle must not split ${word.group(0)}.',
+        reason: 'The status label must not split ${word.group(0)}.',
       );
     }
     expect(tester.takeException(), isNull);
@@ -65,10 +65,7 @@ void main() {
     );
     await tester.pump();
     expect(find.byType(ReadinessCheckScreen), findsOneWidget);
-    expect(
-      find.text('Checking how this phone can protect your keys'),
-      findsOneWidget,
-    );
+    expect(find.text('Checking your phone readiness…'), findsOneWidget);
     expect(find.byType(FilledButton), findsNothing);
     expect(native.probeCalls, 1);
     pending.complete(await CustodyObservationNative().probe());
