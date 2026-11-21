@@ -10,6 +10,7 @@ internal enum class FlutterControlId(override val value: String) : FlutterContro
     SETUP_RESTORE("vault.setup.restore"),
     SETUP_HOW_CONTINUE("vault.setup.how_continue"),
     SETUP_CHECK_PROTECTION("vault.setup.check_protection"),
+    SETUP_CONFIRM_OFFLINE("vault.setup.confirm_offline"),
     SETUP_BACK_TO_CHECK("vault.setup.back_to_check"),
     SETUP_OPEN_VAULT("vault.setup.open_vault"),
     SETTINGS_ENTRY("vault.settings.entry"),
@@ -22,7 +23,6 @@ internal enum class FlutterControlId(override val value: String) : FlutterContro
     ACTION_SCAN_REQUEST("vault.action.scan_request"),
     ACTION_SCAN_NEXT_REQUEST("vault.action.scan_next_request"),
     ACTION_SCAN_NEW_REQUEST("vault.action.scan_new_request"),
-    ACTION_START_SCAN("vault.action.start_scan"),
     ACTION_BACK("vault.action.back"),
     ACTION_CLOSE("vault.action.close"),
     ACTION_PAGE_CLOSE("vault.action.page_close"),
@@ -62,8 +62,6 @@ internal enum class FlutterTestOnlyControlId(override val value: String) : Flutt
     ACTION_HOME("vault.action.home"),
     ADDRESS_ENTRY("vault.address.entry"),
     ACTION_SCAN_ADDRESS("vault.action.scan_address"),
-    REVIEW_MULTIPLE_RECIPIENTS("vault.review.multiple_recipients"),
-    REVIEW_MULTIPLE_TRANSACTIONS("vault.review.multiple_transactions"),
     RESPONSE_ACKNOWLEDGE("vault.response.acknowledge"),
 }
 

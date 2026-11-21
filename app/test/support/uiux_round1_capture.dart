@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/task_components.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 
@@ -327,6 +328,21 @@ Future<List<Map<String, Object?>>> captureCatalogDetailsSheets(
   }
 
   final capturedLabels = <String>{};
+  if (screenId == 'request-error-camera-permission') {
+    final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
+    await tester.ensureVisible(support);
+    await tester.pump();
+    expect(support.hitTestable(), findsOneWidget);
+    await tester.tap(support);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await captureOpenSheet(ScreenCopy.detailsForSupport, 1);
+    capturedLabels.add(ScreenCopy.detailsForSupport);
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(BottomSheet), findsNothing);
+  }
   final positions = _verticalCatalogPositions(find.byType(Scrollable));
   final position = positions.firstOrNull;
   final offsets = _catalogOffsets(position, viewportSize.height);

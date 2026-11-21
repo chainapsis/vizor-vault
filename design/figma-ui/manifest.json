@@ -78,6 +78,120 @@
       ]
     },
     {
+      "source": "home-lock-body.svg",
+      "source_sha256": "43b327144db0b14c0f75f1563a66ce652f2e74b6df0d9fbf0569f354d3f8426a",
+      "width": 186.0,
+      "height": 143.278,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            186,
+            143
+          ],
+          "file": "home-lock-body.webp",
+          "sha256": "f0b1c112e6d5b8b709918a174a34e5683782c969f067fcd5e119e48901bbd01d",
+          "rgba_sha256": "d496bfdf08f25b9d610fff994b8bb7c9fcf58c8f9ba977253c96813ba829b53e"
+        },
+        {
+          "scale": 2,
+          "size": [
+            372,
+            286
+          ],
+          "file": "2.0x/home-lock-body.webp",
+          "sha256": "4f5c1daca61ab50ae6c94a04ce70c03407ef37fe264a570eebc156ff0246dd96",
+          "rgba_sha256": "92f5ae605020ae5ece5f41131de1a74ce3a02c2725aed190a2b1e41295df8880"
+        },
+        {
+          "scale": 3,
+          "size": [
+            558,
+            429
+          ],
+          "file": "3.0x/home-lock-body.webp",
+          "sha256": "9cdfe90935bf4261ca74581089b4aa1a994a57fa2d3d703a24b8153cfb3f8f4b",
+          "rgba_sha256": "387226bd0e0b2dfe0f9533cc05bd32050f7d0bb911287b3a7331c248c01ebbb2"
+        }
+      ]
+    },
+    {
+      "source": "home-lock-highlight.svg",
+      "source_sha256": "ccf99eb6a639a46fe4f91aa0cc173de1c22715b606a38fa4a2c6100a2128b610",
+      "width": 30.0,
+      "height": 6.0,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            30,
+            6
+          ],
+          "file": "home-lock-highlight.webp",
+          "sha256": "94a3cd6113675fc55cc694c5f46e785f842f7b6df6ed0e9c67ef78e9256ef0e3",
+          "rgba_sha256": "727b0581f768d59a6d84d10795c6aad26233e6f043743fc6964ba7ecec3a9ed3"
+        },
+        {
+          "scale": 2,
+          "size": [
+            60,
+            12
+          ],
+          "file": "2.0x/home-lock-highlight.webp",
+          "sha256": "2c82df0789743a88325bad47e988031583e512cf7385da82c1592c616a3ca5ab",
+          "rgba_sha256": "ead46199b28997babf50e0dfc98d1f6b7d0a145b3d9ab31bdb1d7ababfd98de1"
+        },
+        {
+          "scale": 3,
+          "size": [
+            90,
+            18
+          ],
+          "file": "3.0x/home-lock-highlight.webp",
+          "sha256": "3da641e86f3297e81097f9bae766bb7a90633b53577c3b01db973a8521186f4d",
+          "rgba_sha256": "7b26905c3ab7b501fcddd91ded21d904ab7fff142869ec2cd5fb7edd41331f84"
+        }
+      ]
+    },
+    {
+      "source": "home-lock-shackle.svg",
+      "source_sha256": "6cad0cab4d133435d45a205f911d5795cc34ebb767a386b27f67675cb5333978",
+      "width": 144.0,
+      "height": 192.0,
+      "variants": [
+        {
+          "scale": 1,
+          "size": [
+            144,
+            192
+          ],
+          "file": "home-lock-shackle.webp",
+          "sha256": "262a8cefbe0785c1af9741af3d83dea12098767315953254ad489eed27ed2ba5",
+          "rgba_sha256": "8693da56fff506e4ab76326254083a190476ed3dce39411a91141d90a9d14950"
+        },
+        {
+          "scale": 2,
+          "size": [
+            288,
+            384
+          ],
+          "file": "2.0x/home-lock-shackle.webp",
+          "sha256": "9f4dc443b887fd4eb6a55281d86922d35bff981fe8247c8e3da77c6d62e2b355",
+          "rgba_sha256": "de3971850dd64df4863f231dd4bcf16def19e8c572d1dc7ee3fece76c9886888"
+        },
+        {
+          "scale": 3,
+          "size": [
+            432,
+            576
+          ],
+          "file": "3.0x/home-lock-shackle.webp",
+          "sha256": "1dd2322627fa47617eaa0a0599d79034e90ea348bad6c23158888355c369a053",
+          "rgba_sha256": "ea686ab78ef5fc65480b1246bc5d38b9d0e955475f58d379f37f719b3f4b09e1"
+        }
+      ]
+    },
+    {
       "source": "how-arrow-down.svg",
       "source_sha256": "baea07b794ae5edf2b59d63e3d9ff23a9f36727d1b49998d6024e9f3e759b40b",
       "width": 34.0,
@@ -650,6 +764,17 @@
   ],
   "bitmaps": [
     {
+      "source": "design/figma-ui/source/home-castle.png",
+      "source_sha256": "0730d25012c35bed83bda95c96ba0b043d2f71aa1177e3f6c22d9b7d44389353",
+      "file": "home-castle.webp",
+      "size": [
+        2160,
+        1040
+      ],
+      "sha256": "7b47144d763001a395decdf93a56cfacb6bec2467d8675ba7137592245724e26",
+      "rgba_sha256": "f6110ddec982e4920f6a9f5431162e3641d856122336a5b20905497addc74fa8"
+    },
+    {
       "source": "design/figma-ui/source/how-wallet-icon.png",
       "source_sha256": "b393b6a93725f433c58740e309781d6917d761353b54ddea0158e0f76a67e1a4",
       "file": "how-wallet-icon.webp",
@@ -659,6 +784,28 @@
       ],
       "sha256": "3a9b47f12acaf41be85e0c6a28fa9d78b5e71a0a334876cfe17458e91606c5fe",
       "rgba_sha256": "2c0d7f8e0443ac730a5e41538fa81f84ce64137fc45e7c5ffc8f03c5cec31d33"
+    },
+    {
+      "source": "design/figma-ui/source/readiness-light.png",
+      "source_sha256": "b5f4de965e461b70e2b5ff391c2305e693e4bdf48aeb6dae1669f005aa47511e",
+      "file": "readiness-light.webp",
+      "size": [
+        393,
+        852
+      ],
+      "sha256": "3b8f3fa7bde5a91849238b8f87d2dd98be40d89579464c06e35a1491d8d4d141",
+      "rgba_sha256": "56be1c1cfcda86d4e5b8348cb1c2607993fa7905221519e3b7816b0db32ace52"
+    },
+    {
+      "source": "design/figma-ui/source/setup-phones.png",
+      "source_sha256": "33d6b6d343bbf186069c170630d886b1cba20560d2b2eaef9373e85766ae5bf7",
+      "file": "setup-phones.webp",
+      "size": [
+        361,
+        217
+      ],
+      "sha256": "dc20221aa25d56b4eaba29665e7116c8e923421fc309874fb0759a3d18ee2514",
+      "rgba_sha256": "18ca2cadf723bb098beb1a0f89255b7ffd4bb3ae0b32f2a6be3018563a6d8e29"
     }
   ]
 }

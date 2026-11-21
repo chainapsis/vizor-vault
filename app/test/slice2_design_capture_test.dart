@@ -18,16 +18,17 @@ import 'package:vault/ui/app_theme.dart';
 import 'package:vault/ui/connection_state_controller.dart';
 import 'package:vault/ui/copy/screen_copy.dart';
 import 'package:vault/ui/how_it_works_screen.dart';
-import 'package:vault/ui/prepare_screen.dart';
 import 'package:vault/ui/readiness_check_screen.dart';
-import 'package:vault/ui/readiness_result_screen.dart';
+import 'package:vault/ui/product_shell.dart';
 import 'package:vault/ui/vault_ready_screen.dart';
+import 'package:vault/ui/vault_semantic_ids.dart';
 
 import 'prepare_draft_test.dart' show LockAdviceFake;
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/connection_state_fake.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
+import 'support/vault_semantic_finders.dart';
 
 class _Presentation implements QrPresentationService {
   @override
@@ -68,10 +69,15 @@ void main() {
         'how',
         'prepare-ios',
         'prepare-android',
+        'prepare-offline-ios',
+        'prepare-offline-android',
         'checking',
         'result-ios',
         'result-android',
         'result-unavailable',
+        'about-android',
+        'about-ios',
+        'about-unavailable',
         'ready',
         'connect-month',
         'connect-unknown',
@@ -86,7 +92,7 @@ void main() {
             native.platform = 'ios';
             native.profile = 'ios-keychain-device-passcode';
           }
-          if (scene == 'result-unavailable') native.status = 'unsupported';
+          if (scene.endsWith('-unavailable')) native.status = 'unsupported';
           final rig = RetirementRig(native: native);
           addTearDown(rig.dispose);
           final setup =
@@ -96,7 +102,9 @@ void main() {
           if (setup) {
             await rig.app.begin();
             rig.app.continueSetupIntroduction();
-            if (scene.startsWith('result-')) await rig.app.inspectProtection();
+            if (scene.startsWith('result-') || scene.startsWith('about-')) {
+              await rig.app.inspectProtection();
+            }
           } else {
             final session = WalletSelectionSession.latest ?? '0100000000000000';
             WalletSelectionSession.observe(session);
@@ -153,7 +161,10 @@ void main() {
           addTearDown(connections.dispose);
           final child = switch (scene) {
             'how' => HowItWorksScreen(onBack: () {}, onContinue: () {}),
-            'prepare-ios' || 'prepare-android' => PreparationScreen(
+            'prepare-ios' ||
+            'prepare-android' ||
+            'prepare-offline-ios' ||
+            'prepare-offline-android' => PreparationScreen(
               controller: rig.app,
               connectionState: connections,
               screenLockAdvice: LockAdviceFake(ScreenLockAdvice.set),
@@ -162,12 +173,14 @@ void main() {
             'ready' => VaultReadyScreen(onOpen: () {}),
             'result-ios' ||
             'result-android' ||
-            'result-unavailable' => ReadinessResultScreen(
+            'result-unavailable' ||
+            'about-android' ||
+            'about-ios' ||
+            'about-unavailable' => ProtectionScreen(
               controller: rig.app,
               setupMode: RecoveryMode.restore,
               connectionState: connections,
-              onDetails: () {},
-              onOtherOptions: () {},
+              screenLockAdvice: LockAdviceFake(ScreenLockAdvice.set),
             ),
             _ => AccountScreen(
               controller: rig.app,
@@ -180,13 +193,45 @@ void main() {
               key: boundary,
               child: MaterialApp(
                 debugShowCheckedModeBanner: false,
-                theme: buildAppTheme(brightness),
+                theme: buildAppTheme(brightness).copyWith(
+                  platform: scene.endsWith('ios')
+                      ? TargetPlatform.iOS
+                      : TargetPlatform.android,
+                ),
                 home: child,
               ),
             ),
           );
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
+          if (scene.startsWith('prepare-offline-')) {
+            await tester.tap(
+              vaultControl(VaultSemanticIds.setupCheckProtection),
+            );
+            await tester.pumpAndSettle();
+            expect(find.text(ScreenCopy.confirmOffline), findsOneWidget);
+            expect(
+              vaultControl(VaultSemanticIds.setupConfirmOffline),
+              findsOneWidget,
+            );
+          }
+          if (scene.startsWith('about-')) {
+            final opener = vaultControl(
+              VaultSemanticIds.setupProtectionDetails,
+            );
+            if (size.width == 393 && scene != 'about-unavailable') {
+              expect(opener.hitTestable(), findsOneWidget);
+            }
+            await tester.ensureVisible(opener);
+            await tester.pumpAndSettle();
+            await tester.tap(opener);
+            await tester.pumpAndSettle();
+            expect(find.text(ScreenCopy.aboutReadiness), findsOneWidget);
+            expect(
+              vaultControl(VaultSemanticIds.settingsRecheck),
+              findsOneWidget,
+            );
+          }
           if (scene == 'ready') expect(find.byTooltip('Back'), findsNothing);
           if (scene == 'qr-month') {
             expect(
@@ -202,11 +247,15 @@ void main() {
           }
           final actions = switch (scene) {
             'how' => [ScreenCopy.continueAction],
-            'prepare-ios' ||
-            'prepare-android' => [ScreenCopy.checkMyPhoneProtection],
-            'ready' => [ScreenCopy.openMyVault],
+            'prepare-ios' || 'prepare-android' => [ScreenCopy.continueAction],
+            'prepare-offline-ios' => [ScreenCopy.offlineAcknowledgement],
+            'prepare-offline-android' => [ScreenCopy.continueAction],
+            'ready' => [ScreenCopy.continueAction],
             'result-ios' || 'result-android' => [ScreenCopy.importWalletAction],
             'result-unavailable' => [ScreenCopy.checkAgain],
+            'about-ios' ||
+            'about-android' ||
+            'about-unavailable' => [ScreenCopy.checkAgain],
             'checking' => <String>[],
             'connect-month' || 'connect-unknown' => [ScreenCopy.readyShowMyQr],
             _ => [ScreenCopy.done],
@@ -226,7 +275,9 @@ void main() {
           final scrolls = find.byType(Scrollable);
           if (scrolls.evaluate().isNotEmpty) {
             final scroll = tester
-                .state<ScrollableState>(scrolls.first)
+                .state<ScrollableState>(
+                  scene.startsWith('about-') ? scrolls.last : scrolls.first,
+                )
                 .position;
             if (scroll.maxScrollExtent > 0) {
               scroll.jumpTo(scroll.maxScrollExtent);

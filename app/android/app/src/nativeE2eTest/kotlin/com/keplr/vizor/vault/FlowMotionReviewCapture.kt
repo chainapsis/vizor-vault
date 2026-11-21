@@ -243,11 +243,17 @@ internal class FlowMotionReviewCapture(private val test: Instrumentation, privat
     private fun create(value: String = pin, second: Boolean = false) {
         transition("welcome-how", { tap("vault.setup.create") }, { waitRole("vault.setup.how_continue") })
         transition("how-prepare", { tap("vault.setup.how_continue") }, { waitRole("vault.setup.check_protection") })
-        transition("prepare-readiness", { tap("vault.setup.check_protection") }, {
+        transition("prepare-offline-confirmation", { tap("vault.setup.check_protection") }, {
+            waitRole("vault.setup.confirm_offline")
+        })
+        transition("offline-confirmation-readiness", { tap("vault.setup.confirm_offline") }, {
             waitFor("enabled readiness create") { node("vault.setup.create")?.isEnabled == true }
         })
         transition("create-words", { tap("vault.setup.create") }, { waitNative("Seed Phrase") })
         Thread.sleep(650)
+        transition("words-second-page", { nativeTap(R.id.vault_native_recovery_primary) }, { waitFor("Words 13-24") {
+            visibleText("Words 13-24")
+        } })
         transition("words-confirm", { nativeTap(R.id.vault_native_recovery_primary) }, { waitNative("Enter word 1") })
         val packet = DirectRecoveryNative { false }.dictionary()
         val dictionary = packet.copyOfRange(4,packet.size).toString(Charsets.UTF_8).lines()
@@ -346,6 +352,9 @@ internal class FlowMotionReviewCapture(private val test: Instrumentation, privat
                     transition("phrase-pin", { slide("vault.phrase.approve") }, { waitNative("Enter this wallet’s passcode") })
                     transition("phrase-words", { enterPIN() }, { waitNative("Seed Phrase") })
                     Thread.sleep(600)
+                    transition("phrase-second-page", { nativeTap(R.id.vault_native_phrase_next) }, { waitFor("Words 13-24") {
+                        visibleText("Words 13-24")
+                    } })
                     transition("phrase-close", { nativeTap(R.id.vault_native_phrase_done) }, { waitRole("vault.settings.lock_wallet") })
                 }
                 "remove" -> {

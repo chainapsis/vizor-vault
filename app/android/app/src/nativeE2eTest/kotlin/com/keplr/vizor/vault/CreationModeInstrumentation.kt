@@ -158,11 +158,14 @@ class CreationModeInstrumentation : Instrumentation() {
         assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Seed Phrase")
         mainValue {
             val cells = descendants(owned.window.decorView).filterIsInstance<NativeSecretWordCell>().toList()
-            check(cells.size == 24)
-            cells.forEachIndexed { position, cell ->
-                val node = cell.createAccessibilityNodeInfo()
-                check(node.text == null && node.contentDescription == "Word ${position + 1}")
-            }
+            assertNativeWordPageLabels(cells, 0)
+            cells.forEach { cell -> check(cell.createAccessibilityNodeInfo().text == null) }
+        }
+        click(owned, R.id.vault_native_recovery_primary)
+        mainValue {
+            val cells = descendants(owned.window.decorView).filterIsInstance<NativeSecretWordCell>().toList()
+            assertNativeWordPageLabels(cells, 12)
+            cells.forEach { cell -> check(cell.createAccessibilityNodeInfo().text == null) }
         }
         click(owned, R.id.vault_native_recovery_primary)
         backupChallengePositions = answerChallenge(owned)
@@ -214,7 +217,10 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitFlutterFromTop("How Vizor Vault works")
         clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
         awaitFlutterFromTop("Prepare Vault Phone")
+        awaitFlutterFromTop("Continue")
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
+        awaitFlutterFromTop("Did you set your phone offline?")
+        clickFlutter(FlutterControlId.SETUP_CONFIRM_OFFLINE)
         awaitFlutterFromTop("Readiness check result")
         await { flutterNode(resultAction, action = true) != null }
     }
@@ -226,7 +232,8 @@ class CreationModeInstrumentation : Instrumentation() {
                 flutterScreenNode(FlutterScreenId.HOME) != null
         }
         if (flutterNode(FlutterControlId.SETUP_OPEN_VAULT, action = true) != null) {
-            awaitFlutterFromTop("Vault is ready")
+            awaitFlutterFromTop("Your Vault is Ready")
+            awaitFlutterFromTop("Continue")
             clickFlutter(FlutterControlId.SETUP_OPEN_VAULT)
         }
         await { flutterScreenNode(FlutterScreenId.HOME) != null }
@@ -237,8 +244,9 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "$phase native challenge"
         val positions = mutableListOf<Int>()
         repeat(3) {
-            await { descendants(owned.window.decorView).filterIsInstance<TextView>().any {
-                it.isShown && it.text.toString().matches(Regex("Enter word [0-9]+"))
+            await { descendants(owned.window.decorView).filterIsInstance<EditText>().any {
+                it.isShown && it.createAccessibilityNodeInfo().contentDescription?.toString()
+                    ?.matches(Regex("Enter word [0-9]+")) == true
             } }
             val position = mainValue { owned.answerDirectDiceConfirmation() }
             check(position in 1..24 && position !in positions)
@@ -349,7 +357,7 @@ class CreationModeInstrumentation : Instrumentation() {
         val rotated = (0 until fixture.length()).map { fixture.getJSONObject(it) }
             .single { it.getString("name") == "rotated_external" }
         revealFlutter(fullAddressLabel(rotated.getString("address")))
-        for (fact in listOf("Account 0", "Zcash testnet", "Unified address")) {
+        for (fact in listOf("Account 0 · Zcash testnet", "Unified address")) {
             revealFlutter(fact)
         }
         clickFlutter(FlutterControlId.RESPONSE_HIDE_HOME)

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vault/data/native_service.dart';
-import 'package:vault/data/recovery_service.dart';
 import 'package:vault/data/retirement_service.dart';
 import 'package:vault/ui/app_controller.dart';
 import 'package:vault/ui/app_theme.dart';
@@ -67,8 +66,9 @@ void main() {
             await rig.app.addWallet();
           case 'full':
             await rig.app.addWallet();
-            rig.recovery.onLaunch = () async => RecoveryOutcome.capacityReached;
+            rig.vault.capacityReachedValue = true;
             await rig.app.beginRestore();
+            expect(rig.app.stage, AppStage.walletFull);
           case 'removed':
             rig.retirement.onLaunch = (_) async => RetirementStatus.removed;
             rig.app.openRetirement();

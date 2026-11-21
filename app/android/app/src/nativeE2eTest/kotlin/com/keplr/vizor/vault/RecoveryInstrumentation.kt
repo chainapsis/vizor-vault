@@ -102,6 +102,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var diceDraftPath = false
     private var diceDirectPath = false
     private var nativeAccessibilityPath = false
+    private var phrasePagesPath = false
     private var sensitiveAccessibilityBaseline = false
     private var nativeAccessibilityTheme = "dark"
     private var appFaultsPath = false
@@ -195,9 +196,10 @@ class RecoveryInstrumentation : Instrumentation() {
         diceDirectPath = lane == "dice-direct"
         check(!passphraseUiOnly || passphrasePath)
         nativeAccessibilityPath = lane == "native-accessibility"
+        phrasePagesPath = lane == "phrase-pages"
         sensitiveAccessibilityBaseline = lane == "sensitive-accessibility-baseline"
         nativeAccessibilityTheme = arguments?.getString("nativeAccessibilityTheme") ?: "dark"
-        check(nativeAccessibilityTheme in setOf("dark", "light"))
+        check(nativeAccessibilityTheme in setOf("dark", "light", "system-dark", "system-light"))
         check(nativeAccessibilityPath || arguments?.getString("nativeAccessibilityTheme") == null)
         appFaultsPath = lane == "app-faults"
         sourcePartBoundaryPath = lane == "source-part-boundary"
@@ -338,6 +340,16 @@ class RecoveryInstrumentation : Instrumentation() {
             return
         }
         try {
+            if (nativeAccessibilityPath) {
+                AppAppearance.write(
+                    targetContext,
+                    when (nativeAccessibilityTheme) {
+                        "dark" -> AppAppearance.Theme.DARK
+                        "light" -> AppAppearance.Theme.LIGHT
+                        else -> AppAppearance.Theme.SYSTEM
+                    },
+                )
+            }
             flowMotionArguments?.let {
                 FlowMotionReviewCapture(this, it).run()
                 return
@@ -446,9 +458,17 @@ class RecoveryInstrumentation : Instrumentation() {
                 Files.deleteIfExists(root.resolve("vault/vault.bin"))
                 Files.deleteIfExists(root.resolve("vault/vault.expected"))
                 Files.deleteIfExists(root.resolve("key-marker"))
+                if (nativeAccessibilityPath) {
+                    listOf(
+                        "multi-wallet/wallets.bin",
+                        "multi-wallet/root.bin",
+                        "multi-wallet/attempts.bin",
+                    ).forEach { Files.deleteIfExists(root.resolve(it)) }
+                }
             }
             var activity = startActivitySync(fixtureIntent()
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("vaultFlowMotionCapture", phrasePagesPath)
                 .putExtra("vaultMultipleRecipient", multipleRecipient)
                 .putExtra("vaultIndependentBatch", independentBatch)) as E2EMainActivity
             currentActivity = activity
@@ -457,7 +477,12 @@ class RecoveryInstrumentation : Instrumentation() {
             check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
             check(targetContext.packageManager.getApplicationIcon(targetContext.packageName)
                 is android.graphics.drawable.AdaptiveIconDrawable)
-            report.putBoolean("nativeRoninAdaptiveIconSelected", true)
+            report.putBoolean("nativeVaultAdaptiveIconSelected", true)
+            if (phrasePagesPath) {
+                verifyPhrasePages(activity, report)
+                finish(Activity.RESULT_OK, report)
+                return
+            }
             stage = "atomic vault publication"
             verifyAtomicPublication(activity)
             stage = "read-only vault inventory"
@@ -508,7 +533,9 @@ class RecoveryInstrumentation : Instrumentation() {
             enterAndRestore(activity)
             capture(activity, report, "restoreSubmissionPng")
             stage = "protect restored vault"
-            if (!appFlow && !passphrasePath) allow(activity)
+            if (!appFlow && !passphrasePath && !activity.multiWalletStoreMode) {
+                allow(activity, setPasscode = true)
+            }
             stage = "persist confirmed restoration"
             if (appFlow || passphrasePath) {
                 awaitLockedHome()
@@ -918,7 +945,10 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("vaultNativeCorpusCase", nativeCorpusCase)
         .putExtra("vaultNativeImmediateCase", nativeImmediateCase)
         .putExtra("vaultDirectDiceLane", diceDirectPath)
-        .putExtra("vaultMultiWalletStoreMode", restoreEntryPath || coldEntryPath)
+        .putExtra(
+            "vaultMultiWalletStoreMode",
+            restoreEntryPath || coldEntryPath || polishNativeEntryOnly || nativeAccessibilityPath,
+        )
         .putExtra("vaultAppFaultScenario", appFaultScenario?.wireName)
         .putExtra("vaultSourcePartBoundaryScenario", sourcePartBoundaryScenario?.wireName)
         .putExtra("vaultIntakeBudgetScenario", intakeBudgetScenario)
@@ -3292,7 +3322,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     allow(activity) // Existing prompt, never a real OS-authentication claim.
                 } else {
                     if (flutterNode(FlutterControlId.SETUP_OPEN_VAULT, action = true) != null) {
-                        awaitFlutter("Vault is ready")
+                        awaitFlutter("Your Vault is Ready")
                         clickFlutter(FlutterControlId.SETUP_OPEN_VAULT)
                     }
                     if (flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true) return
@@ -3938,9 +3968,9 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("How Vizor Vault works")
         clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
         awaitFlutter("Prepare Vault Phone")
-        clickFlutterLabel("Update the OS")
+        clickFlutterLabel("Check the latest system update")
         clickFlutterLabel("Prepare pen & paper")
-        awaitFlutterChecked("Update the OS")
+        awaitFlutterChecked("Check the latest system update")
         awaitFlutterChecked("Prepare pen & paper")
 
         val lifecycle = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -4032,7 +4062,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 lifecycle += "app:focused"
                 awaitFlutter("Prepare Vault Phone")
                 lifecycle += "prepare:visible"
-                awaitFlutterChecked("Update the OS")
+                awaitFlutterChecked("Check the latest system update")
                 awaitFlutterChecked("Prepare pen & paper")
                 awaitFlutterSemanticValue(label, expected)
                 await {
@@ -5219,14 +5249,6 @@ class RecoveryInstrumentation : Instrumentation() {
 
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-        awaitFlutterScreenText(FlutterScreenId.REQUEST_SCAN, "Review before you sign")
-        if (profile == TwoAppSigningProfile.MULTIPLE_RECIPIENT) {
-            clickFlutter(FlutterTestOnlyControlId.REVIEW_MULTIPLE_RECIPIENTS)
-        } else if (profile == TwoAppSigningProfile.INDEPENDENT_BATCH) {
-            clickFlutter(FlutterTestOnlyControlId.REVIEW_MULTIPLE_TRANSACTIONS)
-        }
-        clickFlutter(FlutterControlId.ACTION_START_SCAN)
-        allow(activity)
         awaitFlutter(
             when (profile) {
                 TwoAppSigningProfile.MULTIPLE_RECIPIENT -> "Review recipients"
@@ -5394,7 +5416,10 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("How Vizor Vault works")
         clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
         awaitFlutter("Prepare Vault Phone")
+        awaitFlutter("Continue")
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
+        awaitFlutter("Did you set your phone offline?")
+        clickFlutter(FlutterControlId.SETUP_CONFIRM_OFFLINE)
         await {
             flutterNode("Device readiness check") != null ||
                 flutterNode("Readiness check result") != null
@@ -6018,10 +6043,6 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-        awaitFlutterScreenText(FlutterScreenId.REQUEST_SCAN, "Review before you sign")
-        clickFlutter(FlutterTestOnlyControlId.REVIEW_MULTIPLE_RECIPIENTS)
-        clickFlutter(FlutterControlId.ACTION_START_SCAN)
-        allow(activity)
         awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review recipients")
         await { activity.requestCaptures.snapshot().length() == 1 &&
             activity.requestCaptures.snapshot().getJSONObject(0).has("final") }
@@ -6052,10 +6073,6 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-        awaitFlutterScreenText(FlutterScreenId.REQUEST_SCAN, "Review before you sign")
-        clickFlutter(FlutterTestOnlyControlId.REVIEW_MULTIPLE_TRANSACTIONS)
-        clickFlutter(FlutterControlId.ACTION_START_SCAN)
-        allow(activity)
         awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review transactions")
         await { activity.requestCaptures.snapshot().length() == 1 &&
             activity.requestCaptures.snapshot().getJSONObject(0).has("final") }
@@ -6443,15 +6460,17 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow {
             check(activity.nativeProductionCreates.get() == 0 && activity.nativePublicDraftRestores.get() == 1)
             val cells = descendants(recovery()).filterIsInstance<NativeSecretWordCell>().toList()
-            check(cells.size == 24)
-            cells.forEachIndexed { position, cell ->
-                assertPublicNativeWordCell(cell, position)
-                check(cell.createAccessibilityNodeInfo().text == null)
-            }
+            assertPublicNativeWordPage(cells, 0)
+            cells.forEach { cell -> check(cell.createAccessibilityNodeInfo().text == null) }
             check(recoveryButton(
                 R.id.vault_native_recovery_primary,
-                "Continue",
+                "Next, words 13-24",
             ).performClick())
+        }
+        await { descendants(recovery()).filterIsInstance<NativeSecretWordCell>().count() == 12 }
+        mainNow {
+            assertPublicNativeWordPage(descendants(recovery()).filterIsInstance<NativeSecretWordCell>().toList(), 12)
+            check(recoveryButton(R.id.vault_native_recovery_primary, "Continue").performClick())
             val input = recoveryWordInput(checkNotNull(recovery()))
             input.setText("aban")
             check(input.createAccessibilityNodeInfo().text == null)
@@ -6484,18 +6503,25 @@ class RecoveryInstrumentation : Instrumentation() {
         var phraseClosed: Result<Unit>? = null
         mainNow { activity.presentPhrase("a7".repeat(32)) { phraseClosed = it } }
         allow(activity)
-        await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
+        await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 12 }
         mainNow {
             val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPhraseOverlay>().single()
-            descendants(overlay).filterIsInstance<NativeSecretWordCell>().forEachIndexed { position, cell ->
-                assertPublicNativeWordCell(cell, position)
-                check(cell.createAccessibilityNodeInfo().text == null)
+            val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
+            assertPublicNativeWordPage(cells, 0)
+            cells.forEach { cell -> check(cell.createAccessibilityNodeInfo().text == null) }
+            val next = descendants(overlay).filterIsInstance<Button>().single {
+                it.id == R.id.vault_native_phrase_next
             }
-            val done = descendants(overlay).filterIsInstance<Button>().single {
+            check(next.text.toString() == "Next, words 13-24")
+            check(next.performClick())
+        }
+        await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 12 }
+        mainNow {
+            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPhraseOverlay>().single()
+            assertPublicNativeWordPage(descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList(), 12)
+            check(descendants(overlay).filterIsInstance<Button>().single {
                 it.id == R.id.vault_native_phrase_done
-            }
-            check(done.text.toString() == "Done viewing")
-            check(done.performClick())
+            }.performClick())
         }
         await { phraseClosed != null && !activity.nativeVault.isBusy }
         mainNow { check(phraseClosed!!.isSuccess) }
@@ -6555,6 +6581,109 @@ class RecoveryInstrumentation : Instrumentation() {
         evidence.put("passphraseInputsAndRecordsProtected", true).put("passphraseCancelledAndCleared", true)
     }
 
+    private fun verifyPhrasePages(activity: E2EMainActivity, report: Bundle) {
+        stage = "public fixture phrase pages"
+        mainNow {
+            activity.recoveryNativeOverride = activity.createRecoveryNative { false }
+            activity.beginCreate()
+        }
+        fun overlay() = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+        fun assertPage(firstPosition: Int, range: String) = mainNow {
+            val current = overlay()
+            val cells = descendants(current).filterIsInstance<NativeSecretWordCell>().toList()
+            check(cells.size == 12)
+            assertPublicNativeWordPage(cells, firstPosition)
+            cells.forEach { cell ->
+                val node = cell.createAccessibilityNodeInfo()
+                check(node.text == null)
+                check(node.contentDescription?.toString()?.startsWith("Word ") == true)
+            }
+            check(descendants(current).filterIsInstance<TextView>().single {
+                it.id == R.id.vault_native_recovery_title
+            }.let { it.text.toString() == "Seed Phrase" && it.isAccessibilityHeading })
+            check(descendants(current).filterIsInstance<TextView>().single {
+                it.text.toString() == range
+            }.isShown)
+            check(descendants(current).filterIsInstance<TextView>().any {
+                it.text.toString() == "Keep all 24 words in order on paper."
+            })
+            check(descendants(current).filterIsInstance<TextView>().any {
+                it.text.toString() == "Anyone with them can spend your funds. Do not photograph or share this screen."
+            })
+        }
+        fun capturePage(name: String) = mainNow {
+            val view = overlay()
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bitmap))
+            val file = java.io.File(activity.filesDir, "$name.png")
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            report.putString(name, file.absolutePath)
+        }
+        fun assertBottomReachable(captureName: String? = null) {
+            mainNow {
+                val scroll = descendants(overlay()).filterIsInstance<android.widget.ScrollView>().single()
+                scroll.scrollTo(0, maxOf(0, scroll.getChildAt(0).height - scroll.height))
+            }
+            waitForIdleSync()
+            mainNow {
+                val current = overlay()
+                val warning = descendants(current).filterIsInstance<TextView>().single {
+                    it.text.toString() == "Anyone with them can spend your funds. Do not photograph or share this screen."
+                }
+                val warningBounds = android.graphics.Rect()
+                check(warning.getGlobalVisibleRect(warningBounds) && warningBounds.height() > 0)
+                val actionBounds = android.graphics.Rect()
+                check(current.findViewById<View>(R.id.vault_native_recovery_primary)
+                    .getGlobalVisibleRect(actionBounds) && actionBounds.height() > 0)
+            }
+            captureName?.let(::capturePage)
+            mainNow {
+                val current = overlay()
+                val scroll = descendants(current).filterIsInstance<android.widget.ScrollView>().single()
+                scroll.scrollTo(0, 0)
+                scroll.post { scroll.scrollTo(0, 0) }
+            }
+            waitForIdleSync()
+            SystemClock.sleep(100)
+            waitForIdleSync()
+            mainNow {
+                check(descendants(overlay()).filterIsInstance<android.widget.ScrollView>().single().scrollY == 0)
+            }
+        }
+
+        await { descendants(overlay()).filterIsInstance<NativeSecretWordCell>().count() == 12 }
+        assertPage(0, "Words 1-12")
+        assertBottomReachable()
+        capturePage("phrase-page-1-public")
+        click(activity, R.id.vault_native_recovery_primary)
+        await { descendants(overlay()).filterIsInstance<NativeSecretWordCell>().count() == 12 }
+        assertPage(12, "Words 13-24")
+        assertBottomReachable("phrase-page-2-bottom-public")
+        capturePage("phrase-page-2-public")
+        click(activity, R.id.vault_native_recovery_close)
+        assertPage(0, "Words 1-12")
+        var cells = emptyList<NativeSecretWordCell>()
+        mainNow { cells = descendants(overlay()).filterIsInstance<NativeSecretWordCell>().toList() }
+        click(activity, R.id.vault_native_recovery_close)
+        await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+        mainNow {
+            check(cells.all { !it.isAttachedToWindow })
+            activity.recoveryNativeOverride = null
+        }
+        report.putString(
+            "stream",
+            "Public fixture phrase pages, navigation, accessibility labels and concealment passed.\n",
+        )
+        report.putString("phraseLayoutProfile", JSONObject()
+            .put("widthDp", activity.resources.configuration.screenWidthDp)
+            .put("heightDp", activity.resources.configuration.screenHeightDp)
+            .put("fontScale", activity.resources.configuration.fontScale.toDouble())
+            .put("dark", AppAppearance.isDark(activity))
+            .put("warningAndActionReachable", true)
+            .toString())
+    }
+
     private fun verifyNativeAccessibilitySurfaces(activity: E2EMainActivity, report: Bundle) {
         val configuration = activity.resources.configuration
         val dark = configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
@@ -6567,7 +6696,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val windowScale = animationScale(android.provider.Settings.Global.WINDOW_ANIMATION_SCALE)
         val transitionScale = animationScale(android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE)
         val animatorScale = animationScale(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE)
-        val expectedDark = nativeAccessibilityTheme == "dark"
+        val expectedDark = nativeAccessibilityTheme.endsWith("dark")
         check(configuration.fontScale >= 1.99f && dark == expectedDark)
         check(windowScale == 0f && transitionScale == 0f && animatorScale == 0f)
 
@@ -6589,14 +6718,18 @@ class RecoveryInstrumentation : Instrumentation() {
             check(title.text.toString() == "Seed Phrase")
             check(title.isAccessibilityHeading)
             val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
-            check(cells.size == 24)
-            cells.forEachIndexed { position, cell ->
-                assertPublicNativeWordCell(cell, position)
+            assertPublicNativeWordPage(cells, 0)
+            cells.forEach { cell ->
                 val node = cell.createAccessibilityNodeInfo()
-                check(node.text == null && node.contentDescription == "Word ${position + 1}")
+                check(node.text == null)
             }
         }
         capture(activity, report, "phraseAccessibilityTopPng")
+        click(activity, R.id.vault_native_phrase_next)
+        await { descendants(phraseOverlay()).filterIsInstance<NativeSecretWordCell>().count() == 12 }
+        mainNow {
+            assertPublicNativeWordPage(descendants(phraseOverlay()).filterIsInstance<NativeSecretWordCell>().toList(), 12)
+        }
         mainNow {
             descendants(phraseOverlay()).filterIsInstance<android.widget.ScrollView>().single().post {
                 descendants(phraseOverlay()).filterIsInstance<android.widget.ScrollView>().single().fullScroll(View.FOCUS_DOWN)
@@ -6675,11 +6808,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 check(title.text.toString() == "Seed Phrase")
                 check(title.isAccessibilityHeading)
                 val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>().toList()
-                check(cells.size == 24)
-                cells.forEachIndexed { position, cell ->
-                    assertPublicNativeWordCell(cell, position)
+                assertPublicNativeWordPage(cells, 0)
+                cells.forEach { cell ->
                     val info = cell.createAccessibilityNodeInfo()
-                    check(info.contentDescription.toString() == "Word ${position + 1}")
                     check(info.text == null)
                 }
                 check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
@@ -6711,6 +6842,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     } finally { screen.recycle() }
                 } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
 
+        click(activity, R.id.vault_native_phrase_next)
         click(activity, R.id.vault_native_phrase_done)
         awaitFlutter("Seed Phrase hidden.")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
@@ -7185,7 +7317,8 @@ class RecoveryInstrumentation : Instrumentation() {
         repeat(300) {
             if (flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true) return
             if (flutterNode(FlutterControlId.SETUP_OPEN_VAULT, action = true) != null) {
-                awaitFlutter("Vault is ready")
+                awaitFlutter("Your Vault is Ready")
+                awaitFlutter("Continue")
                 clickFlutter(FlutterControlId.SETUP_OPEN_VAULT)
                 await { flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true }
                 return
@@ -7469,10 +7602,10 @@ class RecoveryInstrumentation : Instrumentation() {
                     "dice-base-words", "dice-entry", "dice-before-minimum", "dice-minimum", "dice-biased", "dice-final-words",
                     "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "restore-keep-current-suggestions", "restore-protecting",
                     "restore-wallet-start-none", "restore-wallet-start-month", "restore-wallet-start-back-review", "restore-wallet-start-height",
-                    "phrase-unlock", "recovery-words", "remove-native-confirmation", "remove-native-acknowledged",
+                    "phrase-unlock", "recovery-words", "recovery-words-13-24", "remove-native-confirmation", "remove-native-acknowledged",
                     "remove-native-pending", "passphrase-empty-error", "privacy-cover")) return
-            if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "dice-base-words", "recovery-words")) return
-            if (polishAppearance != null && id !in setOf("restore-entry", "restore-invalid", "passphrase-entry", "recovery-words", "remove-native-confirmation")) return
+            if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "dice-base-words", "recovery-words", "recovery-words-13-24")) return
+            if (polishAppearance != null && id !in setOf("restore-entry", "restore-invalid", "passphrase-entry", "recovery-words", "recovery-words-13-24", "remove-native-confirmation")) return
             stage = "native catalog $profile $id"
             // Observe initial focused input before the ordinary no-IME/full-scroll
             // capture changes either the keyboard or scroll position. This is
@@ -8104,7 +8237,11 @@ class RecoveryInstrumentation : Instrumentation() {
         record("restore-protecting")
         stage = "native catalog $profile restore authorization"
         try {
-            allow(activity)
+            if (activity.multiWalletStoreMode) {
+                enterPublicTestWalletPasscode(activity)
+            } else {
+                allow(activity)
+            }
         } catch (failure: Throwable) {
             runCatching {
                 val original = activity.recoveryResult?.exceptionOrNull()
@@ -8132,8 +8269,10 @@ class RecoveryInstrumentation : Instrumentation() {
             await { descendants(activity.window.decorView).any { it is AndroidPhraseOverlay } }
             if (polishNativeFollowup) record("phrase-unlock")
             allow(activity)
-            await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
+            await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 12 }
             record("recovery-words")
+            click(activity, R.id.vault_native_phrase_next)
+            record("recovery-words-13-24")
             click(activity, R.id.vault_native_phrase_done)
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
             await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
@@ -8877,16 +9016,24 @@ class RecoveryInstrumentation : Instrumentation() {
                     if (sibling !== modal) check(sibling.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
                 }
                 if (modal is WalletPasscodeOverlay) {
-                    // PIN uses its visible status heading rather than the
-                    // recovery/phrase modal's pane-title contract.
+                    // PIN exposes the shared screen-title bar and the current
+                    // passcode prompt as the two visible heading landmarks.
                     val headings = descendants(modal).filterIsInstance<TextView>().filter {
                         it.isShown && it.isAccessibilityHeading && !it.text.isNullOrEmpty()
                     }.toList()
-                    check(headings.size == 1)
+                    check(headings.size == 2)
+                    check(headings.map { it.text.toString() }.distinct().size == 2)
                 } else check(!modal.accessibilityPaneTitle.isNullOrEmpty())
                 descendants(modal).filterIsInstance<Button>().forEach { button ->
-                    check(button.background is android.graphics.drawable.RippleDrawable)
-                    check(button.background.isStateful)
+                    val background = button.background
+                    val ripple = when (background) {
+                        is android.graphics.drawable.RippleDrawable -> background
+                        is android.graphics.drawable.StateListDrawable ->
+                            background.current as? android.graphics.drawable.RippleDrawable
+                        else -> null
+                    }
+                    check(ripple != null)
+                    check(background.isStateful && ripple.isStateful)
                 }
                 report.putBoolean("nativeModalSemanticsIsolated", true)
                 report.putString("nativeModalSemanticsOwner", modal.javaClass.simpleName)
@@ -8899,7 +9046,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 val sampleX = (8 * activity.resources.displayMetrics.density).toInt().coerceIn(0, bitmap.width - 1)
                 val sampleY = (bitmap.height / 2).coerceIn(0, bitmap.height - 1)
                 val sampledRgb = bitmap.getPixel(sampleX, sampleY) and 0x00ffffff
-                val expectedRgb = if (nativeAccessibilityTheme == "dark") 0x151b1d else 0xf8f7f3
+                val expectedRgb = if (nativeAccessibilityTheme.endsWith("dark")) 0x1b1f1f else 0xf7f7f7
                 check(sampledRgb == expectedRgb) {
                     "Native $nativeAccessibilityTheme overlay background differed for $key: " +
                         "#%06X".format(java.util.Locale.ROOT, sampledRgb)
@@ -9084,19 +9231,21 @@ class RecoveryInstrumentation : Instrumentation() {
         },
     )
 
-    private fun allow(activity: E2EMainActivity) {
-        var showing = false
+    private fun allow(activity: E2EMainActivity, setPasscode: Boolean = false) {
+        var showingPasscode = false
         var failure: VaultFailureCode? = null
         await {
-            showing = activity.testAuth.overlay?.isShown == true
+            showingPasscode = descendants(activity.window.decorView)
+                .filterIsInstance<WalletPasscodeOverlay>()
+                .singleOrNull { it.isShown } != null
             failure = (activity.recoveryResult?.exceptionOrNull() as? VaultFailure)?.code
-            showing || failure != null
+            showingPasscode || failure != null
         }
-        if (!showing) {
+        if (!showingPasscode) {
             stage = "$stage / ${failure?.name}"
             throw VaultFailure(failure ?: VaultFailureCode.NATIVE)
         }
-        enterPublicTestWalletPasscode(activity, setPasscode = false)
+        enterPublicTestWalletPasscode(activity, setPasscode = setPasscode)
     }
 
     private fun deny(activity: E2EMainActivity) {

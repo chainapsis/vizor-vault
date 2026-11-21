@@ -12,68 +12,97 @@ import 'package:vault/ui/vault_semantic_ids.dart';
 import 'support/vault_icon_finders.dart';
 
 void main() {
-  testWidgets('check protection to create replaces the semantic role node', (
-    tester,
-  ) async {
-    final handle = tester.ensureSemantics();
-    try {
-      await tester.pumpWidget(const _ProtectionRoleHarness());
+  testWidgets(
+    'prepare confirmation to create replaces each semantic role node',
+    (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(const _ProtectionRoleHarness());
 
-      final checkNode = tester.getSemantics(
-        find.bySemanticsIdentifier(VaultSemanticIds.setupCheckProtection),
-      );
-      final checkAction = tester.getSemantics(
-        find.bySemanticsLabel(ShellCopy.checkDeviceProtection),
-      );
-      expect(
-        checkAction.getSemanticsData().hasAction(SemanticsAction.tap),
-        isTrue,
-      );
-      expect(
-        checkAction.getSemanticsData().flagsCollection.isEnabled,
-        Tristate.isTrue,
-      );
+        final checkNode = tester.getSemantics(
+          find.bySemanticsIdentifier(VaultSemanticIds.setupCheckProtection),
+        );
+        final checkAction = tester.getSemantics(
+          find.bySemanticsLabel(ScreenCopy.continueAction),
+        );
+        expect(
+          checkAction.getSemanticsData().hasAction(SemanticsAction.tap),
+          isTrue,
+        );
+        expect(
+          checkAction.getSemanticsData().flagsCollection.isEnabled,
+          Tristate.isTrue,
+        );
 
-      await tester.tap(find.bySemanticsLabel(ShellCopy.checkDeviceProtection));
-      await tester.pump();
+        await tester.tap(find.bySemanticsLabel(ScreenCopy.continueAction));
+        await tester.pump();
 
-      final createFinder = find.bySemanticsIdentifier(
-        VaultSemanticIds.setupCreate,
-      );
-      final createNode = tester.getSemantics(createFinder);
-      final createAction = tester.getSemantics(
-        find.bySemanticsLabel(ShellCopy.createWallet),
-      );
-      expect(createNode.id, isNot(checkNode.id));
-      expect(
-        tester.binding.rootPipelineOwner.semanticsOwner!.getSemanticsNode(
-          checkNode.id,
-        ),
-        isNull,
-      );
-      expect(
-        find.bySemanticsIdentifier(VaultSemanticIds.setupCheckProtection),
-        findsNothing,
-      );
-      expect(createNode.identifier, VaultSemanticIds.setupCreate);
-      expect(
-        createAction.getSemanticsData().hasAction(SemanticsAction.tap),
-        isTrue,
-      );
-      expect(
-        createAction.getSemanticsData().flagsCollection.isEnabled,
-        Tristate.isTrue,
-      );
+        final confirmationFinder = find.bySemanticsIdentifier(
+          VaultSemanticIds.setupConfirmOffline,
+        );
+        final confirmationNode = tester.getSemantics(confirmationFinder);
+        final confirmationAction = tester.getSemantics(
+          find.bySemanticsLabel(ScreenCopy.offlineAcknowledgement),
+        );
+        expect(confirmationNode.id, isNot(checkNode.id));
+        expect(
+          tester.binding.rootPipelineOwner.semanticsOwner!.getSemanticsNode(
+            checkNode.id,
+          ),
+          isNull,
+        );
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.setupCheckProtection),
+          findsNothing,
+        );
+        expect(
+          confirmationAction.getSemanticsData().hasAction(SemanticsAction.tap),
+          isTrue,
+        );
 
-      await tester.tap(find.bySemanticsLabel(ShellCopy.createWallet));
-      await tester.pump();
+        await tester.tap(
+          find.bySemanticsLabel(ScreenCopy.offlineAcknowledgement),
+        );
+        await tester.pump();
 
-      expect(find.text('Actions 2'), findsOneWidget);
-      expect(tester.getSemantics(createFinder).id, createNode.id);
-    } finally {
-      handle.dispose();
-    }
-  });
+        final createFinder = find.bySemanticsIdentifier(
+          VaultSemanticIds.setupCreate,
+        );
+        final createNode = tester.getSemantics(createFinder);
+        final createAction = tester.getSemantics(
+          find.bySemanticsLabel(ShellCopy.createWallet),
+        );
+        expect(createNode.id, isNot(confirmationNode.id));
+        expect(
+          tester.binding.rootPipelineOwner.semanticsOwner!.getSemanticsNode(
+            confirmationNode.id,
+          ),
+          isNull,
+        );
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.setupConfirmOffline),
+          findsNothing,
+        );
+        expect(createNode.identifier, VaultSemanticIds.setupCreate);
+        expect(
+          createAction.getSemanticsData().hasAction(SemanticsAction.tap),
+          isTrue,
+        );
+        expect(
+          createAction.getSemanticsData().flagsCollection.isEnabled,
+          Tristate.isTrue,
+        );
+
+        await tester.tap(find.bySemanticsLabel(ShellCopy.createWallet));
+        await tester.pump();
+
+        expect(find.text('Actions 3'), findsOneWidget);
+        expect(tester.getSemantics(createFinder).id, createNode.id);
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
 
   testWidgets('pause to play replaces the semantic role node', (tester) async {
     final handle = tester.ensureSemantics();
@@ -186,7 +215,7 @@ class _ProtectionRoleHarness extends StatefulWidget {
 }
 
 class _ProtectionRoleHarnessState extends State<_ProtectionRoleHarness> {
-  var available = false;
+  var step = 0;
   var actions = 0;
 
   @override
@@ -195,15 +224,19 @@ class _ProtectionRoleHarnessState extends State<_ProtectionRoleHarness> {
       body: Column(
         children: [
           VaultButton(
-            label: available
-                ? ShellCopy.createWallet
-                : ShellCopy.checkDeviceProtection,
-            semanticsIdentifier: available
-                ? VaultSemanticIds.setupCreate
-                : VaultSemanticIds.setupCheckProtection,
+            label: switch (step) {
+              0 => ScreenCopy.continueAction,
+              1 => ScreenCopy.offlineAcknowledgement,
+              _ => ShellCopy.createWallet,
+            },
+            semanticsIdentifier: switch (step) {
+              0 => VaultSemanticIds.setupCheckProtection,
+              1 => VaultSemanticIds.setupConfirmOffline,
+              _ => VaultSemanticIds.setupCreate,
+            },
             onPressed: () => setState(() {
               actions += 1;
-              available = true;
+              if (step < 2) step += 1;
             }),
           ),
           Text('Actions $actions'),

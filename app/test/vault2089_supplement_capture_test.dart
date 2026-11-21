@@ -193,6 +193,16 @@ Future<void> _captureFullRange(
     lessThanOrEqualTo(12),
     reason: 'Capture scroll set must stay finite and non-repeating.',
   );
+  if (scenario.id == 'v8-screenshot-create' && viewport.textScale == 1) {
+    final warning = find.textContaining(
+      'Setup stopped because a screenshot was taken.',
+    );
+    expect(warning.hitTestable(), findsOneWidget);
+    expect(
+      tester.getRect(warning).bottom,
+      lessThanOrEqualTo(tester.getRect(find.text('Create Wallet')).top),
+    );
+  }
   final offsets = [
     for (var i = 0; i < count; i++)
       count == 1 ? 0.0 : maximum * i / (count - 1),

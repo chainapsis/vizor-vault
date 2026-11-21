@@ -437,6 +437,10 @@ class MultiWalletInstrumentation : Instrumentation() {
                 flutterNode("vault.setup.check_protection") != null
             }
             clickFlutter("vault.setup.check_protection")
+            awaitCondition("h1-confirm-offline") {
+                flutterNode("vault.setup.confirm_offline") != null
+            }
+            clickFlutter("vault.setup.confirm_offline")
             awaitCondition("h1-readiness-result-ready") { flutterNode(entry)?.isEnabled == true }
             clickFlutter(entry)
             awaitCondition("h1-ordinary-native-recovery") {

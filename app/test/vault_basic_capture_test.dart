@@ -17,7 +17,11 @@ import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 
 void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
   for (final viewport in <CaptureViewport>[
     ...captureViewports,
     (
@@ -105,6 +109,14 @@ void main() {
           if (scenario == 'gallery-restore-selection') {
             await tester.tap(
               vaultControl(VaultSemanticIds.setupCheckProtection),
+            );
+            await tester.pumpAndSettle();
+            expect(
+              find.text('Did you set your phone offline?'),
+              findsOneWidget,
+            );
+            await tester.tap(
+              vaultControl(VaultSemanticIds.setupConfirmOffline),
             );
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.setupRestore));

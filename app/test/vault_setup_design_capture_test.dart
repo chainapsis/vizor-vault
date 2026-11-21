@@ -126,7 +126,7 @@ void main() {
         }
         if (scene == 'protection-details' || scene == 'phrase-support') {
           final label = scene == 'protection-details'
-              ? 'See details'
+              ? 'About this check'
               : 'Details for support';
           await tester.scrollUntilVisible(find.text(label), 200);
           await tester.pumpAndSettle();
@@ -198,8 +198,7 @@ void main() {
           scenario: 'setup-$scene',
           viewport: viewport,
           primaryControls: [
-            if (scene == 'preparation' || scene == 'protection-pending')
-              'Check my phone protection',
+            if (scene == 'preparation') 'Continue',
             if (scene == 'protection-android' || scene == 'protection-ios')
               'Create Wallet',
             if (scene == 'protection-unsupported') 'Check again',

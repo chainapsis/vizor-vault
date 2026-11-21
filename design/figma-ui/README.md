@@ -35,3 +35,20 @@ The manifest is development evidence only and is not bundled at runtime. The
 asset bundle test excludes retired artwork and this manifest. Run the Python
 integrity check above with every asset change; it checks all sources, file hashes
 and decoded pixels rather than trusting the generator receipt.
+
+## Vault lock and two-phone introduction
+
+The Vault Setup artwork uses the pink lock from the App Icon at
+`9198:2844` and the two-phone illustration at `9198:2865`. The lock’s
+original gradient vector lives in `source/vault-lock.svg`. The launcher
+uses the charcoal tile, with platform-managed corners and adaptive masking.
+The bare lock is used during the readiness check and on completion. Online
+and offline badges belong to the phone explanation. Keep them off the launcher.
+
+Run the following from the repository root to regenerate the platform icon
+sizes and both Flutter marks. The draft-assets renderer above regenerates the
+lossless two-phone illustration from `source/setup-phones.png` and the isolated readiness backdrop from node `9208:2689`.
+
+```sh
+uv run --python 3.12 --with resvg-py==0.3.2 --with Pillow==11.3.0 python scripts/render-vault-app-icon.py
+```

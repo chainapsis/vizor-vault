@@ -1042,10 +1042,13 @@ final class VaultTests: XCTestCase {
   #if VAULT_NATIVE_POLISH_CAPTURE
   func testN1PassphraseCatalog() throws {
     for profile in NativePolishCapture.n1Profiles {
-      let keychain = SyntheticVaultKeychain()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-        testExpectations: SyntheticVaultExpectations(), sessions: FaultVaultSessions())
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
+        sessions: FaultVaultSessions())
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      onMain { coordinator.didBecomeActive() }
       let shown = expectation(description: "N1 public passphrase shown")
       let done = expectation(description: "N1 public passphrase closed")
       var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
@@ -1286,17 +1289,18 @@ final class VaultTests: XCTestCase {
 
   func testPolishRoundFivePassphraseFailurePresentation() throws {
     for profile in NativePolishCapture.profiles {
-      for (label, status) in [("denied", errSecAuthFailed)] {
-        let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-        let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-          testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-        onMain { coordinator.didBecomeActive() }; create(coordinator)
+      for label in ["mismatch"] {
+        let sessions = FaultVaultSessions()
+        let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+        defer {
+          XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+          try? FileManager.default.removeItem(at: directory)
+        }
+        onMain { coordinator.didBecomeActive() }
         let shown = expectation(description: "public passphrase error baseline shown")
         let done = expectation(description: "public passphrase error baseline closed")
         var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
-        var lastFocus: UIView?
-        let retryAllowed = true
-        let expectedError = "Try passcode again"
+        var terminal: IOSVaultFailure?
         try polishOnMain {
           let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive })
@@ -1305,8 +1309,11 @@ final class VaultTests: XCTestCase {
           window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
           window.rootViewController = presenter; window.makeKeyAndVisible()
           controller = IOSPassphraseViewController(id: "r5-public-passphrase", coordinator: coordinator,
-            storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
-          controller.setTestCapture { .safe }; controller.testFocus = { lastFocus = $0 }
+            storageOwner: try coordinator.storageGate.reserveOwner()) { result in
+              terminal = result.failure
+              done.fulfill()
+            }
+          controller.setTestCapture { .safe }; controller.testFocus = { _ in }
           presenter.present(controller, animated: false) { shown.fulfill() }
         }
         wait(for: [shown], timeout: 8)
@@ -1320,58 +1327,35 @@ final class VaultTests: XCTestCase {
           XCTAssertEqual(sessions.passphraseSubmits, 0)
           try NativePolishCapture.record("passphrase-too-long-" + label, profile: profile,
             controller: controller, test: self)
-          keychain.copyFailure = status
-          controller.testFillPublicFixture(); controller.testSubmit()
+          controller.testFirstField.text = "public fixture"
+          controller.testConfirmationField.text = "different public fixture"
+          controller.testSubmit()
         }
-        let failed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let mismatch = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
           var matches = false
-          self.onMain {
-            matches = controller.testError == expectedError &&
-              lastFocus === (retryAllowed ? controller.testSubmitButton : controller.testCancelButton)
-          }
+          self.onMain { matches = controller.testError == IOSNativeCopy.passphrasesDoNotMatch }
           return matches
         }, object: nil)
-        wait(for: [failed], timeout: 8)
+        wait(for: [mismatch], timeout: 8)
         try polishOnMain {
-          XCTAssertEqual(controller.testSubmitButton.configuration?.title, "Try passcode again")
-          XCTAssertTrue(controller.testFirstField.isHidden)
-          XCTAssertTrue(controller.testConfirmationField.isHidden)
-          XCTAssertFalse(controller.testFirstField.isFirstResponder)
-          XCTAssertFalse(controller.testConfirmationField.isFirstResponder)
-          XCTAssertTrue(controller.testFirstLabel.isHidden)
-          XCTAssertTrue(controller.testConfirmationLabel.isHidden)
-          XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
-          XCTAssertEqual(controller.testSubmitButton.isHidden, !retryAllowed)
-          XCTAssertTrue(lastFocus === (retryAllowed ? controller.testSubmitButton : controller.testCancelButton))
-          try NativePolishCapture.record("passphrase-auth-" + label, profile: profile,
-            controller: controller, test: self)
+          XCTAssertFalse(controller.testFirstField.isHidden)
+          XCTAssertFalse(controller.testConfirmationField.isHidden)
           XCTAssertEqual(sessions.passphraseSubmits, 1)
-          keychain.copyFailure = nil
-          if retryAllowed {
-            controller.testSubmitButton.sendActions(for: .touchUpInside)
-          } else {
-            XCTAssertEqual(controller.testCancelButton.accessibilityLabel, "Close")
-            controller.testCancelButton.sendActions(for: .touchUpInside)
-          }
+          try NativePolishCapture.record("passphrase-mismatch-" + label, profile: profile,
+            controller: controller, test: self)
+          controller.testCancelButton.sendActions(for: .touchUpInside)
         }
         wait(for: [done], timeout: 8)
         onMain {
-          XCTAssertEqual(coordinator.passphraseContextKind(), retryAllowed ? .passphrase : .base)
-          XCTAssertEqual(sessions.passphraseSubmits, 1, "Authentication retry does not resubmit input")
-        }
-        let closed = expectation(description: "selected public passphrase context closed")
-        onMain { coordinator.closePassphraseContext { result in
-          XCTAssertNil(result.failure); closed.fulfill()
-        } }
-        wait(for: [closed], timeout: 8)
-        onMain {
+          XCTAssertEqual(terminal, .cancelled)
+          XCTAssertEqual(sessions.passphraseSubmits, 1)
           XCTAssertEqual(coordinator.passphraseContextKind(), .base)
           window.isHidden = true; previous?.makeKeyAndVisible()
         }
-        let evidence: [String: Any] = ["profile": profile.name, "rawStatus": Int(status),
-          "classifiedFailure": label, "syntheticKeychain": true, "osPrompt": false,
-          "newInputVisibleDuringRetry": false, "retryAllowed": retryAllowed,
-          "submitsAfterRetry": sessions.passphraseSubmits,
+        let evidence: [String: Any] = ["profile": profile.name,
+          "retiredScenario": "single-wallet OS authentication denial",
+          "currentFailure": "passphrase mismatch", "osPrompt": false,
+          "submits": sessions.passphraseSubmits,
           "selectedContextClosedToBase": true, "publicFixtureOnly": true]
         let attachment = XCTAttachment(data: try JSONSerialization.data(withJSONObject: evidence,
           options: [.sortedKeys]), uniformTypeIdentifier: "public.json")
@@ -1476,15 +1460,24 @@ final class VaultTests: XCTestCase {
       try polishOnMain {
         let nodes = NativeRecoveryTestUI.descendants(phrase.view)
         let cells = nodes.compactMap { $0 as? IOSSecretWordCell }
-        guard cells.count == 24, cells.enumerated().allSatisfy({ $0.element.accessibilityValue == ($0.offset == 23 ? "art" : "abandon") }) else {
+        guard cells.count == 12, cells.allSatisfy({ $0.accessibilityValue == "abandon" }) else {
           phrase.close(); throw NSError(domain: "NonPublicPhraseCaptureRefused", code: 1)
         }
         let texts = nodes.compactMap { ($0 as? UILabel)?.text }
-        XCTAssertEqual(texts.filter { $0.contains("Anyone with these words can spend") }.count, 1)
-        XCTAssertEqual(texts.filter { $0.contains("Do not photograph or share this screen.") }.count, 1)
+        XCTAssertEqual(texts.filter { $0 == IOSNativeCopy.writeDownRecoveryWordsPaper }.count, 1)
+        XCTAssertEqual(texts.filter { $0 == IOSNativeCopy.writeDownRecoveryWordsWarning }.count, 1)
         XCTAssertFalse(texts.contains("This screen closes automatically."))
         XCTAssertFalse(texts.contains("Do not photograph or share this screen. It closes automatically."))
-        try NativePolishCapture.record("recovery-words", profile: profile, controller: phrase, test: self)
+        try NativePolishCapture.record("recovery-words-1-12", profile: profile, controller: phrase, test: self)
+        NativeRecoveryTestUI.descendants(phrase.view).compactMap { $0 as? UIButton }
+          .first { $0.configuration?.title == IOSNativeCopy.nextSeedPhrasePage }?
+          .sendActions(for: .touchUpInside)
+        let secondPage = NativeRecoveryTestUI.descendants(phrase.view).compactMap { $0 as? IOSSecretWordCell }
+        guard secondPage.count == 12,
+              secondPage.enumerated().allSatisfy({ $0.element.accessibilityValue == ($0.offset == 11 ? "art" : "abandon") }) else {
+          phrase.close(); throw NSError(domain: "NonPublicPhraseCaptureRefused", code: 1)
+        }
+        try NativePolishCapture.record("recovery-words-13-24", profile: profile, controller: phrase, test: self)
         phrase.close()
       }
       wait(for: [done], timeout: 8)
@@ -1494,10 +1487,13 @@ final class VaultTests: XCTestCase {
 
   func testPolishRoundOneNativePrivateSurfaces() throws {
     for profile in NativePolishCapture.profiles {
-      let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
-      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
-        testExpectations: SyntheticVaultExpectations(), sessions: sessions)
-      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let sessions = FaultVaultSessions()
+      let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+      defer {
+        XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+        try? FileManager.default.removeItem(at: directory)
+      }
+      onMain { coordinator.didBecomeActive() }
       var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
       onMain {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -1542,11 +1538,20 @@ final class VaultTests: XCTestCase {
       wait(for: [phraseReady], timeout: 8)
       try polishOnMain {
         let cells = NativeRecoveryTestUI.descendants(phrase.view).compactMap { $0 as? IOSSecretWordCell }
-        XCTAssertEqual(cells.count, 24)
-        guard cells.enumerated().allSatisfy({ $0.element.accessibilityValue == ($0.offset == 23 ? "art" : "abandon") }) else {
+        XCTAssertEqual(cells.count, 12)
+        guard cells.allSatisfy({ $0.accessibilityValue == "abandon" }) else {
           phrase.close(); throw NSError(domain: "NonPublicPhraseCaptureRefused", code: 1)
         }
-        try NativePolishCapture.record("recovery-words", profile: profile, controller: phrase, test: self)
+        try NativePolishCapture.record("recovery-words-1-12", profile: profile, controller: phrase, test: self)
+        NativeRecoveryTestUI.descendants(phrase.view).compactMap { $0 as? UIButton }
+          .first { $0.configuration?.title == IOSNativeCopy.nextSeedPhrasePage }?
+          .sendActions(for: .touchUpInside)
+        let secondPage = NativeRecoveryTestUI.descendants(phrase.view).compactMap { $0 as? IOSSecretWordCell }
+        guard secondPage.count == 12,
+              secondPage.enumerated().allSatisfy({ $0.element.accessibilityValue == ($0.offset == 11 ? "art" : "abandon") }) else {
+          phrase.close(); throw NSError(domain: "NonPublicPhraseCaptureRefused", code: 1)
+        }
+        try NativePolishCapture.record("recovery-words-13-24", profile: profile, controller: phrase, test: self)
         phrase.close()
       }
       wait(for: [phraseDone], timeout: 8)
@@ -5119,7 +5124,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(announcements, [IOSNativeCopy.phraseVoiceOverWarning])
       XCTAssertFalse(controller.testShieldVisible)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
+        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 12)
       controller.close()
     }
     wait(for: [done], timeout: 8)
@@ -5277,7 +5282,7 @@ final class VaultTests: XCTestCase {
     onMain {
       XCTAssertFalse(controller.testShieldVisible)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
+        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 12)
       coordinator.willResignActive(allowIdleReset: false)
       controller.willResignActive()
       XCTAssertTrue(controller.testShieldVisible)
@@ -5335,13 +5340,22 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(controller.testShieldVisible)
       XCTAssertTrue(disabled)
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
+        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 12)
       NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertFalse(disabled)
       XCTAssertFalse(coordinator.phrasePresentationIsCurrent(id: "phrase-screenshot"))
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
         .allSatisfy { $0.accessibilityLabel?.hasPrefix("Word ") != true && $0.accessibilityValue == nil })
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 3
+      let image = UIGraphicsImageRenderer(bounds: controller.view.bounds, format: format).image { _ in
+        controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+      }
+      let concealed = XCTAttachment(image: image)
+      concealed.name = "ios-phrase-screenshot-concealed.png"
+      concealed.lifetime = .keepAlways
+      add(concealed)
       NotificationCenter.default.post(name: UIApplication.userDidTakeScreenshotNotification, object: nil)
       XCTAssertTrue(controller.testShieldVisible)
       XCTAssertFalse(disabled)
@@ -5450,7 +5464,7 @@ final class VaultTests: XCTestCase {
         self.onMain {
           ready = NativeRecoveryTestUI.descendants(window).filter {
             $0.accessibilityLabel?.hasPrefix("Word ") == true
-          }.count == 24
+          }.count == 12
         }
         return ready
       }, evaluatedWith: presenter)
@@ -5529,9 +5543,25 @@ final class VaultTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(captureChecks, 6)
     onMain {
       XCTAssertEqual(NativeRecoveryTestUI.descendants(controller.view)
-        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 24)
+        .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count, 12)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
-        .contains { $0.configuration?.title == "Done viewing" })
+        .contains { $0.configuration?.title == IOSNativeCopy.nextSeedPhrasePage })
+      let next = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
+        .first { $0.configuration?.title == IOSNativeCopy.nextSeedPhrasePage }
+      next?.sendActions(for: .touchUpInside)
+      let visualCells = NativeRecoveryTestUI.descendants(controller.view)
+        .compactMap { $0 as? IOSSecretWordCell }
+      XCTAssertEqual(visualCells.compactMap(\.accessibilityIdentifier),
+        [13, 19, 14, 20, 15, 21, 16, 22, 17, 23, 18, 24]
+          .map(IOSNativeAccessibilityID.phraseWord))
+      let grid = NativeRecoveryTestUI.descendants(controller.view)
+        .compactMap { $0 as? IOSSecretWordGrid }.first
+      XCTAssertEqual((grid?.accessibilityElements as? [IOSSecretWordCell])?
+        .compactMap(\.accessibilityIdentifier),
+        (13...24).map(IOSNativeAccessibilityID.phraseWord),
+        "VoiceOver order must remain numeric even though the visual grid is column-major")
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
+        .contains { $0.configuration?.title == IOSNativeCopy.doneViewing })
       suppressFocus = true
       NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
     }
@@ -9341,7 +9371,7 @@ final class VaultTests: XCTestCase {
           as? IOSPhraseViewController,
           phrase.presentedViewController == nil else { return false }
         return NativeRecoveryTestUI.descendants(phrase.view)
-          .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count == 24
+          .filter { $0.accessibilityLabel?.hasPrefix("Word ") == true }.count == 12
       }
     }, evaluatedWith: context.presenter)
     wait(for: [visible], timeout: 8)

@@ -20,7 +20,6 @@ import 'package:vault/ui/copy/app_messages.dart';
 import 'package:vault/ui/copy/app_copy.dart';
 import 'package:vault/ui/copy/controller_messages.dart';
 import 'package:vault/ui/product_shell.dart';
-import 'package:vault/ui/home_presentation.dart';
 import 'package:vault/ui/scan_progress_bar.dart';
 import 'package:vault/ui/vault_semantic_ids.dart';
 import 'package:vault/ui/shared_scan_layout.dart';
@@ -280,10 +279,10 @@ void main() {
                   'cameraPixels':
                       'uniform public fixture; not native camera evidence',
                   'geometryLogicalPoints': {
-                    'darkCard': rect(
-                      find.byKey(const ValueKey('home-vault-card')),
+                    'hero': rect(find.byKey(const ValueKey('home-vault-card'))),
+                    'lock': rect(
+                      find.byKey(const ValueKey('home-lock-artwork')),
                     ),
-                    'dial': rect(find.byType(HomeDialButton)),
                     'scanTarget': rect(
                       find.byKey(
                         const ValueKey(VaultSemanticIds.actionScanRequest),

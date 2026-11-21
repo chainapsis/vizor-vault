@@ -287,9 +287,7 @@ void main() {
           expect(find.byType(VaultZcashSeal), findsNothing);
           expect(find.byType(HomeActionTile), findsNWidgets(2));
           expect(
-            find.byWidgetPredicate(
-              (w) => w is CustomPaint && w.painter is HomeDialPainter,
-            ),
+            find.byKey(const ValueKey('home-lock-artwork')),
             findsOneWidget,
           );
         }
@@ -297,10 +295,7 @@ void main() {
           final scan = tester.getRect(
             vaultControl(VaultSemanticIds.actionScanRequest),
           );
-          expect(
-            scan.size.width,
-            closeTo(254 * (viewport.size.width - 33).clamp(0, 360) / 360, .01),
-          );
+          expect(scan.size.width, greaterThanOrEqualTo(185));
           final panel = tester.getRect(
             find.byKey(const ValueKey('home-action-panel')),
           );

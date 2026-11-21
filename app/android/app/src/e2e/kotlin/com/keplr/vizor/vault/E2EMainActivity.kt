@@ -685,10 +685,11 @@ class E2EMainActivity : MainActivity() {
         check((directDiceLane || creationMode) && directDiceRelay.hasWords())
         val overlay = e2eViews(window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
             .single { it.isShown }
-        val title = e2eViews(overlay).filterIsInstance<android.widget.TextView>()
-            .single { it.isShown && it.id == R.id.vault_native_recovery_title &&
-                it.text.toString().matches(Regex("Enter word [0-9]+")) }.text.toString()
-        val position = title.substringAfterLast(' ').toInt() - 1
+        val prompt = e2eViews(overlay).filterIsInstance<android.widget.EditText>()
+            .single { it.isShown && it.id == R.id.vault_native_recovery_word_input }
+            .createAccessibilityNodeInfo().contentDescription.toString()
+        check(prompt.matches(Regex("Enter word [0-9]+")))
+        val position = prompt.substringAfterLast(' ').toInt() - 1
         directDiceRelay.withWordAt(position, ::enterDirectDiceWord)
         return position + 1
     }
@@ -715,10 +716,11 @@ class E2EMainActivity : MainActivity() {
         check(walkthroughR3 && directDiceRelay.hasWords())
         val overlay = e2eViews(window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
             .single { it.isShown }
-        val title = e2eViews(overlay).filterIsInstance<android.widget.TextView>()
-            .single { it.isShown && it.id == R.id.vault_native_recovery_title &&
-                it.text.toString().matches(Regex("Enter word [0-9]+")) }.text.toString()
-        directDiceRelay.withWordAt(title.substringAfterLast(' ').toInt() - 1, wrong, enter)
+        val prompt = e2eViews(overlay).filterIsInstance<android.widget.EditText>()
+            .single { it.isShown && it.id == R.id.vault_native_recovery_word_input }
+            .createAccessibilityNodeInfo().contentDescription.toString()
+        check(prompt.matches(Regex("Enter word [0-9]+")))
+        directDiceRelay.withWordAt(prompt.substringAfterLast(' ').toInt() - 1, wrong, enter)
     }
 
     internal fun walkthroughBackupChecks(): List<Pair<Int, Int>> = directDiceRelay.backupChecks.toList()
