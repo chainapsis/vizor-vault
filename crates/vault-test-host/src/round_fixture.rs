@@ -30,3 +30,33 @@ pub fn limits() -> SigningRoundLimits {
     SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 40)
         .expect("nonzero fixture limits")
 }
+
+/// Derives the single current O+S+T profile for documented public fixture material.
+pub fn account_from_seed(
+    network: vault_protocol::NetworkId,
+    seed: &[u8],
+) -> Result<vault_protocol::AccountExport> {
+    let params = match network {
+        vault_protocol::NetworkId::Mainnet => zcash_protocol::consensus::Network::MainNetwork,
+        vault_protocol::NetworkId::Testnet => zcash_protocol::consensus::Network::TestNetwork,
+    };
+    let canonical = crate::fixture::canonical_vault_ufvk(&params, seed, zip32::AccountId::ZERO)?;
+    Ok(vault_protocol::AccountExport::new(
+        network,
+        0,
+        vault_protocol::SeedFingerprint::new(
+            zip32::fingerprint::SeedFingerprint::from_seed(seed)
+                .ok_or_else(|| anyhow::anyhow!("public fixture seed length"))?
+                .to_bytes(),
+        ),
+        canonical,
+    )?)
+}
+
+/// Encodes the exact current native payment review for public fixture producers.
+pub fn review_json(
+    review: &vault_core::spend_v2::SpendReviewV2,
+    hash: &[u8; 32],
+) -> Result<Vec<u8>> {
+    crate::schema2_review::encode(review, hash)
+}

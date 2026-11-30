@@ -4,8 +4,7 @@ use vault_test_host::fixture::{
     inject_dummy_spending_key, mutate_ironwood_value_sum, set_reserved_tx_modifiable_bit,
 };
 
-const FROZEN_SIGNER_VIEW: &[u8] =
-    include_bytes!("../../../fixtures/ordinary-send/signer-view.pczt");
+const FROZEN_SIGNER_VIEW: &[u8] = include_bytes!("../../../fixtures/pczt-validation/signer.pczt");
 
 #[test]
 fn semantic_adversarial_pczt_builders_remain_parseable() {

@@ -24,10 +24,7 @@ use pczt::{
 use sha2::{Digest, Sha256};
 use vault_core::{
     AccountContext,
-    spend_v2::{
-        OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2, sign_spend_v2,
-        validate_spend_v2,
-    },
+    spend_v2::{OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2},
 };
 use vault_protocol::{
     ActionSignature, Message, NetworkId, PoolId, SigningRequest, SigningResponse,
@@ -114,7 +111,9 @@ fn load_nodes() -> (AccountContext, LoadedNode, LoadedNode) {
     ) else {
         panic!("retained account is not an account export")
     };
-    assert!(AccountContext::from_account_export(&pairing).is_err());
+    let canonical =
+        crate::round_fixture::account_from_seed(NetworkId::Testnet, &PUBLIC_SDK_SEED).unwrap();
+    assert_eq!(pairing, canonical);
     let account = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[0; 32]).unwrap();
     assert_eq!(account.network(), NetworkId::Testnet);
 
@@ -144,13 +143,14 @@ fn load_node(
 ) -> LoadedNode {
     let original = read_bound(&format!("{root}/original.pczt"), original_sha256);
     let compact = read_bound(&format!("{root}/compact.pczt"), compact_sha256);
-    let Message::SigningRequest(request) = canonical_message(
+    let Message::SigningRoundRequest(round) = canonical_message(
         &format!("{root}/single-request.cbor"),
         request_sha256,
-        vault_protocol::UrMessageType::SignRequest,
+        vault_protocol::UrMessageType::RoundRequest,
     ) else {
         panic!("retained request is not a sign-request")
     };
+    let request = round.children()[0].request();
     assert_eq!(request.pczt(), compact);
     let request = vault_protocol::SigningRequest::new(
         request.request_id,
@@ -159,10 +159,13 @@ fn load_node(
         compact.clone(),
     )
     .unwrap();
-    let validated = validate_spend_v2(
+    let validated = vault_core::signing_account::SigningAccountContext::from_account_export(
+        &crate::round_fixture::account_from_seed(NetworkId::Testnet, &PUBLIC_SDK_SEED).unwrap(),
+    )
+    .unwrap()
+    .validate_member(
         SpendPolicyV2::provisional(NetworkId::Testnet),
         &request,
-        account,
         SpendScopeV2::Single,
     )
     .unwrap();
@@ -345,7 +348,58 @@ fn sign_child(child: LoadedNode) -> SigningResponse {
         })
     );
     let review_hash = *child.validated.review_hash();
-    let response = sign_spend_v2(child.validated.authorize_for_test(), &PUBLIC_SDK_SEED).unwrap();
+    // Online-only synthetic signing with the upstream PCZT signer; no core
+    // approval or native authorization surface is exported for a raw seed.
+    let key =
+        orchard::keys::SpendingKey::from_zip32_seed(&PUBLIC_SDK_SEED, 1, zip32::AccountId::ZERO)
+            .unwrap();
+    let ask = orchard::keys::SpendAuthorizingKey::from(&key);
+    let mut signer =
+        pczt::roles::signer::Signer::new(Pczt::parse(child.request.pczt()).unwrap()).unwrap();
+    for location in child.validated.required_signatures() {
+        match location.pool {
+            ReviewPoolV2::Orchard => signer
+                .sign_orchard(location.action_index as usize, &ask)
+                .unwrap(),
+            ReviewPoolV2::Ironwood => signer
+                .sign_ironwood(location.action_index as usize, &ask)
+                .unwrap(),
+            _ => panic!("shielded synthetic child"),
+        }
+    }
+    let signed = signer.finish();
+    let signatures = child
+        .validated
+        .required_signatures()
+        .iter()
+        .map(|location| {
+            let actions = match location.pool {
+                ReviewPoolV2::Orchard => signed.orchard().actions(),
+                ReviewPoolV2::Ironwood => signed.ironwood().actions(),
+                _ => unreachable!(),
+            };
+            ActionSignature {
+                pool: match location.pool {
+                    ReviewPoolV2::Orchard => PoolId::Orchard,
+                    ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                    _ => unreachable!(),
+                },
+                action_index: location.action_index,
+                signature: actions[location.action_index as usize]
+                    .spend()
+                    .spend_auth_sig()
+                    .unwrap(),
+            }
+        })
+        .collect();
+    let response = SigningResponse::new(
+        child.request.request_id,
+        child.request.account_commitment,
+        child.request.request_digest,
+        review_hash,
+        signatures,
+    )
+    .unwrap();
     response
         .verify_binding(&child.request, review_hash)
         .unwrap();
@@ -420,8 +474,8 @@ fn actual_consolidation_child_reuses_pre_anchor_signature_across_two_valid_ancho
         let root = std::path::PathBuf::from(root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
-            root.join("pre-collected-response.cbor"),
-            Message::SigningResponse(response.clone()).encode().unwrap(),
+            root.join("pre-collected-signatures.json"),
+            serde_json::to_vec(&response.signatures.iter().map(|s| serde_json::json!({"pool":s.pool as u8,"index":s.action_index,"signature":hex::encode(s.signature)})).collect::<Vec<_>>()).unwrap(),
         )
         .unwrap();
     }

@@ -365,9 +365,9 @@ mod tests {
 
     fn fixture() -> Message {
         Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignRequest.as_str(),
+            vault_protocol::UrMessageType::RoundRequest.as_str(),
             include_bytes!(
-                "../../../fixtures/producer-contract/immediate-migration-17-inputs/legacy-request.cbor"
+                "../../../fixtures/native-immediate-producer/test-immediate-17/request.cbor"
             ),
         )
         .unwrap()
@@ -381,9 +381,9 @@ mod tests {
     fn real_codec_reproduces_repeated_capture_budget_failure_and_dedup_recovery() {
         let message = fixture();
         let filtered = replay(&message, scenario()).unwrap();
-        assert_eq!(filtered.metrics.primary_parts, 104);
+        assert_eq!(filtered.metrics.primary_parts, 106);
         assert_eq!(filtered.outcome, "complete");
-        assert_eq!(filtered.metrics.native_calls, 104);
+        assert_eq!(filtered.metrics.native_calls, 106);
         assert_eq!(filtered.metrics.native_duplicates, 0);
         assert_eq!(filtered.metrics.last_capture_ms, Some(20_600));
         let unfiltered = replay(
@@ -482,7 +482,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.outcome, "complete");
-        assert_eq!(result.metrics.native_calls, 104);
+        assert_eq!(result.metrics.native_calls, 106);
         assert_eq!(result.metrics.last_capture_ms, Some(20_600));
         assert!(result.metrics.backpressure_drops > 0);
         assert!(result.metrics.consecutive_drops > 0);
@@ -547,7 +547,7 @@ mod tests {
         };
         let expired = replay(&fixture(), config.clone()).unwrap();
         assert_eq!(expired.outcome, "scan_window_exhausted");
-        assert_eq!(expired.metrics.unique_fragments, 103);
+        assert_eq!(expired.metrics.unique_fragments, 105);
         let completed = replay(
             &fixture(),
             Scenario {
@@ -558,7 +558,7 @@ mod tests {
         .unwrap();
         assert_eq!(completed.outcome, "complete");
         assert_eq!(completed.metrics.last_capture_ms, Some(20_617));
-        assert_eq!(completed.metrics.unique_fragments, 104);
+        assert_eq!(completed.metrics.unique_fragments, 106);
     }
 
     #[test]

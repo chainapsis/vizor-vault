@@ -491,9 +491,9 @@ mod tests {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(words.as_slice(), selected_network()).unwrap();
-        let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
+
         draft
-            .confirm(answers.as_slice())
+            .complete_restore()
             .unwrap()
             .protected_payload()
             .unwrap()
@@ -522,7 +522,7 @@ mod tests {
         let _process_owner = crate::global_c_abi_test_guard();
         let payload = payload();
         if selected_network() == NetworkId::Mainnet {
-            let own = vault_core::derive_orchard_only_address(
+            let own = crate::public_orchard_address(
                 NetworkId::Mainnet,
                 &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
                 [0; 11],
@@ -534,8 +534,7 @@ mod tests {
                 1
             );
             let other =
-                vault_core::derive_orchard_only_address(NetworkId::Mainnet, &[1; 64], [0; 11])
-                    .unwrap();
+                crate::public_orchard_address(NetworkId::Mainnet, &[1; 64], [0; 11]).unwrap();
             candidate(other.as_bytes()).unwrap();
             assert_eq!(
                 compute_payload(payload.as_slice(), &other).unwrap().verdict,
@@ -590,9 +589,9 @@ mod tests {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(words.as_slice(), network).unwrap();
-        let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
+
         draft
-            .confirm(answers.as_slice())
+            .complete_restore()
             .unwrap()
             .protected_payload()
             .unwrap()
@@ -609,8 +608,7 @@ mod tests {
             0xd8, 0xcc, 0x6b, 0xc9, 0xf0, 0x43, 0xdb, 0x8a, 0xda, 0x1e, 0x24, 0x3c, 0x4a, 0x0e,
             0xaf, 0xb2, 0x90, 0xd3, 0x99, 0x48, 0x08, 0x40,
         ];
-        let address =
-            vault_core::derive_orchard_only_address(selected_network(), &seed, [0; 11]).unwrap();
+        let address = crate::public_orchard_address(selected_network(), &seed, [0; 11]).unwrap();
         candidate(address.as_bytes()).unwrap();
         let own = network_payload(NetworkId::Mainnet);
         let result = compute_payload(own.as_slice(), &address).unwrap();
@@ -621,7 +619,7 @@ mod tests {
             NetworkId::Testnet => NetworkId::Mainnet,
         };
         let foreign_address =
-            vault_core::derive_orchard_only_address(foreign_network, &seed, [0; 11]).unwrap();
+            crate::public_orchard_address(foreign_network, &seed, [0; 11]).unwrap();
         let result = compute_payload(own.as_slice(), &foreign_address).unwrap();
         assert_eq!(result.status, VaultNativeStatus::Ok);
         assert_eq!(result.verdict, 9);
@@ -989,7 +987,7 @@ mod atomic_contract_tests {
 
     #[test]
     fn classifier_preserves_valid_wrong_network_metadata_and_size_guidance() {
-        let mainnet = vault_core::derive_orchard_only_address(
+        let mainnet = crate::public_orchard_address(
             NetworkId::Mainnet,
             &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
             [0; 11],

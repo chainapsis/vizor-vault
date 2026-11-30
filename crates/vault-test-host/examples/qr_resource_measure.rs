@@ -123,7 +123,7 @@ fn raster(code: &QrCode) -> Vec<u8> {
 
 fn decode_canonical(bytes: &[u8]) -> Result<Message> {
     let message =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), bytes)
+        Message::decode_for_ur_type(vault_protocol::UrMessageType::RoundRequest.as_str(), bytes)
             .context("decode canonical fixture")?;
     ensure!(message.encode()? == bytes, "fixture is not canonical");
     Ok(message)
@@ -173,14 +173,14 @@ fn measure_configuration(
     let truncation_rejected = {
         let mut truncated = primary[0].clone();
         truncated.pop();
-        UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest)
+        UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest)
             .receive(&truncated, Duration::ZERO)
             .is_err()
     };
 
     let cross_session_rejected = {
         let mut other = UrFragmentEncoder::new(comparison, fragment_data_bytes)?;
-        let mut decoder = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
+        let mut decoder = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
         decoder.receive(&primary[0], Duration::ZERO)?;
         decoder
             .receive(&other.next_fragment()?, Duration::from_millis(1))
@@ -260,7 +260,7 @@ fn measure_bounded_fountain_qr(
 fn receive_with_primary_dropout(message: &Message, fragment_data_bytes: usize) -> Result<usize> {
     let mut encoder = UrFragmentEncoder::new(message, fragment_data_bytes)?;
     let primary_count = encoder.fragment_count();
-    let mut decoder = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
+    let mut decoder = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
     let mut attempts = 0;
     for sequence in 0..MAX_EMITTED_PARTS {
         let fragment = encoder.next_fragment()?;
@@ -277,7 +277,7 @@ fn receive_with_primary_dropout(message: &Message, fragment_data_bytes: usize) -
 }
 
 fn receive_until_complete(fragments: impl Iterator<Item = String>) -> Result<usize> {
-    let mut decoder = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
+    let mut decoder = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
     for (index, fragment) in fragments.enumerate() {
         match decoder.receive(&fragment, Duration::from_millis(index as u64))? {
             ReceiveStatus::Complete(_) => return Ok(index + 1),

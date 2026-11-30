@@ -14,9 +14,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
-    AccountContext,
     native_vault::VaultDraft,
-    spend_v2::{SpendError, SpendPolicyV2, SpendScopeV2, preflight_spend_v2, validate_spend_v2},
+    spend_v2::{SpendError, SpendPolicyV2},
 };
 use vault_protocol::{NetworkId, RequestId, SigningRequest};
 use vault_test_host::fixture::{
@@ -435,7 +434,7 @@ fn actual_producer_retains_owned_padding_and_unsigned_sapling_spends() {
                 compact.clone(),
             )
             .unwrap();
-            preflight_spend_v2(SpendPolicyV2::provisional(network), request).unwrap();
+            vault_test_host::round_fixture::single_request(request).unwrap();
             let label = format!(
                 "{}-{}",
                 if network == NetworkId::Mainnet {
@@ -503,7 +502,6 @@ fn self_only_sapling_facts_validate_without_any_spending_key() {
             .unwrap()
             .account_export()
             .unwrap();
-        let account = AccountContext::from_account_export(&export).unwrap();
         for scope in [Scope::External, Scope::Internal] {
             let pczt = build(network, scope, true);
             let request = SigningRequest::new(
@@ -513,13 +511,15 @@ fn self_only_sapling_facts_validate_without_any_spending_key() {
                 signer_view_bytes(&pczt.serialize().unwrap()).unwrap(),
             )
             .unwrap();
-            let validated = validate_spend_v2(
-                SpendPolicyV2::provisional(network),
-                &request,
-                &account,
-                SpendScopeV2::Single,
-            )
-            .unwrap();
+            let validated =
+                vault_core::signing_account::SigningAccountContext::from_account_export(&export)
+                    .unwrap()
+                    .validate_member(
+                        SpendPolicyV2::provisional(network),
+                        &request,
+                        vault_core::spend_v2::SpendScopeV2::Single,
+                    )
+                    .unwrap();
             assert_eq!(validated.review().fee_zat, FEE);
             assert!(validated.review().inputs.iter().any(|input| input.pool
                 == vault_core::spend_v2::ReviewPoolV2::Sapling
@@ -558,12 +558,13 @@ fn validate_public_bytes(
         bytes,
     )
     .unwrap();
-    validate_spend_v2(
-        SpendPolicyV2::provisional(NetworkId::Testnet),
-        &request,
-        &AccountContext::from_account_export(&export).unwrap(),
-        SpendScopeV2::Single,
-    )
+    vault_core::signing_account::SigningAccountContext::from_account_export(&export)
+        .unwrap()
+        .validate_member(
+            SpendPolicyV2::provisional(NetworkId::Testnet),
+            &request,
+            vault_core::spend_v2::SpendScopeV2::Single,
+        )
 }
 
 #[test]

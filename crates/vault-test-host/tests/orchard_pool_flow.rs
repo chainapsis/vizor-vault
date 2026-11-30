@@ -15,11 +15,11 @@ use transparent::{
     keys::{NonHardenedChildIndex, TransparentKeyScope},
 };
 use vault_core::{
-    AccountContext, SupportedConsensusBranch,
+    SupportedConsensusBranch,
     native_operation::NativeSigningRoundLimits,
     native_vault::VaultDraft,
     signing_round_verification::SigningRoundPrepareError,
-    spend_v2::{SpendError, SpendPolicyV2, SpendScopeV2, validate_spend_v2},
+    spend_v2::{SpendError, SpendPolicyV2, SpendScopeV2},
 };
 use vault_protocol::{
     NetworkId, RequestId, SigningRequest,
@@ -472,10 +472,13 @@ fn check_inflow(funding: Funding) {
             let export = material.account_export().unwrap();
             let request = round(network, export.account_commitment, &original);
             if !matches!(funding, Funding::Transparent) {
-                let core = validate_spend_v2(
+                let core = vault_core::signing_account::SigningAccountContext::from_account_export(
+                    &export,
+                )
+                .unwrap()
+                .validate_member(
                     SpendPolicyV2::provisional_exact(network, branch),
                     request.children()[0].request(),
-                    &AccountContext::from_account_export(&export).unwrap(),
                     SpendScopeV2::Single,
                 );
                 assert!(
@@ -653,12 +656,14 @@ fn sapling_cannot_fund_an_external_orchard_destination_even_with_orchard_outflow
                 .unwrap();
             let export = material.account_export().unwrap();
             let request = round(network, export.account_commitment, &original);
-            let core = validate_spend_v2(
-                SpendPolicyV2::provisional_exact(network, branch),
-                request.children()[0].request(),
-                &AccountContext::from_account_export(&export).unwrap(),
-                SpendScopeV2::Single,
-            );
+            let core =
+                vault_core::signing_account::SigningAccountContext::from_account_export(&export)
+                    .unwrap()
+                    .validate_member(
+                        SpendPolicyV2::provisional_exact(network, branch),
+                        request.children()[0].request(),
+                        SpendScopeV2::Single,
+                    );
             assert!(matches!(core, Err(SpendError::InvalidCommitment(_))));
             let identity = material.process_viewing_identity().unwrap();
             let native = identity.prepare_signing_round_zero(

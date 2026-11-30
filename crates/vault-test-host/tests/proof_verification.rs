@@ -6,7 +6,7 @@ use pczt::{
 use vault_test_host::fixture::{SYNTHETIC_SENDER_SEED, effect_hash};
 use zcash_protocol::consensus::{NetworkConstants, Parameters, TEST_NETWORK};
 
-const FROZEN_PROVEN: &[u8] = include_bytes!("../../../fixtures/ordinary-send/proven.pczt");
+const FROZEN_PROVEN: &[u8] = include_bytes!("../../../fixtures/pczt-validation/proven.pczt");
 
 fn sign_and_extract(bytes: &[u8]) -> Result<[u8; 32], String> {
     let pczt = Pczt::parse(bytes).map_err(|e| format!("parse: {e:?}"))?;

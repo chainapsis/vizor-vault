@@ -36,8 +36,10 @@ fn generator_sources() -> serde_json::Value {
 }
 
 fn request_frames(request: &[u8]) -> Result<Vec<u8>> {
-    let message =
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), request)?;
+    let message = Message::decode_for_ur_type(
+        vault_protocol::UrMessageType::RoundRequest.as_str(),
+        request,
+    )?;
     ensure!(message.encode()? == request, "request is not canonical");
     let mut encoder = UrFragmentEncoder::new(&message, REQUEST_FRAGMENT_DATA_BYTES)?;
     let count = encoder.fragment_count();
@@ -46,7 +48,7 @@ fn request_frames(request: &[u8]) -> Result<Vec<u8>> {
         .collect::<Result<Vec<_>, _>>()?;
     Ok(serde_json::to_vec_pretty(&json!({
         "synthetic": true,
-        "message": "SigningRequest",
+        "message": "SigningRoundRequest",
         "maxFragmentDataBytes": REQUEST_FRAGMENT_DATA_BYTES,
         "cadenceMs": 250,
         "quietZoneModules": 4,
@@ -68,7 +70,10 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
         ("response.cbor", signed.response_wire),
         ("base.pczt", fixture.base_pczt),
         ("proven.pczt", fixture.proven_pczt),
-        ("review.json", serde_json::to_vec_pretty(&signed.review)?),
+        (
+            "review.json",
+            crate::schema2_review::encode(&signed.review, signed.response.review_hash.as_bytes())?,
+        ),
         ("transaction.bin", signed.finalized.bytes),
     ];
     fs::create_dir_all(destination)?;
@@ -109,7 +114,8 @@ pub fn write_network_fixture(destination: &Path, network: NetworkId) -> Result<(
     ensure!(!destination.exists(), "destination already exists");
     let fixture = build_vault_fixture_for_network(network)?;
     let signed = sign_vault_fixture_for_network(&fixture, network)?;
-    let review = serde_json::to_vec_pretty(&signed.review)?;
+    let review =
+        crate::schema2_review::encode(&signed.review, signed.response.review_hash.as_bytes())?;
     let frames = request_frames(&signed.request_wire)?;
     let receive =
         crate::receive_fixture::fixture_for_network(network, &signed.account_wire, &review)?;
@@ -218,20 +224,41 @@ mod tests {
         .unwrap() else {
             panic!("expected account export");
         };
-        let Message::SigningRequest(request) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignRequest.as_str(),
+        let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::RoundRequest.as_str(),
             request_bytes,
         )
         .unwrap() else {
             panic!("expected signing request");
         };
-        let Message::SigningResponse(response) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignResponse.as_str(),
+        let Message::SigningRoundResponse(round_response) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::RoundResponse.as_str(),
             response_bytes,
         )
         .unwrap() else {
             panic!("expected signing response");
         };
+        let request = round.children()[0].request();
+        let response = vault_protocol::SigningResponse::new(
+            request.request_id,
+            request.account_commitment,
+            request.request_digest,
+            ReviewHash::new(
+                hex::decode(
+                    serde_json::from_slice::<serde_json::Value>(include_bytes!(
+                        "../../../fixtures/native-vault-v2/mainnet/mainnet-manifest.json"
+                    ))
+                    .unwrap()["review_hash"]
+                        .as_str()
+                        .unwrap(),
+                )
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            ),
+            round_response.children()[0].signatures().to_vec(),
+        )
+        .unwrap();
         assert_eq!(account.network, NetworkId::Mainnet);
         assert_eq!(request.network, NetworkId::Mainnet);
         assert_eq!(request.account_commitment, account.account_commitment);
@@ -240,13 +267,12 @@ mod tests {
             account_bytes
         );
         assert_eq!(
-            Message::SigningRequest(request.clone()).encode().unwrap(),
+            Message::SigningRoundRequest(round.clone())
+                .encode()
+                .unwrap(),
             request_bytes
         );
-        assert_eq!(
-            Message::SigningResponse(response.clone()).encode().unwrap(),
-            response_bytes
-        );
+        assert_eq!(round_response.encode().unwrap(), response_bytes);
         let manifest: serde_json::Value = serde_json::from_slice(include_bytes!(concat!(
             "../../../fixtures/native-vault-v2/mainnet/",
             "mainnet-manifest.json"

@@ -196,33 +196,19 @@ mod tests {
     use super::*;
     use serde_json::json;
     use vault_core::{
-        AccountContext, Error as OrdinaryError, Policy,
-        independent_batch::{
-            IndependentBatchError, IndependentBatchPolicy, validate_independent_batch_request,
-        },
-        multiple_recipient::{
-            MultipleRecipientPolicy, validate_multiple_recipient_signing_request,
-        },
+        AccountContext,
         native_vault::{VaultDraft, VaultMaterial, VaultProcessViewingIdentity},
         signing_account::SigningAccountContext,
-        spend_v2::{SpendError, SpendPolicyV2, preflight_spend_v2},
-        validate_signing_request,
+        spend_v2::{SpendError, SpendPolicyV2},
     };
-    use vault_protocol::{
-        BatchId, EffectHash, IndependentBatchRequest, IndependentBatchRequestItem, NetworkId,
-        RequestId, ReviewHash, SigningRequest,
-    };
+    use vault_protocol::{NetworkId, RequestId, SigningRequest};
 
     fn vault_material() -> VaultMaterial {
         let mut words = [0_u16; 24];
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet).unwrap();
-        let answers = draft
-            .confirmation_positions()
-            .iter()
-            .map(|position| words[*position as usize])
-            .collect::<Vec<_>>();
-        draft.confirm(&answers).unwrap()
+
+        draft.complete_restore().unwrap()
     }
 
     fn identity() -> VaultProcessViewingIdentity {
@@ -359,90 +345,22 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_and_multiple_recipient_reject_real_sapling_spend() {
+    fn round_member_rejects_invalid_sapling_note_facts() {
         let fixture = build_nonzero_sapling_spend().unwrap();
         let identity = identity();
         let signing = signing_context(&identity);
-        let paired = signing.account_context();
-        let request = request(0x21, &fixture.original_pczt, paired);
-        assert!(matches!(
-            validate_signing_request(Policy::nu6_3(NetworkId::Testnet), &request, paired),
-            Err(OrdinaryError::UnsupportedSapling)
-        ));
-        let preflight = preflight_spend_v2(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
-            request.clone(),
-        )
-        .expect("bounded canonical-round child preflight is not ownership approval");
+        let request = request(0x21, &fixture.original_pczt, signing.account_context());
         assert_eq!(
-            preflight.validate(paired).err(),
+            signing
+                .validate_member(
+                    SpendPolicyV2::provisional(NetworkId::Testnet),
+                    &request,
+                    vault_core::spend_v2::SpendScopeV2::Single
+                )
+                .err(),
             Some(SpendError::InvalidCommitment(
                 "invalid Sapling note facts".to_owned()
-            )),
+            ))
         );
-        assert!(matches!(
-            validate_multiple_recipient_signing_request(
-                MultipleRecipientPolicy::bounded(NetworkId::Testnet),
-                &request,
-                paired,
-            ),
-            Err(OrdinaryError::UnsupportedSapling)
-        ));
-    }
-
-    #[test]
-    fn independent_batch_preserves_real_sapling_member_location() {
-        let fixture = build_nonzero_sapling_spend().unwrap();
-        let identity = identity();
-        let signing = signing_context(&identity);
-        let paired = signing.account_context();
-        let first = request(0x31, &fixture.original_pczt, paired);
-        let supported = crate::fixture::build_vault_fixture().unwrap();
-        let second = request(0x32, &supported.signer_pczt, paired);
-        let batch = IndependentBatchRequest::new(
-            BatchId::new([0x33; 32]),
-            NetworkId::Testnet,
-            paired.account_commitment(),
-            vec![
-                IndependentBatchRequestItem::new(
-                    0,
-                    first.request_id,
-                    first.network,
-                    first.account_commitment,
-                    first.pczt().to_vec(),
-                    ReviewHash::new([1; 32]),
-                    EffectHash::new([2; 32]),
-                    1,
-                    0,
-                    1,
-                )
-                .unwrap(),
-                IndependentBatchRequestItem::new(
-                    1,
-                    second.request_id,
-                    second.network,
-                    second.account_commitment,
-                    second.pczt().to_vec(),
-                    ReviewHash::new([3; 32]),
-                    EffectHash::new([4; 32]),
-                    1,
-                    0,
-                    1,
-                )
-                .unwrap(),
-            ],
-        )
-        .unwrap();
-        assert!(matches!(
-            validate_independent_batch_request(
-                IndependentBatchPolicy::bounded(NetworkId::Testnet),
-                &batch,
-                &signing,
-            ),
-            Err(IndependentBatchError::Ordinary {
-                index: 0,
-                source: OrdinaryError::UnsupportedSapling,
-            })
-        ));
     }
 }

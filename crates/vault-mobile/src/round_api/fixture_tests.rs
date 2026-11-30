@@ -4,9 +4,6 @@ use sha2::{Digest as _, Sha256};
 use vault_core::{
     native_vault::{VaultDraft, VaultMaterial},
     passphrase::NativePassphrase,
-    signing_account::SigningAccountContext,
-    signing_round_verification::{SigningRoundLimits, prepare_round_zero},
-    spend_v2::SpendPolicyV2,
 };
 use vault_protocol::{
     AccountExport, Message, NetworkId, PoolId, RequestId, SigningRequest, UrMessageType,
@@ -102,143 +99,42 @@ fn read_bound(root: &Path, manifest: &serde_json::Value, key: &str) -> Vec<u8> {
 }
 
 pub(super) fn current_public_request(request: &SigningRequest) -> SigningRequest {
-    let export = public_bip39_vault(request.network)
-        .account_export()
-        .unwrap();
-    SigningRequest::new(
-        request.request_id,
-        request.network,
-        export.account_commitment,
-        request.pczt().to_vec(),
-    )
-    .unwrap()
+    assert_eq!(
+        request.account_commitment,
+        public_bip39_vault(request.network)
+            .account_export()
+            .unwrap()
+            .account_commitment
+    );
+    request.clone()
 }
-
 pub(super) fn current_public_round(request: &SigningRoundRequest) -> SigningRoundRequest {
-    assert_eq!(request.round_index(), 0);
-    let source = request.manifest().unwrap();
-    assert_eq!(source.children().len(), request.children().len());
-    let export = public_bip39_vault(request.network())
-        .account_export()
-        .unwrap();
-    let children = request
-        .children()
-        .iter()
-        .map(|child| {
-            SigningRoundRequestChild::new(
-                child.global_ordinal(),
-                current_public_request(child.request()),
-            )
-        })
-        .collect::<Vec<_>>();
-    let manifest = LogicalSigningManifest::new(
-        source.operation_id(),
-        source.network(),
-        export.account_commitment,
-        children
-            .iter()
-            .map(|child| {
-                LogicalManifestChild::new(
-                    child.global_ordinal(),
-                    child.request().request_id,
-                    child.request().request_digest,
-                )
-            })
-            .collect(),
-        source.rounds().to_vec(),
-        source.edges().to_vec(),
-    )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, children).unwrap()
+    assert_eq!(
+        request.account_commitment(),
+        public_bip39_vault(request.network())
+            .account_export()
+            .unwrap()
+            .account_commitment
+    );
+    request.clone()
 }
-
 pub(super) fn current_public_round_pair(
     first: &SigningRoundRequest,
     second: &SigningRoundRequest,
 ) -> [SigningRoundRequest; 2] {
     assert_eq!(first.round_index(), 0);
     assert_eq!(second.round_index(), 1);
-    let source = first.manifest().unwrap();
-    let export = public_bip39_vault(first.network())
-        .account_export()
-        .unwrap();
-    let first_children = first
-        .children()
-        .iter()
-        .map(|child| {
-            SigningRoundRequestChild::new(
-                child.global_ordinal(),
-                current_public_request(child.request()),
-            )
-        })
-        .collect::<Vec<_>>();
-    let second_children = second
-        .children()
-        .iter()
-        .map(|child| {
-            SigningRoundRequestChild::new(
-                child.global_ordinal(),
-                current_public_request(child.request()),
-            )
-        })
-        .collect::<Vec<_>>();
-    let manifest = LogicalSigningManifest::new(
-        source.operation_id(),
-        source.network(),
-        export.account_commitment,
-        first_children
-            .iter()
-            .chain(&second_children)
-            .map(|child| {
-                LogicalManifestChild::new(
-                    child.global_ordinal(),
-                    child.request().request_id,
-                    child.request().request_digest,
-                )
-            })
-            .collect(),
-        source.rounds().to_vec(),
-        source.edges().to_vec(),
-    )
-    .unwrap();
-    let operation_id = manifest.operation_id();
-    let manifest_digest = manifest.digest();
-    let current_first = SigningRoundRequest::round_zero(manifest, first_children).unwrap();
-    let context = SigningAccountContext::from_account_export(&export).unwrap();
-    let prepared = prepare_round_zero(
-        &context,
-        SpendPolicyV2::provisional(first.network()),
-        current_first.clone(),
-        SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap(),
-    )
-    .unwrap();
-    let current_second = SigningRoundRequest::later(
-        operation_id,
-        second.network(),
-        export.account_commitment,
-        manifest_digest,
-        second.round_index(),
-        vault_protocol::signing_round::AcceptedPrefixDigest::new(
-            prepared.projected_prefix_digest(),
-        ),
-        second_children,
-    )
-    .unwrap();
-    [current_first, current_second]
+    [current_public_round(first), current_public_round(second)]
 }
 
 pub(super) fn public_bip39_vault(network: NetworkId) -> VaultMaterial {
-    // Published 256-bit entropy-zero BIP39 vector: 23 `abandon`, then `art`.
-    // This is not the raw SDK `[0; 32]` seed used by isolated core tests.
-    let mut words = [0_u16; 24];
+    // Published entropy-zero BIP39 vector with no funds.
+    let mut words = [0u16; 24];
     words[23] = 102;
-    let draft = VaultDraft::restore_for_network(&words, network).unwrap();
-    let answers = draft
-        .confirmation_positions()
-        .iter()
-        .map(|position| words[*position as usize])
-        .collect::<Vec<_>>();
-    draft.confirm(&answers).unwrap()
+    VaultDraft::restore_for_network(&words, network)
+        .unwrap()
+        .complete_restore()
+        .unwrap()
 }
 
 pub(super) fn final_one_child_round(request: SigningRequest) -> SigningRoundRequest {
@@ -441,13 +337,14 @@ fn retained_single(case: RetainedRoundCase) -> RetainedRoundFixture {
     .unwrap() else {
         panic!("{label} account shape")
     };
-    let Message::SigningRequest(request) = Message::decode_for_ur_type(
-        UrMessageType::SignRequest.as_str(),
+    let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
+        UrMessageType::RoundRequest.as_str(),
         &read_bound(&root, &manifest, "request"),
     )
     .unwrap() else {
         panic!("{label} request shape")
     };
+    let request = round.children()[0].request();
     assert_eq!(request.network, crate::selected_network());
     assert_eq!(request.account_commitment, account.account_commitment);
     RetainedRoundFixture {

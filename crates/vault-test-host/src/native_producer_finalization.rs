@@ -23,13 +23,11 @@ use pczt::{
         tx_extractor::TransactionExtractor,
     },
 };
-use vault_protocol::{ActionSignature, Message, PoolId};
+use vault_protocol::{ActionSignature, PoolId};
 
 use crate::{
     fixture::txid_from_io_finalized_pczt,
-    native_producer_spend_fixture::{
-        NativeProducerProfile, NativeProducerRequest, validate_fixture, verify_response,
-    },
+    native_producer_spend_fixture::{NativeProducerProfile, verify_response},
 };
 
 const MAX_PROVEN_ORIGINAL_BYTES: usize = 128 * 1024;
@@ -312,16 +310,10 @@ fn response_signatures(
     profile: NativeProducerProfile,
     bytes: &[u8],
 ) -> Result<Vec<ActionSignature>> {
-    let fixture = validate_fixture(profile)?;
-    match (
-        &fixture.request,
-        Message::decode_for_ur_type(vault_protocol::UrMessageType::SignResponse.as_str(), bytes)?,
-    ) {
-        (NativeProducerRequest::Legacy(_), Message::SigningResponse(response)) => {
-            Ok(response.signatures)
-        }
-        _ => anyhow::bail!("{} response has the wrong message kind", profile.label()),
-    }
+    crate::native_producer_spend_fixture::verify_response(profile, bytes)?;
+    let response = vault_protocol::signing_round::SigningRoundResponse::decode(bytes)?;
+    ensure!(response.children().len() == 1, "single member response");
+    Ok(response.children()[0].signatures().to_vec())
 }
 
 fn protocol_signature_map(signatures: &[ActionSignature]) -> Result<SignatureMap> {
@@ -379,21 +371,9 @@ fn missing_signature_locations(pczt: &Pczt) -> BTreeSet<SignatureLocation> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_core::spend_v2::sign_spend_v2;
 
     fn signed(profile: NativeProducerProfile) -> Vec<u8> {
-        let fixture = validate_fixture(profile).unwrap();
-        match fixture.request {
-            NativeProducerRequest::Legacy(_) => Message::SigningResponse(
-                sign_spend_v2(
-                    fixture.validated.authorize_for_test(),
-                    &crate::fixture::SYNTHETIC_VAULT_SEED,
-                )
-                .unwrap(),
-            )
-            .encode()
-            .unwrap(),
-        }
+        profile.response_bytes().to_vec()
     }
 
     #[test]
@@ -404,7 +384,7 @@ mod tests {
             assert!(error.to_string().contains("missing"));
         }
         let foreign = Pczt::parse(include_bytes!(
-            "../../../fixtures/ordinary-send/proven.pczt"
+            "../../../fixtures/pczt-validation/proven.pczt"
         ))
         .unwrap();
         let original = Pczt::parse(NativeProducerProfile::MaximumNoChange.original_pczt()).unwrap();

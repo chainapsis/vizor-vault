@@ -97,7 +97,8 @@ fn package(root: &Path, output: &Path, expected: &BTreeMap<String, String>) -> R
     let mut descriptors = Vec::new();
     for (case, round_count) in CASES {
         let relative = format!("testnet/{case}");
-        let projected = vault_test_host::signing_round_verification_fixture::project_captured_case_for_current_account(root, case)?;
+        let projected =
+            vault_test_host::signing_round_verification_fixture::load_captured_case(root, case)?;
         ensure!(
             projected.rounds.len() == *round_count,
             "projected round count"

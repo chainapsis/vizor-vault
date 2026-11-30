@@ -930,7 +930,6 @@ mod tests {
         assert_eq!(METADATA_SCRATCH_DROPS.with(Cell::get), failed + 1);
     }
 
-    #[allow(dead_code)]
     #[derive(Debug, serde::Deserialize, serde::Serialize)]
     struct Bundle {
         actions: Vec<Action>,
@@ -942,7 +941,6 @@ mod tests {
         bsk: Option<[u8; 32]>,
     }
 
-    #[allow(dead_code)]
     #[derive(Debug, serde::Deserialize, serde::Serialize)]
     struct Action {
         value: u8,

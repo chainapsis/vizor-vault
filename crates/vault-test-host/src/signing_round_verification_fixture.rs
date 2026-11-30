@@ -28,10 +28,8 @@ use vault_core::{
     native_vault::{VaultDraft, VaultMaterial, VaultProcessViewingIdentity},
     passphrase::NativePassphrase,
     signing_account::SigningAccountContext,
-    signing_round_verification::{self as custody_rounds, CustodyFreeVerifiedPrefix},
-    spend_v2::{
-        ReviewPoolV2, SpendPolicyV2, SpendReviewV2, review_hash_for_account_projection_for_test,
-    },
+    signing_round_verification::{self as custody_rounds},
+    spend_v2::{ReviewPoolV2, SpendPolicyV2, SpendReviewV2},
     transparent_inputs::validate_transparent_inputs,
 };
 use vault_protocol::{
@@ -51,15 +49,9 @@ use crate::{
         SYNTHETIC_VAULT_SEED, build_independent_batch_item_for_seed_and_network, signer_view_bytes,
         txid_from_io_finalized_pczt,
     },
-    native_producer_corpus::{
-        historical_orchard_transparent_projection, validate_captured_account_identity,
-        validate_historical_captured_account_identity,
-    },
+    native_producer_corpus::validate_captured_account_identity,
     round_tex_fixture::build_owned_round_tex_fixture_for_seed_and_network,
 };
-
-#[path = "../../test-support/current_signing_round_bindings.rs"]
-mod current_round_bindings;
 
 pub const FIXTURE_RELATIVE_DESTINATION: &str = "crates/vault-core/tests/fixtures/signing-round-v1";
 pub const CASE_FILE_COUNT: usize = 108;
@@ -273,18 +265,18 @@ pub struct CapturedSigningRoundVerification {
     pub signature_count: usize,
 }
 
-pub struct ProjectedCapturedRound {
+pub struct CapturedRound {
     pub request: Vec<u8>,
     pub response: Vec<u8>,
     pub review: Vec<u8>,
     pub projection: Vec<u8>,
 }
 
-pub struct ProjectedCapturedCase {
+pub struct CapturedCase {
     pub account_export: Vec<u8>,
     pub manifest: Vec<u8>,
     pub case_json: Vec<u8>,
-    pub rounds: Vec<ProjectedCapturedRound>,
+    pub rounds: Vec<CapturedRound>,
 }
 
 #[derive(Serialize)]
@@ -480,18 +472,7 @@ fn validate_static_account_transition(
     left: &vault_protocol::AccountExport,
     right: &vault_protocol::AccountExport,
 ) -> Result<()> {
-    if left == right {
-        return Ok(());
-    }
-    if SigningAccountContext::from_account_export(right).is_ok() {
-        let historical = historical_orchard_transparent_projection(right)?;
-        return validate_historical_captured_account_identity(label, left, &historical, right);
-    }
-    if SigningAccountContext::from_account_export(left).is_ok() {
-        let historical = historical_orchard_transparent_projection(left)?;
-        return validate_historical_captured_account_identity(label, right, &historical, left);
-    }
-    bail!("{label} account transition has no current O/S/T authority")
+    validate_captured_account_identity(label, left, right)
 }
 
 fn verify_tree_integrity(root: &Path) -> Result<()> {
@@ -777,12 +758,8 @@ fn public_material(network: NetworkId) -> Result<VaultMaterial> {
     let mut words = [0u16; 24];
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, network).map_err(debug_error)?;
-    let answers = draft
-        .confirmation_positions()
-        .iter()
-        .map(|p| words[*p as usize])
-        .collect::<Vec<_>>();
-    draft.confirm(&answers).map_err(debug_error)
+
+    draft.complete_restore().map_err(debug_error)
 }
 
 fn hidden_seed() -> Vec<u8> {
@@ -1053,224 +1030,45 @@ fn verify_response(
 /// public O/S/T account while retaining its exact PCZTs and signature bytes.
 /// This is host packaging evidence only and does not admit the historical O/T
 /// account to a product signing context.
-pub fn project_captured_case_for_current_account(
-    root: &Path,
-    case_name: &str,
-) -> Result<ProjectedCapturedCase> {
-    verify_generated_tree_integrity(root)?;
+pub fn load_captured_case(root: &Path, case_name: &str) -> Result<CapturedCase> {
+    verify_tree(root)?;
     let case = CASES
         .iter()
-        .copied()
         .find(|case| case.network == NetworkId::Testnet && case.directory == case_name)
-        .context("unsupported captured signing-round case")?;
+        .context("capture case")?;
     ensure!(
-        case_name == "base-ordinary-ironwood"
-            || case_name == "base-owned-transparent-two-round"
-            || case_name == "nfkd-hidden-owned-transparent-two-round",
+        matches!(
+            case_name,
+            "base-ordinary-ironwood"
+                | "base-owned-transparent-two-round"
+                | "nfkd-hidden-owned-transparent-two-round"
+        ),
         "case is not approved for application E2E"
     );
+    let base = root.join("testnet").join(case.directory);
     let count = if case.shape == CaseShape::Ordinary {
         1
     } else {
         2
     };
-    let base = root.join("testnet").join(case.directory);
-    let historical_manifest =
-        LogicalSigningManifest::decode(&fs::read(base.join("manifest.cbor"))?)?;
-    let historical_pairing_bytes = fs::read(base.join("account-export.cbor"))?;
-    let Message::AccountExport(historical_pairing) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::Account.as_str(),
-        &historical_pairing_bytes,
-    )?
-    else {
-        bail!("fixture pairing kind");
-    };
-    ensure!(
-        Message::AccountExport(historical_pairing.clone()).encode()? == historical_pairing_bytes,
-        "pairing canonical replay"
-    );
-    let material = public_material(case.network)?;
-    let hidden = match case.identity {
-        IdentityProfile::Base => None,
-        IdentityProfile::NfkdHidden => Some(
-            NativePassphrase::from_utf8("Café".as_bytes().to_vec().into()).map_err(debug_error)?,
-        ),
-    };
-    let (_, current_pairing, _) = selected_identity(&material, hidden.as_ref())?;
-    let historical_projection = historical_orchard_transparent_projection(&current_pairing)?;
-    validate_historical_captured_account_identity(
-        case.directory,
-        &historical_pairing,
-        &historical_projection,
-        &current_pairing,
-    )?;
-
-    let mut members = Vec::with_capacity(count);
-    for index in 0..count {
-        let original = fs::read(base.join(format!("members/{index:03}-original.pczt")))?;
-        let signer = fs::read(base.join(format!("members/{index:03}-signer.pczt")))?;
-        ensure!(
-            signer_view_bytes(&original)? == signer,
-            "original Compact continuity"
-        );
-        let historical_request = SigningRoundRequest::decode(&fs::read(
-            base.join(format!("rounds/{index:03}-request.cbor")),
-        )?)?;
-        let child = historical_request
-            .children()
-            .first()
-            .context("fixture request child")?;
-        ensure!(
-            child.global_ordinal() == index as u32 && child.request().pczt() == signer,
-            "fixture child binding"
-        );
-        members.push(MemberCapture {
-            original,
-            signer,
-            request: SigningRequest::new(
-                child.request().request_id,
-                child.request().network,
-                current_pairing.account_commitment,
-                child.request().pczt().to_vec(),
-            )?,
-        });
-    }
-    let current_manifest = LogicalSigningManifest::new(
-        historical_manifest.operation_id(),
-        historical_manifest.network(),
-        current_pairing.account_commitment,
-        members
-            .iter()
-            .enumerate()
-            .map(|(ordinal, member)| {
-                LogicalManifestChild::new(
-                    ordinal as u32,
-                    member.request.request_id,
-                    member.request.request_digest,
-                )
+    let rounds = (0..count)
+        .map(|index| {
+            Ok(CapturedRound {
+                request: fs::read(base.join(format!("rounds/{index:03}-request.cbor")))?,
+                response: fs::read(base.join(format!("rounds/{index:03}-response.cbor")))?,
+                review: fs::read(base.join(format!("rounds/{index:03}-review.json")))?,
+                projection: fs::read(base.join(format!("rounds/{index:03}-projection.json")))?,
             })
-            .collect(),
-        historical_manifest.rounds().to_vec(),
-        historical_manifest.edges().to_vec(),
-    )?;
-    let context = SigningAccountContext::from_account_export(&current_pairing)?;
-    let mut prior: Option<Arc<CustodyFreeVerifiedPrefix>> = None;
-    let mut projected_rounds = Vec::with_capacity(count);
-    let mut case_rounds = Vec::with_capacity(count);
-    for index in 0..count {
-        let request = if index == 0 {
-            round_request(&current_manifest, &members, index, None)?
-        } else {
-            SigningRoundRequest::later(
-                current_manifest.operation_id(),
-                current_manifest.network(),
-                current_manifest.account_commitment(),
-                current_manifest.digest(),
-                index as u32,
-                AcceptedPrefixDigest::new(prior.as_ref().context("current prior prefix")?.digest()),
-                vec![SigningRoundRequestChild::new(
-                    index as u32,
-                    members[index].request.clone(),
-                )],
-            )?
-        };
-        let prepared = if index == 0 {
-            custody_rounds::prepare_round_zero(
-                &context,
-                SpendPolicyV2::provisional(case.network),
-                request.clone(),
-                limits(),
-            )
-            .map_err(debug_error)?
-        } else {
-            custody_rounds::prepare_round_continuation(
-                &context,
-                SpendPolicyV2::provisional(case.network),
-                request.clone(),
-                Arc::clone(prior.as_ref().context("current prior prefix")?),
-                limits(),
-            )
-            .map_err(debug_error)?
-        };
-        let review_hashes = prepared.member_review_hashes().collect::<Vec<_>>();
-        let member_reviews = prepared
-            .member_reviews()
-            .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture").clone()))
-            .collect::<Vec<_>>();
-        let prefix = prepared.projected_prefix_digest();
-        let aggregate = ReviewHash::new(*prepared.review().binding().as_bytes());
-        let response_projection = prepared
-            .response_projection(FRAGMENT_DATA_BYTES)
-            .map_err(debug_error)?;
-        let historical_response = SigningRoundResponse::decode(&fs::read(
-            base.join(format!("rounds/{index:03}-response.cbor")),
-        )?)?;
-        let response = SigningRoundResponse::new(
-            &request,
-            aggregate,
-            AcceptedPrefixDigest::new(prefix),
-            historical_response.children().to_vec(),
-        )?;
-        let response_bytes = response.encode()?;
-        let response_encoder =
-            UrFragmentEncoder::for_signing_round_response(&response, FRAGMENT_DATA_BYTES)?;
-        ensure!(
-            response_encoder.fragment_count() <= MAX_PRIMARY_FRAGMENTS,
-            "projected response fragment count"
-        );
-        let review_json = review_json_from_parts(
-            prepared.review(),
-            &request,
-            prefix,
-            prepared.final_round(),
-            &review_hashes,
-            &members[index..=index],
-            &member_reviews,
-        );
-        let projection_json = json!({
-            "fragmentDataBytes": FRAGMENT_DATA_BYTES,
-            "projectedCanonicalBytes": response_projection.canonical_bytes(),
-            "projectedPrimaryFragmentCount": response_projection.fragment_count(),
-            "actualCanonicalBytes": response_bytes.len(),
-            "actualPrimaryFragmentCount": response_encoder.fragment_count(),
-            "maximumPrimaryFragments": MAX_PRIMARY_FRAGMENTS,
-        });
-        let request_bytes = request.encode()?;
-        let verified = prepared
-            .verify_response(&response_bytes)
-            .map_err(debug_error)?;
-        prior = Some(Arc::new(verified.into_parts().1));
-        case_rounds.push(json!({
-            "roundIndex": index,
-            "requestDigest": hex32(request.round_digest().as_bytes()),
-            "prefixDigest": hex32(&prefix),
-        }));
-        projected_rounds.push(ProjectedCapturedRound {
-            request: request_bytes,
-            response: response_bytes,
-            review: [serde_json::to_vec_pretty(&review_json)?.as_slice(), b"\n"].concat(),
-            projection: [
-                serde_json::to_vec_pretty(&projection_json)?.as_slice(),
-                b"\n",
-            ]
-            .concat(),
-        });
-    }
-    let mut case_json: Value = serde_json::from_slice(&fs::read(base.join("case.json"))?)?;
-    case_json["accountCommitment"] = json!(hex32(current_pairing.account_commitment.as_bytes()));
-    case_json["manifestDigest"] = json!(hex32(current_manifest.digest().as_bytes()));
-    case_json["rounds"] = json!(case_rounds);
-    Ok(ProjectedCapturedCase {
-        account_export: Message::AccountExport(current_pairing).encode()?,
-        manifest: current_manifest.encode()?,
-        case_json: [serde_json::to_vec_pretty(&case_json)?.as_slice(), b"\n"].concat(),
-        rounds: projected_rounds,
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(CapturedCase {
+        account_export: fs::read(base.join("account-export.cbor"))?,
+        manifest: fs::read(base.join("manifest.cbor"))?,
+        case_json: fs::read(base.join("case.json"))?,
+        rounds,
     })
 }
 
-/// Verifies an application-captured response against the accepted Testnet
-/// fixture's original PCZT, exact Compact request, live review, and projected
-/// prefix. A stored or captured response never supplies continuation authority.
 pub fn verify_captured_signing_round_response(
     case_name: &str,
     round_index: u32,
@@ -1294,16 +1092,19 @@ pub fn verify_captured_signing_round_response_at(
     round_index: u32,
     response_bytes: &[u8],
 ) -> Result<CapturedSigningRoundVerification> {
+    use crate::signing_round_verification_fixture::custody_rounds;
     verify_generated_tree_integrity(root)?;
     let case = CASES
         .iter()
-        .copied()
         .find(|case| case.network == NetworkId::Testnet && case.directory == case_name)
-        .context("unsupported captured signing-round case")?;
+        .context("capture case")?;
     ensure!(
-        case_name == "base-ordinary-ironwood"
-            || case_name == "base-owned-transparent-two-round"
-            || case_name == "nfkd-hidden-owned-transparent-two-round",
+        matches!(
+            case_name,
+            "base-ordinary-ironwood"
+                | "base-owned-transparent-two-round"
+                | "nfkd-hidden-owned-transparent-two-round"
+        ),
         "case is not approved for application E2E"
     );
     let count = if case.shape == CaseShape::Ordinary {
@@ -1311,20 +1112,18 @@ pub fn verify_captured_signing_round_response_at(
     } else {
         2
     };
-    let target = usize::try_from(round_index)?;
     ensure!(
-        target < count,
+        (round_index as usize) < count,
         "captured response round is outside the case"
     );
     let base = root.join("testnet").join(case.directory);
-    let manifest = LogicalSigningManifest::decode(&fs::read(base.join("manifest.cbor"))?)?;
     let pairing_bytes = fs::read(base.join("account-export.cbor"))?;
     let Message::AccountExport(pairing) = Message::decode_for_ur_type(
         vault_protocol::UrMessageType::Account.as_str(),
         &pairing_bytes,
     )?
     else {
-        bail!("fixture pairing kind");
+        bail!("pairing kind")
     };
     ensure!(
         Message::AccountExport(pairing.clone()).encode()? == pairing_bytes,
@@ -1337,188 +1136,44 @@ pub fn verify_captured_signing_round_response_at(
             NativePassphrase::from_utf8("Café".as_bytes().to_vec().into()).map_err(debug_error)?,
         ),
     };
-    let (identity, expected_pairing, _) = selected_identity(&material, hidden.as_ref())?;
-    let historical_pairing = historical_orchard_transparent_projection(&expected_pairing)?;
-    validate_historical_captured_account_identity(
-        case.directory,
-        &pairing,
-        &historical_pairing,
-        &expected_pairing,
-    )?;
-    ensure!(
-        manifest.network() == case.network
-            && manifest.account_commitment() == pairing.account_commitment
-            && manifest.rounds().len() == count,
-        "fixture manifest identity"
-    );
-    let mut members = Vec::with_capacity(count);
-    for index in 0..count {
-        let original = fs::read(base.join(format!("members/{index:03}-original.pczt")))?;
-        let signer = fs::read(base.join(format!("members/{index:03}-signer.pczt")))?;
-        ensure!(
-            signer_view_bytes(&original)? == signer,
-            "original Compact continuity"
-        );
+    let (_, expected_pairing, _) = selected_identity(&material, hidden.as_ref())?;
+    validate_captured_account_identity(case.directory, &pairing, &expected_pairing)?;
+    let context = SigningAccountContext::from_account_export(&pairing)?;
+    let mut prior = None;
+    for index in 0..=round_index {
         let request = SigningRoundRequest::decode(&fs::read(
             base.join(format!("rounds/{index:03}-request.cbor")),
         )?)?;
-        let child = request
-            .children()
-            .first()
-            .context("fixture request child")?;
-        ensure!(
-            child.global_ordinal() == index as u32 && child.request().pczt() == signer,
-            "fixture child binding"
-        );
-        members.push(MemberCapture {
-            original,
-            signer,
-            request: child.request().clone(),
-        });
-    }
-    let current_members = members
-        .iter()
-        .map(|member| {
-            Ok(MemberCapture {
-                original: member.original.clone(),
-                signer: member.signer.clone(),
-                request: SigningRequest::new(
-                    member.request.request_id,
-                    member.request.network,
-                    expected_pairing.account_commitment,
-                    member.request.pczt().to_vec(),
-                )?,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let current_manifest = LogicalSigningManifest::new(
-        manifest.operation_id(),
-        manifest.network(),
-        expected_pairing.account_commitment,
-        current_members
-            .iter()
-            .enumerate()
-            .map(|(ordinal, member)| {
-                LogicalManifestChild::new(
-                    ordinal as u32,
-                    member.request.request_id,
-                    member.request.request_digest,
-                )
-            })
-            .collect(),
-        manifest.rounds().to_vec(),
-        manifest.edges().to_vec(),
-    )?;
-    let protected = material.protected_payload().map_err(debug_error)?;
-    let mut prior: Option<Arc<ComputedSigningPrefix>> = None;
-    let mut verified = None;
-    for index in 0..=target {
-        let request = SigningRoundRequest::decode(&fs::read(
-            base.join(format!("rounds/{index:03}-request.cbor")),
-        )?)?;
-        ensure!(request.round_index() == index as u32, "fixture round index");
-        if index == 0 {
-            ensure!(
-                request.manifest() == Some(&manifest),
-                "fixture embedded manifest"
-            );
+        let prepared = match prior.take() {
+            None => custody_rounds::prepare_round_zero(
+                &context,
+                SpendPolicyV2::provisional(case.network),
+                request.clone(),
+                limits(),
+            ),
+            Some(prefix) => custody_rounds::prepare_round_continuation(
+                &context,
+                SpendPolicyV2::provisional(case.network),
+                request.clone(),
+                prefix,
+                limits(),
+            ),
         }
-        let current_request =
-            round_request(&current_manifest, &current_members, index, prior.as_deref())?;
-        let retained_current_request = current_request.clone();
-        let prepared = if index == 0 {
-            identity
-                .prepare_signing_round_zero(
-                    SpendPolicyV2::provisional(case.network),
-                    current_request,
-                    limits(),
-                )
-                .map_err(debug_error)?
+        .map_err(debug_error)?;
+        let captured;
+        let input = if index == round_index {
+            response_bytes
         } else {
-            identity
-                .prepare_signing_round_continuation(
-                    SpendPolicyV2::provisional(case.network),
-                    current_request,
-                    Arc::clone(prior.as_ref().context("captured response prior prefix")?),
-                    limits(),
-                )
-                .map_err(debug_error)?
+            captured = fs::read(base.join(format!("rounds/{index:03}-response.cbor")))?;
+            &captured
         };
-        let review_payload = prepared
-            .encode_member_review_payload()
-            .map_err(debug_error)?;
-        let current_review_hashes = parse_member_review_hashes(&review_payload, &prepared)?;
-        let member_reviews = prepared
-            .member_reviews()
-            .map(|(ordinal, review)| (ordinal, review.payment().expect("payment fixture")))
-            .map(|(ordinal, review)| (ordinal, review.clone()))
-            .collect::<Vec<_>>();
-        let current_prefix = prepared.projected_prefix_digest();
-        let frozen_review: Value = serde_json::from_slice(&fs::read(
-            base.join(format!("rounds/{index:03}-review.json")),
-        )?)?;
-        let review_hashes = frozen_review["memberReviewHashes"]
-            .as_array()
-            .context("frozen member review hashes")?
-            .iter()
-            .map(|entry| {
-                Ok((
-                    u32::try_from(entry["ordinal"].as_u64().context("frozen review ordinal")?)?,
-                    ReviewHash::new(decode_hex32(
-                        entry["reviewHash"]
-                            .as_str()
-                            .context("frozen member review hash")?,
-                    )?),
-                ))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        ensure!(
-            current_review_hashes
-                .iter()
-                .map(|(ordinal, _)| ordinal)
-                .eq(review_hashes.iter().map(|(ordinal, _)| ordinal)),
-            "current and frozen review ordinals differ"
-        );
-        let expectations = ResponseExpectations {
-            review_hashes: &review_hashes,
-            member_reviews: &member_reviews,
-            pairing: &expected_pairing,
-            aggregate: ReviewHash::new(decode_hex32(
-                frozen_review["aggregateReviewBinding"]
-                    .as_str()
-                    .context("frozen aggregate review binding")?,
-            )?),
-            prefix: decode_hex32(
-                frozen_review["projectedPrefixDigest"]
-                    .as_str()
-                    .context("frozen projected prefix digest")?,
-            )?,
-        };
-        let current_expectations = ResponseExpectations {
-            review_hashes: &current_review_hashes,
-            member_reviews: &member_reviews,
-            pairing: &expected_pairing,
-            aggregate: ReviewHash::new(*prepared.review().binding().as_bytes()),
-            prefix: current_prefix,
-        };
-        if index == target {
-            let response = SigningRoundResponse::decode(response_bytes)?;
-            if response.account_commitment() == pairing.account_commitment {
-                verify_response(&members[index..=index], &request, &response, &expectations)?;
-            } else if response.account_commitment() == expected_pairing.account_commitment {
-                verify_response(
-                    &members[index..=index],
-                    &retained_current_request,
-                    &response,
-                    &current_expectations,
-                )?;
-            } else {
-                bail!("captured response account identity differs");
-            }
-            verified = Some(CapturedSigningRoundVerification {
+        let verified = prepared.verify_response(input).map_err(debug_error)?;
+        if index == round_index {
+            let response = verified.response();
+            return Ok(CapturedSigningRoundVerification {
                 case: case_name.to_owned(),
                 round_index,
-                response_sha256: sha256_hex(response_bytes),
+                response_sha256: sha256_hex(input),
                 child_count: response.children().len(),
                 signature_count: response
                     .children()
@@ -1526,37 +1181,10 @@ pub fn verify_captured_signing_round_response_at(
                     .map(|child| child.signatures().len())
                     .sum(),
             });
-            break;
         }
-
-        // Only a fresh protected completion creates the opaque continuation
-        // prefix used to prepare a later captured round.
-        let observed = prepared.review().binding();
-        let operation = prepared.approve(observed).map_err(debug_error)?;
-        let lease = *operation.lease_bytes();
-        let fresh = VaultMaterial::from_protected_payload_for_network(&protected[..], case.network)
-            .map_err(debug_error)?;
-        let completed = match hidden.as_ref() {
-            None => fresh
-                .finish_signing_round(operation, &lease)
-                .map_err(debug_error)?,
-            Some(_) => {
-                let equivalent =
-                    NativePassphrase::from_utf8("Cafe\u{301}".as_bytes().to_vec().into())
-                        .map_err(debug_error)?;
-                fresh
-                    .finish_signing_round_with_passphrase(operation, &lease, &equivalent)
-                    .map_err(debug_error)?
-            }
-        };
-        ensure!(
-            completed.candidate().digest() == current_prefix,
-            "current response continuation projection"
-        );
-        let (_, candidate) = completed.into_publication_parts();
-        prior = Some(Arc::new(candidate));
+        prior = Some(Arc::new(verified.into_parts().1));
     }
-    verified.context("captured response verification did not run")
+    bail!("captured response verification did not run")
 }
 
 fn verify_transparent_signatures(
@@ -1898,18 +1526,7 @@ fn replay_cases(root: &Path) -> Result<()> {
             ),
         };
         let (identity, expected_pairing, _) = selected_identity(&material, hidden.as_ref())?;
-        let historical_pairing = historical_orchard_transparent_projection(&expected_pairing)?;
-        let uses_historical_pairing = pairing != expected_pairing;
-        if uses_historical_pairing {
-            validate_historical_captured_account_identity(
-                case.directory,
-                &pairing,
-                &historical_pairing,
-                &expected_pairing,
-            )?;
-        } else {
-            validate_captured_account_identity(case.directory, &pairing, &expected_pairing)?;
-        }
+        validate_captured_account_identity(case.directory, &pairing, &expected_pairing)?;
         let count = if case.shape == CaseShape::Ordinary {
             1
         } else {
@@ -1961,39 +1578,6 @@ fn replay_cases(root: &Path) -> Result<()> {
                     && child.request_digest() == member.request.request_digest),
             "manifest capture-local child bindings"
         );
-        let current_members = members
-            .iter()
-            .map(|member| {
-                Ok(MemberCapture {
-                    original: member.original.clone(),
-                    signer: member.signer.clone(),
-                    request: SigningRequest::new(
-                        member.request.request_id,
-                        member.request.network,
-                        expected_pairing.account_commitment,
-                        member.request.pczt().to_vec(),
-                    )?,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let current_manifest = LogicalSigningManifest::new(
-            manifest.operation_id(),
-            manifest.network(),
-            expected_pairing.account_commitment,
-            current_members
-                .iter()
-                .enumerate()
-                .map(|(ordinal, member)| {
-                    LogicalManifestChild::new(
-                        ordinal as u32,
-                        member.request.request_id,
-                        member.request.request_digest,
-                    )
-                })
-                .collect(),
-            manifest.rounds().to_vec(),
-            manifest.edges().to_vec(),
-        )?;
         let protected = material.protected_payload().map_err(debug_error)?;
         let mut prior: Option<Arc<ComputedSigningPrefix>> = None;
         let mut expected_member_audits = Vec::new();
@@ -2009,8 +1593,7 @@ fn replay_cases(root: &Path) -> Result<()> {
                     "fixture embedded manifest"
                 );
             }
-            let current_req =
-                round_request(&current_manifest, &current_members, i, prior.as_deref())?;
+            let current_req = round_request(&manifest, &members, i, prior.as_deref())?;
             let response_bytes = fs::read(base.join(format!("rounds/{i:03}-response.cbor")))?;
             let response = SigningRoundResponse::decode(&response_bytes)?;
             let prepared = if i == 0 {
@@ -2055,104 +1638,15 @@ fn replay_cases(root: &Path) -> Result<()> {
             let stored_review: Value = serde_json::from_slice(&fs::read(
                 base.join(format!("rounds/{i:03}-review.json")),
             )?)?;
-            let (binding_request, binding_hashes, binding_aggregate, binding_prefix) =
-                if uses_historical_pairing {
-                    let current_bindings = json!({
-                        "roundDigest": hex32(current_req.round_digest().as_bytes()),
-                        "aggregateReviewBinding": hex32(expected_aggregate.as_bytes()),
-                        "projectedPrefixDigest": hex32(&expected_prefix),
-                        "memberReviewHashes": review_hashes
-                            .iter()
-                            .map(|(ordinal, hash)| json!({
-                                "ordinal": ordinal,
-                                "reviewHash": hex32(hash.as_bytes()),
-                            }))
-                            .collect::<Vec<_>>(),
-                    });
-                    current_round_bindings::assert_current_round_bindings(
-                        &format!("{}/{}", network_label(case.network), case.directory),
-                        i as u32,
-                        &current_bindings,
-                    );
-                    let stored_hashes = stored_review["memberReviewHashes"]
-                        .as_array()
-                        .context("historical member review hashes")?
-                        .iter()
-                        .map(|entry| {
-                            Ok((
-                                u32::try_from(
-                                    entry["ordinal"]
-                                        .as_u64()
-                                        .context("historical review ordinal")?,
-                                )?,
-                                ReviewHash::new(decode_hex32(
-                                    entry["reviewHash"]
-                                        .as_str()
-                                        .context("historical member review hash")?,
-                                )?),
-                            ))
-                        })
-                        .collect::<Result<Vec<_>>>()?;
-                    ensure!(
-                        review_hashes
-                            .iter()
-                            .map(|(ordinal, _)| ordinal)
-                            .eq(stored_hashes.iter().map(|(ordinal, _)| ordinal)),
-                        "historical and current review ordinals differ"
-                    );
-                    for (((ordinal, review), child), (stored_ordinal, stored_hash)) in
-                        member_reviews
-                            .iter()
-                            .zip(req.children())
-                            .zip(&stored_hashes)
-                    {
-                        ensure!(
-                            *ordinal == child.global_ordinal() && ordinal == stored_ordinal,
-                            "historical review ordinal differs"
-                        );
-                        let projected = review_hash_for_account_projection_for_test(
-                            review,
-                            child.request().account_commitment,
-                            child.request().request_digest,
-                        )?;
-                        ensure!(
-                            projected == *stored_hash,
-                            "historical member review hash differs"
-                        );
-                    }
-                    let mut projected_expected = expected_review.clone();
-                    for field in [
-                        "roundDigest",
-                        "projectedPrefixDigest",
-                        "aggregateReviewBinding",
-                        "memberReviewHashes",
-                    ] {
-                        projected_expected[field] = stored_review[field].clone();
-                    }
-                    ensure!(stored_review == projected_expected, "replay review facts");
-                    (
-                        &req,
-                        stored_hashes,
-                        ReviewHash::new(decode_hex32(
-                            stored_review["aggregateReviewBinding"]
-                                .as_str()
-                                .context("historical aggregate review binding")?,
-                        )?),
-                        decode_hex32(
-                            stored_review["projectedPrefixDigest"]
-                                .as_str()
-                                .context("historical projected prefix digest")?,
-                        )?,
-                    )
-                } else {
-                    ensure!(stored_review == expected_review, "replay review facts");
-                    (
-                        &current_req,
-                        review_hashes.clone(),
-                        expected_aggregate,
-                        expected_prefix,
-                    )
-                };
+            ensure!(stored_review == expected_review, "replay review facts");
+            ensure!(
+                current_req == req,
+                "current request differs from captured request"
+            );
+            let binding_request = &req;
+            let binding_hashes = review_hashes.clone();
+            let binding_aggregate = expected_aggregate;
+            let binding_prefix = expected_prefix;
             let expectations = ResponseExpectations {
                 review_hashes: &binding_hashes,
                 member_reviews: &member_reviews,
@@ -2321,11 +1815,6 @@ fn hex32(bytes: &[u8; 32]) -> String {
     hex::encode(bytes)
 }
 
-fn decode_hex32(value: &str) -> Result<[u8; 32]> {
-    hex::decode(value)?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("expected a 32-byte hex value"))
-}
 fn network_label(network: NetworkId) -> &'static str {
     match network {
         NetworkId::Mainnet => "mainnet",
@@ -2549,7 +2038,7 @@ mod tests {
             ("base-owned-transparent-two-round", 2),
             ("nfkd-hidden-owned-transparent-two-round", 2),
         ] {
-            let projected = project_captured_case_for_current_account(&root, case).unwrap();
+            let projected = load_captured_case(&root, case).unwrap();
             let Message::AccountExport(account) = Message::decode_for_ur_type(
                 vault_protocol::UrMessageType::Account.as_str(),
                 &projected.account_export,

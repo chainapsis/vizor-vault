@@ -304,7 +304,9 @@ mod tests {
     fn case_fixture(case: &str, name: &str) -> Vec<u8> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../vault-core/tests/fixtures/signing-round-v1");
-        let projected = vault_test_host::signing_round_verification_fixture::project_captured_case_for_current_account(&root, case).unwrap();
+        let projected =
+            vault_test_host::signing_round_verification_fixture::load_captured_case(&root, case)
+                .unwrap();
         match name {
             "account-export.cbor" => projected.account_export,
             "rounds/000-request.cbor" => projected.rounds[0].request.clone(),

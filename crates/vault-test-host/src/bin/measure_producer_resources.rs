@@ -16,10 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::{
     AccountContext,
-    spend_v2::{
-        OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2,
-        validate_spend_v2,
-    },
+    spend_v2::{OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2},
 };
 use vault_protocol::{
     ActionSignature, DEFAULT_FRAGMENT_DATA_BYTES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, Message,
@@ -277,9 +274,7 @@ fn inspect_request_file(path: &Path, ur_type: vault_protocol::UrMessageType) -> 
 fn request_kind(message: &Message) -> Option<&'static str> {
     match message {
         Message::SigningRoundRequest(_) => Some("signing-round-request"),
-        Message::AccountExport(_)
-        | Message::SigningRoundResponse(_)
-        => None,
+        Message::AccountExport(_) | Message::SigningRoundResponse(_) => None,
     }
 }
 
@@ -475,7 +470,7 @@ fn inspect_unified_fixture(
     for node in &manifest.nodes {
         let request_bytes = verify_relative(root, &node.single_request, "single request")?;
         let message = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignRequest.as_str(),
+            vault_protocol::UrMessageType::RoundRequest.as_str(),
             &request_bytes,
         )
         .context("decode retained single request")?;
@@ -483,9 +478,10 @@ fn inspect_unified_fixture(
             message.encode()? == request_bytes,
             "non-canonical single request"
         );
-        let Message::SigningRequest(request) = message else {
+        let Message::SigningRoundRequest(round) = message else {
             anyhow::bail!("retained single request has the wrong message kind")
         };
+        let request = round.children()[0].request();
         let compact = verify_relative(root, &node.compact, "compact PCZT")?;
         ensure!(
             request.pczt() == compact,
@@ -498,10 +494,12 @@ fn inspect_unified_fixture(
             request.pczt().to_vec(),
         )
         .context("bind retained PCZT to current public account")?;
-        let validated = validate_spend_v2(
+        let validated = vault_core::signing_account::SigningAccountContext::from_account_export(
+            &current_account_export,
+        )?
+        .validate_member(
             SpendPolicyV2::provisional(current_request.network),
             &current_request,
-            &account,
             SpendScopeV2::Single,
         )
         .with_context(|| format!("validate retained node {}", node.local_pczt_index))?;
@@ -1112,7 +1110,7 @@ fn inspect_root(root: &Path) -> Result<Value> {
             "sha256": sha256_hex(&index_bytes),
         },
         "transport": {
-            "urType": vault_protocol::UrMessageType::SignRequest.as_str(),
+            "urType": vault_protocol::UrMessageType::RoundRequest.as_str(),
             "companionFragmentDataBytes": COMPANION_FRAGMENT_DATA_BYTES,
             "companionFrameIntervalMs": COMPANION_FRAME_INTERVAL_MS,
             "vaultProtocolDefaultFragmentDataBytes": DEFAULT_FRAGMENT_DATA_BYTES,
@@ -1149,13 +1147,14 @@ fn inspect_node(root: &Path, node: &Node) -> Result<Value> {
     );
 
     let message = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::SignRequest.as_str(),
+        vault_protocol::UrMessageType::RoundRequest.as_str(),
         &request_bytes,
     )
     .context("decode retained single request")?;
-    let Message::SigningRequest(request) = &message else {
+    let Message::SigningRoundRequest(round) = &message else {
         anyhow::bail!("retained single request has the wrong message kind")
     };
+    let request = round.children()[0].request();
     ensure!(
         request.pczt() == compact_bytes,
         "single request PCZT differs from compact view"
@@ -1460,14 +1459,14 @@ mod tests {
             "../../fixtures/approved-schedule-producer/direct-canonical/nodes/000/single-request.cbor",
         );
         let report =
-            inspect_request_file(&request, vault_protocol::UrMessageType::SignRequest).unwrap();
+            inspect_request_file(&request, vault_protocol::UrMessageType::RoundRequest).unwrap();
         assert_eq!(
             report["schema"],
             "vault.existing-request-resource-measurement.v1"
         );
         assert_eq!(
             report["input"]["urType"],
-            vault_protocol::UrMessageType::SignRequest.as_str()
+            vault_protocol::UrMessageType::RoundRequest.as_str()
         );
         assert_eq!(
             report["transport"]["companion200BytePrimaryCycle"]["status"],

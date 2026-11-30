@@ -87,12 +87,8 @@ fn public_vault(f: &fixtures::Fixture) -> VaultMaterial {
     let mut words = [0_u16; 24];
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, network).unwrap();
-    let answers = draft
-        .confirmation_positions()
-        .iter()
-        .map(|position| words[*position as usize])
-        .collect::<Vec<_>>();
-    draft.confirm(&answers).unwrap()
+
+    draft.complete_restore().unwrap()
 }
 
 fn identity(f: &fixtures::Fixture) -> VaultProcessViewingIdentity {

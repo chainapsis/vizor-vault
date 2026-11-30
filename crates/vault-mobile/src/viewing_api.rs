@@ -1556,16 +1556,16 @@ pub(super) fn inject_wallet_identity_for_test(identity: Arc<VaultProcessViewingI
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_core::native_vault::{BackupConfirmation, VaultDraft, WORD_COUNT};
+    use vault_core::native_vault::{VaultDraft, WORD_COUNT};
 
     fn payload() -> Zeroizing<Vec<u8>> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
-        let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
+
         Zeroizing::new(
             draft
-                .confirm(answers.as_slice())
+                .complete_restore()
                 .unwrap()
                 .protected_payload()
                 .unwrap()
@@ -1756,24 +1756,13 @@ mod tests {
     }
 
     fn random_payload() -> Zeroizing<Vec<u8>> {
-        let mut draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
+        let draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
         let words = draft.word_indices().unwrap();
-        let answers = Zeroizing::new(
-            draft
-                .confirmation_positions()
-                .iter()
-                .map(|position| words[*position as usize])
-                .collect::<Vec<_>>(),
-        );
-        assert_eq!(
-            draft.check_confirmation(answers.as_slice()).unwrap(),
-            BackupConfirmation::Matched {
-                attempts_remaining: 2,
-            }
-        );
+
+        let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
         Zeroizing::new(
             draft
-                .confirm(answers.as_slice())
+                .complete_restore()
                 .unwrap()
                 .protected_payload()
                 .unwrap()

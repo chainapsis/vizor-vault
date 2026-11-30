@@ -13,13 +13,12 @@ use pczt::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use vault_core::{
-    AccountContext,
-    spend_v2::{SpendPolicyV2, SpendReviewV2, preflight_spend_v2},
-};
+use vault_core::spend_v2::{SpendPolicyV2, SpendReviewV2, SpendScopeV2};
 use vault_protocol::{
-    Error, MAX_CUMULATIVE_UR_BYTES, MAX_ENVELOPE_BYTES, MAX_FRAGMENT_COUNT, MAX_UR_FRAGMENT_BYTES,
-    Message, NetworkId, ReceiveStatus, SigningRequest, UrMessageType, UrReassembler,
+    Error, MAX_ENVELOPE_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES as MAX_CUMULATIVE_UR_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as MAX_FRAGMENT_COUNT, MAX_UR_FRAGMENT_BYTES, Message,
+    NetworkId, ReceiveStatus, SigningRequest, UrMessageType, UrReassembler,
 };
 
 use crate::{
@@ -63,18 +62,17 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
 fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let source = NativeImmediateCase::TestnetSeventeen;
     let source_validated = native_immediate_corpus::validate_case(source)?;
-    let Message::SigningRequest(source_request) = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::SignRequest.as_str(),
-        source.request_bytes(),
-    )?
-    else {
-        bail!("Immediate source request is not a sign-request")
-    };
+    let source_round =
+        vault_protocol::signing_round::SigningRoundRequest::decode(source.request_bytes())?;
     ensure!(
-        Message::SigningRequest(source_request.clone()).encode()? == source.request_bytes(),
-        "Immediate source request is not canonical"
+        source_round.encode()? == source.request_bytes(),
+        "source round is not canonical"
     );
-
+    ensure!(
+        source_round.children().len() == 1,
+        "single member source round"
+    );
+    let source_request = source_round.children()[0].request();
     let boundary_pczt = exact_boundary_pczt(source_request.pczt())?;
     ensure!(
         boundary_pczt.len() == PCZT_LIMIT,
@@ -86,7 +84,8 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         source_validated.request.account_commitment,
         boundary_pczt.clone(),
     )?;
-    let boundary_payload = Message::SigningRequest(boundary_request.clone()).encode()?;
+    let boundary_payload =
+        crate::round_fixture::single_request(boundary_request.clone())?.encode()?;
 
     let pairing = Message::decode_for_ur_type(
         vault_protocol::UrMessageType::Account.as_str(),
@@ -95,12 +94,13 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let Message::AccountExport(pairing) = pairing else {
         bail!("Immediate account artifact is not an account export")
     };
-    let account = AccountContext::from_account_export(&pairing)?;
-    let boundary_validated = preflight_spend_v2(
+    let account =
+        vault_core::signing_account::SigningAccountContext::from_account_export(&pairing)?;
+    let boundary_validated = account.validate_member(
         SpendPolicyV2::provisional(NetworkId::Testnet),
-        boundary_request,
-    )?
-    .validate(&account)?;
+        &boundary_request,
+        SpendScopeV2::Single,
+    )?;
     ensure_economic_invariance(&source_validated.review, boundary_validated.review())?;
     ensure!(
         source_validated.effect_hash == *boundary_validated.effect_hash(),
@@ -121,7 +121,7 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
 
     let mut over_pczt = boundary_pczt.clone();
     over_pczt.push(0);
-    let over_pczt_payload = raw_sign_request_envelope(&source_validated.request, &over_pczt);
+    let over_pczt_payload = raw_round_request_envelope(&source_validated.request, &over_pczt);
     let at_envelope = raw_structural_envelope(MAX_ENVELOPE_BYTES);
     let over_envelope = raw_structural_envelope(MAX_ENVELOPE_BYTES + 1);
 
@@ -196,7 +196,6 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "schema": "seal.byte-boundary-fixtures.v1",
         "syntheticOnly": true,
         "sourceCase": source.label(),
-        "sourceProducerCommit": native_immediate_corpus::PRODUCER_COMMIT,
         "sourceIndexSha256": native_immediate_corpus::index_sha256(),
         "sourceRequestSha256": digest_hex(source.request_bytes()),
         "sourceRequestBytes": source.request_bytes().len(),
@@ -322,18 +321,64 @@ fn ensure_economic_invariance(source: &SpendReviewV2, boundary: &SpendReviewV2) 
     Ok(())
 }
 
-fn raw_sign_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(pczt.len() + 128);
-    bytes.extend_from_slice(&[0xa5, 0x02, 0x58, 0x20]);
-    bytes.extend_from_slice(source.request_id.as_bytes());
-    bytes.extend_from_slice(&[0x03, source.network as u8, 0x04, 0x58, 0x20]);
-    bytes.extend_from_slice(source.account_commitment.as_bytes());
-    bytes.extend_from_slice(&[0x05, 0x5a]);
-    bytes.extend_from_slice(&(pczt.len() as u32).to_be_bytes());
-    bytes.extend_from_slice(pczt);
-    bytes.extend_from_slice(&[0x06, 0x58, 0x20]);
-    bytes.extend_from_slice(source.request_digest.as_bytes());
-    bytes
+fn raw_round_request_envelope(source: &SigningRequest, pczt: &[u8]) -> Vec<u8> {
+    let round =
+        crate::round_fixture::single_request(source.clone()).expect("public source request");
+    let mut encoder = minicbor::Encoder::new(Vec::new());
+    encoder
+        .map(8)
+        .unwrap()
+        .u8(2)
+        .unwrap()
+        .bytes(round.operation_id().as_bytes())
+        .unwrap()
+        .u8(3)
+        .unwrap()
+        .u8(round.network() as u8)
+        .unwrap()
+        .u8(4)
+        .unwrap()
+        .bytes(round.account_commitment().as_bytes())
+        .unwrap()
+        .u8(5)
+        .unwrap()
+        .bytes(round.manifest_digest().as_bytes())
+        .unwrap()
+        .u8(6)
+        .unwrap()
+        .bytes(&round.manifest().unwrap().encode().unwrap())
+        .unwrap()
+        .u8(7)
+        .unwrap()
+        .u32(0)
+        .unwrap()
+        .u8(9)
+        .unwrap()
+        .array(1)
+        .unwrap()
+        .map(4)
+        .unwrap()
+        .u8(1)
+        .unwrap()
+        .u32(0)
+        .unwrap()
+        .u8(2)
+        .unwrap()
+        .bytes(source.request_id.as_bytes())
+        .unwrap()
+        .u8(3)
+        .unwrap()
+        .bytes(pczt)
+        .unwrap()
+        .u8(4)
+        .unwrap()
+        .bytes(source.request_digest.as_bytes())
+        .unwrap()
+        .u8(10)
+        .unwrap()
+        .bytes(round.round_digest().as_bytes())
+        .unwrap();
+    encoder.into_writer()
 }
 
 fn raw_structural_envelope(length: usize) -> Vec<u8> {
@@ -346,7 +391,7 @@ fn write_carrier(destination: &Path, carrier: &Carrier) -> Result<Value> {
     let frames = frames_for_raw_envelope(&carrier.payload, carrier.fragment_data_bytes)?;
     let observed = reassemble(&frames);
     match (&carrier.protocol_terminal, observed) {
-        (None, Ok(Message::SigningRequest(_))) => {}
+        (None, Ok(Message::SigningRoundRequest(_))) => {}
         (Some(expected), Err(_)) if expected == "structural_error" => {}
         (Some(expected), Err(actual)) if *expected == format!("{actual:?}") => {}
         (None, Ok(_)) => bail!("{} completed as the wrong message kind", carrier.id),
@@ -442,7 +487,7 @@ fn frames_for_raw_envelope(envelope: &[u8], fragment_data_bytes: usize) -> Resul
     let mut encoder = ur::Encoder::new(
         envelope,
         fragment_data_bytes,
-        UrMessageType::SignRequest.as_str(),
+        UrMessageType::RoundRequest.as_str(),
     )
     .map_err(|error| anyhow::anyhow!("create UR encoder: {error:?}"))?;
     ensure!(
@@ -459,7 +504,7 @@ fn frames_for_raw_envelope(envelope: &[u8], fragment_data_bytes: usize) -> Resul
 }
 
 fn reassemble(frames: &[String]) -> Result<Message, Error> {
-    let mut owner = UrReassembler::new_for(UrMessageType::SignRequest);
+    let mut owner = UrReassembler::new_for(UrMessageType::RoundRequest);
     for (index, frame) in frames.iter().enumerate() {
         match owner.receive(frame, Duration::from_millis(index as u64))? {
             ReceiveStatus::Incomplete { .. } | ReceiveStatus::Duplicate { .. } => {}
@@ -514,13 +559,14 @@ mod tests {
             "exact unchanged test-immediate-17 producer request"
         );
 
-        let Message::SigningRequest(boundary) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignRequest.as_str(),
+        let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::RoundRequest.as_str(),
             &fs::read(destination.join("pczt-at-limit/payload.cbor")).unwrap(),
         )
         .unwrap() else {
             panic!("boundary request is not a sign-request")
         };
+        let boundary = round.children()[0].request();
         assert_eq!(boundary.pczt().len(), PCZT_LIMIT);
         assert_eq!(
             fs::read(destination.join("recovery-request/payload.cbor")).unwrap(),
@@ -548,24 +594,25 @@ mod tests {
     #[test]
     fn canonical_wrapped_oversized_inputs_reset_before_unchanged_recovery() {
         let source = NativeImmediateCase::TestnetSeventeen;
-        let Message::SigningRequest(request) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignRequest.as_str(),
+        let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::RoundRequest.as_str(),
             source.request_bytes(),
         )
         .unwrap() else {
             panic!("Immediate source request is not a sign-request")
         };
+        let request = round.children()[0].request();
         let boundary = exact_boundary_pczt(request.pczt()).unwrap();
         let mut oversized = boundary;
         oversized.push(0);
         let oversized_frames = frames_for_raw_envelope(
-            &raw_sign_request_envelope(&request, &oversized),
+            &raw_round_request_envelope(&request, &oversized),
             BOUNDARY_FRAGMENT_BYTES,
         )
         .unwrap();
         let recovery_frames =
             frames_for_raw_envelope(source.request_bytes(), RECOVERY_FRAGMENT_BYTES).unwrap();
-        let mut owner = UrReassembler::new_for(UrMessageType::SignRequest);
+        let mut owner = UrReassembler::new_for(UrMessageType::RoundRequest);
         let mut terminal = None;
         for (index, frame) in oversized_frames.iter().enumerate() {
             match owner.receive(frame, Duration::from_millis(index as u64)) {

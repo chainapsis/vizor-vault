@@ -10,9 +10,8 @@ use vault_test_host::{
 };
 use zcash_protocol::consensus::{NetworkConstants, Parameters, TEST_NETWORK};
 
-const FROZEN_SIGNER_VIEW: &[u8] =
-    include_bytes!("../../../fixtures/ordinary-send/signer-view.pczt");
-const FROZEN_PROVEN: &[u8] = include_bytes!("../../../fixtures/ordinary-send/proven.pczt");
+const FROZEN_SIGNER_VIEW: &[u8] = include_bytes!("../../../fixtures/pczt-validation/signer.pczt");
+const FROZEN_PROVEN: &[u8] = include_bytes!("../../../fixtures/pczt-validation/proven.pczt");
 
 fn request() -> SigningRequest {
     SigningRequest::new(

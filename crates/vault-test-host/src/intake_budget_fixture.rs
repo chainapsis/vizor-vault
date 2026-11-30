@@ -10,8 +10,11 @@ use qrcode::{EcLevel, QrCode};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_protocol::{
-    Error, MAX_CUMULATIVE_UR_BYTES, MAX_INGEST_ATTEMPTS, MAX_SEQUENCE_NUMBER, MAX_UNIQUE_FRAGMENTS,
-    MAX_UR_FRAGMENT_BYTES, Message, ReceiveStatus, UrFragmentEncoder, UrMessageType, UrReassembler,
+    Error, MAX_SEQUENCE_NUMBER,
+    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES as MAX_CUMULATIVE_UR_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS as MAX_INGEST_ATTEMPTS,
+    MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS as MAX_UNIQUE_FRAGMENTS, MAX_UR_FRAGMENT_BYTES,
+    Message, ReceiveStatus, UrFragmentEncoder, UrMessageType, UrReassembler,
 };
 
 use crate::native_immediate_corpus::{self, NativeImmediateCase};
@@ -48,7 +51,7 @@ fn carriers() -> Result<Carriers> {
         "producer fixture no longer requires 17 signatures"
     );
     let message = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::SignRequest.as_str(),
+        vault_protocol::UrMessageType::RoundRequest.as_str(),
         source.request_bytes(),
     )?;
     ensure!(
@@ -100,11 +103,11 @@ fn carriers() -> Result<Carriers> {
 
     let recovery = primary_frames(&message, RECOVERY_FRAGMENT_DATA_BYTES)?;
     ensure!(
-        recovery.len() == 104,
-        "ordinary producer recovery no longer has 104 source parts"
+        recovery.len() == 106,
+        "ordinary producer recovery no longer has 106 source parts"
     );
     let unique = non_completing_fountain_frames(&ur_payload, RECOVERY_FRAGMENT_DATA_BYTES)?;
-    let prefix = format!("ur:{}/", UrMessageType::SignRequest.as_str());
+    let prefix = format!("ur:{}/", UrMessageType::RoundRequest.as_str());
     let decoded_ascii = format!("{prefix}{}", "x".repeat(DECODED_ASCII_BYTES - prefix.len()));
 
     for frame in attempt
@@ -167,7 +170,7 @@ fn non_completing_fountain_frames(
     let mut ur_encoder = ur::Encoder::new(
         payload,
         fragment_data_bytes,
-        UrMessageType::SignRequest.as_str(),
+        UrMessageType::RoundRequest.as_str(),
     )
     .map_err(|error| anyhow::anyhow!("create upstream UR encoder: {error:?}"))?;
     let mut fountain_encoder = ur::fountain::Encoder::new(payload, fragment_data_bytes)
@@ -178,8 +181,8 @@ fn non_completing_fountain_frames(
     );
     let expected_fragments = ur_encoder.fragment_count();
     ensure!(
-        expected_fragments == 104,
-        "unique-budget carrier no longer has 104 source parts"
+        expected_fragments == 106,
+        "unique-budget carrier no longer has 106 source parts"
     );
 
     let mut frames = Vec::with_capacity(MAX_UNIQUE_FRAGMENTS + 1);
@@ -379,8 +382,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
             "schema": "seal.intake-budget-fixtures.v1",
             "syntheticOnly": true,
             "sourceCase": source.label(),
-            "sourceProducerCommit": native_immediate_corpus::PRODUCER_COMMIT,
-            "sourceIndexSha256": native_immediate_corpus::index_sha256(),
+                "sourceIndexSha256": native_immediate_corpus::index_sha256(),
             "requestBytes": source.request_bytes().len(),
             "requestSha256": hex::encode(Sha256::digest(source.request_bytes())),
             "expectedReviewSha256": hex::encode(Sha256::digest(&expected_review)),
@@ -401,7 +403,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
                 "frames": "recovery-request/frames.json",
                 "framesSha256": hashes["recovery-request"],
                 "freshReassembler": true,
-                "sourceParts": 104,
+                "sourceParts": 106,
                 "fragmentDataBytes": RECOVERY_FRAGMENT_DATA_BYTES,
                 "producerDerived": true,
                 "qrMRenderable": true,
@@ -483,7 +485,7 @@ fn verify_carriers(carriers: &Carriers) -> Result<()> {
     verify_recovery(&carriers.message, &carriers.ur_payload, &carriers.recovery)?;
     verify_unique_limit(&carriers.unique)?;
     verify_recovery(&carriers.message, &carriers.ur_payload, &carriers.recovery)?;
-    let mut decoded = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
+    let mut decoded = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
     ensure!(
         decoded.receive(&carriers.decoded_ascii, Duration::ZERO)
             == Err(Error::UrFragmentTooLarge(DECODED_ASCII_BYTES)),
@@ -497,7 +499,7 @@ fn verify_attempt_limit(carrier: &AlternatingCarrier) -> Result<()> {
         carrier.accepted_attempts == MAX_INGEST_ATTEMPTS,
         "attempt carrier has the wrong accepted count"
     );
-    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
+    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
     for attempt in 0..carrier.accepted_attempts {
         let result = reassembler.receive(&carrier.frames[attempt % 2], Duration::ZERO)?;
         ensure!(
@@ -525,7 +527,7 @@ fn verify_cumulative_limit(carrier: &AlternatingCarrier) -> Result<()> {
                 > MAX_CUMULATIVE_UR_BYTES,
         "cumulative carrier does not straddle the byte limit"
     );
-    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
+    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
     for attempt in 0..carrier.accepted_attempts {
         let result = reassembler.receive(&carrier.frames[attempt % 2], Duration::ZERO)?;
         ensure!(
@@ -551,12 +553,12 @@ fn verify_unique_limit(frames: &[String]) -> Result<()> {
         frames.len() == MAX_UNIQUE_FRAGMENTS + 1,
         "unique carrier has the wrong frame count"
     );
-    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
+    let mut reassembler = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
     for (index, frame) in frames[..MAX_UNIQUE_FRAGMENTS].iter().enumerate() {
         ensure!(
             matches!(
                 reassembler.receive(frame, Duration::ZERO)?,
-                ReceiveStatus::Incomplete { unique_fragments, expected_fragments: 104 }
+                ReceiveStatus::Incomplete { unique_fragments, expected_fragments: 106 }
                     if unique_fragments == index + 1
             ),
             "unique carrier did not remain incomplete at accepted frame {}",
@@ -573,7 +575,7 @@ fn verify_unique_limit(frames: &[String]) -> Result<()> {
 
 fn verify_recovery(message: &Message, payload: &[u8], frames: &[String]) -> Result<()> {
     let mut upstream = ur::Decoder::default();
-    let mut bounded = UrReassembler::new_for(vault_protocol::UrMessageType::SignRequest);
+    let mut bounded = UrReassembler::new_for(vault_protocol::UrMessageType::RoundRequest);
     for (index, frame) in frames.iter().enumerate() {
         upstream
             .receive(frame)
