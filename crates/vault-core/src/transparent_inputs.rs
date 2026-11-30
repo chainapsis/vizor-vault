@@ -488,12 +488,13 @@ pub fn sign_transparent_inputs(
         let child_index = NonHardenedChildIndex::from_index(input.child_index).ok_or(
             TransparentInputError::InvalidDerivation(input.action_index as usize),
         )?;
-        let key = account_privkey
+        let mut key = account_privkey
             .derive_secret_key(input.scope.key_scope(), child_index)
             .map_err(|_| TransparentInputError::SeedMismatch)?;
-        signer
-            .sign_transparent(input.action_index as usize, &key)
-            .map_err(|error| TransparentInputError::Signing(format!("{error:?}")))?;
+        let signed = signer.sign_transparent(input.action_index as usize, &key);
+        // SecretKey is Copy without Drop, so erase this copy explicitly.
+        key.non_secure_erase();
+        signed.map_err(|error| TransparentInputError::Signing(format!("{error:?}")))?;
     }
     let signed = transparent_wire(&signer.finish())?;
     let mut signatures = Vec::with_capacity(reviewed.len());
@@ -545,16 +546,17 @@ pub(crate) fn sign_transparent_inputs_prepared(
     let mut signer = Signer::new(resolved)
         .map_err(|error| TransparentInputError::Pczt(format!("signer: {error:?}")))?;
     for input in reviewed {
-        let key = keys
+        let mut key = keys
             .transparent_secret_key(&TransparentChildId {
                 scope: input.scope,
                 child_index: input.child_index,
                 pubkey: input.pubkey,
             })
             .map_err(|_| TransparentInputError::SeedMismatch)?;
-        signer
-            .sign_transparent(input.action_index as usize, &key)
-            .map_err(|error| TransparentInputError::Signing(format!("{error:?}")))?;
+        let signed = signer.sign_transparent(input.action_index as usize, &key);
+        // SecretKey is Copy without Drop, so erase this copy explicitly.
+        key.non_secure_erase();
+        signed.map_err(|error| TransparentInputError::Signing(format!("{error:?}")))?;
     }
     let signed = transparent_wire(&signer.finish())?;
     let mut signatures = Vec::with_capacity(reviewed.len());

@@ -315,13 +315,18 @@ impl FreshVaultSigningContext {
             for child in children {
                 let index = transparent::keys::NonHardenedChildIndex::from_index(child.child_index)
                     .ok_or(VaultError::DerivationFailed)?;
-                let key = account
+                let mut key = account
                     .derive_secret_key(child.scope.key_scope(), index)
                     .map_err(|_| VaultError::DerivationFailed)?;
-                if secp256k1::PublicKey::from_secret_key(&key).serialize() != child.pubkey {
+                let matches =
+                    secp256k1::PublicKey::from_secret_key(&key).serialize() == child.pubkey;
+                let bytes = Box::new(Zeroizing::new(key.to_secret_bytes()));
+                // SecretKey is Copy without Drop, so erase this copy explicitly.
+                key.non_secure_erase();
+                if !matches {
                     return Err(VaultError::DerivationFailed);
                 }
-                transparent_children.insert(child, Box::new(Zeroizing::new(key.to_secret_bytes())));
+                transparent_children.insert(child, bytes);
             }
             transparent_children
         };
