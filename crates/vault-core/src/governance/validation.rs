@@ -1,0 +1,588 @@
+//! Closed verification of the evidenced V6/V3 voting-delegation action.
+//! A validated value grants no approval or signing authority.
+
+use std::io::Write as _;
+
+use minicbor::{Encoder, encode::Write as CborWrite};
+use orchard::{NoteVersion, keys::Scope, value::Sign};
+use pczt::{
+    Pczt,
+    orchard::EncCiphertext,
+    roles::{signer::Signer, verifier::Verifier},
+};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+use vault_protocol::{AccountCommitment, RequestDigest, RequestId, ReviewHash, SigningRequest};
+use zcash_protocol::{
+    consensus::{BlockHeight, BranchId},
+    constants::{V6_TX_VERSION, V6_VERSION_GROUP_ID},
+};
+use zeroize::Zeroizing;
+use zip32::ChildIndex;
+
+use super::{GovernanceBindings, GovernanceContext, GovernanceError, context_key};
+use crate::{
+    ReviewNetwork,
+    bounded::{self, PcztPurpose},
+    coin_type, custom, decode_global, network_params, orchard_only_address,
+    signing_account::SigningAccountContext,
+    spend_v2::{ReviewPoolV2, SignatureLocationV2, SpendPolicyV2},
+    transaction_effect_hash,
+};
+
+const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/voting-delegation-review/v1\0";
+static SIGNATURES: [SignatureLocationV2; 1] = [SignatureLocationV2 {
+    pool: ReviewPoolV2::Ironwood,
+    action_index: 0,
+}];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum GovernanceValidationError {
+    #[error("invalid governance resource policy or bound")]
+    Resource,
+    #[error("invalid governance request binding")]
+    Request,
+    #[error("governance account does not match")]
+    Account,
+    #[error("invalid governance PCZT structure")]
+    Structure,
+    #[error("unsupported governance action shape")]
+    Shape,
+    #[error("governance snapshot branch does not match")]
+    Snapshot,
+    #[error("invalid governance witness context")]
+    Context,
+    #[error("governance action verification failed")]
+    Verification,
+    #[error("governance action does not match the local witness")]
+    Witness,
+    #[error("invalid governance review encoding")]
+    Review,
+}
+
+/// Verified display facts and their exact immutable request/context bindings.
+/// This is not chain-eligibility evidence. It contains no note openings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GovernanceReview {
+    pub request_id: [u8; 32],
+    pub request_digest: [u8; 32],
+    pub network: ReviewNetwork,
+    pub account_commitment: [u8; 32],
+    pub consensus_branch_id: u32,
+    pub round_id: [u8; 32],
+    pub round_name: String,
+    pub snapshot_height: u32,
+    pub raw_amount_zat: u64,
+    pub delegated_amount_zat: u64,
+    pub ballot_count: u64,
+    pub hotkey_address: String,
+    pub hotkey_receiver: [u8; 43],
+    pub effect_hash: [u8; 32],
+    pub shielded_sighash: [u8; 32],
+    pub context_digest: [u8; 32],
+}
+
+/// Frozen voting facts. Construction is complete verification, never a marker
+/// or a caller-supplied summary. There is deliberately no sign/authorize method.
+pub struct ValidatedVotingDelegation {
+    request: SigningRequest,
+    review: GovernanceReview,
+    review_hash: ReviewHash,
+    bindings: GovernanceBindings,
+    #[cfg(feature = "native-vault")]
+    policy: SpendPolicyV2,
+    context_bytes: usize,
+    review_bytes: usize,
+    synthetic_commitment: [u8; 32],
+    synthetic_nullifier: [u8; 32],
+}
+
+impl ValidatedVotingDelegation {
+    pub fn review(&self) -> &GovernanceReview {
+        &self.review
+    }
+    pub fn review_hash(&self) -> &ReviewHash {
+        &self.review_hash
+    }
+    pub fn request_id(&self) -> &RequestId {
+        &self.request.request_id
+    }
+    pub fn request_digest(&self) -> &RequestDigest {
+        &self.request.request_digest
+    }
+    pub fn account_commitment(&self) -> &AccountCommitment {
+        &self.request.account_commitment
+    }
+    pub fn effect_hash(&self) -> &[u8; 32] {
+        &self.review.effect_hash
+    }
+    pub fn shielded_sighash(&self) -> &[u8; 32] {
+        &self.review.shielded_sighash
+    }
+    pub fn required_signatures(&self) -> &[SignatureLocationV2] {
+        &SIGNATURES
+    }
+    pub fn bindings(&self) -> &GovernanceBindings {
+        &self.bindings
+    }
+    pub fn canonical_review_bytes(&self) -> Result<Vec<u8>, GovernanceValidationError> {
+        let mut bytes = encode_review(
+            &self.review,
+            crate::spend_v2::PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
+        )?;
+        Ok(std::mem::take(&mut *bytes))
+    }
+
+    pub(crate) fn verify_response(
+        &self,
+        response: &vault_protocol::SigningResponse,
+    ) -> Result<(), GovernanceValidationError> {
+        use pczt::roles::signer::SpendAuthSignature;
+        if response.request_id != self.request.request_id
+            || response.account_commitment != self.request.account_commitment
+            || response.request_digest != self.request.request_digest
+            || response.review_hash != self.review_hash
+            || response.signatures.len() != 1
+            || response.signatures[0].pool != vault_protocol::PoolId::Ironwood
+            || response.signatures[0].action_index != 0
+        {
+            return Err(GovernanceValidationError::Request);
+        }
+        let pczt =
+            Pczt::parse(self.request.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
+        let mut signer = Signer::new(pczt).map_err(|_| GovernanceValidationError::Verification)?;
+        signer
+            .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
+                orchard::ValuePool::Ironwood,
+                0,
+                response.signatures[0].signature,
+            ))
+            .map_err(|_| GovernanceValidationError::Verification)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn revalidate(
+        self,
+        context: &SigningAccountContext,
+        signing: &crate::native_vault::FreshVaultSigningContext,
+    ) -> Result<Self, GovernanceValidationError> {
+        if !signing.verify_signing_account(context) {
+            return Err(GovernanceValidationError::Account);
+        }
+        let fresh = validate_delegation(context, self.policy, &self.request)?;
+        if fresh.review != self.review
+            || fresh.review_hash != self.review_hash
+            || fresh.bindings != self.bindings
+            || fresh.synthetic_fact() != self.synthetic_fact()
+        {
+            return Err(GovernanceValidationError::Review);
+        }
+        Ok(fresh)
+    }
+
+    #[cfg(feature = "native-vault")]
+    pub(crate) fn sign_revalidated(
+        self,
+        keys: &crate::native_vault::PreparedOperationSigningKeys,
+    ) -> Result<crate::spend_v2::SignedSpendV2, GovernanceValidationError> {
+        #[cfg(test)]
+        crate::spend_v2::observe_bundle_sign();
+        let key = keys
+            .orchard_spending_key()
+            .map_err(|_| GovernanceValidationError::Account)?;
+        let pczt =
+            Pczt::parse(self.request.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
+        let signed = crate::spend_v2::sign_shielded_actions(
+            pczt,
+            &SIGNATURES,
+            &orchard::keys::SpendAuthorizingKey::from(&key),
+        )
+        .map_err(|_| GovernanceValidationError::Verification)?;
+        let signature = crate::spend_v2::shielded_action_signature(&signed, &SIGNATURES[0])
+            .map_err(|_| GovernanceValidationError::Verification)?;
+        Ok(crate::spend_v2::SignedSpendV2 {
+            request_id: self.request.request_id,
+            account_commitment: self.request.account_commitment,
+            request_digest: self.request.request_digest,
+            review_hash: self.review_hash,
+            signatures: vec![signature],
+        })
+    }
+
+    #[cfg(all(test, feature = "native-vault"))]
+    pub(crate) fn invalidate_review_hash_for_test(&mut self) {
+        let mut hash = *self.review_hash.as_bytes();
+        hash[0] ^= 1;
+        self.review_hash = ReviewHash::new(hash);
+    }
+
+    pub(crate) fn context_bytes(&self) -> usize {
+        self.context_bytes
+    }
+    pub(crate) fn review_bytes(&self) -> usize {
+        self.review_bytes
+    }
+    pub(crate) fn synthetic_fact(&self) -> ([u8; 32], [u8; 32]) {
+        (self.synthetic_commitment, self.synthetic_nullifier)
+    }
+}
+
+pub fn validate_delegation(
+    context: &SigningAccountContext,
+    policy: SpendPolicyV2,
+    request: &SigningRequest,
+) -> Result<ValidatedVotingDelegation, GovernanceValidationError> {
+    policy
+        .validate()
+        .map_err(|_| GovernanceValidationError::Resource)?;
+    let export = context.account_export();
+    if export.account_index != 0
+        || request.network != policy.network
+        || request.network != export.network
+        || request.account_commitment != export.account_commitment
+    {
+        return Err(GovernanceValidationError::Account);
+    }
+    let digest = vault_protocol::compute_request_digest(
+        request.request_id,
+        request.network,
+        request.account_commitment,
+        request.pczt(),
+    )
+    .map_err(|_| GovernanceValidationError::Request)?;
+    if digest != request.request_digest {
+        return Err(GovernanceValidationError::Request);
+    }
+    if bounded::inspect_purpose(request.pczt(), policy.max_signer_pczt_bytes).map_err(|error| {
+        match error {
+            crate::Error::PcztTooLarge | crate::Error::CollectionTooLarge => {
+                GovernanceValidationError::Resource
+            }
+            _ => GovernanceValidationError::Structure,
+        }
+    })? != PcztPurpose::Governance
+    {
+        return Err(GovernanceValidationError::Context);
+    }
+    let mut pczt = Pczt::parse(request.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
+    let value = pczt
+        .global()
+        .proprietary()
+        .get(context_key())
+        .ok_or(GovernanceValidationError::Context)?;
+    let witness =
+        GovernanceContext::decode(value).map_err(|_| GovernanceValidationError::Context)?;
+    let context_digest = Sha256::digest(value).into();
+    let context_bytes = value.len();
+    let global = pczt.global();
+    let wire = decode_global(global).map_err(|_| GovernanceValidationError::Structure)?;
+    let branch = BranchId::for_height(
+        &network_params(policy.network),
+        BlockHeight::from_u32(witness.snapshot_height),
+    );
+    if crate::SupportedConsensusBranch::try_from(u32::from(branch)).ok()
+        != Some(policy.consensus_branch)
+        || *global.consensus_branch_id() != u32::from(branch)
+    {
+        return Err(GovernanceValidationError::Snapshot);
+    }
+    if *global.tx_version() != V6_TX_VERSION
+        || *global.version_group_id() != V6_VERSION_GROUP_ID
+        || *global.expiry_height() != 0
+        || wire.fallback_lock_time != Some(0)
+        || wire.coin_type != coin_type(policy.network)
+        || wire.tx_modifiable != 0
+    {
+        return Err(GovernanceValidationError::Shape);
+    }
+    if !pczt.transparent().inputs().is_empty()
+        || !pczt.transparent().outputs().is_empty()
+        || !pczt.sapling().spends().is_empty()
+        || !pczt.sapling().outputs().is_empty()
+        || !pczt.orchard().actions().is_empty()
+        || pczt.ironwood().actions().len() != 1
+    {
+        return Err(GovernanceValidationError::Shape);
+    }
+    let action = &pczt.ironwood().actions()[0];
+    let output = action.output();
+    let hotkey_receiver = *output
+        .recipient()
+        .as_ref()
+        .ok_or(GovernanceValidationError::Witness)?;
+    let recipient = Option::<orchard::Address>::from(orchard::Address::from_raw_address_bytes(
+        &hotkey_receiver,
+    ))
+    .ok_or(GovernanceValidationError::Witness)?;
+    let hotkey_address = orchard_only_address(policy.network, &recipient);
+    if output.user_address().as_deref() != Some(hotkey_address.as_str()) {
+        return Err(GovernanceValidationError::Witness);
+    }
+    let fvk = &context.account_context().orchard_fvk;
+    let bindings = witness
+        .derive_bindings(fvk, &hotkey_receiver)
+        .map_err(|_| GovernanceValidationError::Witness)?;
+    for index in 0..super::NOTE_SLOTS {
+        if bindings.commitments[..index].contains(&bindings.commitments[index])
+            || bindings.nullifiers[..index].contains(&bindings.nullifiers[index])
+        {
+            return Err(GovernanceValidationError::Witness);
+        }
+    }
+    if let EncCiphertext::MemoPlaintext(memo) = output.enc_ciphertext() {
+        let mut expected = Zeroizing::new([0; 512]);
+        {
+            let mut destination = &mut expected[..];
+            write!(
+                &mut destination,
+                "I am authorizing this hotkey managed by my wallet to vote on {}.\nAmount: {}.{:08} ZEC.",
+                witness.round_name,
+                bindings.raw_value_zat / 100_000_000,
+                bindings.raw_value_zat % 100_000_000
+            )
+            .map_err(|_| GovernanceValidationError::Witness)?;
+        }
+        let actual = Zeroizing::new(memo.to_memo());
+        if *actual != *expected {
+            return Err(GovernanceValidationError::Witness);
+        }
+    }
+    pczt.resolve_fields()
+        .map_err(|_| GovernanceValidationError::Verification)?;
+    let mut synthetic_fact = None;
+    let pczt = Verifier::new(pczt)
+        .with_ironwood::<String, _>(|bundle| {
+            if bundle.flag_byte() != 0b111 {
+                return Err(custom("governance flags"));
+            }
+            bundle.verify_cross_address_restriction()?;
+            let action = bundle
+                .actions()
+                .first()
+                .ok_or_else(|| custom("governance action"))?;
+            let spend = action.spend();
+            let output = action.output();
+            if spend.dummy_sk().is_some()
+                || spend.spend_auth_sig().is_some()
+                || *spend.note_version() != NoteVersion::V3
+                || *output.note_version() != NoteVersion::V3
+                || spend.value().map(|v| v.inner()) != Some(1)
+                || output.value().map(|v| v.inner()) != Some(0)
+                || spend.recipient().map(|r| r.to_raw_address_bytes())
+                    != Some(fvk.address_at(0u32, Scope::External).to_raw_address_bytes())
+                || spend.rho().map(|r| r.to_bytes()) != Some(bindings.rho)
+            {
+                return Err(custom("governance synthetic note"));
+            }
+            let path = spend
+                .zip32_derivation()
+                .as_ref()
+                .ok_or_else(|| custom("governance derivation"))?;
+            if path.seed_fingerprint() != export.seed_fingerprint.as_bytes()
+                || path.derivation_path().as_slice()
+                    != [
+                        ChildIndex::hardened(32),
+                        ChildIndex::hardened(coin_type(policy.network)),
+                        ChildIndex::hardened(0),
+                    ]
+            {
+                return Err(custom("governance derivation"));
+            }
+            let (magnitude, sign) = bundle.value_sum().magnitude_sign();
+            if magnitude != 1 || matches!(sign, Sign::Negative) {
+                return Err(custom("governance balance"));
+            }
+            action
+                .verify_cv_net()
+                .map_err(|_| custom("governance value commitment"))?;
+            output
+                .verify_note_commitment(spend)
+                .map_err(|_| custom("governance output commitment"))?;
+            spend
+                .verify_nullifier(Some(fvk))
+                .map_err(|_| custom("governance nullifier"))?;
+            spend
+                .verify_rk(Some(fvk))
+                .map_err(|_| custom("governance randomized key"))?;
+            let note = Option::<orchard::Note>::from(orchard::Note::from_parts(
+                spend
+                    .recipient()
+                    .ok_or_else(|| custom("governance input recipient"))?,
+                spend
+                    .value()
+                    .ok_or_else(|| custom("governance input value"))?,
+                spend.rho().ok_or_else(|| custom("governance input rho"))?,
+                spend
+                    .rseed()
+                    .ok_or_else(|| custom("governance input seed"))?,
+                NoteVersion::V3,
+            ))
+            .ok_or_else(|| custom("governance input note"))?;
+            synthetic_fact = Some((
+                orchard::note::ExtractedNoteCommitment::from(note.commitment()).to_bytes(),
+                spend.nullifier().to_bytes(),
+            ));
+            Ok(())
+        })
+        .map_err(|_| GovernanceValidationError::Verification)?
+        .finish();
+    let shielded_sighash = Signer::new(pczt.clone())
+        .map_err(|_| GovernanceValidationError::Verification)?
+        .shielded_sighash();
+    let effect_hash =
+        transaction_effect_hash(pczt).map_err(|_| GovernanceValidationError::Verification)?;
+    let review = GovernanceReview {
+        request_id: *request.request_id.as_bytes(),
+        request_digest: *request.request_digest.as_bytes(),
+        network: policy.network.into(),
+        account_commitment: *request.account_commitment.as_bytes(),
+        consensus_branch_id: branch.into(),
+        round_id: witness.round_id,
+        round_name: witness.round_name.clone(),
+        snapshot_height: witness.snapshot_height,
+        raw_amount_zat: bindings.raw_value_zat,
+        delegated_amount_zat: bindings.delegated_value_zat,
+        ballot_count: bindings.ballots,
+        hotkey_address,
+        hotkey_receiver,
+        effect_hash,
+        shielded_sighash,
+        context_digest,
+    };
+    let encoded = encode_review(&review, policy.max_review_cbor_bytes)?;
+    let mut hash = Sha256::new();
+    hash.update(REVIEW_DOMAIN);
+    hash.update(encoded.as_slice());
+    let review_hash = ReviewHash::new(hash.finalize().into());
+    let (synthetic_commitment, synthetic_nullifier) =
+        synthetic_fact.ok_or(GovernanceValidationError::Verification)?;
+    Ok(ValidatedVotingDelegation {
+        request: request.clone(),
+        review,
+        review_hash,
+        bindings,
+        #[cfg(feature = "native-vault")]
+        policy,
+        context_bytes,
+        review_bytes: encoded.len(),
+        synthetic_commitment,
+        synthetic_nullifier,
+    })
+}
+
+fn encode_review(
+    r: &GovernanceReview,
+    bound: usize,
+) -> Result<Zeroizing<Vec<u8>>, GovernanceValidationError> {
+    let mut measurement = ReviewSize(0);
+    encode_review_into(&mut Encoder::new(&mut measurement), r)?;
+    if measurement.0 > bound {
+        return Err(GovernanceValidationError::Resource);
+    }
+    let mut writer = ReviewWriter::new(measurement.0)?;
+    encode_review_into(&mut Encoder::new(&mut writer), r)?;
+    if writer.len() != measurement.0 {
+        return Err(GovernanceValidationError::Review);
+    }
+    Ok(writer.into_bytes())
+}
+
+struct ReviewSize(usize);
+impl CborWrite for &mut ReviewSize {
+    type Error = GovernanceValidationError;
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+        self.0 = self
+            .0
+            .checked_add(bytes.len())
+            .ok_or(GovernanceValidationError::Resource)?;
+        Ok(())
+    }
+}
+
+struct ReviewWriter {
+    bytes: Zeroizing<Vec<u8>>,
+    limit: usize,
+}
+
+impl ReviewWriter {
+    fn new(limit: usize) -> Result<Self, GovernanceValidationError> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(limit)
+            .map_err(|_| GovernanceValidationError::Resource)?;
+        Ok(Self {
+            bytes: Zeroizing::new(bytes),
+            limit,
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn into_bytes(self) -> Zeroizing<Vec<u8>> {
+        self.bytes
+    }
+}
+
+impl CborWrite for &mut ReviewWriter {
+    type Error = GovernanceValidationError;
+
+    fn write_all(&mut self, incoming: &[u8]) -> Result<(), Self::Error> {
+        let next = self
+            .bytes
+            .len()
+            .checked_add(incoming.len())
+            .ok_or(GovernanceValidationError::Resource)?;
+        if next > self.limit || next > self.bytes.capacity() {
+            return Err(GovernanceValidationError::Review);
+        }
+        self.bytes.extend_from_slice(incoming);
+        Ok(())
+    }
+}
+
+fn encode_review_into<W: CborWrite>(
+    e: &mut Encoder<W>,
+    r: &GovernanceReview,
+) -> Result<(), GovernanceValidationError> {
+    e.array(20)
+        .and_then(|e| e.str("voting_delegation"))
+        .and_then(|e| e.bytes(&r.request_id))
+        .and_then(|e| e.bytes(&r.request_digest))
+        .and_then(|e| {
+            e.u8(match r.network {
+                ReviewNetwork::Mainnet => 1,
+                ReviewNetwork::Testnet => 2,
+            })
+        })
+        .and_then(|e| e.bytes(&r.account_commitment))
+        .and_then(|e| e.u32(r.consensus_branch_id))
+        .and_then(|e| e.bytes(&r.round_id))
+        .and_then(|e| e.str(&r.round_name))
+        .and_then(|e| e.u32(r.snapshot_height))
+        .and_then(|e| e.u64(r.raw_amount_zat))
+        .and_then(|e| e.u64(r.delegated_amount_zat))
+        .and_then(|e| e.u64(r.ballot_count))
+        .and_then(|e| e.str(&r.hotkey_address))
+        .and_then(|e| e.bytes(&r.hotkey_receiver))
+        .and_then(|e| e.bytes(&r.effect_hash))
+        .and_then(|e| e.bytes(&r.shielded_sighash))
+        .and_then(|e| e.bytes(&r.context_digest))
+        .and_then(|e| e.str("all_proposals"))
+        .and_then(|e| e.u8(vault_protocol::PoolId::Ironwood as u8))
+        .and_then(|e| e.u32(0))
+        .map_err(|_| GovernanceValidationError::Review)?;
+    Ok(())
+}
+
+impl From<GovernanceError> for GovernanceValidationError {
+    fn from(_: GovernanceError) -> Self {
+        Self::Context
+    }
+}
+
+#[cfg(test)]
+#[path = "validation_cleanup_tests.rs"]
+mod cleanup_tests;

@@ -1,9 +1,0 @@
-{
-  "sourcePath": "crates/vault-test-host/src/signing_round_verification_fixture.rs",
-  "priorSourceBase": "5cb02585f34a82b11406fc3e0fba6627312d8f56",
-  "priorBytes": 87451,
-  "priorSha256": "87df98320bed1253d38da55763b44b5cdf7fe469e7d321c5bc033e2ea5d30cb4",
-  "currentBytes": 112698,
-  "currentSha256": "bba194ed50661fd62d87d5bc530048987b82f59b5d27c7496369c81ce632dc51",
-  "reason": "host-only current-account projection and response verification; frozen signing-round corpus and product admission unchanged"
-}
