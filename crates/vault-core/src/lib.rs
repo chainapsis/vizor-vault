@@ -8,10 +8,6 @@
 #[path = "../../test-support/wire_binding_vectors.rs"]
 mod wire_binding_vectors;
 
-#[cfg(test)]
-#[path = "../../test-support/current_account_binding_vectors.rs"]
-mod current_account_binding_vectors;
-
 #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[path = "../../test-support/secret_memory.rs"]
 mod secret_memory;
@@ -69,8 +65,6 @@ pub const MAX_PCZT_BYTES: usize = 64 * 1024;
 pub const ACCOUNT_INDEX: u32 = 0;
 /// Maximum encoded printable-ASCII address retained in a transaction review.
 pub const MAX_REVIEW_ADDRESS_BYTES: usize = 512;
-/// Software bound for the supported canonical single-Orchard address profile.
-pub const MAX_RECEIVE_ADDRESS_BYTES: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReviewAddressInputError {
@@ -263,11 +257,6 @@ impl AccountContext {
         orchard_only_address(self.network, &receiver)
     }
 
-    /// Checks a canonical Orchard-only address from viewing data alone.
-    pub fn verify_orchard_only_address(&self, encoded: &str) -> Result<AddressOwnership, Error> {
-        validate_orchard_only_address_with_fvk(self.network, encoded, &self.orchard_fvk)
-    }
-
     #[cfg(any(test, feature = "test-authorization"))]
     pub fn from_synthetic_seed(network: NetworkId, seed: &[u8]) -> Result<Self, Error> {
         validate_seed(seed)?;
@@ -305,49 +294,7 @@ impl AccountContext {
     }
 }
 
-/// Constructs the current account for a documented public fixture seed.
-/// Historical fixture envelopes remain unchanged and are checked separately.
 #[cfg(test)]
-pub(crate) fn account_export_for_public_seed(
-    network: NetworkId,
-    seed: &[u8],
-) -> vault_protocol::AccountExport {
-    let account = AccountContext::from_synthetic_seed(network, seed).unwrap();
-    let canonical = Ufvk::try_from_items(vec![
-        Fvk::Orchard(account.orchard_fvk.to_bytes()),
-        Fvk::Sapling(account.sapling_dfvk.to_bytes()),
-        Fvk::P2pkh(account.transparent_account_pubkey),
-    ])
-    .unwrap()
-    .encode(&network_params(network).network_type());
-    vault_protocol::AccountExport::new(
-        network,
-        ACCOUNT_INDEX,
-        vault_protocol::SeedFingerprint::new(
-            zip32::fingerprint::SeedFingerprint::from_seed(seed)
-                .unwrap()
-                .to_bytes(),
-        ),
-        canonical,
-    )
-    .unwrap()
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AddressOwnership {
-    pub network: NetworkId,
-    pub address: String,
-    pub scope: AddressScope,
-    pub diversifier_index: [u8; 11],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AddressScope {
-    External,
-    Internal,
-}
-
 fn derive_matching_spending_key(
     account: &AccountContext,
     seed: &[u8],
@@ -360,6 +307,7 @@ fn derive_matching_spending_key(
     Ok(sk)
 }
 
+#[cfg(test)]
 fn verify_matching_transparent_account_key(
     account: &AccountContext,
     seed: &[u8],
@@ -379,82 +327,6 @@ fn verify_matching_transparent_account_key(
         return Err(Error::SeedDoesNotMatchAccount);
     }
     Ok(())
-}
-
-/// Checks a default or rotating Orchard-only Unified Address without a DB.
-pub fn validate_orchard_only_address(
-    network: NetworkId,
-    encoded: &str,
-    seed: &[u8],
-) -> Result<AddressOwnership, Error> {
-    validate_seed(seed)?;
-    let receiver = decode_orchard_only_address(network, encoded)?;
-    let sk = derive_spending_key(network, seed)?;
-    let fvk = FullViewingKey::from(&sk);
-    classify_orchard_only_address(network, encoded, receiver, &fvk)
-}
-
-fn validate_orchard_only_address_with_fvk(
-    network: NetworkId,
-    encoded: &str,
-    fvk: &FullViewingKey,
-) -> Result<AddressOwnership, Error> {
-    let receiver = decode_orchard_only_address(network, encoded)?;
-    classify_orchard_only_address(network, encoded, receiver, fvk)
-}
-
-fn classify_orchard_only_address(
-    network: NetworkId,
-    encoded: &str,
-    receiver: orchard::Address,
-    fvk: &FullViewingKey,
-) -> Result<AddressOwnership, Error> {
-    let (scope, diversifier_index) =
-        if let Some(j) = fvk.to_ivk(Scope::External).diversifier_index(&receiver) {
-            (AddressScope::External, *j.as_bytes())
-        } else if let Some(j) = fvk.to_ivk(Scope::Internal).diversifier_index(&receiver) {
-            (AddressScope::Internal, *j.as_bytes())
-        } else {
-            return Err(Error::AddressNotOwned);
-        };
-
-    Ok(AddressOwnership {
-        network,
-        address: encoded.to_owned(),
-        scope,
-        diversifier_index,
-    })
-}
-
-/// Checks a plain canonical address before any platform protected-key access.
-/// Payment URIs, normalization and additional receiver types are unsupported.
-pub fn validate_orchard_only_address_format(
-    network: NetworkId,
-    encoded: &str,
-) -> Result<(), Error> {
-    if encoded.is_empty() || encoded.len() > MAX_RECEIVE_ADDRESS_BYTES || !encoded.is_ascii() {
-        return Err(Error::InvalidAddress);
-    }
-    decode_orchard_only_address(network, encoded).map(|_| ())
-}
-
-fn decode_orchard_only_address(
-    network: NetworkId,
-    encoded: &str,
-) -> Result<orchard::Address, Error> {
-    let params = network_params(network);
-    let decoded = ZcashAddress::decode(&params, encoded).ok_or(Error::InvalidAddress)?;
-    if decoded.encode(&params) != encoded {
-        return Err(Error::InvalidAddress);
-    }
-    let ua = match decoded {
-        ZcashAddress::Unified(ua) => ua,
-        _ => return Err(Error::UnsupportedReceiverSet),
-    };
-    if ua.has_transparent() || ua.has_sapling() || !ua.unknown().is_empty() {
-        return Err(Error::UnsupportedReceiverSet);
-    }
-    ua.orchard().copied().ok_or(Error::UnsupportedReceiverSet)
 }
 
 #[derive(Deserialize)]
@@ -563,21 +435,6 @@ fn derive_spending_key(network: NetworkId, seed: &[u8]) -> Result<SpendingKey, E
 }
 
 /// Produces the canonical Orchard-only account-0 address for test fixtures.
-/// This is public to let the host freeze default and rotating address vectors.
-pub fn derive_orchard_only_address(
-    network: NetworkId,
-    seed: &[u8],
-    diversifier_index: [u8; 11],
-) -> Result<String, Error> {
-    validate_seed(seed)?;
-    let sk = derive_spending_key(network, seed)?;
-    let receiver = FullViewingKey::from(&sk).address_at(
-        zip32::DiversifierIndex::from(diversifier_index),
-        Scope::External,
-    );
-    Ok(orchard_only_address(network, &receiver))
-}
-
 #[cfg(test)]
 mod receive_issuance_tests {
     use super::*;
@@ -603,10 +460,15 @@ mod receive_issuance_tests {
             let addresses = indices.map(|index| original.orchard_receive_address(index));
             assert_ne!(addresses[0], addresses[1]);
             for (address, index) in addresses.iter().zip(indices) {
-                let owner = restored.verify_orchard_only_address(address).unwrap();
-                assert_eq!(owner.scope, AddressScope::External);
-                assert_eq!(owner.diversifier_index, index);
-                let recipient = decode_orchard_only_address(network, address).unwrap();
+                let result = address_check::verify_address(&restored, address, |_| true).unwrap();
+                assert_eq!(
+                    result.verdict(),
+                    address_check::AddressVerdict::OwnedReceive
+                );
+                let recipient = original
+                    .orchard_fvk
+                    .address_at(zip32::DiversifierIndex::from(index), Scope::External);
+                assert_eq!(orchard_only_address(network, &recipient), *address);
                 let nullifier = Nullifier::from_bytes(&[1; 32]).unwrap();
                 let rho = Rho::from_bytes(&nullifier.to_bytes()).unwrap();
                 let rseed = (1u8..25)
@@ -705,34 +567,20 @@ pub enum Error {
     SeedDoesNotMatchAccount,
     #[error("protocol error: {0}")]
     Protocol(String),
-    #[error("transaction remains modifiable")]
-    ModifiableTransaction,
-    #[error("proprietary fields are not supported by the G1 profile")]
-    UnsupportedProprietaryFields,
-    #[error("unsupported pool combination")]
-    UnsupportedPools,
     #[error("Sapling spends and outputs are not supported")]
     UnsupportedSapling,
     #[error("unsupported transaction shape: {0}")]
     UnsupportedShape(&'static str),
     #[error("invalid transaction balance")]
     InvalidBalance,
-    #[error("authorization does not bind the revalidated request")]
-    AuthorizationBindingMismatch,
     #[error("signature generation failed: {0}")]
     Signing(String),
-    #[error("signature missing at Ironwood action {0}")]
-    MissingProducedSignature(u32),
     #[error("seed length must be between 32 and 252 bytes")]
     InvalidSeedLength,
     #[error("key derivation failed: {0}")]
     KeyDerivation(String),
     #[error("invalid address")]
     InvalidAddress,
-    #[error("the address is not Orchard-only")]
-    UnsupportedReceiverSet,
-    #[error("the address is not owned by account 0")]
-    AddressNotOwned,
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -750,5 +598,4 @@ mod tests {
             SigningRequest::new(request_id, NetworkId::Testnet, account, vec![0x02]).unwrap();
         assert_ne!(first.request_digest, second.request_digest);
     }
-
 }

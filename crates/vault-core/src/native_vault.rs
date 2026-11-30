@@ -55,14 +55,6 @@ pub enum VaultError {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum VaultAddressError {
-    InvalidAddress,
-    UnsupportedReceiverSet,
-    NotOwned,
-    DerivationFailed,
-}
-
-#[derive(Debug, PartialEq, Eq)]
 pub enum VaultSigningRoundFinishError {
     Material(VaultError),
     Round(SigningRoundFinishError),
@@ -1090,29 +1082,6 @@ impl VaultMaterial {
         Ok(material)
     }
 
-    pub fn verify_address(
-        &self,
-        address: &str,
-    ) -> Result<crate::AddressOwnership, VaultAddressError> {
-        crate::validate_orchard_only_address_format(self.network, address).map_err(|error| {
-            match error {
-                crate::Error::UnsupportedReceiverSet => VaultAddressError::UnsupportedReceiverSet,
-                _ => VaultAddressError::InvalidAddress,
-            }
-        })?;
-        let seed = self
-            .seed()
-            .map_err(|_| VaultAddressError::DerivationFailed)?;
-        crate::validate_orchard_only_address(self.network, address, seed.as_slice()).map_err(
-            |error| match error {
-                crate::Error::AddressNotOwned => VaultAddressError::NotOwned,
-                crate::Error::UnsupportedReceiverSet => VaultAddressError::UnsupportedReceiverSet,
-                crate::Error::InvalidAddress => VaultAddressError::InvalidAddress,
-                _ => VaultAddressError::DerivationFailed,
-            },
-        )
-    }
-
     /// Completes one approved round after the caller's fresh protected
     /// retrieval. This method does not perform or attest OS authentication.
     pub fn finish_signing_round(
@@ -1605,15 +1574,23 @@ mod tests {
             let (all_receivers, _) = decoded
                 .default_address(UnifiedAddressRequest::AllAvailableKeys)
                 .unwrap();
-            assert!(matches!(
-                parsed
-                    .verify_orchard_only_address(&Address::Unified(all_receivers).encode(&params)),
-                Err(crate::Error::UnsupportedReceiverSet)
-            ));
-            let seed = vault.seed().unwrap();
-            let orchard_only =
-                crate::derive_orchard_only_address(network, seed.as_slice(), [0; 11]).unwrap();
-            assert!(parsed.verify_orchard_only_address(&orchard_only).is_ok());
+            assert_eq!(
+                crate::address_check::verify_address(
+                    &parsed,
+                    &Address::Unified(all_receivers).encode(&params),
+                    |_| true
+                )
+                .unwrap()
+                .verdict(),
+                crate::address_check::AddressVerdict::OwnedReceive
+            );
+            let orchard_only = parsed.orchard_receive_address([0; 11]);
+            assert_eq!(
+                crate::address_check::verify_address(&parsed, &orchard_only, |_| true)
+                    .unwrap()
+                    .verdict(),
+                crate::address_check::AddressVerdict::OwnedReceive
+            );
             let restored = confirmed_for_network(&words, network)
                 .into_signing_account_context()
                 .unwrap();
@@ -2189,16 +2166,20 @@ mod tests {
             Err(VaultError::InvalidPayload)
         ));
 
-        let mainnet_address = crate::derive_orchard_only_address(
-            NetworkId::Mainnet,
-            mainnet.seed().unwrap().as_slice(),
-            [0; 11],
-        )
-        .unwrap();
-        assert!(mainnet.verify_address(&mainnet_address).is_ok());
+        let mainnet_account = mainnet.into_review_context().unwrap();
+        let testnet_account = testnet.into_review_context().unwrap();
+        let mainnet_address = mainnet_account.orchard_receive_address([0; 11]);
         assert_eq!(
-            testnet.verify_address(&mainnet_address),
-            Err(VaultAddressError::InvalidAddress)
+            crate::address_check::verify_address(&mainnet_account, &mainnet_address, |_| true)
+                .unwrap()
+                .verdict(),
+            crate::address_check::AddressVerdict::OwnedReceive
+        );
+        assert_eq!(
+            crate::address_check::verify_address(&testnet_account, &mainnet_address, |_| true)
+                .unwrap()
+                .verdict(),
+            crate::address_check::AddressVerdict::WrongNetwork
         );
     }
 
