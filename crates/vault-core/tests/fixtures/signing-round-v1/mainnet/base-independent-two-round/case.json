@@ -1,5 +1,5 @@
 {
-  "accountCommitment": "2d76d597363efbeff47247e7d3f408fc0036147f031e65cc01f151270b1d4297",
+  "accountCommitment": "c549028edae2820e0591f92cac47038df5abfb0f82528dff5b51dc314f00fbd6",
   "case": "base-independent-two-round",
   "edges": [],
   "identityProfile": "base",
@@ -11,14 +11,14 @@
     "reviewBytes": 8388608,
     "signatures": 64
   },
-  "manifestDigest": "570f64e61848899cba74e18884027b8c89eecc090d1ac135efe125c635608593",
+  "manifestDigest": "be1e11848d9b92d74f9b77c71706c7fbfc0413a98b2dbbf1b0e6d75b9046b570",
   "memberCount": 2,
   "members": [
     {
       "effectHash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "ordinal": 0,
       "originalBytes": 4756,
-      "originalSha256": "76f0c90a14218d7221806a15825700178a2635b354655dfc33a6322f27beba1c",
+      "originalSha256": "f8c9655527d19b181a8afe8c08d380593859f2cf4a0d945779c3e5e0d7795fd0",
       "requiredSignatures": [
         {
           "actionIndex": 1,
@@ -27,13 +27,13 @@
       ],
       "shieldedSighash": "56ab068d82fef271b9a6ab17f2cd68a0779858ca2a2cb2a87a8fdb4cf120ae58",
       "signerBytes": 1333,
-      "signerSha256": "cbbd64136f3be511d00cc532c9806912e5bc8fa5d2c6c1e8d67d3ac9c45cab7b"
+      "signerSha256": "292c3d5dfcce6064c071a367d8be0649f694b52d680ec593f3acf59d89c5fa5c"
     },
     {
       "effectHash": "2c430c8e61e02c954a075e4bf058749454aed03c263ca2ced3e272186c6dd8a9",
       "ordinal": 1,
       "originalBytes": 4756,
-      "originalSha256": "146b10a65ec2cd7c612cfeda6eb356dbbc140c9116f3182b5a6a53116102b142",
+      "originalSha256": "fc96e6099d9c04214a2ed09daea5e5c8759c27a2f16fea55dc6041487f0bb712",
       "requiredSignatures": [
         {
           "actionIndex": 1,
@@ -42,7 +42,7 @@
       ],
       "shieldedSighash": "2c430c8e61e02c954a075e4bf058749454aed03c263ca2ced3e272186c6dd8a9",
       "signerBytes": 1333,
-      "signerSha256": "9a5dd24c75d295230fe7e15fe923f1a578f40d6db447e79b25956d6dc67f0c6b"
+      "signerSha256": "df3461fee2e6aa3219a788a9baaf48e65e45575caefd97edfe45996d17d5a2bd"
     }
   ],
   "network": "mainnet",
@@ -52,13 +52,13 @@
   "roundCount": 2,
   "rounds": [
     {
-      "prefixDigest": "22af58b495246494966bd1ffc8407e9437fb54f5a3dcc0361460317964c4e548",
-      "requestDigest": "4afc42d082807f5ed66f5560791f8d468e448904c6ca024fcd49c811bfbb6447",
+      "prefixDigest": "fbea018cf9e38b1227f5dbe51945b4afa7366ea28800f66a064fc1566948ccf0",
+      "requestDigest": "a6ebe7a767d10abd821ec63c2fe5080895e2443b046aa617917710813f568fa6",
       "roundIndex": 0
     },
     {
-      "prefixDigest": "ee8de300c2b4f0e9d3ae2b55bfe9f257d1738d4b68b3cca4593be0ab13f62f96",
-      "requestDigest": "8fd7e8d2cabe50bb01b3a43117925d4fb6ce72db671763ce40424c758823ba6b",
+      "prefixDigest": "e3b350362cef32daf98fa5f03d649e02cc3e0c45d0bee3630e05900c4fe469e4",
+      "requestDigest": "868487b47fa096a72df686e116609cfd7e0d7815787a8372f7e9b488c334966b",
       "roundIndex": 1
     }
   ],
