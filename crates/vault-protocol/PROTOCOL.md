@@ -1,0 +1,556 @@
+# Vault protocol v1
+
+This document is the SDK contract for protocol namespace `vv`. The namespace
+comes only from `vault_protocol::PROTOCOL_NAMESPACE`; applications and fixture
+producers must not duplicate it. The namespace grammar is 2 to 8 lowercase
+ASCII letters, digits or hyphens,
+starting and ending with a letter or digit. The current UR types are:
+
+- `vv-account`
+- `vv-sign-request` / `vv-sign-response`
+- `vv-round-request` / `vv-round-response`
+- `vv-batch-request` / `vv-batch-response`
+
+The families above are the SDK codecs. The current Vault application accepts
+only `vv-round-request` for signing intake. It recognizes `vv-sign-request` and
+`vv-batch-request` only to refuse them; see
+[Refused message types](#refused-message-types).
+
+`ur:bytes`, numeric message kinds, account pairing envelopes, linked-TEX
+messages, transparent-operation messages, and independent-spend-bundle wire
+messages are not v1 compatibility formats.
+
+## Encoding and limits
+
+Every body is a deterministic CBOR map with unsigned integer keys in strictly
+increasing order. Maps and arrays have definite lengths. Integers and lengths
+use their shortest representation. Duplicate keys, non-canonical ordering,
+indefinite containers, trailing bytes, and non-minimal encodings are invalid.
+
+There is no encoded format-version field. In each top-level message body,
+key `1` is reserved and invalid.
+Keys `2..=19` are defined fields. Keys `20..=63` are optional non-authority
+information. Key `0`, keys `64..=255`, and unknown defined keys are invalid.
+An unknown information value may be skipped only after the complete original
+message has passed canonical and resource checks. Information keys never affect
+admission, review, policy, binding, signatures or hashes. Software-version
+metadata is never emitted. Its former key `20` is reserved and invalid on
+account, sign-response, batch-response and round-response bodies; other
+information keys follow the skip rule above.
+
+The decoded body limit is 70 KiB and each PCZT is at most 64 KiB. A parser
+accepts at most 64 top-level keys and nesting depth 8, counting the top-level
+map as depth 1. Each container inside an unknown information value has at most
+64 elements and each string or byte string is at most 1024 bytes. A UFVK is at
+most 1024 bytes.
+
+An account body is at most 2 KiB. The current Orchard + Sapling + P2PKH
+account display uses exactly 2, 4 and 8 source frames for its primary and two
+coarser cycles, with piece-size limit `ceil(body_bytes / frame_count)`.
+Actual counts and capacity must pass before disclosure. The optical limit is
+117 modules at EC M and the native display limit remains 96 KiB.
+UR fragments are at most 4096 bytes of text. Fragment
+payload is normally 800 bytes and never more than 1536 bytes. General messages
+allow 128 source fragments, sequence number 1024, 256 unique fragments, 512
+receive attempts, and 512 KiB cumulative UR text. Round requests allow 180,
+1024, 512, 2048, and 2 MiB respectively. One receive session admits exactly
+one UR type and one message. For account and response families, a validated
+fragment with the same message length and CRC32 and a different piece size
+restarts partial reassembly with the new geometry. Progress counts only
+fragments in that geometry. The elapsed-time, attempt, cumulative-byte and
+session-wide unique-fragment budgets carry over. A matching single-part frame
+may finish a partial multipart scan. A different message is still a mixed
+session. Signing requests retain one geometry for the entire scan.
+
+Vault round responses start with 400-byte pieces and at most 32 frames.
+Optional coarser cycles use 200 and 100 bytes and allow at most 64 and 128
+frames respectively. A cycle that would exceed its frame cap is omitted.
+Projection of the original cycle must succeed before review.
+
+## Message schemas
+
+Notation: `b32` and `b64` are byte strings of exactly 32 and 64 bytes. Network
+is `1` for Mainnet and `2` for Testnet. Pool is `1` transparent, `2` Sapling,
+`3` Orchard, or `4` Ironwood. Vault admits Sapling signatures only through
+canonical rounds subject to the [pool policy](#pool-policy) enforced in
+`vault-core`. A tuple's structural validity does not authorize a transaction
+or establish ownership.
+Signature arrays contain 1 to 64 `[pool:u8, action:u32, signature:b64]` tuples,
+sorted by `(pool, action)` with no duplicates. Transparent signatures use the
+64-byte compact low-S form, not DER.
+
+### `vv-account`
+
+| Key | Value | Requirement |
+| --- | --- | --- |
+| 2 | network `u8` | required |
+| 3 | account index `u32` | required and equal to 0 |
+| 4 | ZIP 32 seed fingerprint `b32` | required, non-authority |
+| 5 | canonical Orchard + Sapling + P2PKH UFVK text | required, at most 1024 bytes |
+| 6 | account ID `b32` | required and recomputed by the receiver |
+| 21 | text | optional import display name, at most 64 bytes |
+| 22 | wallet-start height `u32` | optional non-authority scan hint; Mainnet only, at least 419200 |
+
+The current Vault export profile includes the complete 128-byte Sapling DFVK.
+Its inclusion changes the account ID because the canonical UFVK is in that
+preimage. This is viewing authority only: receive generation remains
+Orchard-only, no proof-generation key is disclosed, and Sapling spends follow
+the [pool policy](#pool-policy). There is no old-profile fallback or account
+migration.
+
+Key 22 identifies the earliest block from which an importer should scan for this
+account's funds. Its meaning follows the viewing-key birthday metadata in
+[ZIP 316, typecode 0xC0](https://zips.z.cash/zip-0316#viewing-key-birthday-height-metadata)
+([zcash/zips PR 1402](https://github.com/zcash/zips/pull/1402)); no external code or
+wording is incorporated. It is an ordinary canonical CBOR unsigned integer,
+not a little-endian UFVK metadata item. The UFVK string itself is unchanged.
+The producer must choose a height no later than the earliest relevant receipt.
+
+Vault's lower bound is Mainnet Sapling activation, **419200**, from
+[ZIP 205](https://zips.z.cash/zip-0205#sapling-deployment). A present zero,
+pre-Sapling height, non-unsigned/non-integer value, value above `u32::MAX`, or
+key 22 on Testnet is invalid. An absent value emits no key; `null` is not an
+absent value. The offline protocol applies no current-tip upper bound.
+Producers must omit the field for hidden/passphrase contexts. That context is
+not represented in this map, so context omission is an export-layer obligation.
+
+The height is outside the account ID and every semantic binding preimage,
+including request/review hashes. Raw CBOR/UR bytes and their transport checksum
+do change when the field is present. A decoder that recognizes key 22 retains
+it when re-encoding. A decoder that predates key 22 instead applies the bounded
+unknown-information rule: it accepts the new bytes but omits the hint from its
+model and its reconstructed encoding.
+
+Public synthetic vectors and the test for decoders that predate key 22 are
+under `tests/fixtures/account_wallet_start` and
+`tests/check_wallet_start_compatibility.py`.
+
+The account QR has no capability word, TEX extension, transparent public key,
+pairing envelope, or QR-byte commitment. Transparent and TEX public context is
+derived from the UFVK.
+
+### `vv-round-request`
+
+`{2:operation_id b32, 3:network u8, 4:account_id b32,
+5:manifest_hash b32, 6?:manifest bstr, 7:round_index u32,
+8?:expected_prefix_hash b32, 9:children, 10:round_hash b32}`.
+
+Round zero requires key 6 and forbids key 8. Later rounds forbid key 6 and
+require key 8. There are 1 to 40 children, sorted by global ordinal:
+
+`{1:ordinal u32, 2:request_id b32, 3:pczt bstr, 4:request_hash b32}`.
+
+The embedded logical manifest is a six-element array with no version prefix.
+A later request is
+checked against the native-owned manifest and exact preceding accepted prefix;
+neither field recreates that native state.
+
+### `vv-round-response`
+
+`{2:operation_id b32, 3:network u8, 4:account_id b32,
+5:manifest_hash b32, 6:round_index u32, 7:round_hash b32,
+8:aggregate_review_hash b32, 9:accepted_prefix_hash b32,
+10:children, 11?:sapling_proof_keys}`.
+
+Response children are signature arrays in the exact request order:
+
+`[signatures_for_child_0, signatures_for_child_1, ...]`.
+
+Each child is its signature array directly, without a map or repeated ordinal,
+request ID, request digest or child review hash. Child count must equal request
+count. The receiver recomputes and checks the round digest and aggregate review
+hash from its exact request, retained original PCZTs and validated reviews, then
+verifies every signature at the expected member and coordinate. Header bindings
+and accepted-prefix verification remain mandatory. A swapped, missing, extra,
+duplicate or foreign member cannot be accepted. Each child has 1 to 64
+signatures and a round has at most 96 signatures total.
+
+#### Scoped Sapling proof-key responses
+
+Selected-account Sapling proof-generation keys go only into a successfully
+approved signing response, never `vv-account`. The bounded codec implements
+the field below. Cryptographic key relations and exact scope coverage require
+the core verifier and retained original requests; structural decoding alone
+does not certify canonical curve/scalar encodings or grant proving or signing
+authority.
+
+The round-response map gains one defined, authoritative field:
+
+| Key | Name and value | Presence |
+| --- | --- | --- |
+| 11 | `sapling_proof_keys`: array of 1 or 2 `[scope:u8, key:b64]` entries | Required when there is a real selected-account Sapling spend signature; otherwise forbidden |
+
+Scope is exactly `0` external or `1` internal
+([ZIP 32](https://zips.z.cash/zip-0032)). Entries are strictly increasing by
+scope, without duplicates. Each is an exact two-element array.
+The 64 bytes are `ak[32] || nsk[32]`: canonical compressed Sapling spend-validating
+key followed by the canonical little-endian Jubjub scalar encoding. Unknown
+scopes, empty or over-two lists, wrong lengths, noncanonical points/scalars,
+`null`, maps and extra tuple elements are invalid. Do not impose a separate
+nonzero-`nsk` rule if the canonical scalar satisfies the selected-FVK relation.
+
+Key 11 is defined only on `vv-round-response`. It is not information metadata,
+a PCZT proprietary field, an account extension, a new family or a version.
+It is invalid on every other body, including flat sign and batch responses.
+Responses without Sapling signatures omit it and retain their existing bytes.
+An old decoder refuses the unknown defined key; there is no fallback or
+alternate account profile.
+
+**Exact coverage and key relation.** Independently validate every original
+request child and retain the selected-account scope for each real Sapling spend
+that Vault must sign. The list must equal the union of those scopes across the
+round's one account. Missing and unused scopes are invalid. Dummy/preauthorized
+padding spends neither request nor receive a selected-account proof key.
+Any prover-required dummy key must already be producer-owned and independently
+validated in the original PCZT; a returned selected-account key cannot replace it.
+The wire decoder checks structural presence/counts; the semantic verifier
+checks exact coverage against the retained original PCZTs, never UI labels.
+
+For scope 0 use the selected full DFVK's external FVK; for scope 1 use its
+ZIP 32 internal FVK. Canonically decode the entry, compute
+`ProofGenerationKey(ak, nsk).to_viewing_key()`, and require both `ak` and `nk`
+to equal that expected scoped viewing key. External/internal `ak` is shared,
+but `nsk`/`nk` differs. Matching only `ak` or reusing one unscoped key is invalid.
+The SDK setter is not an ownership validator: it currently only stores a key.
+
+All operation, network, account, manifest, round, aggregate-review and
+accepted-prefix bindings remain mandatory. Recompute them from the retained
+request and original PCZTs, not a modified working copy. Sapling signatures
+use pool 2 and the original Sapling **spend** index. Child order, exact required
+coordinate set, 64 signatures per child, 96 per round, and original-PCZT
+signature verification remain unchanged. No hash definition below changes.
+Sapling signatures do not authenticate the serialized proof-key field itself;
+its semantic binding is the exact required scope set and scoped-FVK relation,
+under the fully checked response bindings. A stable matching key cannot waive
+an old/mismatched request, round, signature or prefix check.
+
+**Validate, apply, then prove.** The online consumer must perform this order:
+
+1. Retain exact original request/PCZT bytes and digests. Decode the bounded
+   closed response. Check every header, child count, required signature
+   coordinate and signature by non-mutating verification with the original
+   randomized key and shielded sighash. Independently derive
+   required scopes and verify the whole proof-key list and every FVK relation.
+2. After the entire round passes, create operation-local working copies. Attach
+   each checked key only to the real Sapling spends with that proven scope,
+   then apply the Sapling signatures. The pinned `apply_sapling_signature`
+   needs the proof key **before** application and checks note/nullifier and
+   signature consistency. Never redact note fields to bypass this check or
+   overwrite/re-hash the retained request as if it were the original.
+3. Apply all other signatures at their exact original coordinates and check
+   unchanged transaction effects/sighash. Prove online with the existing
+   prover and verified public parameters, then finalize/extract. Vault does
+   not prove. Sign-then-prove latency is expected.
+4. Remove every Sapling `proof_generation_key` field before persisting any
+   signed/proven PCZT, checkpoint, outbox or result. The decoded list and raw
+   response are transient too: do not save key-bearing response bytes as an
+   ordinary receipt. Adopt atomically; a failure cannot persist/submit a
+   partially applied round. If proof work is interrupted before a redacted
+   durable checkpoint, obtain the transient response context again rather
+   than treating the incomplete operation as proved.
+
+The pinned redactor's `clear_proof_generation_key` removes fields, not all
+previous heap/circuit/scalar copies. The checked key-application boundary must
+validate the FVK relation before using the current unchecked updater setter.
+Vault signing needs an FVK-aware API that preserves full note validation
+without inserting `nsk` into a Vault-local signing PCZT as an API workaround.
+
+**Authorization and memory owners.** Keyless review and capacity projection use
+verified scopes and fixed-width nonsecret placeholders, never a seed read or
+derived `nsk`. After approval, revalidate every member and the fresh full O/S/T
+identity before deriving exactly the required keys once from the authorized
+slot seed. Failure, refusal, cancellation, expiry or identity change yields
+neither signatures nor proof keys. Never export `ask`, seeds, expanded/extended
+spending keys or unused scopes; no spending-key cache spans operations.
+
+Owned serialized keys have fixed-size zeroizing allocations. Moving/growing
+their container must not strand scalar bytes in superseded allocations.
+The response model cannot derive secret-copying `Clone`, secret `Debug` or
+unrestricted serialization. Equality includes the complete field without
+printing it. Decode temporaries are cleared even on a later entry/error,
+duplicate, rejected binding or late reply. Encoding uses exact-size counting
+then the existing fixed-capacity sensitive writer. Round-response encoding,
+including generic message dispatch, preserves a zeroizing output owner;
+plain-`Vec` escape APIs must not export key-bearing responses. UR payload,
+returned fragment text, renderer inputs and matrices each have their own
+cleanup owner under the existing response lifetime/retirement/ACK rules.
+
+Only the existing approved QR matrix may cross into Dart as display data. It
+intentionally encodes recoverable proving and viewing authority; raw proof keys, CBOR or
+UR text cannot cross Dart, logs, errors, clipboard or durable storage. Claimed
+erasure is limited to owned buffers: dependency key/prover/renderer objects and UR-decoder internal copies,
+compiler/register and OS copies have no implied zeroization guarantee.
+
+Once received, the key is stable **account-and-scope** proving authority, not a
+cryptographically per-spend, revocable or single-use grant. It does not reveal
+`ask` or authorize a new spend signature. Releasing only scopes needed for
+approved spends limits disclosure; it cannot limit what a recipient retains.
+
+This is also **viewing disclosure**, not only proving authority. From `(ak, nsk)`
+the recipient derives `nk = [nsk]G` and `ivk = CRH_ivk(ak, nk)`, and can
+trial-decrypt that scope's incoming Sapling notes and detect their spends.
+The account QR already discloses the full DFVK, so this is not an additional
+capability; the disclosure now occurs at every approved Sapling signing rather
+than only at pairing. A Sapling response QR needs the same viewing warning as
+the account QR. Its existing captured display-lifetime policy and concealment
+rules stay unchanged: untimed when automatic QR closing is OFF (the default),
+or the original 120-second request deadline when ON. Signing and protected
+access retain their separate finite budgets. This field introduces no timer
+extension or Sapling-specific lifetime override.
+
+**Capacity.** With the native response's nine current fields, one entry adds
+exactly 70 canonical bytes; two add 138 (key 11, list and entry headers, scope
+and 64-byte strings included). Vault projects that cost and the actual
+signature coordinates before approval, without deriving keys. The 70 KiB
+envelope, response frame/piece limits, review bounds and 40-member/96-signature
+limits are unchanged. The v1 direct-body transport admits exactly 12,800
+canonical response bytes at 32/64/128 source frames for 400/200/100-byte
+pieces; 12,801 needs 33/65/129 and is refused before approval. The maximum
+known-field structural projection uses 96 signatures, 40 nonempty children,
+two scopes and widest integer fields; it fits the unchanged 32/64/128-frame
+caps at every density. A projection that is only one byte over is refused, and
+density changes never enlarge the response byte budget. Unknown information
+metadata is not emitted as native response padding. An over-cap response is
+refused before protected key access, never truncated or split into an
+unreviewed extra operation.
+
+### Refused message types
+
+Vault refuses `vv-sign-request` and `vv-batch-request` before review or
+protected retrieval and never emits `vv-sign-response` or `vv-batch-response`.
+Neither request type opens a signing route.
+
+The SDK keeps these flat codecs. Vizor uses the sign body only inside its own
+process, as a member of a round it exports as `vv-round-request`. The batch
+codecs remain because the batch and independent-batch hash definitions below
+are defined over them. None of them carries a Vault signing route:
+
+- `vv-sign-request`: `{2:request_id b32, 3:network u8, 4:account_id b32,
+  5:pczt bstr, 6:request_hash b32}`.
+- `vv-sign-response`: `{2:request_id b32, 3:account_id b32,
+  4:request_hash b32, 5:review_hash b32, 6:signatures}`.
+- `vv-batch-request`: `{2:batch_id b32, 3:network u8, 4:account_id b32,
+  5:items, 6:recipient_total u64, 7:fee_total u64, 8:debit_total u64,
+  9:batch_hash b32}`. There are 2 to 4 items sorted by index:
+  `{1:index u32, 2:request_id b32, 3:pczt bstr, 4:request_hash b32,
+  5:review_hash b32, 6:effect_hash b32, 7:recipient_zat u64,
+  8:fee_zat u64, 9:debit_zat u64}`. Request IDs and transaction inputs are
+  unique across the batch. Totals use checked arithmetic and
+  `debit_total = recipient_total + fee_total`.
+- `vv-batch-response`: `{2:batch_id b32, 3:account_id b32, 4:batch_hash b32,
+  5:items}`. Items match the request order and count:
+  `{1:index u32, 2:effect_hash b32, 3:request_id b32,
+  4:request_hash b32, 5:review_hash b32, 6:signatures}`.
+
+## PCZT proprietary metadata
+
+The protocol-reserved prefix is `vv:`. Only these entries are defined:
+
+| Key | Location | Exact value |
+| --- | --- | --- |
+| `vv:one_time_ivk` | Ironwood spend | 9 bytes: purpose `0` refund or `1` receive, then index as little-endian `u64` |
+| `vv:governance` | global | canonical governance context CBOR, without a version prefix |
+
+An unknown `vv:` key, a defined key at the wrong location, or a duplicate is
+invalid. Wallet-private metadata uses a different prefix and is stripped before
+export. Non-`vv:` metadata is bounded and non-authoritative. Metadata is not
+part of a final transaction.
+
+## Hash definitions
+
+`SHA256` below returns the 32 digest bytes in normal SHA-256 byte order. A
+domain shown with `NUL` includes one `0x00` byte after its ASCII text. Message
+information keys are never hash inputs.
+
+- **Account ID**: `SHA256("zcash-offline-signer/account/v1" || NUL ||
+  dcbor([network:u8, account_index:u32, canonical_ufvk:text]))`.
+- **Request hash**: `SHA256("zcash-offline-signer/request/v1" || NUL ||
+  dcbor([request_id, network, account_id, exact_pczt]))`.
+- **Batch hash**: `SHA256("zcash-offline-signer/independent-batch/request/v1"
+  || NUL || dcbor([batch_id, network, account_id, items,
+  recipient_total, fee_total, debit_total]))`, where each item is the array
+  `[index, request_id, exact_pczt, request_hash, review_hash, effect_hash,
+  recipient_zat, fee_zat, debit_zat]`, not the wire item map.
+- **Round hash**: `SHA256("zcash-offline-signer/unified-spend-round/request/v2"
+  || NUL || dcbor([operation_id, network, account_id, manifest_hash,
+  manifest_or_null, round_index, prefix_or_null,
+  [[ordinal, request_id, request_hash], ...]]))`. PCZT bytes are bound through
+  each child request hash.
+- **Spend review**: `SHA256("zcash-offline-signer/spend-review/v2" || NUL ||
+  encode_review_cbor(review))` for schema 2 and the `/v3` domain for schema 3.
+  The encoder in `vault-core/src/spend_v2.rs::encode_review_cbor` emits a
+  fixed 21- or 22-element canonical CBOR array without the review-schema
+  version. It binds the request and account, transaction policy, scope, effects, sighash,
+  verified inputs/outputs, fees, totals, required signatures, and resource
+  usage. Its frozen enum discriminants are part of the preimage.
+- **Ordinary/batch item review**: `SHA256("zcash-offline-signer/review/v1" ||
+  NUL || canonical_review_cbor)`. The enforcing encoder is
+  `vault-core/src/lib.rs::hash_review`; it encodes the reviewed
+  transaction fields and required signature coordinates directly.
+- **Voting child review**: `SHA256("zcash-offline-signer/voting-delegation-review/v1"
+  || NUL || review_cbor)`. `governance/validation.rs::encode_review_into`
+  emits the exact 20-element array `["voting_delegation", request_id,
+  request_hash, network, account_id, branch, round_id, round_name,
+  snapshot_height, raw_zat, delegated_zat, ballots, hotkey_address,
+  hotkey_receiver, effect_hash, shielded_sighash, context_digest,
+  "all_proposals", Ironwood_pool_id, 0]`.
+- **Independent-batch review**: serialize `IndependentBatchReview` with the
+  pinned `postcard` codec to `encoded`, then
+  `SHA256("zcash-offline-signer/independent-batch/review/v1" ||
+  u64_be(encoded.len) || encoded)`. There is no NUL separator here.
+- **Ordinary round aggregate review**:
+  `SHA256("zcash-offline-signer/native-signing-round-review/v1" || NUL ||
+  operation_id || network_u8 || account_id || manifest_hash ||
+  round_index_u32_be || round_hash || accepted_prefix_hash || fee_u64_be ||
+  total_leaving_u64_be || pools || intermediates || members)`. Each pool is
+  `pool_u8 || input_u64_be || owned_output_u64_be || external_output_u64_be ||
+  net_i128_be` (signed two's-complement, 16 bytes). Each intermediate is `parent_ordinal_u32_be || pool_u8 ||
+  action_u32_be || value_u64_be`. Each member is `ordinal_u32_be || request_id
+  || request_hash || review_hash || effect_hash || shielded_sighash`, followed
+  by each required `pool_u8 || action_u32_be`, followed by each reviewed output
+  address as raw UTF-8 and its optional memo bytes. Counts are not inserted;
+  validated vectors define each sequence boundary.
+- **Voting round aggregate review**:
+  `SHA256("zcash-offline-signer/native-voting-round-review/v1" || NUL ||
+  operation_id || round_hash || accepted_voting_prefix_hash || raw_zat_u64_be
+  || delegated_zat_u64_be || ballots_u64_be)`.
+- **Accepted ordinary prefix**: encode the canonical 12-element CBOR array in
+  `vault-core/src/verified_graph/prefix.rs::encode_prefix`, then
+  `SHA256("zcash-offline-signer/unified-spend-prefix/v1" || NUL || cbor)`.
+  The array contains operation ID, canonical manifest, network,
+  account ID, accepted round, next ordinal, and sorted member, shielded-input,
+  transparent-input, shielded-output, transparent-output, and consumed-output
+  collections. The nested array layouts and sorting in that function are part
+  of the preimage.
+- **Logical manifest**: `SHA256("zcash-offline-signer/logical-spend-manifest/v1"
+  || NUL || exact canonical manifest bytes)`. The manifest has no version element.
+- **Accepted voting prefix**: encode the canonical 9-element array in
+  `vault-core/src/governance/prefix.rs::encode`, then
+  `SHA256("zcash-offline-signer/voting-delegation-prefix/v1" || NUL || cbor)`.
+  It binds purpose, manifest, accepted round, next ordinal, voting
+  identity, and all retained members with their exact 14-element facts.
+- **TEX context**: `SHA256("zcash-offline-signer/tex-account/v1" || NUL ||
+  dcbor([network, account_index, account_id, transparent_pubkey65]))`. The
+  public key is derived from the UFVK, not copied from the account QR.
+- **Effect hash**: parse the exact PCZT, call `into_effects`, digest with the
+  pinned Zcash `TxIdDigester`, then call `to_txid(version, branch, parts)`.
+  This is the consensus transaction ID digest, not an SDK-domain hash.
+
+Public hex vectors come from the generated protocol fixtures and their
+manifest. Do not hand-author or update digest hex in this document.
+
+## Admission, refusal, and response handling
+
+For signing, the Vault accepts only `vv-round-request` and refuses the
+[flat request types](#refused-message-types). The UR type selects the decoder.
+After selecting the expected family it validates the entire CBOR for
+canonicality, resource bounds, defined keys and child shapes. Unknown
+`vv-*` types are refused before review with local `UnsupportedVersion` (`23`)
+and the existing `unsupportedRequestVersion` update guidance. Other unsupported
+UR types retain local `UnsupportedRequest` (`22`) and their existing guidance.
+There is no fallback to an older namespace or decoder.
+
+Network and account binding, ownership, proprietary metadata and policy must all
+pass before review or authentication. Refusal signs zero times and emits no
+response QR. Other existing local refusals remain `InvalidInput`,
+`ResourceLimit`, `BindingMismatch`, `NetworkMismatch`,
+`OneTimeAddressVerificationDisabled` (`21`), `UnsupportedSapling`,
+`ConsensusBranchExpiry` and the [pool policy](#pool-policy) refusals. These are
+local UI statuses, not wire messages.
+
+Account and request admission supports account index 0 only. Shielded and
+transparent ownership is re-derived from the selected account. Transparent
+paths are `m/44'/coin'/0'/scope/child`, with coin 133 Mainnet or 1 Testnet,
+scope 0 external, 1 internal, or 2 ephemeral, and non-hardened child below
+`2^31`. Change claims, dummy classification, TEX linkage, round economics,
+network, and post-authentication seed/passphrase identity are independently
+verified. Fingerprints and path strings alone grant no authority.
+
+Response families are paired by kind name. Vault answers only
+`vv-round-request`, with `vv-round-response`. A round retains its selected
+family for every member. There is no v1 reader for the old `zos` format.
+
+The wallet claims exactly one pending request using the matching type and full
+identity tuple, validates every binding and signature against its stored exact
+request and original PCZT, rechecks owner/generation/pending state immediately
+before commit, then atomically stores the result and accepted marker. Partial,
+missing, duplicate, ambiguous, cancelled, completed, or late responses are not
+adopted. There is no response ACK QR.
+
+### Pool policy
+
+Vault applies this policy to every payment member as part of the admission
+policy above, alongside the exact commitment, value-balance and binding checks.
+A refusal precedes approval and protected key access and signs zero times.
+Governance members keep their Ironwood-only validator.
+
+| Refusal | Core cause | Preparation cause | Status |
+| --- | --- | --- | --- |
+| Positive Sapling output to an external recipient | `SpendError::SaplingExternalRecipient` | `SigningRoundPrepareError::ExternalSaplingRecipient` | `ExternalSaplingRecipient` (`27`) |
+| Orchard net inflow | `SpendError::OrchardInflow` | `SigningRoundPrepareError::OrchardInflow` | `OrchardInflow` (`28`) |
+| New Sapling funds | `SpendError::SaplingNewFunds` | `SigningRoundPrepareError::SaplingNewFunds` | `SaplingNewFunds` (`29`) |
+
+**Orchard.** Verified Orchard output value must not exceed verified Orchard
+input value ([ZIP 2006](https://zips.z.cash/zip-2006#consensus-rules), in force
+from NU6.3). The rule applies to every request on both supported branches,
+NU6.3 and NU7, whatever pool funds it. Orchard inputs may fund their own
+change, and zero padding is not net inflow. A violation is refused as
+`OrchardInflow`. Proof extraction alone does not establish this consensus
+condition.
+
+**Sapling sources.** Every real Sapling spend must belong to the selected
+account's Sapling DFVK at its external or internal scope and carries neither a
+proof-generation key nor a signature in the request; otherwise the member is
+refused as `BindingMismatch` (`3`). A zero-valued spend that carries both is a
+preauthorized dummy that Vault verifies and does not sign. A nonempty Sapling
+bundle whose spends total zero, or whose output value exceeds its input value,
+is refused as `SaplingNewFunds`.
+
+**Sapling destinations.** With positive Sapling input, funds may reach only:
+
+- Sapling outputs owned by the selected account, without new Sapling funds;
+- owned or external Ironwood outputs;
+- positive P2PKH or P2SH transparent outputs.
+
+Sapling cannot fund Orchard outputs, even to an owned address: that is Orchard
+net inflow. A positive Sapling output to another recipient is refused as
+`ExternalSaplingRecipient`.
+
+**Owned zero padding.** With positive Sapling input, every Sapling output,
+every Orchard output and every zero-valued Ironwood output must be proven owned
+by the selected account's viewing keys, and every zero-valued Orchard or
+Ironwood output needs a recipient and memo that Vault reviews completely.
+Foreign or opaque padding has no exception and is refused as `BindingMismatch`
+(`3`). With positive Sapling input, a foreign Orchard output is refused the
+same way, even when other Orchard inputs keep the Orchard balance nonnegative,
+and a zero-valued transparent output is refused as `InvalidInput` (`1`).
+
+The pinned Sapling builder pads every nonempty bundle to at least two outputs,
+and its automatic padding outputs cannot be proven owned. A producer therefore
+adds explicit owned zero-valued Sapling outputs up to that minimum; omitting
+them is not a safe optimization. Ironwood keeps the builder's default
+two-action padding, filled with explicit owned outputs; its dummy spends are
+preauthorized by the producer's I/O finalizer, not signed by Vault.
+`BundlePadding::UNPADDED` exists only for the Orchard-family target minimum.
+NU6.3 Orchard targets require the wallet-controlled change-output producer
+rather than the ordinary output API; that producer adds owned zero-spend
+authorizations.
+
+**TEX.** A TEX output is admitted only from a transparent-only source. If any
+Orchard, Ironwood or Sapling input contributes value, a TEX output is refused
+as `InvalidInput` (`1`); there is no direct shielded-to-TEX payment.
+
+Receive address generation remains Orchard-only. All note commitments, values,
+nullifiers, randomized keys, required signature coordinates and the existing
+resource/fee/binding checks remain mandatory.
+
+## Release maintenance
+
+After first release, a semantic wire-format change uses a new UR type name.
+No version number is embedded in the message body, manifest, metadata or hash
+preimage. Released hash-domain strings remain fixed, including their existing
+`/v1`, `/v2` and `/v3` suffixes. The current unreleased compaction removes
+explicit version elements from each semantic preimage and regenerates vectors.
+Consensus transaction/PCZT versions and native bridge/DB schema versions are
+separate contracts. Local database changes after release use versioned,
+data-preserving migrations without account re-import.
