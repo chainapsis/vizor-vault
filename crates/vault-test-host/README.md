@@ -12,7 +12,7 @@ cargo run --locked --offline -p vault-test-host \
   <workspace-source> <fresh-destination>
 ```
 
-The destination must not exist. Producers use only public synthetic keys and never overwrite an existing fixture tree.
+The destination must not exist. Producers use only public synthetic keys and never overwrite an existing fixture tree. The pass needs a macOS host: the receive-address QR producer, `scripts/receive-address-qr.swift`, draws and decodes its rasters with CoreImage and Vision.
 
 `publish_protocol_v1_fixtures <generated> <workspace>` installs the result after it has verified every file. It replaces each family the generator fully owns as a unit, so files the current corpus no longer lists are removed, and it deletes the retired families.
 

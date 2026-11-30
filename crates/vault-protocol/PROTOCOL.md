@@ -7,13 +7,11 @@ ASCII letters, digits or hyphens,
 starting and ending with a letter or digit. The current UR types are:
 
 - `vv-account`
-- `vv-sign-request` / `vv-sign-response`
 - `vv-round-request` / `vv-round-response`
-- `vv-batch-request` / `vv-batch-response`
 
-The families above are the SDK codecs. The current Vault application accepts
-only `vv-round-request` for signing intake. It recognizes `vv-sign-request` and
-`vv-batch-request` only to refuse them; see
+The families above are the SDK codecs. The Vault accepts only
+`vv-round-request` for signing intake. The retired flat `vv-sign-*` and
+`vv-batch-*` types have no codec and are refused; see
 [Refused message types](#refused-message-types).
 
 `ur:bytes`, numeric message kinds, account pairing envelopes, linked-TEX
@@ -35,10 +33,9 @@ An unknown information value may be skipped only after the complete original
 message has passed canonical and resource checks. Information keys never affect
 admission, review, policy, binding, signatures or hashes. Software-version
 metadata is never emitted. Its former key `20` is reserved and invalid on
-account, sign-response, batch-response and round-response bodies; other
-information keys follow the skip rule above. Child maps (batch items,
-batch-response items and round children) admit only their defined keys; an
-information key there is invalid.
+account and round-response bodies; other information keys follow the skip
+rule above. Round children admit only their defined keys; an information key
+there is invalid.
 
 The decoded body limit is 70 KiB and each PCZT is at most 64 KiB. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
@@ -193,7 +190,7 @@ nonzero-`nsk` rule if the canonical scalar satisfies the selected-FVK relation.
 
 Key 11 is defined only on `vv-round-response`. It is not information metadata,
 a PCZT proprietary field, an account extension, a new family or a version.
-It is invalid on every other body, including flat sign and batch responses.
+It is invalid on every other body.
 Responses without Sapling signatures omit it and retain their existing bytes.
 An old decoder refuses the unknown defined key; there is no fallback or
 alternate account profile.
@@ -318,31 +315,13 @@ unreviewed extra operation.
 
 ### Refused message types
 
-Vault refuses `vv-sign-request` and `vv-batch-request` before review or
-protected retrieval and never emits `vv-sign-response` or `vv-batch-response`.
-Neither request type opens a signing route.
-
-The SDK keeps these flat codecs. Vizor uses the sign body only inside its own
-process, as a member of a round it exports as `vv-round-request`. The batch
-codecs remain because the batch and independent-batch hash definitions below
-are defined over them. None of them carries a Vault signing route:
-
-- `vv-sign-request`: `{2:request_id b32, 3:network u8, 4:account_id b32,
-  5:pczt bstr, 6:request_hash b32}`.
-- `vv-sign-response`: `{2:request_id b32, 3:account_id b32,
-  4:request_hash b32, 5:review_hash b32, 6:signatures}`.
-- `vv-batch-request`: `{2:batch_id b32, 3:network u8, 4:account_id b32,
-  5:items, 6:recipient_total u64, 7:fee_total u64, 8:debit_total u64,
-  9:batch_hash b32}`. There are 2 to 4 items sorted by index:
-  `{1:index u32, 2:request_id b32, 3:pczt bstr, 4:request_hash b32,
-  5:review_hash b32, 6:effect_hash b32, 7:recipient_zat u64,
-  8:fee_zat u64, 9:debit_zat u64}`. Request IDs and transaction inputs are
-  unique across the batch. Totals use checked arithmetic and
-  `debit_total = recipient_total + fee_total`.
-- `vv-batch-response`: `{2:batch_id b32, 3:account_id b32, 4:batch_hash b32,
-  5:items}`. Items match the request order and count:
-  `{1:index u32, 2:effect_hash b32, 3:request_id b32,
-  4:request_hash b32, 5:review_hash b32, 6:signatures}`.
+The flat `vv-sign-request`, `vv-sign-response`, `vv-batch-request` and
+`vv-batch-response` types are retired and the SDK has no codec for them. The
+Vault recognizes their UR headers without decoding the body, refuses them with
+`UnsupportedRequest` (`22`) before review or protected retrieval, and never
+emits them. Batch signing is a multi-member `vv-round-request`. Vizor builds
+each member in its own process (request ID, network, account ID, PCZT and
+request hash) and exports only the round.
 
 ## PCZT proprietary metadata
 
@@ -368,27 +347,18 @@ information keys are never hash inputs.
   dcbor([network:u8, account_index:u32, canonical_ufvk:text]))`.
 - **Request hash**: `SHA256("zcash-offline-signer/request/v1" || NUL ||
   dcbor([request_id, network, account_id, exact_pczt]))`.
-- **Batch hash**: `SHA256("zcash-offline-signer/independent-batch/request/v1"
-  || NUL || dcbor([batch_id, network, account_id, items,
-  recipient_total, fee_total, debit_total]))`, where each item is the array
-  `[index, request_id, exact_pczt, request_hash, review_hash, effect_hash,
-  recipient_zat, fee_zat, debit_zat]`, not the wire item map.
 - **Round hash**: `SHA256("zcash-offline-signer/unified-spend-round/request/v2"
   || NUL || dcbor([operation_id, network, account_id, manifest_hash,
   manifest_or_null, round_index, prefix_or_null,
   [[ordinal, request_id, request_hash], ...]]))`. PCZT bytes are bound through
   each child request hash.
-- **Spend review**: `SHA256("zcash-offline-signer/spend-review/v2" || NUL ||
-  encode_review_cbor(review))` for schema 2 and the `/v3` domain for schema 3.
-  The encoder in `vault-core/src/spend_v2.rs::encode_review_cbor` emits a
-  fixed 21- or 22-element canonical CBOR array without the review-schema
+- **Spend review**: `SHA256("zcash-offline-signer/spend-review/v3" || NUL ||
+  encode_review_cbor(review))`. Schema 3 is the only review schema.
+  The encoder in `vault-core/src/spend.rs::encode_review_cbor` emits a
+  fixed 22-element canonical CBOR array without the review-schema
   version. It binds the request and account, transaction policy, scope, effects, sighash,
   verified inputs/outputs, fees, totals, required signatures, and resource
   usage. Its frozen enum discriminants are part of the preimage.
-- **Ordinary/batch item review**: `SHA256("zcash-offline-signer/review/v1" ||
-  NUL || canonical_review_cbor)`. The enforcing encoder is
-  `vault-core/src/lib.rs::hash_review`; it encodes the reviewed
-  transaction fields and required signature coordinates directly.
 - **Voting child review**: `SHA256("zcash-offline-signer/voting-delegation-review/v1"
   || NUL || review_cbor)`. `governance/validation.rs::encode_review_into`
   emits the exact 20-element array `["voting_delegation", request_id,
@@ -396,10 +366,6 @@ information keys are never hash inputs.
   snapshot_height, raw_zat, delegated_zat, ballots, hotkey_address,
   hotkey_receiver, effect_hash, shielded_sighash, context_digest,
   "all_proposals", Ironwood_pool_id, 0]`.
-- **Independent-batch review**: serialize `IndependentBatchReview` with the
-  pinned `postcard` codec to `encoded`, then
-  `SHA256("zcash-offline-signer/independent-batch/review/v1" ||
-  u64_be(encoded.len) || encoded)`. There is no NUL separator here.
 - **Ordinary round aggregate review**:
   `SHA256("zcash-offline-signer/native-signing-round-review/v1" || NUL ||
   operation_id || network_u8 || account_id || manifest_hash ||
@@ -444,7 +410,7 @@ manifest. Do not hand-author or update digest hex in this document.
 ## Admission, refusal, and response handling
 
 For signing, the Vault accepts only `vv-round-request` and refuses the
-[flat request types](#refused-message-types). The UR type selects the decoder.
+[retired flat request types](#refused-message-types). The UR type selects the decoder.
 After selecting the expected family it validates the entire CBOR for
 canonicality, resource bounds, defined keys and child shapes. Unknown
 `vv-*` types are refused before review with local `UnsupportedVersion` (`23`)
