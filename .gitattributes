@@ -1,0 +1,4 @@
+# Frozen wire vectors are binary, regardless of embedded text bytes.
+*.pczt binary
+*.cbor binary
+*.tx binary
