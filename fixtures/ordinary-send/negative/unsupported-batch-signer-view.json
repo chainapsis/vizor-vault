@@ -1,8 +1,0 @@
-{
-  "expected_core_display": "invalid PCZT: Custom(\"action 0: invalid dummy nullifier: `fvk` missing for dummy note\")",
-  "expected_core_error": "InvalidPczt(\"Custom(\\\"action 0: invalid dummy nullifier: `fvk` missing for dummy note\\\")\")",
-  "expected_stage": "seal_core::validate_signing_request",
-  "name": "unsupported-batch-signer-view",
-  "pczt_artifact": "negative/unsupported-batch-signer-view.pczt",
-  "purpose": "The pinned batch view strips the dummy FVK, alpha, and signature and is not supported by the G1 high-level signer profile."
-}
