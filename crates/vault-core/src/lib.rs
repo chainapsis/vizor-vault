@@ -60,7 +60,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Fvk, Receiver, Ufvk};
-#[cfg(any(test, feature = "native-vault", feature = "test-authorization"))]
+#[cfg(any(test, feature = "test-authorization"))]
 use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
@@ -446,42 +446,6 @@ impl AccountContext {
     /// Checks a canonical Orchard-only address from viewing data alone.
     pub fn verify_orchard_only_address(&self, encoded: &str) -> Result<AddressOwnership, Error> {
         validate_orchard_only_address_with_fvk(self.network, encoded, &self.orchard_fvk)
-    }
-
-    /// Verifies that authenticated custody material derives the exact Orchard,
-    /// Sapling and transparent keys carried by this account.
-    #[cfg(feature = "native-vault")]
-    #[allow(dead_code)] // Root-owned native custody wires this after its current writer lands.
-    pub(crate) fn with_authenticated_seed(
-        self,
-        seed: zeroize::Zeroizing<[u8; 64]>,
-    ) -> Result<Self, Error> {
-        let usk = UnifiedSpendingKey::from_seed(
-            &network_params(self.network),
-            seed.as_slice(),
-            AccountId::ZERO,
-        )
-        .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
-        let full = usk.to_unified_full_viewing_key();
-        let derived_orchard = full.orchard().ok_or(Error::InvalidAccountContext(
-            "derived UFVK has no Orchard key".to_owned(),
-        ))?;
-        if derived_orchard.to_bytes() != self.orchard_fvk.to_bytes() {
-            return Err(Error::AccountCommitmentMismatch);
-        }
-        if full.sapling().map(|key| key.to_bytes()) != Some(self.sapling_dfvk.to_bytes()) {
-            return Err(Error::AccountCommitmentMismatch);
-        }
-        let actual: [u8; 65] = full
-            .transparent()
-            .ok_or(Error::AccountCommitmentMismatch)?
-            .serialize()
-            .try_into()
-            .map_err(|_| Error::AccountCommitmentMismatch)?;
-        if actual != self.transparent_account_pubkey {
-            return Err(Error::AccountCommitmentMismatch);
-        }
-        Ok(self)
     }
 
     #[cfg(any(test, feature = "test-authorization"))]

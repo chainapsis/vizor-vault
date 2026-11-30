@@ -106,16 +106,6 @@ impl ValidatedMultipleRecipientRequest {
         &self.review
     }
 
-    #[cfg(feature = "native-vault")]
-    pub(crate) fn account_commitment(&self) -> AccountCommitment {
-        self.account_commitment
-    }
-
-    #[cfg(feature = "native-vault")]
-    pub(crate) fn authorize_native(self) -> AuthorizedMultipleRecipientRequest {
-        AuthorizedMultipleRecipientRequest { validated: self }
-    }
-
     #[cfg(feature = "test-authorization")]
     pub fn authorize_for_test(self) -> AuthorizedMultipleRecipientRequest {
         AuthorizedMultipleRecipientRequest { validated: self }

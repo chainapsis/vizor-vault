@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bip39::{Language, Mnemonic};
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq;
-use vault_protocol::{AccountExport, IndependentBatchResponse, SeedFingerprint, SigningResponse};
+use vault_protocol::{AccountExport, SeedFingerprint};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_protocol::consensus::Parameters as _;
 use zeroize::{Zeroize, Zeroizing};
@@ -16,9 +16,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::{
     FullViewingKey, NetworkId,
     native_operation::{
-        CompletedSigningRound, ComputedSigningPrefix, NativeIndependentBatchOperation,
-        NativeOperation, NativeSigningRoundLimits, NativeSigningRoundOperation,
-        NativeSpendOperation, PreparedSigningRound, SigningRoundFinishError,
+        CompletedSigningRound, ComputedSigningPrefix, NativeSigningRoundLimits,
+        NativeSigningRoundOperation, PreparedSigningRound, SigningRoundFinishError,
         SigningRoundPrepareError,
     },
     signing_account::SigningAccountContext,
@@ -1104,86 +1103,6 @@ impl VaultMaterial {
         )
     }
 
-    /// Consumes the exact operation; the seed never leaves this module.
-    ///
-    /// ```compile_fail
-    /// fn no_reuse(vault: &vault_core::native_vault::VaultMaterial,
-    ///             operation: vault_core::native_operation::NativeOperation,
-    ///             lease: &[u8; 32]) {
-    ///     let _first = vault.finish(operation, lease);
-    ///     let _second = vault.finish(operation, lease);
-    /// }
-    /// ```
-    pub fn finish(
-        &self,
-        operation: NativeOperation,
-        lease: &[u8; 32],
-    ) -> Result<SigningResponse, VaultError> {
-        let seed = self.seed()?;
-        self.finish_from_seed(operation, lease, seed.as_slice())
-    }
-
-    pub fn finish_with_passphrase(
-        &self,
-        operation: NativeOperation,
-        lease: &[u8; 32],
-        passphrase: &crate::passphrase::NativePassphrase,
-    ) -> Result<SigningResponse, VaultError> {
-        let seed = self.seed_with_passphrase(passphrase)?;
-        self.finish_from_seed(operation, lease, seed.as_slice())
-    }
-
-    fn finish_from_seed(
-        &self,
-        operation: NativeOperation,
-        lease: &[u8; 32],
-        seed: &[u8],
-    ) -> Result<SigningResponse, VaultError> {
-        let account = TemporaryAccountExport::new(self.account_export_from_seed(seed)?);
-        if operation.account_commitment() != account.export().account_commitment {
-            return Err(VaultError::SigningFailed);
-        }
-        operation
-            .finish(lease, seed)
-            .map_err(|_| VaultError::SigningFailed)
-    }
-
-    /// Consumes one exact schema-2 shared-spend operation after fresh
-    /// protected retrieval. The authenticated seed never leaves this module.
-    pub fn finish_spend(
-        &self,
-        operation: NativeSpendOperation,
-        lease: &[u8; 32],
-    ) -> Result<SigningResponse, VaultError> {
-        let seed = self.seed()?;
-        self.finish_spend_from_seed(operation, lease, seed.as_slice())
-    }
-
-    pub fn finish_spend_with_passphrase(
-        &self,
-        operation: NativeSpendOperation,
-        lease: &[u8; 32],
-        passphrase: &crate::passphrase::NativePassphrase,
-    ) -> Result<SigningResponse, VaultError> {
-        let seed = self.seed_with_passphrase(passphrase)?;
-        self.finish_spend_from_seed(operation, lease, seed.as_slice())
-    }
-
-    fn finish_spend_from_seed(
-        &self,
-        operation: NativeSpendOperation,
-        lease: &[u8; 32],
-        seed: &[u8],
-    ) -> Result<SigningResponse, VaultError> {
-        let account = TemporaryAccountExport::new(self.account_export_from_seed(seed)?);
-        if operation.account_commitment() != account.export().account_commitment {
-            return Err(VaultError::SigningFailed);
-        }
-        operation
-            .finish(lease, seed)
-            .map_err(|_| VaultError::SigningFailed)
-    }
-
     /// Completes one approved round after the caller's fresh protected
     /// retrieval. This method does not perform or attest OS authentication.
     pub fn finish_signing_round(
@@ -1252,42 +1171,6 @@ impl VaultMaterial {
             Some(passphrase),
             Some(authorized_identity),
         )
-    }
-
-    /// Consumes one complete independent batch after one protected retrieval.
-    /// No item response is returned unless every item signs successfully.
-    pub fn finish_independent_batch(
-        &self,
-        operation: NativeIndependentBatchOperation,
-        lease: &[u8; 32],
-    ) -> Result<IndependentBatchResponse, VaultError> {
-        let seed = self.seed()?;
-        self.finish_independent_batch_from_seed(operation, lease, seed.as_slice())
-    }
-
-    pub fn finish_independent_batch_with_passphrase(
-        &self,
-        operation: NativeIndependentBatchOperation,
-        lease: &[u8; 32],
-        passphrase: &crate::passphrase::NativePassphrase,
-    ) -> Result<IndependentBatchResponse, VaultError> {
-        let seed = self.seed_with_passphrase(passphrase)?;
-        self.finish_independent_batch_from_seed(operation, lease, seed.as_slice())
-    }
-
-    fn finish_independent_batch_from_seed(
-        &self,
-        operation: NativeIndependentBatchOperation,
-        lease: &[u8; 32],
-        seed: &[u8],
-    ) -> Result<IndependentBatchResponse, VaultError> {
-        let account = TemporaryAccountExport::new(self.account_export_from_seed(seed)?);
-        if operation.account_commitment() != account.export().account_commitment {
-            return Err(VaultError::SigningFailed);
-        }
-        operation
-            .finish(lease, seed)
-            .map_err(|_| VaultError::SigningFailed)
     }
 }
 
@@ -1824,7 +1707,6 @@ mod tests {
             context.sapling_dfvk =
                 sapling::zip32::DiversifiableFullViewingKey::from_bytes(&changed).unwrap();
             assert!(!fresh.verify_account(&context));
-            assert!(context.with_authenticated_seed(*seed).is_err());
             derived.push(expected.to_bytes());
         }
         assert_ne!(derived[0], derived[1]);
@@ -2416,119 +2298,6 @@ mod tests {
             assert_eq!(context.account_context().network(), network);
             assert_eq!(*vault.protected_payload().unwrap(), *payload_before);
             assert_eq!(payload_before.len(), PAYLOAD_BYTES);
-        }
-    }
-
-    #[test]
-    fn protected_completion_rejects_substituted_sapling_or_transparent_viewing_keys() {
-        use crate::native_operation::{NativeSpendOperation, SpendReviewBinding};
-        use crate::spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2};
-        use vault_protocol::{Message, RequestId, SigningRequest, UrMessageType};
-        use zcash_keys::keys::UnifiedFullViewingKey;
-
-        let vault = confirmed(&synthetic_words());
-        let correct = vault.account_export().unwrap();
-        let params = crate::network_params(correct.network);
-        let correct_ufvk = UnifiedFullViewingKey::decode(&params, &correct.canonical_ufvk).unwrap();
-        let Message::SigningRequest(frozen) = Message::decode_for_ur_type(
-            UrMessageType::SignRequest.as_str(),
-            include_bytes!("../../../fixtures/native-vault/request.cbor"),
-        )
-        .unwrap() else {
-            panic!("native vault fixture must be a signing request")
-        };
-
-        let begin = |account: AccountExport, request_id: u8| {
-            let context = crate::AccountContext::from_account_export(&account).unwrap();
-            let request = SigningRequest::new(
-                RequestId::new([request_id; 32]),
-                NetworkId::Testnet,
-                account.account_commitment,
-                frozen.pczt().to_vec(),
-            )
-            .unwrap();
-            let validated = validate_spend_v2(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                &request,
-                &context,
-                SpendScopeV2::Single,
-            )
-            .unwrap();
-            let observed = SpendReviewBinding::from_bytes(
-                *validated.request_id().as_bytes(),
-                *validated.request_digest().as_bytes(),
-                *validated.review_hash().as_bytes(),
-                *validated.effect_hash(),
-                *validated.shielded_sighash(),
-            );
-            NativeSpendOperation::begin(validated, observed).unwrap()
-        };
-
-        let operation = begin(correct.clone(), 0x98);
-        let lease = *operation.lease_bytes();
-        assert!(vault.finish_spend(operation, &lease).is_ok());
-
-        let mut foreign_draft =
-            VaultDraft::from_entropy_for_network(Zeroizing::new([1; 32]), NetworkId::Testnet)
-                .unwrap();
-        let foreign_words = foreign_draft.word_indices().unwrap();
-        let foreign_answers = Zeroizing::new(
-            foreign_draft
-                .confirmation_positions()
-                .map(|position| foreign_words[position as usize]),
-        );
-        assert!(matches!(
-            foreign_draft.check_confirmation(foreign_answers.as_slice()),
-            Ok(BackupConfirmation::Matched { .. })
-        ));
-        let foreign = foreign_draft.confirm(foreign_answers.as_slice()).unwrap();
-        let foreign = foreign.account_export().unwrap();
-        let foreign_ufvk = UnifiedFullViewingKey::decode(&params, &foreign.canonical_ufvk).unwrap();
-        let foreign_transparent: [u8; 65] = foreign_ufvk
-            .transparent()
-            .unwrap()
-            .serialize()
-            .try_into()
-            .unwrap();
-        let correct_sapling = correct_ufvk.sapling().unwrap().to_bytes();
-        let mut changed_diversifier = correct_sapling;
-        changed_diversifier[96] ^= 1;
-        let correct_transparent = correct_ufvk
-            .transparent()
-            .unwrap()
-            .serialize()
-            .try_into()
-            .unwrap();
-        for (index, sapling, transparent) in [
-            (0, correct_sapling, foreign_transparent),
-            (
-                1,
-                foreign_ufvk.sapling().unwrap().to_bytes(),
-                correct_transparent,
-            ),
-            (2, changed_diversifier, correct_transparent),
-        ] {
-            let substituted_ufvk = Ufvk::try_from_items(vec![
-                Fvk::Orchard(correct_ufvk.orchard().unwrap().to_bytes()),
-                Fvk::Sapling(sapling),
-                Fvk::P2pkh(transparent),
-            ])
-            .unwrap()
-            .encode(&params.network_type());
-            let substituted = AccountExport::new(
-                correct.network,
-                correct.account_index,
-                correct.seed_fingerprint,
-                substituted_ufvk,
-            )
-            .unwrap();
-            assert_ne!(substituted.account_commitment, correct.account_commitment);
-            let operation = begin(substituted, 0x9a + index);
-            let lease = *operation.lease_bytes();
-            assert_eq!(
-                vault.finish_spend(operation, &lease),
-                Err(VaultError::SigningFailed)
-            );
         }
     }
 }

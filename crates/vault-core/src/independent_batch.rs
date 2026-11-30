@@ -198,16 +198,6 @@ impl ValidatedIndependentBatchRequest {
         })
     }
 
-    #[cfg(feature = "native-vault")]
-    pub(crate) fn account_commitment(&self) -> vault_protocol::AccountCommitment {
-        self.request.account_commitment
-    }
-
-    #[cfg(feature = "native-vault")]
-    pub(crate) fn authorize_native(self) -> AuthorizedIndependentBatchRequest {
-        AuthorizedIndependentBatchRequest { validated: self }
-    }
-
     #[cfg(feature = "test-authorization")]
     pub fn authorize_for_test(self) -> AuthorizedIndependentBatchRequest {
         AuthorizedIndependentBatchRequest { validated: self }
