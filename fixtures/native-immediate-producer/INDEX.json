@@ -1,12 +1,4 @@
 {
-  "bridge_content_hash": 1450315352,
-  "capture": {
-    "binary_sha256": "2e9105f65c4d9192bf8a56e894fbbb35633086bfc840eb05a6866e077f42183d",
-    "build_receipt_sha256": "a22fd2c5e68578e9a47e3bb06aed62329d5dcb3647f7fe7aaa4f33fc762b9bb5",
-    "execution_receipt_sha256": "87435cda720c792686ad25908578ebe3b1553dc5c4a105f6ac9a5441b57b59b3",
-    "source_manifest_sha256": "2ef8a524b294200c55eb6c239d8989718eb69036239a299f6155b2e0d5d654fa",
-    "source_tree": "222a51431c5614aac3194b7b040978ddb268af40"
-  },
   "files": [
     {
       "bytes": 3988,
