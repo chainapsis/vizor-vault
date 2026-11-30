@@ -1217,7 +1217,11 @@ mod tests {
             let manifest = manifest(&[child.clone()], &[(0, 1)]);
             assert_eq!(
                 SigningRoundRequest::round_zero(manifest, children(&[child], 0, 1)),
-                Err(Error::RequestDigestMismatch)
+                Err(if changed_field == 2 {
+                    Error::InvalidSigningRound("child request binding")
+                } else {
+                    Error::RequestDigestMismatch
+                })
             );
         }
     }
