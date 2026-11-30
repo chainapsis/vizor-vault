@@ -116,6 +116,15 @@ fn stage_existing_public_families(source_root: &Path, inputs: &Path, stage: &Pat
 fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
     vault_test_host::vault_fixture::write_fixture(&stage.join(NATIVE_VAULT))
         .context("generate native Vault fixture")?;
+    let native = stage.join(NATIVE_VAULT);
+    fs::write(
+        native.join("receive-addresses.json"),
+        vault_test_host::receive_fixture::fixture_for_network(
+            vault_protocol::NetworkId::Testnet,
+            &fs::read(native.join("account-export.cbor"))?,
+            &fs::read(native.join("review.json"))?,
+        )?,
+    )?;
     vault_test_host::vault_fixture::write_network_fixture(
         &stage.join("fixtures/native-vault-v2/mainnet"),
         vault_protocol::NetworkId::Mainnet,
@@ -126,6 +135,16 @@ fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
     let fixture = vault_test_host::fixture::build_fixture()?;
     fs::write(validation.join("signer.pczt"), fixture.signer_pczt)?;
     fs::write(validation.join("proven.pczt"), fixture.proven_pczt)?;
+    for name in [
+        "tex-payment.pczt",
+        "tex-funding.pczt",
+        "tex-payment-original.pczt",
+    ] {
+        fs::copy(
+            source_root.join("fixtures/pczt-validation").join(name),
+            validation.join(name),
+        )?;
+    }
     generate_to_absent_destination(
         &stage.join(FIXTURE_RELATIVE_DESTINATION),
         InjectedFailure::None,
@@ -169,15 +188,15 @@ fn stage_derived_wire_fixtures(stage: &Path) -> Result<()> {
     fs::copy(stage.join("runtime-inputs/request-qr/frames.json"), &frames)?;
     copied.push(format!("{NATIVE_VAULT}/request-frames.json"));
     let receive = native.join("receive-addresses.json");
-    ensure!(!receive.exists(), "fresh native receive fixture required");
-    fs::write(
-        &receive,
-        vault_test_host::receive_fixture::fixture_for_network(
-            vault_protocol::NetworkId::Testnet,
-            &fs::read(native.join("account-export.cbor"))?,
-            &fs::read(native.join("review.json"))?,
-        )?,
-    )?;
+    ensure!(
+        fs::read(&receive)?
+            == vault_test_host::receive_fixture::fixture_for_network(
+                vault_protocol::NetworkId::Testnet,
+                &fs::read(native.join("account-export.cbor"))?,
+                &fs::read(native.join("review.json"))?
+            )?,
+        "staged receive addresses differ from staged account and review"
+    );
     copied.push(format!("{NATIVE_VAULT}/receive-addresses.json"));
     let mut files = Vec::new();
     for relative in copied {
@@ -351,6 +370,18 @@ fn stage_runtime_inputs(source_root: &Path, stage: &Path) -> Result<()> {
     ] {
         run_host_producer(source_root, command, &[], &runtime.join(relative))?;
     }
+    let status = Command::new("swift")
+        .current_dir(source_root)
+        .arg(source_root.join("scripts/receive-address-qr.swift"))
+        .arg(stage.join(NATIVE_VAULT).join("receive-addresses.json"))
+        .arg(runtime.join("request-qr"))
+        .stdin(Stdio::null())
+        .status()
+        .context("decode staged receive-address QR rasters")?;
+    ensure!(
+        status.success(),
+        "staged receive-address QR producer failed"
+    );
     for profile in NATIVE_PRODUCER_PROFILES {
         run_host_producer(
             source_root,
@@ -590,6 +621,16 @@ mod tests {
         fs::copy(
             workspace.join(NATIVE_VAULT).join("request-frames.json"),
             stage.path().join("runtime-inputs/request-qr/frames.json"),
+        )
+        .unwrap();
+        fs::write(
+            native.join("receive-addresses.json"),
+            vault_test_host::receive_fixture::fixture_for_network(
+                vault_protocol::NetworkId::Testnet,
+                &fs::read(native.join("account-export.cbor")).unwrap(),
+                &fs::read(native.join("review.json")).unwrap(),
+            )
+            .unwrap(),
         )
         .unwrap();
         stage_derived_wire_fixtures(stage.path()).unwrap();

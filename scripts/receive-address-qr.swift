@@ -6,10 +6,9 @@ import Vision
 
 // Host-only public fixture input. Neither the camera sensor nor device custody
 // is exercised by generating and decoding these plain-address QR rasters.
-precondition(CommandLine.arguments.count == 2)
-let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-let destination = URL(fileURLWithPath: CommandLine.arguments[1])
-let source = try Data(contentsOf: root.appendingPathComponent("fixtures/native-vault/receive-addresses.json"))
+precondition(CommandLine.arguments.count == 3, "usage: receive-address-qr.swift <staged-addresses.json> <destination>")
+let destination = URL(fileURLWithPath: CommandLine.arguments[2])
+let source = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
 let fixture = try JSONSerialization.jsonObject(with: source) as! [String: Any]
 precondition(fixture["schema"] as? String == "seal.native-vault-receive.v1" && fixture["syntheticOnly"] as? Bool == true)
 let cases = fixture["cases"] as! [[String: String]]
