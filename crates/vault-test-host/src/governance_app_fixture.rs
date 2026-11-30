@@ -76,15 +76,13 @@ fn fixture(case: &str) -> Result<&'static fixtures::Fixture> {
 }
 
 fn staged_recoverable_root() -> Option<PathBuf> {
-    env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT").map(|root| {
-        PathBuf::from(root).join("crates/vault-core/tests/fixtures/governance-bip39-v1")
-    })
+    env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT")
+        .map(|root| PathBuf::from(root).join("fixtures/governance-bip39-v1"))
 }
 
 fn recoverable_root() -> PathBuf {
     staged_recoverable_root().unwrap_or_else(|| {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../vault-core/tests/fixtures/governance-bip39-v1")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/governance-bip39-v1")
     })
 }
 
@@ -509,8 +507,8 @@ mod tests {
     #[test]
     fn dynamic_voting_response_rejects_payment_continuation_and_wrong_kinds() {
         use crate::dynamic_voting_response::verify_dynamic_voting_response as verify;
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../vault-core/tests/fixtures/signing-round-v1/testnet");
+        let root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1/testnet");
         let ordinary = root.join("base-ordinary-ironwood");
         let pairing = fs::read(ordinary.join("account-export.cbor")).unwrap();
         let request = fs::read(ordinary.join("rounds/000-request.cbor")).unwrap();

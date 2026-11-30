@@ -12,7 +12,7 @@ use vault_protocol::{
 };
 
 const PUBLIC_SIGNER_PCZT: &[u8] = include_bytes!(
-    "../tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-signer.pczt"
+    "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-signer.pczt"
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -14,10 +14,10 @@ pub struct Fixture {
 
 macro_rules! fixture {
     ($name:literal, $($index:literal),+) => { Fixture {
-        manifest: include_str!(concat!("../fixtures/governance-v3/", $name, ".json")),
-        pairing: include_bytes!(concat!("../fixtures/governance-v3/", $name, "-account-export.cbor")),
-        pczts: &[$(include_bytes!(concat!("../fixtures/governance-v3/", $name, "-", $index, ".pczt"))),+],
-        signatures: &[$(include_bytes!(concat!("../fixtures/governance-v3/", $name, "-", $index, ".signature.bin"))),+],
+        manifest: include_str!(concat!("../../../../fixtures/governance-v3/", $name, ".json")),
+        pairing: include_bytes!(concat!("../../../../fixtures/governance-v3/", $name, "-account-export.cbor")),
+        pczts: &[$(include_bytes!(concat!("../../../../fixtures/governance-v3/", $name, "-", $index, ".pczt"))),+],
+        signatures: &[$(include_bytes!(concat!("../../../../fixtures/governance-v3/", $name, "-", $index, ".signature.bin"))),+],
     } };
 }
 

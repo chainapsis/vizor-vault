@@ -151,7 +151,7 @@ mod tests {
     fn decoded_frames_reassemble_before_original_bound_verification() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
-            .join("crates/vault-core/tests/fixtures/signing-round-v1");
+            .join("fixtures/signing-round-v1");
         let bytes =
             fs::read(root.join("testnet/base-ordinary-ironwood/rounds/000-response.cbor")).unwrap();
         let response = SigningRoundResponse::decode(&bytes).unwrap();

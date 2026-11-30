@@ -17,7 +17,7 @@ const CASES: &[(&str, usize)] = &[
 ];
 
 fn fixture_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../vault-core/tests/fixtures/signing-round-v1")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1")
 }
 
 fn fixture_requests() -> Vec<SigningRoundRequest> {

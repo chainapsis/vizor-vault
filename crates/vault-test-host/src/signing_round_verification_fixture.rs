@@ -53,7 +53,7 @@ use crate::{
     round_tex_fixture::build_owned_round_tex_fixture_for_seed_and_network,
 };
 
-pub const FIXTURE_RELATIVE_DESTINATION: &str = "crates/vault-core/tests/fixtures/signing-round-v1";
+pub const FIXTURE_RELATIVE_DESTINATION: &str = "fixtures/signing-round-v1";
 pub const CASE_FILE_COUNT: usize = 108;
 pub const SHA_ENTRY_COUNT: usize = 108;
 pub const TOTAL_FILE_COUNT: usize = 109;

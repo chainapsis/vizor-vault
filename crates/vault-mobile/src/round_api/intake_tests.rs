@@ -43,7 +43,7 @@ fn app_fixture_request(case: &str, round: u32) -> SigningRoundRequest {
         NetworkId::Testnet => "testnet",
     };
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../vault-core/tests/fixtures/signing-round-v1")
+        .join("../../fixtures/signing-round-v1")
         .join(network)
         .join(case);
     let read = |index| {
@@ -436,7 +436,7 @@ fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
         NetworkId::Testnet => "mainnet",
     };
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../vault-core/tests/fixtures/signing-round-v1")
+        .join("../../fixtures/signing-round-v1")
         .join(other)
         .join("base-ordinary-ironwood/rounds/000-request.cbor");
     let request =
@@ -485,7 +485,7 @@ fn wrong_network_replacement_preserves_the_exact_previous_response() {
         NetworkId::Testnet => "mainnet",
     };
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../vault-core/tests/fixtures/signing-round-v1")
+        .join("../../fixtures/signing-round-v1")
         .join(other)
         .join("base-ordinary-ironwood/rounds/000-request.cbor");
     let request =

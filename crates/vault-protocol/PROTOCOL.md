@@ -121,8 +121,8 @@ unknown-information rule: it accepts the new bytes but omits the hint from its
 model and its reconstructed encoding.
 
 Public synthetic vectors and the test for decoders that predate key 22 are
-under `tests/fixtures/account_wallet_start` and
-`tests/check_wallet_start_compatibility.py`.
+under `fixtures/account-wallet-start` and
+`crates/vault-protocol/tests/check_wallet_start_compatibility.py`.
 
 The account QR has no capability word, TEX extension, transparent public key,
 pairing envelope, or QR-byte commitment. Transparent and TEX public context is

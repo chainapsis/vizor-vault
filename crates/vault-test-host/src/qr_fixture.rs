@@ -9,7 +9,7 @@ use vault_core::native_vault::{VaultDraft, VaultMaterial};
 use vault_protocol::{AccountExport, Message, NetworkId, UrFragmentEncoder, UrMessageType};
 
 const REQUEST: &[u8] = include_bytes!(
-    "../../vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+    "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
 );
 const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 const CURRENT_ACCOUNT: &[u8] =
@@ -37,7 +37,7 @@ pub fn write_signing_round_fixture(destination: &Path) -> Result<()> {
     write_message(
         destination,
         include_bytes!(
-            "../../vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+            "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
         ),
         IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
         UrMessageType::RoundRequest,
@@ -936,7 +936,7 @@ mod tests {
         assert_eq!(
             complete.unwrap().encode().unwrap(),
             include_bytes!(
-                "../../vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+                "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
             )
         );
     }

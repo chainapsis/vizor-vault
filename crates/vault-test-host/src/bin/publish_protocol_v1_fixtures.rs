@@ -8,11 +8,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
 };
-const PREFIXES: [&str; 3] = [
-    "fixtures/",
-    "crates/vault-core/tests/fixtures/",
-    "crates/vault-mobile/test-fixtures/",
-];
+const PREFIXES: [&str; 1] = ["fixtures/"];
 const RETIRED: [&str; 9] = [
     "fixtures/ordinary-send",
     "fixtures/multiple-recipient",
@@ -40,9 +36,9 @@ const RETIRED_FILES: [&str; 8] = [
 /// `fixtures/native-vault` and `fixtures/native-vault-v2` also hold files
 /// the generator does not write, so they are not listed.
 const OWNED_FAMILIES: [&str; 12] = [
-    "crates/vault-core/tests/fixtures/governance-bip39-v1",
-    "crates/vault-core/tests/fixtures/governance-v3",
-    "crates/vault-core/tests/fixtures/signing-round-v1",
+    "fixtures/governance-bip39-v1",
+    "fixtures/governance-v3",
+    "fixtures/signing-round-v1",
     "fixtures/approved-schedule-producer",
     "fixtures/companion-account",
     "fixtures/native-immediate-producer",
@@ -448,11 +444,9 @@ mod tests {
     fn replaces_a_published_owned_family_as_a_unit() {
         let source = tempfile::tempdir().unwrap();
         let target = tempfile::tempdir().unwrap();
-        let current = "crates/vault-core/tests/fixtures/governance-v3/current.json";
+        let current = "fixtures/governance-v3/current.json";
         packet(source.path(), &[(current, b"current")]);
-        let family = target
-            .path()
-            .join("crates/vault-core/tests/fixtures/governance-v3");
+        let family = target.path().join("fixtures/governance-v3");
         fs::create_dir_all(family.join("nested")).unwrap();
         fs::write(family.join("mainnet.pairing.cbor"), b"old").unwrap();
         fs::write(family.join("nested/bundle-0-keystone.pczt"), b"old").unwrap();

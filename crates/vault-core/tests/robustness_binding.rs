@@ -22,7 +22,7 @@ use vault_protocol::{
 
 fn case(network: bool, shape: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/signing-round-v1")
+        .join("../../fixtures/signing-round-v1")
         .join(if network { "mainnet" } else { "testnet" })
         .join(shape)
 }

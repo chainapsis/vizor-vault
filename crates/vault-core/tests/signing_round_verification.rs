@@ -67,7 +67,7 @@ fn canonical_capacity_responses_cover_current_action_index_widths() {
 }
 
 fn fixture_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/signing-round-v1")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1")
 }
 
 fn read(path: impl AsRef<Path>) -> Vec<u8> {

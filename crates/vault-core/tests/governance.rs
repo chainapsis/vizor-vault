@@ -7,14 +7,14 @@ use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_protocol::consensus::Network;
 
 const FIXTURES: [&str; 8] = [
-    include_str!("fixtures/governance-v3/mainnet-1.json"),
-    include_str!("fixtures/governance-v3/mainnet-5.json"),
-    include_str!("fixtures/governance-v3/mainnet-6.json"),
-    include_str!("fixtures/governance-v3/mainnet-10.json"),
-    include_str!("fixtures/governance-v3/testnet-1.json"),
-    include_str!("fixtures/governance-v3/testnet-5.json"),
-    include_str!("fixtures/governance-v3/testnet-6.json"),
-    include_str!("fixtures/governance-v3/testnet-10.json"),
+    include_str!("../../../fixtures/governance-v3/mainnet-1.json"),
+    include_str!("../../../fixtures/governance-v3/mainnet-5.json"),
+    include_str!("../../../fixtures/governance-v3/mainnet-6.json"),
+    include_str!("../../../fixtures/governance-v3/mainnet-10.json"),
+    include_str!("../../../fixtures/governance-v3/testnet-1.json"),
+    include_str!("../../../fixtures/governance-v3/testnet-5.json"),
+    include_str!("../../../fixtures/governance-v3/testnet-6.json"),
+    include_str!("../../../fixtures/governance-v3/testnet-10.json"),
 ];
 
 #[path = "support/governance.rs"]

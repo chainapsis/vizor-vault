@@ -47,7 +47,7 @@ fn restore(f: &fixtures::Fixture) -> VaultMaterial {
 
 #[test]
 fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed_vectors() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/governance-bip39-v1");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/governance-bip39-v1");
     let index_bytes = fs::read(root.join("SOURCE_INDEX.json")).unwrap();
     let index: Value = serde_json::from_slice(&index_bytes).unwrap();
     assert_eq!(index["file_count"], 40);

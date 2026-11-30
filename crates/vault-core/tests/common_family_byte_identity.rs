@@ -25,15 +25,7 @@ fn collect(root: &Path, extension: &str, out: &mut Vec<PathBuf>) {
 fn every_pinned_original_and_signer_pczt_keeps_exact_serialized_bytes() {
     let root = workspace();
     let mut paths = Vec::new();
-    for directory in [
-        "fixtures",
-        "app/test/fixtures",
-        "crates/vault-core/tests/fixtures",
-        "crates/vault-mobile/tests/fixtures",
-        "crates/vault-mobile/test-fixtures",
-    ] {
-        collect(&root.join(directory), "pczt", &mut paths);
-    }
+    collect(&root.join("fixtures"), "pczt", &mut paths);
     paths.sort();
     assert!(!paths.is_empty(), "no public PCZT fixtures found");
     for path in paths {
@@ -46,7 +38,7 @@ fn every_pinned_original_and_signer_pczt_keeps_exact_serialized_bytes() {
 
 #[test]
 fn frozen_account_and_round_envelopes_keep_exact_bytes() {
-    let root = workspace().join("crates/vault-core/tests/fixtures/signing-round-v1");
+    let root = workspace().join("fixtures/signing-round-v1");
     let mut paths = Vec::new();
     collect(&root, "cbor", &mut paths);
     paths.sort();

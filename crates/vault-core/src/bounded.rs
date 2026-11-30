@@ -1042,7 +1042,7 @@ mod tests {
     #[test]
     fn governance_raw_preflight_rejects_wrong_spend_and_output_maps() {
         let source = include_bytes!(
-            "../tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-signer.pczt"
+            "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/members/000-signer.pczt"
         );
         for output in [false, true] {
             let bytes = Updater::new(Pczt::parse(source).unwrap())
