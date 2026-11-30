@@ -1,0 +1,214 @@
+import 'recovery_service.dart';
+
+enum CapabilityPlatform { android, ios, unknown }
+
+enum CapabilityStatus { available, unsupported, unverified, malformed }
+
+enum CapabilityAssessmentNotice { invalidObservation, inspectionUnavailable }
+
+class CapabilityProfile {
+  const CapabilityProfile({
+    required this.id,
+    required this.status,
+    required this.reason,
+    this.securityLevel,
+  });
+
+  final String id;
+  final CapabilityStatus status;
+  final String reason;
+  final String? securityLevel;
+}
+
+class CapabilityAssessment {
+  const CapabilityAssessment._({
+    required this.platform,
+    required this.status,
+    required this.physicalValidation,
+    required this.details,
+    required this.profiles,
+    required this.reportValid,
+    required this.notice,
+  });
+
+  factory CapabilityAssessment.fromNative(Map<String, dynamic> source) {
+    final platform = _platform(source['platform']);
+    final status = _status(source['status']);
+    final physicalValidation = source['physicalValidation'];
+    final details = _stringList(source['details']);
+    final rawProfiles = source['profiles'];
+
+    if (platform == CapabilityPlatform.unknown ||
+        status == null ||
+        physicalValidation != false ||
+        details == null ||
+        rawProfiles is! List ||
+        rawProfiles.isEmpty) {
+      return CapabilityAssessment.malformed();
+    }
+
+    final profiles = <CapabilityProfile>[];
+    for (final item in rawProfiles) {
+      final profile = _profile(platform, item);
+      if (profile == null || profiles.any((known) => known.id == profile.id)) {
+        return CapabilityAssessment.malformed();
+      }
+      profiles.add(profile);
+    }
+    final derivedStatus =
+        profiles.any((profile) => profile.status == CapabilityStatus.available)
+        ? CapabilityStatus.available
+        : profiles.any(
+            (profile) => profile.status == CapabilityStatus.unverified,
+          )
+        ? CapabilityStatus.unverified
+        : CapabilityStatus.unsupported;
+    if (derivedStatus != status) return CapabilityAssessment.malformed();
+
+    return CapabilityAssessment._(
+      platform: platform,
+      status: status,
+      physicalValidation: physicalValidation,
+      details: List.unmodifiable(details),
+      profiles: List.unmodifiable(profiles),
+      reportValid: true,
+      notice: null,
+    );
+  }
+
+  factory CapabilityAssessment.malformed() => const CapabilityAssessment._(
+    platform: CapabilityPlatform.unknown,
+    status: CapabilityStatus.malformed,
+    physicalValidation: false,
+    details: <String>[],
+    profiles: <CapabilityProfile>[],
+    reportValid: false,
+    notice: CapabilityAssessmentNotice.invalidObservation,
+  );
+
+  factory CapabilityAssessment.unavailable() => const CapabilityAssessment._(
+    platform: CapabilityPlatform.unknown,
+    status: CapabilityStatus.unverified,
+    physicalValidation: false,
+    details: <String>[],
+    profiles: <CapabilityProfile>[],
+    reportValid: false,
+    notice: CapabilityAssessmentNotice.inspectionUnavailable,
+  );
+
+  final CapabilityPlatform platform;
+  final CapabilityStatus status;
+  final bool physicalValidation;
+  final List<String> details;
+  final List<CapabilityProfile> profiles;
+  final bool reportValid;
+  final CapabilityAssessmentNotice? notice;
+
+  bool get primitivesObserved =>
+      reportValid &&
+      status == CapabilityStatus.available &&
+      profiles.any((profile) => profile.status == CapabilityStatus.available);
+
+  /// A runtime observation permits an attempt, never physical acceptance or
+  /// key access. Native storage enforces the exact selected profile again.
+  List<RecoveryProfile> get recoveryProfiles => reportValid
+      ? List.unmodifiable(
+          RecoveryProfile.values.where(
+            (candidate) => profiles.any(
+              (profile) =>
+                  profile.id == candidate.wireId &&
+                  profile.status == CapabilityStatus.available,
+            ),
+          ),
+        )
+      : const [];
+
+  /// Prefer measured StrongBox, then measured TEE. The native store verifies
+  /// the chosen profile again on the actual persistent key.
+  RecoveryProfile? get preferredRecoveryProfile {
+    final available = recoveryProfiles;
+    for (final profile in const [
+      RecoveryProfile.androidStrongBox,
+      RecoveryProfile.androidTee,
+      RecoveryProfile.iosKeychain,
+    ]) {
+      if (available.contains(profile)) return profile;
+    }
+    return null;
+  }
+
+  static CapabilityPlatform _platform(Object? value) => switch (value) {
+    'android' => CapabilityPlatform.android,
+    'ios' => CapabilityPlatform.ios,
+    _ => CapabilityPlatform.unknown,
+  };
+
+  static CapabilityStatus? _status(Object? value) => switch (value) {
+    'available' => CapabilityStatus.available,
+    'unsupported' => CapabilityStatus.unsupported,
+    'unverified' => CapabilityStatus.unverified,
+    _ => null,
+  };
+
+  static List<String>? _stringList(Object? value) {
+    if (value is! List || value.any((item) => item is! String)) return null;
+    return value.cast<String>();
+  }
+
+  static CapabilityProfile? _profile(
+    CapabilityPlatform platform,
+    Object? value,
+  ) {
+    if (value is! Map) return null;
+    final id = value['id'];
+    final status = _status(value['status']);
+    final reason = value['reason'];
+    if (id is! String ||
+        status == null ||
+        reason is! String ||
+        reason.isEmpty) {
+      return null;
+    }
+
+    final allowed = switch (platform) {
+      CapabilityPlatform.android => const {
+        'android-strongbox',
+        'android-tee',
+      }.contains(id),
+      CapabilityPlatform.ios => id == 'ios-keychain-device-passcode',
+      CapabilityPlatform.unknown => false,
+    };
+    if (!allowed) return null;
+
+    if (platform == CapabilityPlatform.android) {
+      final securityLevel = value['securityLevel'];
+      const levels = {
+        'strongbox',
+        'trusted_environment',
+        'software',
+        'unknown_secure',
+        'unknown',
+        'unverified',
+      };
+      if (securityLevel is! String || !levels.contains(securityLevel)) {
+        return null;
+      }
+      if (status == CapabilityStatus.available) {
+        final expectedLevel = id == 'android-strongbox'
+            ? 'strongbox'
+            : 'trusted_environment';
+        if (securityLevel != expectedLevel) {
+          return null;
+        }
+      }
+      return CapabilityProfile(
+        id: id,
+        status: status,
+        securityLevel: securityLevel,
+        reason: reason,
+      );
+    }
+
+    return CapabilityProfile(id: id, status: status, reason: reason);
+  }
+}

@@ -1,0 +1,60 @@
+name: vault
+description: "QR-only offline signer prototype with native vault setup."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  material_ui: 1.0.0
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/figma/how-wallet-icon.webp
+    - assets/figma/icon-chevron-left.webp
+    - assets/figma/icon-cog.webp
+    - assets/figma/icon-cross.webp
+    - assets/figma/icon-flashlight-on.webp
+    - assets/figma/icon-link.webp
+    - assets/figma/icon-shield-outline.webp
+    - assets/figma/welcome-logo.webp
+    - assets/marks/vault-lock.webp
+    - assets/marks/vault-lock-symbol.webp
+    - assets/fonts/YoungSerif-OFL.txt
+    - assets/fonts/material-symbols/LICENSE
+    - assets/artwork/profile-avatars/
+  fonts:
+    - family: MaterialSymbolsRounded
+      fonts:
+        - asset: assets/fonts/material-symbols/MaterialSymbolsRounded.ttf
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/Geist-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Geist-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Geist-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Geist-Bold.ttf
+          weight: 700
+    - family: Geist Mono
+      fonts:
+        - asset: assets/fonts/GeistMono-Regular.ttf
+          weight: 400
+    - family: Newsreader
+      fonts:
+        - asset: assets/fonts/Newsreader72pt-Regular.ttf
+          weight: 400
+    - family: Young Serif
+      fonts:
+        - asset: assets/fonts/YoungSerif-Medium.ttf
+          weight: 500
