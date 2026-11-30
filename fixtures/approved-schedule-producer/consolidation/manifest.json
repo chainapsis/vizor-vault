@@ -5,7 +5,7 @@
     "sha256": "c3ccb5d6e58c14a28bd159a4572e2cb65bf76407733ffc1d12df11c0dc7869e4"
   },
   "account_export_derivation": {
-    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+    "account_export": "derived by the current Vault canonical Orchard-plus-Sapling-plus-P2PKH account export",
     "authority": "public raw 32-byte zero seed",
     "producer_artifacts": "retained from the original producer source"
   },
