@@ -836,13 +836,9 @@ mod tests {
     }
 
     #[cfg(feature = "native-vault")]
-    const PAYMENT: &[u8] = include_bytes!(
-        "../../vault-mobile/test-fixtures/linked-tex-native-vault/payment-signer.pczt"
-    );
+    const PAYMENT: &[u8] = include_bytes!("../../../fixtures/pczt-validation/tex-payment.pczt");
     #[cfg(feature = "native-vault")]
-    const FUNDING: &[u8] = include_bytes!(
-        "../../vault-mobile/test-fixtures/linked-tex-native-vault/funding-signer.pczt"
-    );
+    const FUNDING: &[u8] = include_bytes!("../../../fixtures/pczt-validation/tex-funding.pczt");
 
     #[cfg(feature = "native-vault")]
     fn fixture() -> (NetworkId, Pczt, AccountContext, TransparentAccountContext) {

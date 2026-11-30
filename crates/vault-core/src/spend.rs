@@ -4,9 +4,11 @@
 //! field and required signature location is derived from the immutable PCZT and
 //! the paired account viewing keys.
 
+#[cfg(any(test, feature = "native-vault"))]
+use orchard::keys::SpendAuthorizingKey;
 use orchard::{
     Note,
-    keys::{Scope, SpendAuthorizingKey},
+    keys::Scope,
     note::ExtractedNoteCommitment,
     value::{NoteValue, Sign},
 };
@@ -21,6 +23,8 @@ use pczt::{
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use thiserror::Error;
+#[cfg(any(test, feature = "native-vault"))]
+use vault_protocol::ActionSignature;
 use zcash_keys::address::Address as ZcashAddress;
 use zcash_primitives::transaction::fees::zip317::P2PKH_STANDARD_OUTPUT_SIZE;
 use zcash_protocol::{
@@ -45,8 +49,7 @@ use crate::{
 #[cfg(test)]
 use crate::{derive_matching_spending_key, transparent_inputs::sign_transparent_inputs};
 use vault_protocol::{
-    ActionSignature, NetworkId, PoolId, RequestDigest, RequestId, ReviewHash, SigningRequest,
-    SigningResponse,
+    NetworkId, PoolId, RequestDigest, RequestId, ReviewHash, SigningRequest, SigningResponse,
 };
 use zcash_script::script::Evaluable;
 use zeroize::Zeroizing;
@@ -2335,7 +2338,9 @@ pub(crate) fn validate_fixture_member(
     let transparent = TransparentAccountContext::new(
         account,
         crate::ACCOUNT_INDEX,
-        [0; 32],
+        account.fixture_seed_fingerprint.ok_or_else(|| {
+            SpendError::TransparentInput("fixture requires a complete account export".to_owned())
+        })?,
         account.transparent_account_pubkey(),
     )
     .map_err(|e| SpendError::TransparentInput(e.to_string()))?;

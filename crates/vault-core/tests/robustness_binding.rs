@@ -268,9 +268,9 @@ proptest! {
             let operation=native.approve(observed).unwrap(); let lease=*operation.lease_bytes();
             let completed=material.finish_signing_round(operation,&lease).unwrap();
             let response=completed.canonical_response();
-            prop_assert!(prepared.verify_response(&response).is_ok());
+            prop_assert!(prepared.verify_response(response).is_ok());
             let original = prepare_round_zero(&context, policy, round, limits()).unwrap();
-            prop_assert!(original.verify_response(&response).is_err());
+            prop_assert!(original.verify_response(response).is_err());
         }
     }
 }

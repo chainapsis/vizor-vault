@@ -155,7 +155,19 @@ mod tests {
             &encoded,
         )
         .unwrap();
-        AccountContext::from_ufvk(vault_protocol::NetworkId::Testnet, &encoded, commitment).unwrap()
+        let export = vault_protocol::AccountExport::new(
+            vault_protocol::NetworkId::Testnet,
+            0,
+            vault_protocol::SeedFingerprint::new(
+                zip32::fingerprint::SeedFingerprint::from_seed(&[0; 32])
+                    .unwrap()
+                    .to_bytes(),
+            ),
+            encoded,
+        )
+        .unwrap();
+        assert_eq!(export.account_commitment, commitment);
+        AccountContext::from_account_export(&export).unwrap()
     }
 
     fn fixed<const N: usize>(value: &serde_json::Value) -> [u8; N] {
@@ -797,7 +809,7 @@ mod tests {
             let child = selected_request(&identity, purposes);
             let original = pczt::Pczt::parse(child.pczt()).unwrap();
             let template = pczt::Pczt::parse(include_bytes!(
-                "../../vault-mobile/test-fixtures/linked-tex-native-vault/payment-base.pczt"
+                "../../../fixtures/pczt-validation/tex-payment-original.pczt"
             ))
             .unwrap();
             // An additional public owned input pays the extra ZIP-317 action.

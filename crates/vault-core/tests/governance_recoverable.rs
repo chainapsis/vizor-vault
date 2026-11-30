@@ -50,12 +50,12 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/governance-bip39-v1");
     let index_bytes = fs::read(root.join("SOURCE_INDEX.json")).unwrap();
     let index: Value = serde_json::from_slice(&index_bytes).unwrap();
-    assert_eq!(index["file_count"], 52);
-    assert_eq!(index["indexed_artifact_count"], 44);
+    assert_eq!(index["file_count"], 40);
+    assert_eq!(index["indexed_artifact_count"], 32);
     assert_eq!(index["bundle_count"], 12);
     assert_eq!(index["padding_opening_count"], 16);
     let files = index["files"].as_object().unwrap();
-    assert_eq!(files.len(), 52);
+    assert_eq!(files.len(), 40);
     for (relative, metadata) in files {
         let bytes = fs::read(root.join(relative)).unwrap();
         assert_eq!(
@@ -78,7 +78,7 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
         );
         let current_expected = fixtures::account(f).account_export().clone();
         assert_eq!(export, current_expected);
-        assert_ne!(Message::AccountExport(export).encode().unwrap(), f.pairing);
+        assert_eq!(Message::AccountExport(export).encode().unwrap(), f.pairing);
         assert_ne!(f.pairing, old.pairing);
     }
 }

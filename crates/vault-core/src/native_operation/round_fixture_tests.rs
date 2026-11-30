@@ -460,13 +460,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     let material = public_vault(NetworkId::Testnet);
     let identity = material.process_viewing_identity().unwrap();
     assert_eq!(request.account_commitment(), export.account_commitment);
-    assert_ne!(
-        identity
-            .signing_account()
-            .account_export()
-            .account_commitment,
-        export.account_commitment
-    );
+    assert_eq!(identity.signing_account().account_export(), &export);
 
     assert_eq!(
         request.account_commitment(),
