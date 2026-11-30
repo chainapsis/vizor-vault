@@ -90,6 +90,8 @@ fn main() -> Result<()> {
         std::process::id()
     ));
     ensure!(!stage.exists(), "fixture staging path already exists");
+    let inputs = parent.join(format!(".protocol-public-inputs-{}", std::process::id()));
+    ensure!(!inputs.exists(), "public input staging path already exists");
 
     let result = (|| {
         if let Some(base) = binding_base.as_ref() {
@@ -97,7 +99,6 @@ fn main() -> Result<()> {
             write_root_manifest(&stage)?;
             return publish_without_replacement(&stage, &destination);
         }
-        let inputs = parent.join(format!(".protocol-public-inputs-{}", std::process::id()));
         public_wire_inputs::stage(&source_root, &inputs)?;
         stage_existing_public_families(&source_root, &inputs, &stage)?;
         public_wire_inputs::stage_ordinary_negative_vectors(&stage)?;
@@ -118,6 +119,10 @@ fn main() -> Result<()> {
     })();
     if result.is_err() && stage.exists() {
         fs::remove_dir_all(&stage).context("remove failed protocol-v1 fixture stage")?;
+    }
+    // The public inputs are a temporary copy of the source fixtures; never keep them.
+    if inputs.exists() {
+        fs::remove_dir_all(&inputs).context("remove protocol-v1 public input copy")?;
     }
     result
 }
