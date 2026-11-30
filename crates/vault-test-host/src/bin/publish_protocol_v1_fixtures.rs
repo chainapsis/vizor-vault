@@ -24,6 +24,16 @@ const RETIRED: [&str; 9] = [
     "crates/vault-mobile/test-fixtures/independent-batch-native-vault",
     "crates/vault-mobile/test-fixtures/linked-tex-native-vault",
 ];
+const RETIRED_FILES: [&str; 8] = [
+    "fixtures/wire-binding-vectors/approved-consolidation-digest.bin",
+    "fixtures/wire-binding-vectors/approved-direct-canonical-digest.bin",
+    "fixtures/wire-binding-vectors/approved-fanout-digest.bin",
+    "fixtures/wire-binding-vectors/approved-multi-stage-digest.bin",
+    "fixtures/wire-binding-vectors/independent-batch-digest.bin",
+    "fixtures/wire-binding-vectors/independent-batch-request.bin",
+    "fixtures/wire-binding-vectors/independent-batch-response.bin",
+    "fixtures/wire-binding-vectors/ordinary-review-hash.bin",
+];
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let source = PathBuf::from(args.next().context("generated fixture root")?).canonicalize()?;
@@ -41,6 +51,10 @@ fn main() -> Result<()> {
 }
 fn plain(relative: &Path) -> Result<()> {
     ensure!(
+        relative.to_str().is_some_and(str::is_ascii),
+        "ASCII fixture paths required"
+    );
+    ensure!(
         relative
             .components()
             .all(|v| matches!(v, Component::Normal(_))),
@@ -57,9 +71,15 @@ fn checked_path(root: &Path, relative: &Path) -> Result<PathBuf> {
     let mut path = root.to_owned();
     for part in relative.components() {
         if path.is_dir() {
-            let exact=fs::read_dir(&path)?.collect::<std::io::Result<Vec<_>>>()?.iter().any(|e|e.file_name()==part.as_os_str());
-            let requested=path.join(part);
-            ensure!(!requested.exists() || exact,"fixture path spelling differs from its directory entry");
+            let exact = fs::read_dir(&path)?
+                .collect::<std::io::Result<Vec<_>>>()?
+                .iter()
+                .any(|e| e.file_name() == part.as_os_str());
+            let requested = path.join(part);
+            ensure!(
+                !requested.exists() || exact,
+                "fixture path spelling differs from its directory entry"
+            );
         }
         path.push(part);
         match fs::symlink_metadata(&path) {
@@ -81,6 +101,10 @@ fn checked_path(root: &Path, relative: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 fn install(source: &Path, workspace: &Path) -> Result<usize> {
+    let source_root = source.canonicalize()?;
+    let workspace_root = workspace.canonicalize()?;
+    let source = source_root.as_path();
+    let workspace = workspace_root.as_path();
     let manifest: Value =
         serde_json::from_slice(&fs::read(source.join("protocol-v1-manifest.json"))?)?;
     ensure!(
@@ -92,7 +116,10 @@ fn install(source: &Path, workspace: &Path) -> Result<usize> {
     for entry in manifest["files"].as_array().context("manifest files")? {
         let relative = entry["path"].as_str().context("file path")?;
         plain(Path::new(relative))?;
-        ensure!(names.insert(relative.to_ascii_lowercase()), "duplicate fixture path");
+        ensure!(
+            names.insert(relative.to_ascii_lowercase()),
+            "duplicate fixture path"
+        );
         let input = checked_path(source, Path::new(relative))?;
         ensure!(input.is_file(), "regular generated file required");
         let bytes = fs::read(input)?;
@@ -139,16 +166,46 @@ fn install(source: &Path, workspace: &Path) -> Result<usize> {
         );
         retired.push(path);
     }
+    let mut retired_files = Vec::new();
+    for relative in RETIRED_FILES {
+        ensure!(!names.contains(relative), "retired vector in manifest");
+        let path = checked_path(workspace, Path::new(relative))?;
+        ensure!(
+            !path.exists() || path.is_file(),
+            "retired vector must be a file"
+        );
+        retired_files.push(path);
+    }
     // Targets and temporary files share one namespace, including ancestors.
     // Comparison also closes aliases on the case-insensitive macOS volume.
-    let mut paths=std::collections::BTreeSet::new();
-    for (target,temporary,_) in &verified {
-        for path in [target,temporary] {
-            ensure!(paths.insert(path.to_string_lossy().to_ascii_lowercase()),"publication path collision");
+    let mut paths = std::collections::BTreeSet::new();
+    for (target, temporary, _) in &verified {
+        for path in [target, temporary] {
+            ensure!(
+                paths.insert(path.to_string_lossy().to_ascii_lowercase()),
+                "publication path collision"
+            );
         }
     }
     for path in &paths {
-        ensure!(!Path::new(path).ancestors().skip(1).any(|p|paths.contains(p.to_string_lossy().as_ref())),"publication path ancestor conflict");
+        for removal in retired.iter().chain(&retired_files) {
+            let removal = removal.to_string_lossy().to_ascii_lowercase();
+            ensure!(
+                path != &removal
+                    && !path.starts_with(&format!("{removal}/"))
+                    && !removal.starts_with(&format!("{path}/")),
+                "publication conflicts with a retired path"
+            );
+        }
+    }
+    for path in &paths {
+        ensure!(
+            !Path::new(path)
+                .ancestors()
+                .skip(1)
+                .any(|p| paths.contains(p.to_string_lossy().as_ref())),
+            "publication path ancestor conflict"
+        );
     }
     for (target, temporary, bytes) in &verified {
         fs::create_dir_all(target.parent().context("target parent")?)?;
@@ -166,6 +223,11 @@ fn install(source: &Path, workspace: &Path) -> Result<usize> {
         if path.exists() {
             ensure!(path.is_dir(), "retired family must be a directory");
             fs::remove_dir_all(path)?;
+        }
+    }
+    for path in retired_files {
+        if path.exists() {
+            fs::remove_file(path)?;
         }
     }
     Ok(verified.len())
@@ -280,11 +342,39 @@ mod tests {
             assert_eq!(fs::read(target.path().join("fixtures/a")).unwrap(), b"old");
         }
     }
-    #[test] fn refuses_cross_temporary_ancestors_and_case_aliases_before_any_write() {
-        for files in [vec![("fixtures/a.fixture-tmp/child",b"x".as_slice()),("fixtures/a",b"x".as_slice())],vec![("fixtures/ORDINARY-SEND/request.cbor",b"x".as_slice())],vec![("fixtures/A",b"x".as_slice()),("fixtures/a",b"x".as_slice())]] {
-            let source=tempfile::tempdir().unwrap();let target=tempfile::tempdir().unwrap();packet(source.path(),&files);
-            assert!(install(source.path(),target.path()).is_err());assert!(!target.path().join("fixtures").exists());
+    #[test]
+    fn refuses_cross_temporary_ancestors_and_case_aliases_before_any_write() {
+        for files in [
+            vec![
+                ("fixtures/a.fixture-tmp/child", b"x".as_slice()),
+                ("fixtures/a", b"x".as_slice()),
+            ],
+            vec![("fixtures/ORDINARY-SEND/request.cbor", b"x".as_slice())],
+            vec![
+                ("fixtures/A", b"x".as_slice()),
+                ("fixtures/a", b"x".as_slice()),
+            ],
+        ] {
+            let source = tempfile::tempdir().unwrap();
+            let target = tempfile::tempdir().unwrap();
+            packet(source.path(), &files);
+            assert!(install(source.path(), target.path()).is_err());
+            assert!(!target.path().join("fixtures").exists());
         }
     }
-
+    #[test]
+    fn refuses_retired_file_ancestors_and_descendants_before_writing() {
+        for second in [
+            "fixtures/wire-binding-vectors/ordinary-review-hash.bin/child",
+            "fixtures/wire-binding-vectors",
+        ] {
+            let source = tempfile::tempdir().unwrap();
+            let target = tempfile::tempdir().unwrap();
+            packet(source.path(), &[("fixtures/a", b"new"), (second, b"x")]);
+            fs::create_dir(target.path().join("fixtures")).unwrap();
+            fs::write(target.path().join("fixtures/a"), b"old").unwrap();
+            assert!(install(source.path(), target.path()).is_err());
+            assert_eq!(fs::read(target.path().join("fixtures/a")).unwrap(), b"old");
+        }
+    }
 }
