@@ -1,0 +1,9 @@
+{
+  "publicSyntheticOnly": true,
+  "factsEdited": false,
+  "producer": "vault-mobile::round_api::tests::self_only_sapling_round_projects_strict_native_review_before_approval",
+  "bytes": 9518,
+  "sha256": "12672e25dc8596d27b8f31ca7b903485ba744462dc84975c8c8eb33528548aca",
+  "original": "fixtures/sapling-self-only/ironwood/original.pczt",
+  "request": "fixtures/sapling-self-only/ironwood/round-request.cbor"
+}

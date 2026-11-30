@@ -1,0 +1,122 @@
+{
+  "core_preimages_changed": false,
+  "evidence_scope": "presentation DTO alignment only; no new native PCZT validation claim",
+  "exporter": "vault-test-host::schema2_review::write_fee_warning_projections",
+  "files": [
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "9a62c2ac2f183adbf5d96c6311ae502bb4f99342d9abad9b754d1d140324c07e",
+      "source": "app/test/fixtures/spend_v2_review.json",
+      "source_sha256": "9a62c2ac2f183adbf5d96c6311ae502bb4f99342d9abad9b754d1d140324c07e",
+      "target": "app/test/fixtures/spend_v2_review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54",
+      "source": "app/test/fixtures/signing_round_schema2_review.json",
+      "source_sha256": "4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54",
+      "target": "app/test/fixtures/signing_round_schema2_review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "1c8aceff0fe36345b92f4b67f4786e98783af6a4b02170bcbb885fb5f57411bc",
+      "source": "app/test/fixtures/signing_round_owned_transparent_review.json",
+      "source_sha256": "1c8aceff0fe36345b92f4b67f4786e98783af6a4b02170bcbb885fb5f57411bc",
+      "target": "app/test/fixtures/signing_round_owned_transparent_review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "57184a9d9922173457bf8c8c794af825d7c34022ee3690edc2a3356334db1e02",
+      "source": "app/test/fixtures/signing_round_one_time_mixed_review.json",
+      "source_sha256": "57184a9d9922173457bf8c8c794af825d7c34022ee3690edc2a3356334db1e02",
+      "target": "app/test/fixtures/signing_round_one_time_mixed_review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "574ef6d0e36fc2cc8c04bc631ef76227d3de639d193c6c2113a7d54fb8596a10",
+      "source": "app/test/fixtures/output-roles/plain-t-mainnet.native-review.json",
+      "source_sha256": "574ef6d0e36fc2cc8c04bc631ef76227d3de639d193c6c2113a7d54fb8596a10",
+      "target": "app/test/fixtures/output-roles/plain-t-mainnet.native-review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "ed13ba6a470b6cea59a243c88d1055486b4f2456a72ed10bc35e3c63c2c95d20",
+      "source": "app/test/fixtures/output-roles/self-mainnet.native-review.json",
+      "source_sha256": "ed13ba6a470b6cea59a243c88d1055486b4f2456a72ed10bc35e3c63c2c95d20",
+      "target": "app/test/fixtures/output-roles/self-mainnet.native-review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "ba5472a4cd9ec49f8db91b36dc4d5693c8dd73d9472dd5687e9a88bba8f044fd",
+      "source": "app/test/fixtures/output-roles/orchard-to-ironwood-mainnet.native-review.json",
+      "source_sha256": "ba5472a4cd9ec49f8db91b36dc4d5693c8dd73d9472dd5687e9a88bba8f044fd",
+      "target": "app/test/fixtures/output-roles/orchard-to-ironwood-mainnet.native-review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54",
+      "source": "app/android/app/src/test/resources/round-review-schema2.json",
+      "source_sha256": "4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54",
+      "target": "app/android/app/src/test/resources/round-review-schema2.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54",
+      "source": "app/ios/RunnerTests/round-review-schema2.json",
+      "source_sha256": "4f756a0ffb7c73be6c12fb5afdae1ee2f2fb3ab8d245d73c16d226b0f575bd54",
+      "target": "app/ios/RunnerTests/round-review-schema2.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "57184a9d9922173457bf8c8c794af825d7c34022ee3690edc2a3356334db1e02",
+      "source": "app/ios/RunnerTests/one-time-mixed-round-review.json",
+      "source_sha256": "57184a9d9922173457bf8c8c794af825d7c34022ee3690edc2a3356334db1e02",
+      "target": "app/ios/RunnerTests/one-time-mixed-round-review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "9a62c2ac2f183adbf5d96c6311ae502bb4f99342d9abad9b754d1d140324c07e",
+      "source": "crates/vault-mobile/test-fixtures/spend-v2-review.json",
+      "source_sha256": "9a62c2ac2f183adbf5d96c6311ae502bb4f99342d9abad9b754d1d140324c07e",
+      "target": "crates/vault-mobile/test-fixtures/spend-v2-review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "20fbc1e2982f0006c093c6cc7854af3370ade460884d010fc839225f93b2f51d",
+      "source": "crates/vault-test-host/test-fixtures/native-spend-v2-review.json",
+      "source_sha256": "20fbc1e2982f0006c093c6cc7854af3370ade460884d010fc839225f93b2f51d",
+      "target": "crates/vault-test-host/test-fixtures/native-spend-v2-review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "e7d836753f42ffdcceac33c58b2566dfb9a823c8633807a9a6d8efbf547f6c3e",
+      "source": "fixtures/native-vault/review.json",
+      "source_sha256": "726928a998ec180a06af8b8921c6c044e8be64d58840fcb9e197d4a765ef730b",
+      "target": "fixtures/native-vault/native-review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "c1d28bf022e75f5ce6f6c2376bd1c65bdef7db2e168d0863353026d15a66d531",
+      "source": "fixtures/ordinary-send/review.json",
+      "source_sha256": "9299ec875b93ce78dea534ce23e2e92b200841d664bb003bdc8077d6e64b62ce",
+      "target": "fixtures/ordinary-send/native-review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "6097d7434212ee2420357293764604b388b33665e425b5d7733247ee1535177a",
+      "source": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/review.json",
+      "source_sha256": "c33fb6e108d50e2ce4a6474ab51d8ed8ae4e74bcb1ec072d40704bfe77844e38",
+      "target": "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault/native-review.json"
+    },
+    {
+      "all_original_values_and_array_order_preserved": true,
+      "projection_sha256": "6b54f94455e43455e63d3388dc2a0fa8700f5dc26ec098fb211c5dfd9ded561f",
+      "source": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/review.json",
+      "source_sha256": "3868449e9666c6a623d020229a772f0b1abbe36b427974b86297981d25b83378",
+      "target": "crates/vault-mobile/test-fixtures/independent-batch-native-vault/native-review.json"
+    }
+  ],
+  "predicate": "vault_core::spend_v2::fee_above_zip317_rev0",
+  "schema": "vault.fee-warning-fixture-projection.v1",
+  "skipped": []
+}

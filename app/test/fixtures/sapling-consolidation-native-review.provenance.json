@@ -1,0 +1,9 @@
+{
+  "publicSyntheticOnly": true,
+  "factsEdited": false,
+  "producer": "vault-mobile round_api::tests::sapling_consolidation_projects_owned_nonzero_outputs",
+  "request": "fixtures/sapling-self-only/sapling/round-request.cbor",
+  "requestSha256": "c53b1d0466974e6a80168cf6fde6ac85831f2e48ce56fce81782be62311a2dd6",
+  "sha256": "90adbb7c63b6c91aa81d3b7b85bea98da0bc268e1e03dc8c6fc4c50f00b9043d",
+  "bytes": 6122
+}
