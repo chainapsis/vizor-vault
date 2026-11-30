@@ -212,7 +212,9 @@ The [reference protocol](../crates/vault-protocol/PROTOCOL.md) remains authorita
 | Cumulative ingested fragment bytes | 512 KiB |
 | Envelope / PCZT | 70 KiB / 64 KiB |
 | Session lifetime, scan through review | Untimed by default; 120 seconds when automatic closing is ON |
-| Flutter native result | 128 KiB |
+| Native camera scan result | 128 KiB |
+| One member review | 128 KiB |
+| Native signing round review result | 256 KiB |
 
 The camera adapters close frame admission immediately on stop. Hardware capture shutdown uses asynchronous OS APIs; a framework startup already in progress must return before capture can stop, and physical sensor-off latency remains unverified. The camera adapters use local single-flight admission/backpressure; raw images cannot create an unbounded callback queue. Oversized/non-ASCII decoded input fails before Rust parsing. These caps bound software work and allocation; they have not been calibrated against the user's Samsung phone or a physical iPhone. There is no compression, alternate transport, protocol downgrade or blind-sign escape hatch.
 
