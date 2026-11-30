@@ -23,7 +23,6 @@ mod one_time_spend;
 mod sapling_key_slot;
 pub use consensus_branch::SupportedConsensusBranch;
 pub mod governance;
-pub mod independent_batch;
 pub mod signing_account;
 pub mod spend_v2;
 pub mod transparent_inputs;

@@ -12,26 +12,10 @@ pub const MAX_UR_TYPE_HEADER_BYTES: usize = 32;
 pub enum UrMessageType {
     Unknown = 0,
     Account = 1,
-    SignRequest = 2,
-    SignResponse = 3,
     RoundRequest = 4,
     RoundResponse = 5,
-    BatchRequest = 6,
-    BatchResponse = 7,
 }
 
-static UR_TYPES: LazyLock<[String; 7]> = LazyLock::new(|| {
-    [
-        "account",
-        "sign-request",
-        "sign-response",
-        "round-request",
-        "round-response",
-        "batch-request",
-        "batch-response",
-    ]
-    .map(|suffix| format!("{PROTOCOL_NAMESPACE}-{suffix}"))
-});
 static PCZT_PREFIX: LazyLock<String> = LazyLock::new(|| format!("{PROTOCOL_NAMESPACE}:"));
 static ONE_TIME_IVK_KEY: LazyLock<String> =
     LazyLock::new(|| format!("{PROTOCOL_NAMESPACE}:one_time_ivk"));
@@ -39,20 +23,14 @@ static GOVERNANCE_KEY: LazyLock<String> =
     LazyLock::new(|| format!("{PROTOCOL_NAMESPACE}:governance"));
 
 impl UrMessageType {
-    pub const ALL: [Self; 7] = [
-        Self::Account,
-        Self::SignRequest,
-        Self::SignResponse,
-        Self::RoundRequest,
-        Self::RoundResponse,
-        Self::BatchRequest,
-        Self::BatchResponse,
-    ];
+    pub const ALL: [Self; 3] = [Self::Account, Self::RoundRequest, Self::RoundResponse];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Unknown => "",
-            _ => &UR_TYPES[self as usize - 1],
+            Self::Account => "vv-account",
+            Self::RoundRequest => "vv-round-request",
+            Self::RoundResponse => "vv-round-response",
         }
     }
 
@@ -64,10 +42,7 @@ impl UrMessageType {
     }
 
     pub const fn is_request(self) -> bool {
-        matches!(
-            self,
-            Self::SignRequest | Self::RoundRequest | Self::BatchRequest
-        )
+        matches!(self, Self::RoundRequest)
     }
 }
 
@@ -179,8 +154,8 @@ mod tests {
             )),
             UrMessageType::Unknown
         );
-        let non_ascii = format!("ur:{}/💀", UrMessageType::SignRequest.as_str());
-        assert_eq!(ur_message_type(&non_ascii), UrMessageType::SignRequest);
+        let non_ascii = format!("ur:{}/💀", UrMessageType::RoundRequest.as_str());
+        assert_eq!(ur_message_type(&non_ascii), UrMessageType::RoundRequest);
         assert_eq!(
             crate::UrReassembler::new_requests().receive(&non_ascii, std::time::Duration::ZERO),
             Err(crate::Error::InvalidUrFraming)

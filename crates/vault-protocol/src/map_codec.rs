@@ -133,57 +133,6 @@ pub(crate) fn encode<W: Write>(message: &Message, e: &mut Encoder<W>) -> Result<
                 uint(e, 22, height.into())?;
             }
         }
-        Message::SigningRequest(r) => {
-            start(e, 5)?;
-            digest(e, 2, r.request_id.as_bytes())?;
-            uint(e, 3, r.network as u64)?;
-            digest(e, 4, r.account_commitment.as_bytes())?;
-            digest(e, 5, r.pczt())?;
-            digest(e, 6, r.request_digest.as_bytes())?;
-        }
-        Message::SigningResponse(r) => encode_signing_response(e, r)?,
-        Message::IndependentBatchRequest(r) => {
-            start(e, 8)?;
-            digest(e, 2, r.batch_id.as_bytes())?;
-            uint(e, 3, r.network as u64)?;
-            digest(e, 4, r.account_commitment.as_bytes())?;
-            key(e, 5)?;
-            enc!(e.array(r.items.len() as u64));
-            for item in &r.items {
-                enc!(e.map(9));
-                uint(e, 1, item.index.into())?;
-                digest(e, 2, item.request_id.as_bytes())?;
-                digest(e, 3, item.pczt())?;
-                digest(e, 4, item.request_digest.as_bytes())?;
-                digest(e, 5, item.review_hash.as_bytes())?;
-                digest(e, 6, item.effect_hash.as_bytes())?;
-                uint(e, 7, item.recipient_zat)?;
-                uint(e, 8, item.fee_zat)?;
-                uint(e, 9, item.total_debit_zat)?;
-            }
-            uint(e, 6, r.total_recipient_zat)?;
-            uint(e, 7, r.total_fee_zat)?;
-            uint(e, 8, r.total_debit_zat)?;
-            digest(e, 9, r.batch_digest.as_bytes())?;
-        }
-        Message::IndependentBatchResponse(r) => {
-            start(e, 4)?;
-            digest(e, 2, r.batch_id.as_bytes())?;
-            digest(e, 3, r.account_commitment.as_bytes())?;
-            digest(e, 4, r.batch_digest.as_bytes())?;
-            key(e, 5)?;
-            enc!(e.array(r.items.len() as u64));
-            for item in &r.items {
-                enc!(e.map(6));
-                uint(e, 1, item.index.into())?;
-                digest(e, 2, item.effect_hash.as_bytes())?;
-                digest(e, 3, item.response.request_id.as_bytes())?;
-                digest(e, 4, item.response.request_digest.as_bytes())?;
-                digest(e, 5, item.response.review_hash.as_bytes())?;
-                key(e, 6)?;
-                signatures(e, &item.response.signatures)?;
-            }
-        }
         Message::SigningRoundRequest(r) => {
             start(
                 e,
@@ -222,10 +171,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
     }
     let schema = match kind {
         UrMessageType::Account => Schema::Account,
-        UrMessageType::SignRequest => Schema::SignRequest,
-        UrMessageType::SignResponse => Schema::SignResponse,
-        UrMessageType::BatchRequest => Schema::BatchRequest,
-        UrMessageType::BatchResponse => Schema::BatchResponse,
         UrMessageType::RoundRequest => Schema::RoundRequest,
         UrMessageType::RoundResponse => Schema::RoundResponse,
         UrMessageType::Unknown => return Err(Error::UnsupportedRequest),
@@ -270,87 +215,6 @@ pub(crate) fn decode(kind: UrMessageType, body: &[u8]) -> Result<Message, Error>
                 return Err(error);
             }
             Ok(Message::AccountExport(a))
-        }
-        UrMessageType::SignRequest => {
-            let r = SigningRequest::new(
-                RequestId(fixed(&f, 2)?),
-                NetworkId::try_from(small(&f, 3)?)?,
-                AccountCommitment(fixed(&f, 4)?),
-                bytes(&f, 5)?.to_vec(),
-            )?;
-            if r.request_digest.0 != fixed(&f, 6)? {
-                return Err(Error::RequestDigestMismatch);
-            }
-            Ok(Message::SigningRequest(r))
-        }
-        UrMessageType::SignResponse => Ok(Message::SigningResponse(SigningResponse::new(
-            RequestId(fixed(&f, 2)?),
-            AccountCommitment(fixed(&f, 3)?),
-            RequestDigest(fixed(&f, 4)?),
-            ReviewHash(fixed(&f, 5)?),
-            read_signatures(f.require(6)?)?,
-        )?)),
-        UrMessageType::BatchRequest => {
-            let network = NetworkId::try_from(small(&f, 3)?)?;
-            let account = AccountCommitment(fixed(&f, 4)?);
-            let mut items = Vec::new();
-            for raw in array_values(f.require(5)?, MAX_INDEPENDENT_BATCH_ITEMS)? {
-                let item = fields(raw, Schema::BatchItem)?;
-                let value = IndependentBatchRequestItem::new(
-                    index(&item, 1)?,
-                    RequestId(fixed(&item, 2)?),
-                    network,
-                    account,
-                    bytes(&item, 3)?.to_vec(),
-                    ReviewHash(fixed(&item, 5)?),
-                    EffectHash(fixed(&item, 6)?),
-                    number(&item, 7)?,
-                    number(&item, 8)?,
-                    number(&item, 9)?,
-                )?;
-                if value.request_digest.0 != fixed(&item, 4)? {
-                    return Err(Error::RequestDigestMismatch);
-                }
-                items.push(value);
-            }
-            let value =
-                IndependentBatchRequest::new(BatchId(fixed(&f, 2)?), network, account, items)?;
-            if value.total_recipient_zat != number(&f, 6)?
-                || value.total_fee_zat != number(&f, 7)?
-                || value.total_debit_zat != number(&f, 8)?
-            {
-                return Err(Error::BatchAmountMismatch);
-            }
-            if value.batch_digest.0 != fixed(&f, 9)? {
-                return Err(Error::BatchDigestMismatch);
-            }
-            Ok(Message::IndependentBatchRequest(value))
-        }
-        UrMessageType::BatchResponse => {
-            let account = AccountCommitment(fixed(&f, 3)?);
-            let mut items = Vec::new();
-            for raw in array_values(f.require(5)?, MAX_INDEPENDENT_BATCH_ITEMS)? {
-                let item = fields(raw, Schema::BatchResponseItem)?;
-                items.push(IndependentBatchResponseItem {
-                    index: index(&item, 1)?,
-                    effect_hash: EffectHash(fixed(&item, 2)?),
-                    response: SigningResponse::new(
-                        RequestId(fixed(&item, 3)?),
-                        account,
-                        RequestDigest(fixed(&item, 4)?),
-                        ReviewHash(fixed(&item, 5)?),
-                        read_signatures(item.require(6)?)?,
-                    )?,
-                });
-            }
-            let value = IndependentBatchResponse {
-                batch_id: BatchId(fixed(&f, 2)?),
-                account_commitment: account,
-                batch_digest: BatchDigest(fixed(&f, 4)?),
-                items,
-            };
-            validate_batch_response_structure(&value)?;
-            Ok(Message::IndependentBatchResponse(value))
         }
         UrMessageType::RoundRequest => {
             let network = NetworkId::try_from(small(&f, 3)?)?;

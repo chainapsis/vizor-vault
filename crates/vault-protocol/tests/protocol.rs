@@ -1,9 +1,11 @@
+#[path = "support/round_messages.rs"]
+mod round_messages;
 use std::time::Duration;
 
 use vault_protocol::*;
 
 fn request(fill: u8, pczt_len: usize) -> Message {
-    Message::SigningRequest(
+    round_messages::round(
         SigningRequest::new(
             RequestId([fill; 32]),
             NetworkId::Testnet,
@@ -14,21 +16,19 @@ fn request(fill: u8, pczt_len: usize) -> Message {
     )
 }
 
-fn response(request: &SigningRequest) -> Message {
-    Message::SigningResponse(
-        SigningResponse::new(
-            request.request_id,
-            request.account_commitment,
-            request.request_digest,
-            ReviewHash([0x77; 32]),
-            vec![ActionSignature {
-                pool: PoolId::Ironwood,
-                action_index: 0,
-                signature: [0x88; 64],
-            }],
-        )
-        .unwrap(),
+fn response(request: &SigningRequest) -> SigningResponse {
+    SigningResponse::new(
+        request.request_id,
+        request.account_commitment,
+        request.request_digest,
+        ReviewHash([0x77; 32]),
+        vec![ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: 0,
+            signature: [0x88; 64],
+        }],
     )
+    .unwrap()
 }
 
 fn fountain_fragment(
@@ -76,10 +76,6 @@ fn receive_all(fragments: impl IntoIterator<Item = String>) -> Message {
 fn message_version_precedes_v1_defined_keys_for_every_ur_family() {
     for (kind, new_key) in [
         (UrMessageType::Account, 7),
-        (UrMessageType::SignRequest, 7),
-        (UrMessageType::SignResponse, 7),
-        (UrMessageType::BatchRequest, 10),
-        (UrMessageType::BatchResponse, 6),
         (UrMessageType::RoundRequest, 11),
         (UrMessageType::RoundResponse, 11),
     ] {
@@ -130,18 +126,18 @@ fn canonical_request_preserves_exact_pczt_and_detects_digest_tampering() {
     let message = request(7, 257);
     let encoded = message.encode().unwrap();
     let decoded =
-        Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &encoded).unwrap();
+        Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &encoded).unwrap();
     assert_eq!(decoded, message);
-    let Message::SigningRequest(decoded) = decoded else {
+    let Message::SigningRoundRequest(decoded) = decoded else {
         panic!("wrong family")
     };
-    assert_eq!(decoded.pczt(), vec![9; 257]);
+    assert_eq!(decoded.children()[0].request().pczt(), vec![9; 257]);
 
     let mut tampered = encoded;
     *tampered.last_mut().unwrap() ^= 1;
     assert_eq!(
-        Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &tampered),
-        Err(Error::RequestDigestMismatch),
+        Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &tampered),
+        Err(Error::InvalidSigningRound("round digest")),
     );
 }
 
@@ -164,9 +160,10 @@ fn account_export_commitment_is_recomputed_on_decode() {
 
 #[test]
 fn response_rejects_duplicate_actions_and_checks_all_bindings() {
-    let Message::SigningRequest(request) = request(5, 100) else {
+    let Message::SigningRoundRequest(round) = request(5, 100) else {
         unreachable!()
     };
+    let request = round.children()[0].request();
     let signature = ActionSignature {
         pool: PoolId::Ironwood,
         action_index: 0,
@@ -183,9 +180,7 @@ fn response_rejects_duplicate_actions_and_checks_all_bindings() {
         Err(Error::DuplicateActionSignature { .. })
     ));
 
-    let Message::SigningResponse(response) = response(&request) else {
-        unreachable!()
-    };
+    let response = response(request);
     response
         .verify_binding(&request, ReviewHash([0x77; 32]))
         .unwrap();
@@ -220,10 +215,15 @@ fn typed_ur_round_trips_single_and_reordered_multi_part_messages() {
 
 #[test]
 fn request_only_receiver_rejects_response_families_before_decode() {
-    let Message::SigningRequest(request) = request(9, 128) else {
-        unreachable!()
-    };
-    let response = response(&request);
+    let request = request(9, 128);
+    let response = round_messages::response(
+        &request,
+        vec![ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: 0,
+            signature: [0x88; 64],
+        }],
+    );
     let fragment = encode_ur_fragments(&response).unwrap().remove(0);
     assert_eq!(
         UrReassembler::new_requests().receive(&fragment, Duration::ZERO),
@@ -287,7 +287,7 @@ fn multipart_checksum_mismatch_fails_and_the_receiver_can_restart() {
     padded.resize(fragment_length * 2, 0);
     let checksum = crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC).checksum(&encoded) ^ 1;
     let first = fountain_fragment(
-        UrMessageType::SignRequest,
+        UrMessageType::RoundRequest,
         1,
         2,
         encoded.len() as u32,
@@ -295,7 +295,7 @@ fn multipart_checksum_mismatch_fails_and_the_receiver_can_restart() {
         &padded[..fragment_length],
     );
     let second = fountain_fragment(
-        UrMessageType::SignRequest,
+        UrMessageType::RoundRequest,
         2,
         2,
         encoded.len() as u32,
@@ -347,8 +347,8 @@ fn cancellation_discards_pending_session() {
 
 #[test]
 fn same_metadata_cannot_replace_a_primary_fragment() {
-    let first = fountain_fragment(UrMessageType::SignRequest, 1, 2, 2, 7, &[0xaa]);
-    let conflicting = fountain_fragment(UrMessageType::SignRequest, 1, 2, 2, 7, &[0xbb]);
+    let first = fountain_fragment(UrMessageType::RoundRequest, 1, 2, 2, 7, &[0xaa]);
+    let conflicting = fountain_fragment(UrMessageType::RoundRequest, 1, 2, 2, 7, &[0xbb]);
     let mut decoder = UrReassembler::new();
     assert!(matches!(
         decoder.receive(&first, Duration::ZERO).unwrap(),
@@ -373,16 +373,18 @@ fn framing_limits_are_enforced_for_typed_families() {
     );
 
     let over_count = fountain_fragment(
-        UrMessageType::SignRequest,
+        UrMessageType::RoundRequest,
         1,
-        MAX_FRAGMENT_COUNT + 1,
+        MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1,
         1,
         7,
         &[0],
     );
     assert_eq!(
         decoder.receive(&over_count, Duration::ZERO),
-        Err(Error::FragmentCountLimit(MAX_FRAGMENT_COUNT + 1)),
+        Err(Error::FragmentCountLimit(
+            MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS + 1
+        )),
     );
 
     let oversized = "x".repeat(MAX_UR_FRAGMENT_BYTES + 1);
@@ -392,7 +394,7 @@ fn framing_limits_are_enforced_for_typed_families() {
     );
     assert!(matches!(
         UrFragmentEncoder::new(&request(1, MAX_PCZT_BYTES), 1),
-        Err(Error::FragmentCountLimit(value)) if value > MAX_FRAGMENT_COUNT
+        Err(Error::FragmentCountLimit(value)) if value > MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS
     ));
 }
 
@@ -463,7 +465,7 @@ fn validated_original_encoder_preserves_information_and_rejects_family_confusion
         body.extend(information.into_writer());
         body
     }
-    let request = Message::SigningRequest(
+    let request = round_messages::round(
         SigningRequest::new(
             RequestId::new([1; 32]),
             NetworkId::Testnet,
@@ -477,7 +479,7 @@ fn validated_original_encoder_preserves_information_and_rejects_family_confusion
     assert_eq!(decoded, request);
     assert_ne!(decoded.encode().unwrap(), original);
     let mut encoder =
-        UrFragmentEncoder::from_encoded_message(UrMessageType::SignRequest, &original, 128)
+        UrFragmentEncoder::from_encoded_message(UrMessageType::RoundRequest, &original, 128)
             .unwrap();
     assert!(encoder.fragment_count() > 1);
     let mut receiver = ur::Decoder::default();
@@ -487,7 +489,7 @@ fn validated_original_encoder_preserves_information_and_rejects_family_confusion
     assert_eq!(receiver.message().unwrap().unwrap(), original);
     for wrong in UrMessageType::ALL
         .into_iter()
-        .filter(|kind| *kind != UrMessageType::SignRequest)
+        .filter(|kind| *kind != UrMessageType::RoundRequest)
     {
         assert!(UrFragmentEncoder::from_encoded_message(wrong, &original, 128).is_err());
     }

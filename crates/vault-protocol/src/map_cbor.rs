@@ -5,28 +5,17 @@ use crate::Error;
 #[derive(Clone, Copy)]
 pub(crate) enum Schema {
     Account,
-    SignRequest,
-    SignResponse,
-    BatchRequest,
-    BatchResponse,
     RoundRequest,
     RoundResponse,
-    BatchItem,
-    BatchResponseItem,
     RoundChild,
 }
 impl Schema {
     const fn is_child(self) -> bool {
-        matches!(
-            self,
-            Self::BatchItem | Self::BatchResponseItem | Self::RoundChild
-        )
+        matches!(self, Self::RoundChild)
     }
     fn last_key(self) -> u8 {
         match self {
-            Self::Account | Self::SignRequest | Self::SignResponse | Self::BatchResponseItem => 6,
-            Self::BatchRequest | Self::BatchItem => 9,
-            Self::BatchResponse => 5,
+            Self::Account => 6,
             Self::RoundRequest => 10,
             Self::RoundResponse => 11,
             Self::RoundChild => 4,
@@ -34,8 +23,6 @@ impl Schema {
     }
     fn child(self, key: u8) -> Option<Self> {
         match (self, key) {
-            (Self::BatchRequest, 5) => Some(Self::BatchItem),
-            (Self::BatchResponse, 5) => Some(Self::BatchResponseItem),
             (Self::RoundRequest, 9) => Some(Self::RoundChild),
             _ => None,
         }
@@ -138,10 +125,6 @@ impl<'a> Reader<'a> {
                     && matches!(
                         schema,
                         Schema::Account
-                            | Schema::SignRequest
-                            | Schema::SignResponse
-                            | Schema::BatchRequest
-                            | Schema::BatchResponse
                             | Schema::RoundRequest
                             | Schema::RoundResponse
                     ))
@@ -149,8 +132,6 @@ impl<'a> Reader<'a> {
                     && matches!(
                         schema,
                         Schema::Account
-                            | Schema::SignResponse
-                            | Schema::BatchResponse
                             | Schema::RoundResponse
                     ))
             {
@@ -179,9 +160,6 @@ impl<'a> Reader<'a> {
                 }
                 let count = Self::count(len)?;
                 let limit = match child {
-                    Schema::BatchItem | Schema::BatchResponseItem => {
-                        crate::MAX_INDEPENDENT_BATCH_ITEMS
-                    }
                     Schema::RoundChild => crate::MAX_SIGNING_ROUND_MEMBERS,
                     _ => return Err(Error::CborShape),
                 };
@@ -294,11 +272,7 @@ mod information_key_tests {
 
     #[test]
     fn child_maps_reject_information_keys() {
-        for schema in [
-            Schema::BatchItem,
-            Schema::BatchResponseItem,
-            Schema::RoundChild,
-        ] {
+        for schema in [Schema::RoundChild] {
             assert!(matches!(
                 fields(&INFORMATION_ONLY, schema),
                 Err(Error::CborShape)
@@ -308,11 +282,7 @@ mod information_key_tests {
 
     #[test]
     fn top_level_bodies_still_admit_information_keys() {
-        for schema in [
-            Schema::SignRequest,
-            Schema::RoundRequest,
-            Schema::RoundResponse,
-        ] {
+        for schema in [Schema::RoundRequest, Schema::RoundResponse] {
             assert!(fields(&INFORMATION_ONLY, schema).is_ok());
         }
     }

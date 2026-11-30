@@ -51,18 +51,15 @@ mod tests {
 #[cfg(test)]
 mod anchor_completion;
 pub mod byte_boundary_fixture;
-pub mod dynamic_independent_batch_response;
 pub mod dynamic_voting_response;
 pub mod finalization;
 pub mod fixture;
 pub mod governance_app_fixture;
-pub mod independent_batch_fixture;
 pub mod intake_budget_fixture;
 pub mod native_immediate_corpus;
 pub mod native_producer_corpus;
 pub mod native_producer_finalization;
 pub mod native_producer_spend_fixture;
-pub mod native_vault_independent_batch_fixture;
 pub mod sapling_rejection_fixture;
 pub mod sapling_signing_measurement;
 pub mod shared_spend_fixture;

@@ -143,6 +143,19 @@ pub unsafe extern "C" fn vault_ur_message_type(data: *const u8, len: usize) -> u
 }
 
 pub(crate) fn native_ur_message_type(bytes: &[u8]) -> u32 {
+    // Retired families are recognized only to preserve the native refusal code.
+    // No body from these headers is parsed or admitted.
+    let header = &bytes[..bytes.len().min(vault_protocol::MAX_UR_TYPE_HEADER_BYTES)];
+    for (prefix, kind) in [
+        (b"ur:vv-sign-request/".as_slice(), 2),
+        (b"ur:vv-sign-response/".as_slice(), 3),
+        (b"ur:vv-batch-request/".as_slice(), 6),
+        (b"ur:vv-batch-response/".as_slice(), 7),
+    ] {
+        if header.starts_with(prefix) {
+            return kind;
+        }
+    }
     let kind = vault_protocol::ur_message_type_bytes(bytes);
     if kind == vault_protocol::UrMessageType::Unknown
         && vault_protocol::is_protocol_ur_type_bytes(bytes)
@@ -789,11 +802,26 @@ mod tests {
     }
 
     #[test]
+    fn retired_headers_preserve_native_refusal_without_decoding_the_body() {
+        for (name, expected) in [("sign-request",2), ("sign-response",3), ("batch-request",6), ("batch-response",7)] {
+            let frame = format!("ur:vv-{name}/not-a-body");
+            assert_eq!(native_ur_message_type(frame.as_bytes()), expected);
+            assert_eq!(unsupported_request_status(&frame), VaultNativeStatus::UnsupportedRequest);
+        }
+        assert_eq!(native_ur_message_type(b"ur:vv-future/body"), 8);
+        assert_eq!(unsupported_request_status("ur:vv-future/body"), VaultNativeStatus::UnsupportedVersion);
+        for frame in ["ur:vv-sign-request", "ur:vv-SIGN-request/body", "ur:vv-sign-request!/body", "ur:other-sign-request/body"] {
+            assert_eq!(native_ur_message_type(frame.as_bytes()), 0);
+            assert_eq!(unsupported_request_status(frame), VaultNativeStatus::UnsupportedRequest);
+        }
+    }
+
+    #[test]
     fn oversized_known_frame_retains_its_typed_classification() {
         let _global = crate::global_c_abi_test_guard();
         let header = format!(
             "ur:{}/",
-            vault_protocol::UrMessageType::SignRequest.as_str()
+            "vv-sign-request"
         );
         let frame = [
             header.as_bytes(),
@@ -803,7 +831,7 @@ mod tests {
         // SAFETY: The owned input remains readable throughout this call.
         assert_eq!(
             unsafe { super::vault_ur_message_type(frame.as_ptr(), frame.len()) },
-            vault_protocol::UrMessageType::SignRequest as u32
+            2
         );
     }
 

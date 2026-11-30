@@ -20,7 +20,7 @@ use crate::{
     AccountCommitment, BoundedReceiveStatus, BoundedUrReassembler, Error, MAX_ENVELOPE_BYTES,
     MAX_PCZT_BYTES, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, MAX_SIGNING_ROUND_MEMBERS, NetworkId,
     PoolId, ReviewHash, SIGNING_ROUND_REQUEST_UR_ADMISSION, STANDARD_UR_ADMISSION,
-    ScopedSaplingProofKey, SigningRequest, encode_internal_signing_request,
+    ScopedSaplingProofKey, SigningRequest,
     logical_manifest::{LogicalManifestDigest, LogicalOperationId, LogicalSigningManifest},
     sensitive::{CountingWriter, SensitiveWriter},
     validate_action_signatures,
@@ -806,9 +806,14 @@ fn validate_request_shape(
         {
             return Err(invalid("child request binding"));
         }
-        let encoded = Zeroizing::new(encode_internal_signing_request(&child.request)?);
-        if encoded.len() > MAX_ENVELOPE_BYTES {
-            return Err(Error::EnvelopeTooLarge(encoded.len()));
+        if crate::compute_request_digest(
+            child.request.request_id,
+            child.request.network,
+            child.request.account_commitment,
+            child.request.pczt(),
+        )? != child.request.request_digest
+        {
+            return Err(Error::RequestDigestMismatch);
         }
         total_pczt = total_pczt
             .checked_add(child.request.pczt().len())
@@ -1077,7 +1082,7 @@ std::thread_local! {
 mod tests {
     use super::*;
     use crate::{
-        Message, decode_internal_signing_request,
+        Message,
         logical_manifest::{LogicalManifestChild, LogicalManifestEdge, LogicalManifestRound},
     };
 
@@ -1200,72 +1205,21 @@ mod tests {
     }
 
     #[test]
-    fn internal_child_codec_round_trips_and_matches_current_global_message() {
-        let request = request(7, 12);
-        let internal = encode_internal_signing_request(&request).unwrap();
-        assert_eq!(decode_internal_signing_request(&internal).unwrap(), request);
-        assert_eq!(
-            Message::SigningRequest(request.clone()).encode().unwrap(),
-            internal
-        );
-        assert_eq!(
-            Message::decode_for_ur_type(crate::UrMessageType::SignRequest.as_str(), &internal)
-                .unwrap(),
-            Message::SigningRequest(request)
-        );
-    }
-
-    #[test]
-    fn internal_child_codec_rejects_tamper_and_noncanonical_shapes() {
-        let request = request(8, 12);
-        let bytes = encode_internal_signing_request(&request).unwrap();
-
-        let mut digest_tamper = bytes.clone();
-        *digest_tamper.last_mut().unwrap() ^= 1;
-        assert_eq!(
-            decode_internal_signing_request(&digest_tamper),
-            Err(Error::RequestDigestMismatch)
-        );
-
-        let mut trailing = bytes.clone();
-        trailing.push(0);
-        assert_eq!(
-            decode_internal_signing_request(&trailing),
-            Err(Error::TrailingCbor)
-        );
-
-        let mut indefinite = bytes.clone();
-        indefinite[0] = 0xbf;
-        assert!(matches!(
-            decode_internal_signing_request(&indefinite),
-            Err(Error::IndefiniteCbor) | Err(Error::CborShape)
-        ));
-
-        let mut nonminimal_map = Vec::with_capacity(bytes.len() + 1);
-        nonminimal_map.extend_from_slice(&[0xb8, 0x06]);
-        nonminimal_map.extend_from_slice(&bytes[1..]);
-        assert_eq!(
-            decode_internal_signing_request(&nonminimal_map),
-            Err(Error::NonCanonicalCbor)
-        );
-
-        let mut wrong_version = bytes;
-        wrong_version[0] += 1;
-        wrong_version.splice(1..1, [1, 1]);
-        assert_eq!(
-            decode_internal_signing_request(&wrong_version),
-            Err(Error::CborShape)
-        );
-
-        let outer = round_zero(&[request], &[(0, 1)]).encode().unwrap();
-        assert_eq!(
-            decode_internal_signing_request(&outer),
-            Err(Error::CborShape)
-        );
-        assert_eq!(
-            Message::decode_for_ur_type(crate::UrMessageType::SignRequest.as_str(), &outer),
-            Err(Error::CborShape)
-        );
+    fn round_construction_rechecks_the_child_digest_without_a_flat_codec() {
+        for changed_field in 0..3 {
+            let mut child = request(8, 12);
+            match changed_field {
+                0 => child.request_id = RequestId([19; 32]),
+                1 => child.request_digest = crate::RequestDigest([20; 32]),
+                2 => child.account_commitment = AccountCommitment([21; 32]),
+                _ => unreachable!(),
+            }
+            let manifest = manifest(&[child.clone()], &[(0, 1)]);
+            assert_eq!(
+                SigningRoundRequest::round_zero(manifest, children(&[child], 0, 1)),
+                Err(Error::RequestDigestMismatch)
+            );
+        }
     }
 
     #[test]
@@ -1645,7 +1599,6 @@ mod tests {
             ),
             Err(Error::ActionSignatureCount(65))
         ));
-        assert_eq!(crate::MAX_INDEPENDENT_BATCH_ITEMS, 4);
 
         let oversized = vec![request(3, MAX_PCZT_BYTES), request(4, 1)];
         assert!(

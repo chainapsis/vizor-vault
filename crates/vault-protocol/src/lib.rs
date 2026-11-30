@@ -5,7 +5,7 @@
 
 use crc::{CRC_32_ISO_HDLC, Crc};
 use sha2::{Digest as _, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -92,18 +92,11 @@ pub const MAX_SIGNING_ROUND_MEMBERS: usize = 40;
 /// Maximum number of action signatures across one logical signing-round response.
 pub const MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES: usize = 96;
 pub const MAX_UFVK_BYTES: usize = 1024;
-pub const MIN_INDEPENDENT_BATCH_ITEMS: usize = 2;
-pub const MAX_INDEPENDENT_BATCH_ITEMS: usize = 4;
-pub const MAX_INDEPENDENT_BATCH_PCZT_BYTES: usize = MAX_PCZT_BYTES;
 pub const MAX_LINKED_TEX_TOTAL_PCZT_BYTES: usize = MAX_PCZT_BYTES;
 pub const MAX_TEX_ADDRESS_BYTES: usize = 128;
-pub const MAX_MONEY_ZAT: u64 = 2_100_000_000_000_000;
 
 const ACCOUNT_DOMAIN: &[u8] = b"zcash-offline-signer/account/v1";
 const REQUEST_DOMAIN: &[u8] = b"zcash-offline-signer/request/v1";
-const INDEPENDENT_BATCH_REQUEST_DOMAIN: &[u8] =
-    b"zcash-offline-signer/independent-batch/request/v1";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum NetworkId {
@@ -153,9 +146,6 @@ digest_type!(AccountCommitment);
 digest_type!(RequestDigest);
 digest_type!(ReviewHash);
 digest_type!(SeedFingerprint);
-digest_type!(BatchId);
-digest_type!(BatchDigest);
-digest_type!(EffectHash);
 
 /// Mainnet Sapling activation, the minimum accepted wallet-start metadata.
 /// Source: ZIP 205, https://zips.z.cash/zip-0205#sapling-deployment.
@@ -339,9 +329,6 @@ impl SensitiveCleanupStats {
 
 #[cfg(test)]
 std::thread_local! {
-    pub(crate) static PCZT_CONSTRUCTOR_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> = const {
-        std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
-    };
     pub(crate) static ACTION_SIGNATURE_DROPS: std::cell::Cell<SensitiveCleanupStats> = const {
         std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
     };
@@ -359,15 +346,6 @@ std::thread_local! {
 #[cfg(test)]
 pub(crate) fn record_display_name_cleanup(cleared: bool) {
     DISPLAY_NAME_CLEANUPS.with(|stats| {
-        let mut value = stats.get();
-        value.record(cleared);
-        stats.set(value);
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn record_pczt_constructor_cleanup(cleared: bool) {
-    PCZT_CONSTRUCTOR_CLEANUPS.with(|stats| {
         let mut value = stats.get();
         value.record(cleared);
         stats.set(value);
@@ -431,37 +409,6 @@ impl SigningRequest {
     /// Transfers the private payload; its caller becomes responsible for cleanup.
     pub fn into_pczt(mut self) -> Vec<u8> {
         std::mem::take(&mut self.pczt)
-    }
-}
-
-fn validate_signing_request(value: &SigningRequest) -> Result<(), Error> {
-    validate_pczt(&value.pczt)?;
-    if compute_request_digest(
-        value.request_id,
-        value.network,
-        value.account_commitment,
-        &value.pczt,
-    )? != value.request_digest
-    {
-        return Err(Error::RequestDigestMismatch);
-    }
-    Ok(())
-}
-
-/// Encodes the current seven-field signing request as a typed internal child.
-///
-/// This helper is crate-private so a future top-level kind-2 envelope can
-/// change shape without recursively routing its children through `Message`.
-pub(crate) fn encode_internal_signing_request(value: &SigningRequest) -> Result<Vec<u8>, Error> {
-    Message::SigningRequest(value.clone()).encode()
-}
-
-/// Decodes only the canonical seven-field internal signing request.
-#[cfg(test)]
-pub(crate) fn decode_internal_signing_request(bytes: &[u8]) -> Result<SigningRequest, Error> {
-    match Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), bytes)? {
-        Message::SigningRequest(request) => Ok(request),
-        _ => Err(Error::CborShape),
     }
 }
 
@@ -580,212 +527,9 @@ impl SigningResponse {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct IndependentBatchRequestItem {
-    pub index: u32,
-    pub request_id: RequestId,
-    pczt: Zeroizing<Vec<u8>>,
-    pub request_digest: RequestDigest,
-    pub review_hash: ReviewHash,
-    pub effect_hash: EffectHash,
-    pub recipient_zat: u64,
-    pub fee_zat: u64,
-    pub total_debit_zat: u64,
-}
-
-// The PCZT, amounts and correlatable bindings stay out of diagnostic output.
-impl std::fmt::Debug for IndependentBatchRequestItem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IndependentBatchRequestItem")
-            .field("index", &self.index)
-            .finish_non_exhaustive()
-    }
-}
-
-impl IndependentBatchRequestItem {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        index: u32,
-        request_id: RequestId,
-        network: NetworkId,
-        account_commitment: AccountCommitment,
-        pczt: Vec<u8>,
-        review_hash: ReviewHash,
-        effect_hash: EffectHash,
-        recipient_zat: u64,
-        fee_zat: u64,
-        total_debit_zat: u64,
-    ) -> Result<Self, Error> {
-        let mut pczt = Zeroizing::new(pczt);
-        let request_digest = match (|| {
-            validate_pczt(&pczt)?;
-            validate_item_amounts(recipient_zat, fee_zat, total_debit_zat)?;
-            compute_request_digest(request_id, network, account_commitment, &pczt)
-        })() {
-            Ok(digest) => digest,
-            Err(error) => {
-                pczt.zeroize();
-                #[cfg(test)]
-                record_pczt_constructor_cleanup(pczt.is_empty());
-                return Err(error);
-            }
-        };
-        Ok(Self {
-            index,
-            request_id,
-            pczt,
-            request_digest,
-            review_hash,
-            effect_hash,
-            recipient_zat,
-            fee_zat,
-            total_debit_zat,
-        })
-    }
-
-    pub fn pczt(&self) -> &[u8] {
-        &self.pczt
-    }
-
-    #[cfg(test)]
-    fn into_pczt_for_test(self) -> Zeroizing<Vec<u8>> {
-        self.pczt
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct IndependentBatchRequest {
-    pub batch_id: BatchId,
-    pub network: NetworkId,
-    pub account_commitment: AccountCommitment,
-    pub items: Vec<IndependentBatchRequestItem>,
-    pub total_recipient_zat: u64,
-    pub total_fee_zat: u64,
-    pub total_debit_zat: u64,
-    pub batch_digest: BatchDigest,
-}
-
-// Batch totals are private wallet data and stay out of diagnostic output.
-impl std::fmt::Debug for IndependentBatchRequest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IndependentBatchRequest")
-            .field("network", &self.network)
-            .field("items", &self.items)
-            .finish_non_exhaustive()
-    }
-}
-
-impl IndependentBatchRequest {
-    pub fn new(
-        batch_id: BatchId,
-        network: NetworkId,
-        account_commitment: AccountCommitment,
-        items: Vec<IndependentBatchRequestItem>,
-    ) -> Result<Self, Error> {
-        validate_batch_items(network, account_commitment, &items)?;
-        let (total_recipient_zat, total_fee_zat, total_debit_zat) = aggregate_item_amounts(&items)?;
-        let batch_digest = compute_independent_batch_digest(
-            batch_id,
-            network,
-            account_commitment,
-            &items,
-            total_recipient_zat,
-            total_fee_zat,
-            total_debit_zat,
-        )?;
-        Ok(Self {
-            batch_id,
-            network,
-            account_commitment,
-            items,
-            total_recipient_zat,
-            total_fee_zat,
-            total_debit_zat,
-            batch_digest,
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IndependentBatchResponseItem {
-    pub index: u32,
-    pub effect_hash: EffectHash,
-    pub response: SigningResponse,
-}
-
-#[derive(Clone, Debug)]
-pub struct IndependentBatchResponse {
-    pub batch_id: BatchId,
-    pub account_commitment: AccountCommitment,
-    pub batch_digest: BatchDigest,
-    pub items: Vec<IndependentBatchResponseItem>,
-}
-
-impl PartialEq for IndependentBatchResponse {
-    fn eq(&self, other: &Self) -> bool {
-        self.batch_id == other.batch_id
-            && self.account_commitment == other.account_commitment
-            && self.batch_digest == other.batch_digest
-            && self.items == other.items
-    }
-}
-impl Eq for IndependentBatchResponse {}
-
-impl IndependentBatchResponse {
-    pub fn new(
-        request: &IndependentBatchRequest,
-        items: Vec<IndependentBatchResponseItem>,
-    ) -> Result<Self, Error> {
-        let response = Self {
-            batch_id: request.batch_id,
-            account_commitment: request.account_commitment,
-            batch_digest: request.batch_digest,
-            items,
-        };
-        validate_batch_response_structure(&response)?;
-        response.verify_binding(request)?;
-        Ok(response)
-    }
-
-    pub fn verify_binding(&self, request: &IndependentBatchRequest) -> Result<(), Error> {
-        if self.batch_id != request.batch_id
-            || self.account_commitment != request.account_commitment
-            || self.batch_digest != request.batch_digest
-        {
-            return Err(Error::BatchBindingMismatch);
-        }
-        if self.items.len() != request.items.len() {
-            return Err(Error::BatchResponseItemCount {
-                expected: request.items.len(),
-                actual: self.items.len(),
-            });
-        }
-        for (index, (response_item, request_item)) in
-            self.items.iter().zip(&request.items).enumerate()
-        {
-            if response_item.index != index as u32 || request_item.index != index as u32 {
-                return Err(Error::NonCanonicalBatchItemOrder);
-            }
-            if response_item.effect_hash != request_item.effect_hash
-                || response_item.response.request_id != request_item.request_id
-                || response_item.response.account_commitment != request.account_commitment
-                || response_item.response.request_digest != request_item.request_digest
-                || response_item.response.review_hash != request_item.review_hash
-            {
-                return Err(Error::BatchItemBindingMismatch(index));
-            }
-        }
-        Ok(())
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum Message {
     AccountExport(AccountExport),
-    SigningRequest(SigningRequest),
-    SigningResponse(SigningResponse),
-    IndependentBatchRequest(IndependentBatchRequest),
-    IndependentBatchResponse(IndependentBatchResponse),
     SigningRoundRequest(Box<signing_round::SigningRoundRequest>),
     SigningRoundResponse(Box<signing_round::SigningRoundResponse>),
 }
@@ -794,10 +538,6 @@ impl Message {
     pub fn message_type(&self) -> UrMessageType {
         match self {
             Self::AccountExport(_) => UrMessageType::Account,
-            Self::SigningRequest(_) => UrMessageType::SignRequest,
-            Self::SigningResponse(_) => UrMessageType::SignResponse,
-            Self::IndependentBatchRequest(_) => UrMessageType::BatchRequest,
-            Self::IndependentBatchResponse(_) => UrMessageType::BatchResponse,
             Self::SigningRoundRequest(_) => UrMessageType::RoundRequest,
             Self::SigningRoundResponse(_) => UrMessageType::RoundResponse,
         }
@@ -852,246 +592,11 @@ impl Message {
                     return Err(Error::AccountCommitmentMismatch);
                 }
             }
-            Self::SigningRequest(r) => validate_signing_request(r)?,
-            Self::SigningResponse(r) => validate_signing_response(r)?,
-            Self::IndependentBatchRequest(r) => {
-                let rebuilt = IndependentBatchRequest::new(
-                    r.batch_id,
-                    r.network,
-                    r.account_commitment,
-                    r.items.clone(),
-                )?;
-                if rebuilt.total_recipient_zat != r.total_recipient_zat
-                    || rebuilt.total_fee_zat != r.total_fee_zat
-                    || rebuilt.total_debit_zat != r.total_debit_zat
-                {
-                    return Err(Error::BatchAmountMismatch);
-                }
-                if rebuilt.batch_digest != r.batch_digest {
-                    return Err(Error::BatchDigestMismatch);
-                }
-            }
-            Self::IndependentBatchResponse(r) => validate_batch_response_structure(r)?,
             Self::SigningRoundRequest(r) => r.validate_against_embedded_manifest()?,
             Self::SigningRoundResponse(r) => signing_round::validate_response_shape(r)?,
         }
         Ok(())
     }
-}
-
-pub(crate) fn encode_signing_response<W: minicbor::encode::Write>(
-    encoder: &mut minicbor::Encoder<W>,
-    value: &SigningResponse,
-) -> Result<(), Error> {
-    encoder
-        .map(5)
-        .and_then(|e| e.u8(2))
-        .and_then(|e| e.bytes(value.request_id.as_bytes()))
-        .and_then(|e| e.u8(3))
-        .and_then(|e| e.bytes(value.account_commitment.as_bytes()))
-        .and_then(|e| e.u8(4))
-        .and_then(|e| e.bytes(value.request_digest.as_bytes()))
-        .and_then(|e| e.u8(5))
-        .and_then(|e| e.bytes(value.review_hash.as_bytes()))
-        .and_then(|e| e.u8(6))
-        .map_err(|_| Error::CborEncode)?;
-    map_codec::signatures(encoder, &value.signatures)?;
-    Ok(())
-}
-
-fn encode_batch_request_item<W: minicbor::encode::Write>(
-    encoder: &mut minicbor::Encoder<W>,
-    item: &IndependentBatchRequestItem,
-) -> Result<(), Error> {
-    encoder
-        .array(9)
-        .map_err(|_| Error::CborEncode)?
-        .u32(item.index)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(item.request_id.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(&item.pczt)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(item.request_digest.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(item.review_hash.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .bytes(item.effect_hash.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .u64(item.recipient_zat)
-        .map_err(|_| Error::CborEncode)?
-        .u64(item.fee_zat)
-        .map_err(|_| Error::CborEncode)?
-        .u64(item.total_debit_zat)
-        .map_err(|_| Error::CborEncode)?;
-    Ok(())
-}
-
-fn validate_batch_item_count(count: usize) -> Result<(), Error> {
-    if !(MIN_INDEPENDENT_BATCH_ITEMS..=MAX_INDEPENDENT_BATCH_ITEMS).contains(&count) {
-        return Err(Error::IndependentBatchItemCount(count));
-    }
-    Ok(())
-}
-
-fn validate_item_amounts(
-    recipient_zat: u64,
-    fee_zat: u64,
-    total_debit_zat: u64,
-) -> Result<(), Error> {
-    if recipient_zat > MAX_MONEY_ZAT
-        || fee_zat > MAX_MONEY_ZAT
-        || total_debit_zat > MAX_MONEY_ZAT
-        || recipient_zat.checked_add(fee_zat) != Some(total_debit_zat)
-    {
-        return Err(Error::BatchAmountMismatch);
-    }
-    Ok(())
-}
-
-fn validate_batch_items(
-    network: NetworkId,
-    account_commitment: AccountCommitment,
-    items: &[IndependentBatchRequestItem],
-) -> Result<(), Error> {
-    validate_batch_item_count(items.len())?;
-    let mut total_pczt_bytes = 0_usize;
-    let mut request_ids = HashSet::with_capacity(items.len());
-    let mut request_digests = HashSet::with_capacity(items.len());
-    let mut effect_hashes = HashSet::with_capacity(items.len());
-    let mut exact_pczts = HashSet::with_capacity(items.len());
-    for (index, item) in items.iter().enumerate() {
-        if item.index != index as u32 {
-            return Err(Error::NonCanonicalBatchItemOrder);
-        }
-        validate_pczt(&item.pczt)?;
-        validate_item_amounts(item.recipient_zat, item.fee_zat, item.total_debit_zat)?;
-        if compute_request_digest(item.request_id, network, account_commitment, &item.pczt)?
-            != item.request_digest
-        {
-            return Err(Error::RequestDigestMismatch);
-        }
-        total_pczt_bytes = total_pczt_bytes
-            .checked_add(item.pczt.len())
-            .ok_or(Error::IndependentBatchPcztBytes(usize::MAX))?;
-        if !request_ids.insert(item.request_id)
-            || !request_digests.insert(item.request_digest)
-            || !effect_hashes.insert(item.effect_hash)
-            || !exact_pczts.insert(item.pczt.as_slice())
-        {
-            return Err(Error::DuplicateBatchItem);
-        }
-    }
-    if total_pczt_bytes > MAX_INDEPENDENT_BATCH_PCZT_BYTES {
-        return Err(Error::IndependentBatchPcztBytes(total_pczt_bytes));
-    }
-    Ok(())
-}
-
-fn aggregate_item_amounts(items: &[IndependentBatchRequestItem]) -> Result<(u64, u64, u64), Error> {
-    let mut recipient = 0_u64;
-    let mut fee = 0_u64;
-    let mut debit = 0_u64;
-    for item in items {
-        recipient = recipient
-            .checked_add(item.recipient_zat)
-            .filter(|value| *value <= MAX_MONEY_ZAT)
-            .ok_or(Error::BatchAmountMismatch)?;
-        fee = fee
-            .checked_add(item.fee_zat)
-            .filter(|value| *value <= MAX_MONEY_ZAT)
-            .ok_or(Error::BatchAmountMismatch)?;
-        debit = debit
-            .checked_add(item.total_debit_zat)
-            .filter(|value| *value <= MAX_MONEY_ZAT)
-            .ok_or(Error::BatchAmountMismatch)?;
-    }
-    if recipient.checked_add(fee) != Some(debit) {
-        return Err(Error::BatchAmountMismatch);
-    }
-    Ok((recipient, fee, debit))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn compute_independent_batch_digest(
-    batch_id: BatchId,
-    network: NetworkId,
-    account_commitment: AccountCommitment,
-    items: &[IndependentBatchRequestItem],
-    total_recipient_zat: u64,
-    total_fee_zat: u64,
-    total_debit_zat: u64,
-) -> Result<BatchDigest, Error> {
-    let mut counter = minicbor::Encoder::new(sensitive::CountingWriter::default());
-    encode_independent_batch_digest_preimage(
-        &mut counter,
-        batch_id,
-        network,
-        account_commitment,
-        items,
-        total_recipient_zat,
-        total_fee_zat,
-        total_debit_zat,
-    )?;
-    let measured = counter.into_writer().len();
-    let mut encoder = minicbor::Encoder::new(sensitive::SensitiveWriter::with_capacity(measured));
-    encode_independent_batch_digest_preimage(
-        &mut encoder,
-        batch_id,
-        network,
-        account_commitment,
-        items,
-        total_recipient_zat,
-        total_fee_zat,
-        total_debit_zat,
-    )?;
-    let preimage = encoder
-        .into_writer()
-        .finish()
-        .map_err(|_| Error::CborEncode)?;
-    Ok(BatchDigest(domain_hash(
-        INDEPENDENT_BATCH_REQUEST_DOMAIN,
-        &preimage,
-    )))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn encode_independent_batch_digest_preimage<W: minicbor::encode::Write>(
-    encoder: &mut minicbor::Encoder<W>,
-    batch_id: BatchId,
-    network: NetworkId,
-    account_commitment: AccountCommitment,
-    items: &[IndependentBatchRequestItem],
-    total_recipient_zat: u64,
-    total_fee_zat: u64,
-    total_debit_zat: u64,
-) -> Result<(), Error> {
-    encoder
-        .array(7)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(batch_id.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .u8(network as u8)
-        .map_err(|_| Error::CborEncode)?
-        .bytes(account_commitment.as_bytes())
-        .map_err(|_| Error::CborEncode)?
-        .array(items.len() as u64)
-        .map_err(|_| Error::CborEncode)?;
-    for item in items {
-        encode_batch_request_item(encoder, item)?;
-    }
-    encoder
-        .u64(total_recipient_zat)
-        .map_err(|_| Error::CborEncode)?
-        .u64(total_fee_zat)
-        .map_err(|_| Error::CborEncode)?
-        .u64(total_debit_zat)
-        .map_err(|_| Error::CborEncode)?;
-    Ok(())
-}
-
-fn validate_signing_response(response: &SigningResponse) -> Result<(), Error> {
-    validate_action_signatures(&response.signatures)
 }
 
 pub(crate) fn validate_action_signatures(signatures: &[ActionSignature]) -> Result<(), Error> {
@@ -1109,29 +614,6 @@ pub(crate) fn validate_action_signatures(signatures: &[ActionSignature]) -> Resu
         }
         if left > right {
             return Err(Error::NonCanonicalActionOrder);
-        }
-    }
-    Ok(())
-}
-
-fn validate_batch_response_structure(response: &IndependentBatchResponse) -> Result<(), Error> {
-    validate_batch_item_count(response.items.len())?;
-    let mut request_ids = HashSet::with_capacity(response.items.len());
-    let mut request_digests = HashSet::with_capacity(response.items.len());
-    let mut effect_hashes = HashSet::with_capacity(response.items.len());
-    for (index, item) in response.items.iter().enumerate() {
-        if item.index != index as u32 {
-            return Err(Error::NonCanonicalBatchItemOrder);
-        }
-        validate_signing_response(&item.response)?;
-        if item.response.account_commitment != response.account_commitment {
-            return Err(Error::BatchItemBindingMismatch(index));
-        }
-        if !request_ids.insert(item.response.request_id)
-            || !request_digests.insert(item.response.request_digest)
-            || !effect_hashes.insert(item.effect_hash)
-        {
-            return Err(Error::DuplicateBatchItem);
         }
     }
     Ok(())
@@ -1251,12 +733,7 @@ impl Drop for UrFragmentEncoder {
 impl UrFragmentEncoder {
     pub fn new(message: &Message, fragment_data_bytes: usize) -> Result<Self, Error> {
         let kind = message.message_type();
-        if matches!(
-            kind,
-            UrMessageType::SignResponse
-                | UrMessageType::BatchResponse
-                | UrMessageType::RoundResponse
-        ) {
+        if matches!(kind, UrMessageType::RoundResponse) {
             return Self::from_sensitive_envelope(
                 message.encode_sensitive()?,
                 fragment_data_bytes,
@@ -1293,9 +770,7 @@ impl UrFragmentEncoder {
         let _validated = Message::decode_for_ur_type(ur_type.as_str(), body)?;
         match ur_type {
             UrMessageType::Account => Self::from_account_body(body),
-            UrMessageType::SignResponse
-            | UrMessageType::RoundResponse
-            | UrMessageType::BatchResponse => Self::from_sensitive_envelope(
+            UrMessageType::RoundResponse => Self::from_sensitive_envelope(
                 Zeroizing::new(body.to_vec()),
                 fragment_data_bytes,
                 ur_type.as_str(),
@@ -2199,15 +1674,6 @@ pub enum Error {
     DuplicateActionSignature { pool: PoolId, action_index: u32 },
     NonCanonicalActionOrder,
     SignatureSetMismatch,
-    IndependentBatchItemCount(usize),
-    IndependentBatchPcztBytes(usize),
-    NonCanonicalBatchItemOrder,
-    DuplicateBatchItem,
-    BatchAmountMismatch,
-    BatchDigestMismatch,
-    BatchBindingMismatch,
-    BatchItemBindingMismatch(usize),
-    BatchResponseItemCount { expected: usize, actual: usize },
     InvalidTexAccountIndex(u32),
     InvalidTexAccountPubKey,
     TexContextCommitmentMismatch,
@@ -2283,7 +1749,7 @@ mod boundary_tests {
             vec![3; 3000],
         )
         .unwrap();
-        encode_ur_fragments(&Message::SigningRequest(request)).unwrap()
+        encode_ur_fragments(&owned_buffer_cleanup_tests::round_request(request)).unwrap()
     }
 
     fn fill_seen(reassembler: &mut UrReassembler, count: usize) {
@@ -2390,13 +1856,13 @@ mod boundary_tests {
         }
     }
 
-    fn decode_sign_request(body: &[u8]) -> Result<Message, Error> {
-        Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), body)
+    fn decode_round_request(body: &[u8]) -> Result<Message, Error> {
+        Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), body)
     }
 
     #[test]
     fn generic_receiver_restores_standard_limits_after_a_round_session() {
-        let mut receiver = UrReassembler::new_requests();
+        let mut receiver = UrReassembler::new();
         let mut round = UrFragmentEncoder::from_public_envelope(
             vec![0; MAX_ENVELOPE_BYTES],
             400,
@@ -2419,7 +1885,7 @@ mod boundary_tests {
             vec![0; MAX_ENVELOPE_BYTES],
             400,
             SIGNING_ROUND_REQUEST_UR_ADMISSION,
-            UrMessageType::SignRequest.as_str(),
+            UrMessageType::Account.as_str(),
         )
         .unwrap();
         assert_eq!(
@@ -2445,7 +1911,7 @@ mod boundary_tests {
                 full_envelope,
                 400,
                 STANDARD_UR_ADMISSION,
-                UrMessageType::SignRequest.as_str(),
+                UrMessageType::RoundRequest.as_str(),
             )
             .map(|_| ()),
             Err(Error::FragmentCountLimit(180))
@@ -2481,7 +1947,7 @@ mod boundary_tests {
         fill_bounded_seen(&mut unique, MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS - 1);
         assert!(matches!(
             unique
-                .receive(&fragments[0], Duration::ZERO, decode_sign_request)
+                .receive(&fragments[0], Duration::ZERO, decode_round_request)
                 .unwrap(),
             BoundedReceiveStatus::Incomplete {
                 unique_fragments: MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS,
@@ -2489,7 +1955,7 @@ mod boundary_tests {
             }
         ));
         assert!(matches!(
-            unique.receive(&fragments[1], Duration::from_secs(1), decode_sign_request),
+            unique.receive(&fragments[1], Duration::from_secs(1), decode_round_request),
             Err(Error::UniqueFragmentLimit)
         ));
         assert!(unique.seen.is_empty());
@@ -2501,14 +1967,14 @@ mod boundary_tests {
         cumulative.cumulative_bytes =
             MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES - fragments[0].len();
         cumulative
-            .receive(&fragments[0], Duration::ZERO, decode_sign_request)
+            .receive(&fragments[0], Duration::ZERO, decode_round_request)
             .unwrap();
         assert_eq!(
             cumulative.cumulative_bytes,
             MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES
         );
         assert!(matches!(
-            cumulative.receive(&fragments[0], Duration::from_secs(1), decode_sign_request,),
+            cumulative.receive(&fragments[0], Duration::from_secs(1), decode_round_request,),
             Err(Error::CumulativeByteLimit)
         ));
         assert_eq!(cumulative.cumulative_bytes, 0);
@@ -2520,7 +1986,15 @@ mod boundary_tests {
 
     #[test]
     fn unique_fragment_budget_accepts_max_and_rejects_max_plus_one() {
-        let fragments = fragments();
+        let response = owned_buffer_cleanup_tests::round_response(vec![ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: 0,
+            signature: [1; 64],
+        }]);
+        let mut encoder = UrFragmentEncoder::new(&response, 100).unwrap();
+        let fragments: Vec<_> = (0..encoder.fragment_count())
+            .map(|_| encoder.next_fragment().unwrap())
+            .collect();
         let mut reassembler = UrReassembler::new();
         fill_seen(&mut reassembler, MAX_UNIQUE_FRAGMENTS - 1);
         assert!(matches!(

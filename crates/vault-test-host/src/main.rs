@@ -649,8 +649,7 @@ fn run() -> Result<()> {
         }
         Some(
             command @ ("verify-response-frames"
-            | "verify-response-transport"
-            | "verify-independent-response-transport"),
+            | "verify-response-transport"),
         ) => {
             let frames = args
                 .next()
@@ -664,11 +663,7 @@ fn run() -> Result<()> {
                 bail!("usage: vault-test-host {command} <decoded-frames.json> <response.cbor>");
             }
             let bytes = read_mobile_response(response)?;
-            if command == "verify-independent-response-transport" {
-                vault_test_host::qr_fixture::verify_independent_response_frames(&frames, &bytes)?;
-            } else {
-                vault_test_host::qr_fixture::verify_response_frames(&frames, &bytes)?;
-            }
+            vault_test_host::qr_fixture::verify_response_frames(&frames, &bytes)?;
             if command == "verify-response-frames" {
                 verify_mobile_response_bytes(&bytes, true)
             } else {
