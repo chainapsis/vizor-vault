@@ -1,0 +1,63 @@
+{
+  "aggregateReviewBinding": "98253d3f4a3f8f988bc813ec64507833e56ffe1f660a8fbc380b6598d0ae07ca",
+  "feeZat": 10000,
+  "finalRound": true,
+  "memberReviewHashes": [
+    {
+      "ordinal": 1,
+      "reviewHash": "e29e642a82174081a61f7a25bf6832e4d7ed17c2e7c6edd6571ead27e77d019a"
+    }
+  ],
+  "members": [
+    {
+      "effectHash": "9e2f216c94f1cd0ecfdc02be0eab76453df5c99f4a931ff724baeda5a0041004",
+      "ordinal": 1,
+      "originalBytes": 395,
+      "originalSha256": "8330f79df8f8aec9ec76c459c6521bcf89200d20a7b14efad917b94a222d7adf",
+      "requiredSignatures": [
+        {
+          "actionIndex": 0,
+          "pool": "transparent"
+        }
+      ],
+      "shieldedSighash": "c3b6e29e6cffa85aa17c415271f1e620c690c7cd4bbfa209c75032e81d4ca5bf",
+      "signerBytes": 268,
+      "signerSha256": "45a2ab37b4bac0861cadb9f2c331dafcd0fb1cb98f808a371aef27ebe2009d03"
+    }
+  ],
+  "pools": [
+    {
+      "externalOutputZat": 75000,
+      "inputZat": 85000,
+      "netZat": "85000",
+      "ownedOutputZat": 0,
+      "pool": "transparent"
+    },
+    {
+      "externalOutputZat": 0,
+      "inputZat": 0,
+      "netZat": "0",
+      "ownedOutputZat": 0,
+      "pool": "orchard"
+    },
+    {
+      "externalOutputZat": 0,
+      "inputZat": 0,
+      "netZat": "0",
+      "ownedOutputZat": 0,
+      "pool": "ironwood"
+    }
+  ],
+  "projectedPrefixDigest": "e1fb8202f31f26937866db7fdc81880f19e0a845442f732b228acc248fa3a411",
+  "roundDigest": "ae13a83e20f119657f2e102f4474b4d4ce567cab79ce984f756907b410b70e73",
+  "roundIndex": 1,
+  "totalLeavingZat": 85000,
+  "verifiedIntermediates": [
+    {
+      "actionIndex": 0,
+      "parentOrdinal": 0,
+      "pool": "transparent",
+      "valueZat": 85000
+    }
+  ]
+}

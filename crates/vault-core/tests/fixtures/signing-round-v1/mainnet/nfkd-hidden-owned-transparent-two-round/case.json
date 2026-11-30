@@ -1,0 +1,76 @@
+{
+  "accountCommitment": "b99c274bce794f0b6101147b00b3f71b6a1b14bade50aafd8a3dafe9c9810275",
+  "case": "nfkd-hidden-owned-transparent-two-round",
+  "edges": [
+    {
+      "childInputIndex": 0,
+      "childOrdinal": 1,
+      "childPool": "transparent",
+      "parentOrdinal": 0,
+      "parentOutputIndex": 0,
+      "parentPool": "transparent"
+    }
+  ],
+  "identityProfile": "nfkd-hidden",
+  "limits": {
+    "facts": 4096,
+    "members": 64,
+    "prefixBytes": 8388608,
+    "responseItems": 64,
+    "reviewBytes": 8388608,
+    "signatures": 64
+  },
+  "manifestDigest": "053120ed58d778658fc019043c22a8461c672b2ce540291492e513d443c12c00",
+  "memberCount": 2,
+  "members": [
+    {
+      "effectHash": "26da0bb351f4ab6a25690618eb76821b4cded8cca48402ac5e71dbe1d8f94f9c",
+      "ordinal": 0,
+      "originalBytes": 4905,
+      "originalSha256": "4fad42d0458a214035d56e83a4e1164606e720e657b86f280a9ec7816af0cd1d",
+      "requiredSignatures": [
+        {
+          "actionIndex": 0,
+          "pool": "ironwood"
+        }
+      ],
+      "shieldedSighash": "26da0bb351f4ab6a25690618eb76821b4cded8cca48402ac5e71dbe1d8f94f9c",
+      "signerBytes": 1354,
+      "signerSha256": "b9dc3b70a7354ae1274682c7530487c85131bac733ffaac3beb17b215190fc2d"
+    },
+    {
+      "effectHash": "9e2f216c94f1cd0ecfdc02be0eab76453df5c99f4a931ff724baeda5a0041004",
+      "ordinal": 1,
+      "originalBytes": 395,
+      "originalSha256": "8330f79df8f8aec9ec76c459c6521bcf89200d20a7b14efad917b94a222d7adf",
+      "requiredSignatures": [
+        {
+          "actionIndex": 0,
+          "pool": "transparent"
+        }
+      ],
+      "shieldedSighash": "c3b6e29e6cffa85aa17c415271f1e620c690c7cd4bbfa209c75032e81d4ca5bf",
+      "signerBytes": 268,
+      "signerSha256": "45a2ab37b4bac0861cadb9f2c331dafcd0fb1cb98f808a371aef27ebe2009d03"
+    }
+  ],
+  "network": "mainnet",
+  "operationId": "0fb23ed6411088301cd4d45f26e56f70a981c98a18be0e3f28541d46b357c0a6",
+  "originalAndSignerLabelsPreserved": true,
+  "producer": "build_owned_round_tex_fixture_for_seed_and_network",
+  "roundCount": 2,
+  "rounds": [
+    {
+      "prefixDigest": "ee1649055222b7ca45bc8666a8906a0239b50663b6724443ffe7615c6e856d9e",
+      "requestDigest": "3ae53f096e57ae6ff856ca244a511568a0cc862475e13ef8eadbbabdcf91081a",
+      "roundIndex": 0
+    },
+    {
+      "prefixDigest": "e1fb8202f31f26937866db7fdc81880f19e0a845442f732b228acc248fa3a411",
+      "requestDigest": "ae13a83e20f119657f2e102f4474b4d4ce567cab79ce984f756907b410b70e73",
+      "roundIndex": 1
+    }
+  ],
+  "schema": "vizor-signing-round-verification-case-v1",
+  "typedTransparentApplication": "open_missing_preimage"
+}
