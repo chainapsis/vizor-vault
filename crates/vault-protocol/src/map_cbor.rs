@@ -16,6 +16,12 @@ pub(crate) enum Schema {
     RoundChild,
 }
 impl Schema {
+    const fn is_child(self) -> bool {
+        matches!(
+            self,
+            Self::BatchItem | Self::BatchResponseItem | Self::RoundChild
+        )
+    }
     fn last_key(self) -> u8 {
         match self {
             Self::Account | Self::SignRequest | Self::SignResponse | Self::BatchResponseItem => 6,
@@ -126,6 +132,8 @@ impl<'a> Reader<'a> {
             if key == 0
                 || key >= 64
                 || (key > schema.last_key() && key < 20)
+                // Information keys exist only on top-level message bodies.
+                || (key >= 20 && schema.is_child())
                 || (key == 1
                     && matches!(
                         schema,
@@ -275,4 +283,37 @@ fn half_exact(value: f64) -> bool {
     }
     let exponent = ((value.to_bits() >> 52) & 2047) as i32 - 1023;
     (value / 2f64.powi(exponent - 10)).fract() == 0.0
+}
+
+#[cfg(test)]
+mod information_key_tests {
+    use super::*;
+
+    // `{21: 0}`: a single information key with an unsigned value.
+    const INFORMATION_ONLY: [u8; 3] = [0xa1, 0x15, 0x00];
+
+    #[test]
+    fn child_maps_reject_information_keys() {
+        for schema in [
+            Schema::BatchItem,
+            Schema::BatchResponseItem,
+            Schema::RoundChild,
+        ] {
+            assert!(matches!(
+                fields(&INFORMATION_ONLY, schema),
+                Err(Error::CborShape)
+            ));
+        }
+    }
+
+    #[test]
+    fn top_level_bodies_still_admit_information_keys() {
+        for schema in [
+            Schema::SignRequest,
+            Schema::RoundRequest,
+            Schema::RoundResponse,
+        ] {
+            assert!(fields(&INFORMATION_ONLY, schema).is_ok());
+        }
+    }
 }

@@ -36,7 +36,9 @@ message has passed canonical and resource checks. Information keys never affect
 admission, review, policy, binding, signatures or hashes. Software-version
 metadata is never emitted. Its former key `20` is reserved and invalid on
 account, sign-response, batch-response and round-response bodies; other
-information keys follow the skip rule above.
+information keys follow the skip rule above. Child maps (batch items,
+batch-response items and round children) admit only their defined keys; an
+information key there is invalid.
 
 The decoded body limit is 70 KiB and each PCZT is at most 64 KiB. A parser
 accepts at most 64 top-level keys and nesting depth 8, counting the top-level
