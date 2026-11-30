@@ -1026,10 +1026,9 @@ fn verify_response(
     Ok(())
 }
 
-/// Rebinds one integrity-checked historical application fixture to the current
-/// public O/S/T account while retaining its exact PCZTs and signature bytes.
-/// This is host packaging evidence only and does not admit the historical O/T
-/// account to a product signing context.
+/// Loads an integrity-checked current application fixture without rewriting
+/// its account, request, review or response bindings. This is host packaging
+/// evidence, not native approval or publication authority.
 pub fn load_captured_case(root: &Path, case_name: &str) -> Result<CapturedCase> {
     verify_tree(root)?;
     let case = CASES
