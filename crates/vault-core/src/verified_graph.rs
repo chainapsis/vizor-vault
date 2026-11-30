@@ -668,19 +668,14 @@ pub(crate) mod tests {
     use serde_json::Value;
     use sha2::{Digest as _, Sha256};
     use vault_protocol::{
-        AccountCommitment, AccountExport, Message, SeedFingerprint, SigningRequest, UrMessageType,
+        AccountCommitment, Message, UrMessageType,
         logical_manifest::{LogicalManifestChild, LogicalManifestEdge, LogicalSigningManifest},
-        signing_round::{SigningRoundRequest, SigningRoundRequestChild},
     };
-    use zcash_address::unified::{Encoding, Fvk, Ufvk};
-    use zcash_keys::keys::UnifiedSpendingKey;
-    use zcash_protocol::consensus::{Network, Parameters};
-    use zip32::AccountId;
 
     use crate::{
         AccountContext,
         signing_account::SigningAccountContext,
-        spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2},
+        spend_v2::{SpendPolicyV2, SpendScopeV2, validate_fixture_member},
     };
 
     use super::*;
@@ -710,85 +705,6 @@ pub(crate) mod tests {
 
     fn fixture_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/approved-schedule-producer")
-    }
-
-    const PUBLIC_BIP39_VAULT_SEED: [u8; 64] = [
-        0x40, 0x8b, 0x28, 0x5c, 0x12, 0x38, 0x36, 0x00, 0x4f, 0x4b, 0x88, 0x42, 0xc8, 0x93, 0x24,
-        0xc1, 0xf0, 0x13, 0x82, 0x45, 0x0c, 0x0d, 0x43, 0x9a, 0xf3, 0x45, 0xba, 0x7f, 0xc4, 0x9a,
-        0xcf, 0x70, 0x54, 0x89, 0xc6, 0xfc, 0x77, 0xdb, 0xd4, 0xe3, 0xdc, 0x1d, 0xd8, 0xcc, 0x6b,
-        0xc9, 0xf0, 0x43, 0xdb, 0x8a, 0xda, 0x1e, 0x24, 0x3c, 0x4a, 0x0e, 0xaf, 0xb2, 0x90, 0xd3,
-        0x99, 0x48, 0x08, 0x40,
-    ];
-
-    fn current_account_export(network: NetworkId, seed: &[u8]) -> AccountExport {
-        let params = match network {
-            NetworkId::Mainnet => Network::MainNetwork,
-            NetworkId::Testnet => Network::TestNetwork,
-        };
-        let full = UnifiedSpendingKey::from_seed(&params, seed, AccountId::ZERO)
-            .unwrap()
-            .to_unified_full_viewing_key();
-        let transparent: [u8; 65] = full.transparent().unwrap().serialize().try_into().unwrap();
-        let ufvk = Ufvk::try_from_items(vec![
-            Fvk::Orchard(full.orchard().unwrap().to_bytes()),
-            Fvk::Sapling(full.sapling().unwrap().to_bytes()),
-            Fvk::P2pkh(transparent),
-        ])
-        .unwrap()
-        .encode(&params.network_type());
-        AccountExport::new(
-            network,
-            0,
-            SeedFingerprint::new(
-                zip32::fingerprint::SeedFingerprint::from_seed(seed)
-                    .unwrap()
-                    .to_bytes(),
-            ),
-            ufvk,
-        )
-        .unwrap()
-    }
-
-    fn project_round_zero(
-        frozen: &SigningRoundRequest,
-        account: &AccountExport,
-    ) -> SigningRoundRequest {
-        let frozen_manifest = frozen.manifest().unwrap();
-        let children = frozen
-            .children()
-            .iter()
-            .map(|child| {
-                SigningRoundRequestChild::new(
-                    child.global_ordinal(),
-                    SigningRequest::new(
-                        child.request().request_id,
-                        child.request().network,
-                        account.account_commitment,
-                        child.request().pczt().to_vec(),
-                    )
-                    .unwrap(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let manifest = LogicalSigningManifest::new(
-            frozen_manifest.operation_id(),
-            frozen_manifest.network(),
-            account.account_commitment,
-            children
-                .iter()
-                .map(|child| {
-                    LogicalManifestChild::new(
-                        child.global_ordinal(),
-                        child.request().request_id,
-                        child.request().request_digest,
-                    )
-                })
-                .collect(),
-            frozen_manifest.rounds().to_vec(),
-            frozen_manifest.edges().to_vec(),
-        )
-        .unwrap();
-        SigningRoundRequest::round_zero(manifest, children).unwrap()
     }
 
     fn hex_sha256(bytes: &[u8]) -> String {
@@ -899,10 +815,10 @@ pub(crate) mod tests {
         else {
             panic!("account export");
         };
-        assert!(AccountContext::from_account_export(&export).is_err());
+        assert!(AccountContext::from_account_export(&export).is_ok());
         let account = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[0; 32]).unwrap();
         assert_eq!(account.network(), NetworkId::Testnet);
-        assert_ne!(account.account_commitment(), export.account_commitment);
+        assert_eq!(account.account_commitment(), export.account_commitment);
 
         let nodes = fixture["nodes"].as_array().unwrap();
         assert_eq!(nodes.len(), expected_nodes);
@@ -914,12 +830,10 @@ pub(crate) mod tests {
             let compact = read_verified(&root, &node["compact"]);
             let _original = read_verified(&root, &node["original"]);
             let _resolved = read_verified(&root, &node["resolved"]);
-            let Message::SigningRequest(frozen_request) =
-                Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &request_bytes)
-                    .unwrap()
-            else {
-                panic!("signing request");
-            };
+            let round =
+                vault_protocol::signing_round::SigningRoundRequest::decode(&request_bytes).unwrap();
+            assert_eq!(round.children().len(), 1);
+            let frozen_request = round.children()[0].request();
             assert_eq!(frozen_request.pczt(), compact);
             assert_eq!(frozen_request.account_commitment, export.account_commitment);
             let request = vault_protocol::SigningRequest::new(
@@ -930,7 +844,7 @@ pub(crate) mod tests {
             )
             .unwrap();
             validated.push(
-                validate_spend_v2(
+                validate_fixture_member(
                     SpendPolicyV2::provisional(NetworkId::Testnet),
                     &request,
                     &account,
@@ -1333,10 +1247,8 @@ pub(crate) mod tests {
             frozen_request.account_commitment(),
             export.account_commitment
         );
-        assert!(SigningAccountContext::from_account_export(&export).is_err());
-        let current = current_account_export(NetworkId::Testnet, &PUBLIC_BIP39_VAULT_SEED);
-        let context = SigningAccountContext::from_account_export(&current).unwrap();
-        let request = project_round_zero(&frozen_request, &current);
+        let context = SigningAccountContext::from_account_export(&export).unwrap();
+        let request = *frozen_request;
         let members = request
             .children()
             .iter()
@@ -1351,7 +1263,7 @@ pub(crate) mod tests {
             })
             .collect();
         ValidatedRoundFixture {
-            account_commitment: current.account_commitment,
+            account_commitment: export.account_commitment,
             members,
         }
     }

@@ -112,7 +112,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     let producer_ufvk = producer["canonical_ufvk"]
         .as_str()
         .context("producer canonical UFVK")?;
-    verify_legacy_account_provenance(label, producer, producer_ufvk, &account)?;
+    verify_account_provenance(label, producer, producer_ufvk, &account)?;
     let account_bytes = Message::AccountExport(account.clone()).encode()?;
     let Message::AccountExport(source_account) = Message::decode_for_ur_type(
         UrMessageType::Account.as_str(),
@@ -135,11 +135,11 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     );
     ensure!(
         source_account.canonical_ufvk == account.canonical_ufvk,
-        "{label}: retained account envelope O+T UFVK differs"
+        "{label}: retained account envelope O+S+T UFVK differs"
     );
     ensure!(
         source_account.account_commitment == account.account_commitment,
-        "{label}: retained account envelope is not bound to the current O+T projection"
+        "{label}: retained account envelope is not bound to the current O+S+T identity"
     );
 
     let request = SigningRoundRequest::decode(&fs::read(source.join("request.cbor"))?)
@@ -147,7 +147,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     ensure!(request.network() == network, "{label}: network differs");
     ensure!(
         request.account_commitment() == account.account_commitment,
-        "{label}: retained round is not bound to the O+T account projection"
+        "{label}: retained round is not bound to the O+S+T account identity"
     );
     let source_response = SigningRoundResponse::decode(&fs::read(source.join("response.cbor"))?)
         .with_context(|| format!("{label}: decode retained round response"))?;
@@ -240,7 +240,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
     manifest["response_ur_type"] = json!(UrMessageType::RoundResponse.as_str());
     manifest["protocol_v1_transition"] = json!({
         "source": "removed unreleased kind-15 wrapper",
-        "account": "current semantic Orchard-plus-P2PKH account export",
+        "account": "current semantic Orchard-plus-Sapling-plus-P2PKH account export",
         "request": "current one-round logical signing request over exact retained PCZT leaves",
         "response": "retained valid signatures rebound to current validator review and round hashes"
     });
@@ -254,13 +254,9 @@ fn public_vault(network: NetworkId) -> Result<VaultMaterial> {
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, network)
         .map_err(|_| anyhow::anyhow!("restore public BIP39 fixture"))?;
-    let answers = draft
-        .confirmation_positions()
-        .iter()
-        .map(|position| words[*position as usize])
-        .collect::<Vec<_>>();
+
     draft
-        .confirm(&answers)
+        .complete_restore()
         .map_err(|_| anyhow::anyhow!("confirm public BIP39 fixture"))
 }
 
@@ -269,7 +265,7 @@ fn round_limits() -> Result<NativeSigningRoundLimits> {
         .map_err(|error| anyhow::anyhow!("construct fixture limits: {error:?}"))
 }
 
-fn verify_legacy_account_provenance(
+fn verify_account_provenance(
     label: &str,
     producer: &Value,
     producer_ufvk: &str,
@@ -285,43 +281,20 @@ fn verify_legacy_account_provenance(
         "{label}: producer seed fingerprint differs"
     );
 
+    ensure!(
+        producer_ufvk == current.canonical_ufvk,
+        "{label}: full producer UFVK differs"
+    );
     let params = match current.network {
         NetworkId::Mainnet => Network::MainNetwork,
         NetworkId::Testnet => Network::TestNetwork,
     };
-    let legacy = UnifiedFullViewingKey::decode(&params, producer_ufvk)
-        .map_err(|error| anyhow::anyhow!("{label}: decode producer O+S+T UFVK: {error}"))?;
-    let projected = UnifiedFullViewingKey::decode(&params, &current.canonical_ufvk)
-        .map_err(|error| anyhow::anyhow!("{label}: decode current O+T UFVK: {error}"))?;
-    let legacy_orchard = legacy
-        .orchard()
-        .context("producer UFVK has no Orchard component")?;
-    let projected_orchard = projected
-        .orchard()
-        .context("current UFVK has no Orchard component")?;
-    ensure!(
-        legacy_orchard.to_bytes() == projected_orchard.to_bytes(),
-        "{label}: producer Orchard component differs"
-    );
-    let legacy_transparent: [u8; 65] = legacy
-        .transparent()
-        .context("producer UFVK has no transparent component")?
-        .serialize()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("{label}: producer transparent key length"))?;
-    let projected_transparent: [u8; 65] = projected
-        .transparent()
-        .context("current UFVK has no transparent component")?
-        .serialize()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("{label}: current transparent key length"))?;
-    ensure!(
-        legacy_transparent == projected_transparent,
-        "{label}: producer transparent component differs"
-    );
+    let full = UnifiedFullViewingKey::decode(&params, &current.canonical_ufvk)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let transparent = full.transparent().context("transparent key")?.serialize();
     ensure!(
         producer["transparent_account_pubkey_hex"].as_str()
-            == Some(hex::encode(projected_transparent).as_str()),
+            == Some(hex::encode(transparent).as_str()),
         "{label}: producer transparent account key differs"
     );
     Ok(())

@@ -10,25 +10,15 @@ use vault_core::{
     signing_round_verification::{
         SigningRoundLimits, prepare_round_continuation, prepare_round_zero,
     },
-    spend_v2::{SpendPolicyV2, SpendScopeV2, sign_spend_v2, validate_spend_v2},
+    spend_v2::{SpendPolicyV2, SpendScopeV2},
 };
 use vault_protocol::{
     Message, NetworkId, RequestId, ReviewHash, SigningRequest, UrMessageType,
     logical_manifest::{LogicalManifestChild, LogicalManifestRound, LogicalSigningManifest},
     signing_round::{
         AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
-        SigningRoundResponseItem,
     },
 };
-
-#[path = "support/current_account.rs"]
-mod current_account;
-
-fn public_seed() -> [u8; 64] {
-    bip39::Mnemonic::from_entropy(&[0; 32])
-        .unwrap()
-        .to_seed_normalized("")
-}
 
 fn case(network: bool, shape: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -44,9 +34,7 @@ fn context(path: &Path) -> SigningAccountContext {
     .unwrap() else {
         unreachable!()
     };
-    assert!(SigningAccountContext::from_account_export(&export).is_err());
-    let current = current_account::account_export_from_seed(export.network, &public_seed());
-    SigningAccountContext::from_account_export(&current).unwrap()
+    SigningAccountContext::from_account_export(&export).unwrap()
 }
 fn read_round(path: &Path, index: usize) -> SigningRoundRequest {
     let frozen = SigningRoundRequest::decode(
@@ -54,48 +42,11 @@ fn read_round(path: &Path, index: usize) -> SigningRoundRequest {
     )
     .unwrap();
     assert_eq!(index, 0, "continuations need the accepted current prefix");
-    project_round_zero(&frozen, context(path).account_export().account_commitment)
-}
-fn project_round_zero(
-    frozen: &SigningRoundRequest,
-    account_commitment: vault_protocol::AccountCommitment,
-) -> SigningRoundRequest {
-    let children = frozen
-        .children()
-        .iter()
-        .map(|child| {
-            SigningRoundRequestChild::new(
-                child.global_ordinal(),
-                SigningRequest::new(
-                    child.request().request_id,
-                    child.request().network,
-                    account_commitment,
-                    child.request().pczt().to_vec(),
-                )
-                .unwrap(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let frozen_manifest = frozen.manifest().unwrap();
-    let manifest = LogicalSigningManifest::new(
-        frozen_manifest.operation_id(),
-        frozen_manifest.network(),
-        account_commitment,
-        children
-            .iter()
-            .map(|child| {
-                LogicalManifestChild::new(
-                    child.global_ordinal(),
-                    child.request().request_id,
-                    child.request().request_digest,
-                )
-            })
-            .collect(),
-        frozen_manifest.rounds().to_vec(),
-        frozen_manifest.edges().to_vec(),
-    )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, children).unwrap()
+    assert_eq!(
+        frozen.account_commitment(),
+        context(path).account_export().account_commitment
+    );
+    frozen
 }
 fn current_response(
     path: &Path,
@@ -103,52 +54,29 @@ fn current_response(
     prepared: &vault_core::signing_round_verification::PreparedCustodyFreeRound,
     index: usize,
 ) -> Vec<u8> {
-    let frozen = SigningRoundResponse::decode(
-        &std::fs::read(path.join(format!("rounds/{index:03}-response.cbor"))).unwrap(),
-    )
-    .unwrap();
-    SigningRoundResponse::new(
-        request,
-        ReviewHash::new(*prepared.review().binding().as_bytes()),
-        AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
-        frozen.children().to_vec(),
-    )
-    .unwrap()
-    .encode()
-    .unwrap()
+    let bytes = std::fs::read(path.join(format!("rounds/{index:03}-response.cbor"))).unwrap();
+    let response = SigningRoundResponse::decode(&bytes).unwrap();
+    response
+        .verify_binding(
+            request,
+            ReviewHash::new(*prepared.review().binding().as_bytes()),
+            AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
+        )
+        .unwrap();
+    assert_eq!(
+        *response.accepted_prefix_digest().as_bytes(),
+        prepared.projected_prefix_digest()
+    );
+    bytes
 }
-
 fn project_continuation(
-    frozen: &SigningRoundRequest,
+    request: &SigningRoundRequest,
     zero: &SigningRoundRequest,
     prefix: AcceptedPrefixDigest,
 ) -> SigningRoundRequest {
-    let children = frozen
-        .children()
-        .iter()
-        .map(|child| {
-            SigningRoundRequestChild::new(
-                child.global_ordinal(),
-                SigningRequest::new(
-                    child.request().request_id,
-                    child.request().network,
-                    zero.account_commitment(),
-                    child.request().pczt().to_vec(),
-                )
-                .unwrap(),
-            )
-        })
-        .collect();
-    SigningRoundRequest::later(
-        frozen.operation_id(),
-        frozen.network(),
-        zero.account_commitment(),
-        zero.manifest_digest(),
-        frozen.round_index(),
-        prefix,
-        children,
-    )
-    .unwrap()
+    assert_eq!(request.account_commitment(), zero.account_commitment());
+    assert_eq!(request.expected_prefix_digest(), Some(prefix));
+    request.clone()
 }
 fn limits() -> SigningRoundLimits {
     SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
@@ -293,7 +221,7 @@ proptest! {
         let policy = SpendPolicyV2::provisional(context.account_export().network);
         let round = read_round(&path, 0);
         let original = round.children()[0].request().clone();
-        let validated = validate_spend_v2(policy, &original, context.account_context(), SpendScopeV2::Single).unwrap();
+        let validated = context.validate_member(policy,&original,SpendScopeV2::Single).unwrap();
         let old_review = *validated.review_hash();
         let mut request = original.clone();
         if field == 0 { request.request_digest.0[byte] ^= 1 << bit; }
@@ -324,20 +252,22 @@ proptest! {
             let raw = serde_json::from_value::<pczt::v2::Pczt>(json).unwrap().serialize();
             request = SigningRequest::new(request.request_id, request.network, request.account_commitment, raw).unwrap();
         }
-        if let Ok(changed) = validate_spend_v2(policy, &request, context.account_context(), SpendScopeV2::Single) {
+        if let Ok(changed) = context.validate_member(policy,&request,SpendScopeV2::Single) {
             prop_assert_ne!(changed.review_hash(), &old_review);
             let manifest = LogicalSigningManifest::new(round.operation_id(), round.network(), round.account_commitment(),
                 vec![LogicalManifestChild::new(0, request.request_id, request.request_digest)],
                 vec![LogicalManifestRound::new(0, 0, 1)], vec![]).unwrap();
             let new_round = SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, request)]).unwrap();
             let prepared = prepare_round_zero(&context, policy, new_round.clone(), limits()).unwrap();
-            // Same public entropy-zero BIP39 fixture as the frozen corpus. Never log seed/words.
-            let public_seed = bip39::Mnemonic::from_entropy(&[0; 32]).unwrap().to_seed_normalized("");
-            let signed = sign_spend_v2(changed.authorize_for_test(), &public_seed).unwrap();
-            let response = SigningRoundResponse::new(&new_round,
-                ReviewHash::new(*prepared.review().binding().as_bytes()),
-                AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
-                vec![SigningRoundResponseItem::new(signed.signatures.clone())]).unwrap().encode().unwrap();
+            // Exercise the production native round owner with the public entropy-zero fixture.
+            let mut words=[0u16;24]; words[23]=102;
+            let material=vault_core::native_vault::VaultDraft::restore_for_network(&words,context.account_export().network).unwrap().complete_restore().unwrap();
+            let identity=material.process_viewing_identity().unwrap();
+            let native=identity.prepare_signing_round_zero(policy,new_round.clone(),limits()).unwrap();
+            let observed=native.review().binding();
+            let operation=native.approve(observed).unwrap(); let lease=*operation.lease_bytes();
+            let completed=material.finish_signing_round(operation,&lease).unwrap();
+            let response=completed.canonical_response();
             prop_assert!(prepared.verify_response(&response).is_ok());
             let original = prepare_round_zero(&context, policy, round, limits()).unwrap();
             prop_assert!(original.verify_response(&response).is_err());

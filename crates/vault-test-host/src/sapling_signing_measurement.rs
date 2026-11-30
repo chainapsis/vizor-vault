@@ -1226,19 +1226,20 @@ mod tests {
                         signer_view_bytes(&original.serialize().unwrap()).unwrap(),
                     )
                     .unwrap();
-                    vault_core::spend_v2::validate_spend_v2(
-                        SpendPolicyV2::provisional_exact(
-                            network,
-                            if nu7 {
-                                vault_core::SupportedConsensusBranch::Nu7
-                            } else {
-                                vault_core::SupportedConsensusBranch::Nu6_3
-                            },
-                        ),
-                        &request,
-                        &vault_core::AccountContext::from_account_export(&export).unwrap(),
-                        vault_core::spend_v2::SpendScopeV2::Single,
-                    )
+                    vault_core::signing_account::SigningAccountContext::from_account_export(&export)
+                        .unwrap()
+                        .validate_member(
+                            SpendPolicyV2::provisional_exact(
+                                network,
+                                if nu7 {
+                                    vault_core::SupportedConsensusBranch::Nu7
+                                } else {
+                                    vault_core::SupportedConsensusBranch::Nu6_3
+                                },
+                            ),
+                            &request,
+                            vault_core::spend_v2::SpendScopeV2::Single,
+                        )
                 };
                 assert!(
                     validate(original.clone()).is_ok(),
@@ -1284,10 +1285,7 @@ mod tests {
 
     #[test]
     fn sapling_orchard_inflow_is_refused_before_approval_in_both_supported_eras() {
-        use vault_core::{
-            AccountContext, SupportedConsensusBranch,
-            spend_v2::{SpendError, SpendScopeV2, validate_spend_v2},
-        };
+        use vault_core::{SupportedConsensusBranch, spend_v2::SpendError};
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
             for branch in [
                 SupportedConsensusBranch::Nu6_3,
@@ -1307,7 +1305,6 @@ mod tests {
                     .complete_restore()
                     .unwrap();
                 let export = material.account_export().unwrap();
-                let account = AccountContext::from_account_export(&export).unwrap();
                 let policy = SpendPolicyV2::provisional_exact(network, branch);
                 for destination in [
                     Destination::Orchard,
@@ -1325,7 +1322,15 @@ mod tests {
                     )
                     .unwrap();
                     let result =
-                        validate_spend_v2(policy, &request, &account, SpendScopeV2::Single);
+                        vault_core::signing_account::SigningAccountContext::from_account_export(
+                            &export,
+                        )
+                        .unwrap()
+                        .validate_member(
+                            policy,
+                            &request,
+                            vault_core::spend_v2::SpendScopeV2::Single,
+                        );
                     if matches!(destination, Destination::Orchard) {
                         // Genuine commitments, owned padding and signatures are not
                         // enough: ZIP 2006 requires this signed balance >= 0.
@@ -1387,14 +1392,14 @@ mod tests {
             .unwrap()
             .account_export()
             .unwrap();
-        let account = vault_core::AccountContext::from_account_export(&export).unwrap();
         assert!(matches!(
-            vault_core::spend_v2::validate_spend_v2(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                request.children()[0].request(),
-                &account,
-                vault_core::spend_v2::SpendScopeV2::Single,
-            ),
+            vault_core::signing_account::SigningAccountContext::from_account_export(&export)
+                .unwrap()
+                .validate_member(
+                    SpendPolicyV2::provisional(NetworkId::Testnet),
+                    request.children()[0].request(),
+                    vault_core::spend_v2::SpendScopeV2::Single
+                ),
             Err(vault_core::spend_v2::SpendError::OrchardInflow)
         ));
         // Frozen cryptographic evidence is not a current admissible request:

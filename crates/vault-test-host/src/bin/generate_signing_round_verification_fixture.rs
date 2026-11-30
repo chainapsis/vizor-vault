@@ -6,13 +6,18 @@ use vault_test_host::signing_round_verification_fixture::{
 };
 
 fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let destination = args
+        .next()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .join(FIXTURE_RELATIVE_DESTINATION)
+        });
     ensure!(
-        std::env::args_os().len() == 1,
-        "this generator accepts no arguments"
+        args.next().is_none(),
+        "at most one fresh destination argument"
     );
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    generate_to_absent_destination(
-        &root.join(FIXTURE_RELATIVE_DESTINATION),
-        InjectedFailure::None,
-    )
+    generate_to_absent_destination(&destination, InjectedFailure::None)
 }

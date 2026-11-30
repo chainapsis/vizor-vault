@@ -1,12 +1,4 @@
-//! One-shot protocol-v1 public fixture staging.
-//!
-//! The command writes only to a fresh destination. It deliberately keeps the
-//! pre-v1 fixture reader in the host-only transition binary and never links it
-//! into the protocol or signer crates.
-
-#[path = "support/public_wire_inputs.rs"]
-mod public_wire_inputs;
-
+//! Generates the current public account and signing-round fixture corpus.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -20,17 +12,12 @@ use vault_test_host::signing_round_verification_fixture::{
     FIXTURE_RELATIVE_DESTINATION, InjectedFailure, generate_to_absent_destination,
 };
 
-const NATIVE_MULTIPLE_RECIPIENT: &str =
-    "crates/vault-mobile/test-fixtures/multiple-recipient-native-vault";
-const NATIVE_INDEPENDENT_BATCH: &str =
-    "crates/vault-mobile/test-fixtures/independent-batch-native-vault";
 const NATIVE_CORPUS: &str = "fixtures/native-producer-roundtrip";
 const NATIVE_VAULT: &str = "fixtures/native-vault";
 const NATIVE_IMMEDIATE: &str = "fixtures/native-immediate-producer";
 const APPROVED_SCHEDULE: &str = "fixtures/approved-schedule-producer";
 const GOVERNANCE_BIP39: &str = "crates/vault-core/tests/fixtures/governance-bip39-v1";
 const GOVERNANCE_RAW: &str = "crates/vault-core/tests/fixtures/governance-v3";
-const INDEPENDENT_BATCH: &str = "fixtures/independent-batch";
 const TRANSPARENT_OPERATIONS: &str = "fixtures/transparent-operations";
 const TRANSPARENT_TEX_OPERATIONS: &str = "fixtures/transparent-tex-operations";
 const ONE_TIME_DIRECTORY: &str = "crates/vault-mobile/test-fixtures";
@@ -60,18 +47,6 @@ fn main() -> Result<()> {
     let destination = absolute(PathBuf::from(args.next().context(
         "usage: generate_protocol_v1_fixtures <workspace-source> <fresh-destination>",
     )?))?;
-    let binding_base = match args.next() {
-        None => None,
-        Some(flag) => {
-            ensure!(
-                flag == "--binding-vectors-from",
-                "unknown fixture generation option"
-            );
-            Some(existing_absolute(PathBuf::from(
-                args.next().context("existing verified fixture corpus")?,
-            ))?)
-        }
-    };
     ensure!(
         args.next().is_none(),
         "unexpected fixture generation argument"
@@ -90,22 +65,14 @@ fn main() -> Result<()> {
         std::process::id()
     ));
     ensure!(!stage.exists(), "fixture staging path already exists");
-    let inputs = parent.join(format!(".protocol-public-inputs-{}", std::process::id()));
-    ensure!(!inputs.exists(), "public input staging path already exists");
 
     let result = (|| {
-        if let Some(base) = binding_base.as_ref() {
-            extend_binding_vectors(&source_root, base, &stage)?;
-            write_root_manifest(&stage)?;
-            return publish_without_replacement(&stage, &destination);
-        }
-        public_wire_inputs::stage(&source_root, &inputs)?;
-        stage_existing_public_families(&source_root, &inputs, &stage)?;
-        public_wire_inputs::stage_ordinary_negative_vectors(&stage)?;
+        stage_existing_public_families(&source_root, &source_root, &stage)?;
+
         stage_generated_families(&source_root, &stage)?;
         stage_binding_vectors(&source_root, &stage)?;
         stage_one_time_requests(&source_root, &stage)?;
-        stage_retained_transparent_rounds(&source_root, &inputs, &stage)?;
+        stage_retained_transparent_rounds(&source_root, &source_root, &stage)?;
         run_host_producer(
             &source_root,
             "companion-account-vectors",
@@ -119,10 +86,6 @@ fn main() -> Result<()> {
     })();
     if result.is_err() && stage.exists() {
         fs::remove_dir_all(&stage).context("remove failed protocol-v1 fixture stage")?;
-    }
-    // The public inputs are a temporary copy of the source fixtures; never keep them.
-    if inputs.exists() {
-        fs::remove_dir_all(&inputs).context("remove protocol-v1 public input copy")?;
     }
     result
 }
@@ -145,8 +108,8 @@ fn stage_existing_public_families(source_root: &Path, inputs: &Path, stage: &Pat
         .arg(stage)
         .stdin(Stdio::null())
         .status()
-        .context("run host-only pre-v1 fixture transition")?;
-    ensure!(status.success(), "pre-v1 fixture transition failed");
+        .context("stage current public fixture families")?;
+    ensure!(status.success(), "current public fixture staging failed");
     Ok(())
 }
 
@@ -158,30 +121,15 @@ fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
         vault_protocol::NetworkId::Mainnet,
     )
     .context("generate native Mainnet Vault fixture")?;
+    let validation=stage.join("fixtures/pczt-validation");fs::create_dir_all(&validation)?;
+    let fixture=vault_test_host::fixture::build_fixture()?;
+    fs::write(validation.join("signer.pczt"),fixture.signer_pczt)?;
+    fs::write(validation.join("proven.pczt"),fixture.proven_pczt)?;
     generate_to_absent_destination(
         &stage.join(FIXTURE_RELATIVE_DESTINATION),
         InjectedFailure::None,
     )
     .context("generate signing-round fixtures")?;
-    fs::create_dir_all(
-        stage
-            .join(NATIVE_MULTIPLE_RECIPIENT)
-            .parent()
-            .context("native mobile fixture parent")?,
-    )?;
-    vault_test_host::native_vault_multiple_recipient_fixture::write_public_native_vault_fixture(
-        &stage.join(NATIVE_MULTIPLE_RECIPIENT),
-    )
-    .context("generate native multiple-recipient fixture")?;
-    vault_test_host::native_vault_independent_batch_fixture::write_public_native_vault_batch_fixture(
-        &stage.join(NATIVE_INDEPENDENT_BATCH),
-    )
-    .context("generate native independent-batch fixture")?;
-    vault_test_host::independent_batch_fixture::write_public_vectors(
-        &stage.join(INDEPENDENT_BATCH),
-    )
-    .context("generate independent-batch fixture")?;
-
     // Guard against accidentally staging the removed linked-TEX wire family.
     ensure!(
         !stage
@@ -196,85 +144,6 @@ fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Extends test vectors and restores recorded adversarial mutations, preserving
-/// all captured positive QR/PCZT bytes.
-fn extend_binding_vectors(source: &Path, base: &Path, stage: &Path) -> Result<()> {
-    use std::path::Component;
-    let manifest_bytes = fs::read(base.join("protocol-v1-manifest.json"))?;
-    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)?;
-    ensure!(
-        manifest["protocolNamespace"] == vault_protocol::PROTOCOL_NAMESPACE,
-        "current corpus namespace required"
-    );
-    let files = manifest["files"]
-        .as_array()
-        .context("existing corpus inventory")?;
-    fs::create_dir(stage)?;
-    for entry in files {
-        let relative = entry["path"].as_str().context("existing corpus path")?;
-        ensure!(
-            Path::new(relative)
-                .components()
-                .all(|v| matches!(v, Component::Normal(_))),
-            "plain existing corpus path"
-        );
-        let path = base.join(relative);
-        ensure!(
-            path.is_file() && !path.is_symlink(),
-            "regular existing corpus file"
-        );
-        let bytes = fs::read(path)?;
-        ensure!(
-            bytes.len() as u64 == entry["bytes"].as_u64().context("existing corpus size")?,
-            "existing corpus size mismatch"
-        );
-        ensure!(
-            hex::encode(Sha256::digest(&bytes))
-                == entry["sha256"].as_str().context("existing corpus hash")?,
-            "existing corpus hash mismatch"
-        );
-        let target = stage.join(relative);
-        fs::create_dir_all(target.parent().context("existing corpus parent")?)?;
-        fs::write(target, bytes)?;
-    }
-    stage_binding_vectors(source, stage)?;
-    let mainnet = stage.join("fixtures/native-vault-v2/mainnet");
-    let generated_mainnet = !mainnet.exists();
-    if generated_mainnet {
-        vault_test_host::vault_fixture::write_network_fixture(
-            &mainnet,
-            vault_protocol::NetworkId::Mainnet,
-        )
-        .context("generate missing public Mainnet family")?;
-    }
-    for entry in files {
-        let path = stage.join(entry["path"].as_str().unwrap());
-        let bytes = fs::read(path)?;
-        ensure!(
-            hex::encode(Sha256::digest(&bytes)) == entry["sha256"].as_str().unwrap(),
-            "binding extension changed captured input bytes"
-        );
-    }
-    let repaired_negative_paths = public_wire_inputs::stage_ordinary_negative_vectors(stage)?;
-    stage_derived_wire_fixtures(stage)?;
-    fs::write(
-        stage.join("binding-vector-extension.json"),
-        serde_json::to_vec_pretty(&json!({
-            "schema":"vizor.binding-vector-extension.v1", "baseManifestSha256":hex::encode(Sha256::digest(&manifest_bytes)),
-            "baseFiles":files.len(),
-            "allBaseEntriesByteIdenticalBeforeNegativeRepair":true,
-            "repairedNegativePaths":repaired_negative_paths,
-            "positiveQrAndPcztBytesPreserved":true,
-            "generatedMissingMainnetFamily":generated_mainnet,
-            "nativeRuntimeAndPreviousBindingVectorsRegenerated":false,
-            "producer":"generate_protocol_v1_fixtures --binding-vectors-from"
-        }))?,
-    )?;
-    Ok(())
-}
-
-/// Publish the live readers' derived copies from the same frozen producer data.
-/// This must not build another PCZT, proof or signature.
 fn stage_derived_wire_fixtures(stage: &Path) -> Result<()> {
     let source_parts = stage.join("runtime-inputs/source-part-boundary");
     let mut copied = Vec::new();
@@ -331,19 +200,9 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
     let output = stage.join("fixtures/wire-binding-vectors");
     for (package, target, test) in [
         (
-            "vault-protocol",
-            "independent_batch",
-            "canonical_batch_messages_round_trip_with_frozen_bindings",
-        ),
-        (
             "vault-core",
             "lib",
-            "tests::review_hash_schema_has_a_golden_value",
-        ),
-        (
-            "vault-core",
-            "lib",
-            "spend_v2::tests::schema_two_review_hash_has_a_golden_value",
+            "spend_v2::tests::schema_three_review_hash_has_a_golden_value",
         ),
         (
             "vault-core",
@@ -368,7 +227,7 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
         (
             "vault-core",
             "lib",
-            "operation_prototype::validates_all_actual_approved_schedules_under_the_paired_seed",
+            "native_vault::tests::sapling_viewing_identity_uses_zip32_account_zero_and_binds_all_dfvk_bytes",
         ),
     ] {
         let mut command = Command::new("cargo");
@@ -381,14 +240,16 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
         } else {
             command.args(["--test", target]);
         }
-        let status = command
+        let output = command
             .args([test, "--", "--exact", "--test-threads=1"])
             .stdin(Stdio::null())
-            .status()
+            .output()
             .context("generate shared wire binding vectors")?;
         ensure!(
-            status.success(),
-            "public binding vector producer failed: {test}"
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+            "public binding vector producer missing or failed: {test}: {}",
+            String::from_utf8_lossy(&output.stdout)
         );
     }
     Ok(())
@@ -437,7 +298,7 @@ fn stage_one_time_requests(source_root: &Path, stage: &Path) -> Result<()> {
             "synthetic_only": true,
             "funded": false,
             "proven": false,
-            "identity": "public BIP39 256-bit entropy-zero vector; Testnet canonical O+T account 0; empty passphrase",
+            "identity": "public BIP39 256-bit entropy-zero vector; Testnet canonical O+S+T account 0; empty passphrase",
             "metadata_key": vault_protocol::one_time_ivk_key(),
             "files": files,
         }))?,
@@ -483,23 +344,12 @@ fn stage_runtime_inputs(source_root: &Path, stage: &Path) -> Result<()> {
     for (command, relative) in [
         ("vault-compiled-account-fixture", "compiled-account"),
         ("vault-request-qr-fixture", "request-qr"),
-        ("app-fault-fixtures", "app-faults"),
         ("intake-budget-fixtures", "intake-budgets"),
         ("byte-boundary-fixtures", "byte-boundaries"),
         ("source-part-boundary-fixtures", "source-part-boundary"),
     ] {
         run_host_producer(source_root, command, &[], &runtime.join(relative))?;
     }
-    let request_qr = runtime.join("request-qr");
-    let status = Command::new("swift")
-        .current_dir(source_root)
-        .arg(source_root.join("scripts/receive-address-qr.swift"))
-        .arg(&request_qr)
-        .stdin(Stdio::null())
-        .status()
-        .context("generate receive-address QR decode input")?;
-    ensure!(status.success(), "receive-address QR input producer failed");
-
     for profile in NATIVE_PRODUCER_PROFILES {
         run_host_producer(
             source_root,
@@ -603,12 +453,12 @@ fn write_root_manifest(stage: &Path) -> Result<()> {
             "protocolNamespace": vault_protocol::PROTOCOL_NAMESPACE,
             "urTypes": {
                 "account": vault_protocol::UrMessageType::Account.as_str(),
-                "signRequest": vault_protocol::UrMessageType::SignRequest.as_str(),
-                "signResponse": vault_protocol::UrMessageType::SignResponse.as_str(),
+
+
                 "roundRequest": vault_protocol::UrMessageType::RoundRequest.as_str(),
                 "roundResponse": vault_protocol::UrMessageType::RoundResponse.as_str(),
-                "batchRequest": vault_protocol::UrMessageType::BatchRequest.as_str(),
-                "batchResponse": vault_protocol::UrMessageType::BatchResponse.as_str(),
+
+
             },
             "generation": {
                 "coordinatedPass": true,
@@ -624,9 +474,9 @@ fn write_root_manifest(stage: &Path) -> Result<()> {
                 "governanceBip39": GOVERNANCE_BIP39,
                 "governanceRaw": GOVERNANCE_RAW,
                 "signingRound": FIXTURE_RELATIVE_DESTINATION,
-                "nativeMultipleRecipient": NATIVE_MULTIPLE_RECIPIENT,
-                "nativeIndependentBatch": NATIVE_INDEPENDENT_BATCH,
-                "independentBatch": INDEPENDENT_BATCH,
+
+
+
                 "transparentOperations": TRANSPARENT_OPERATIONS,
                 "transparentTexOperations": TRANSPARENT_TEX_OPERATIONS,
                 "oneTimeRequests": ONE_TIME_DIRECTORY,
@@ -634,7 +484,7 @@ fn write_root_manifest(stage: &Path) -> Result<()> {
                     "root": RUNTIME_INPUTS,
                     "compiledAccount": format!("{RUNTIME_INPUTS}/compiled-account"),
                     "requestQr": format!("{RUNTIME_INPUTS}/request-qr"),
-                    "appFaults": format!("{RUNTIME_INPUTS}/app-faults"),
+
                     "intakeBudgets": format!("{RUNTIME_INPUTS}/intake-budgets"),
                     "byteBoundaries": format!("{RUNTIME_INPUTS}/byte-boundaries"),
                     "sourcePartBoundary": format!("{RUNTIME_INPUTS}/source-part-boundary"),

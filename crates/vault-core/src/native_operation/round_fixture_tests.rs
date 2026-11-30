@@ -49,7 +49,7 @@ fn shielded_complete_zero_display_fact_preserves_legacy_round_binding() {
             .iter()
             .any(|output| { output.pool != ReviewPoolV2::Transparent && output.amount_zat == 0 })
     );
-    crate::current_account_binding_vectors::assert_vector(
+    crate::wire_binding_vectors::assert_vector(
         "zero-output-aggregate-binding",
         prepared.review().binding().as_bytes(),
     );
@@ -106,12 +106,8 @@ fn public_vault(network: NetworkId) -> VaultMaterial {
     let mut words = [0_u16; 24];
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, network).unwrap();
-    let answers = draft
-        .confirmation_positions()
-        .iter()
-        .map(|position| words[*position as usize])
-        .collect::<Vec<_>>();
-    draft.confirm(&answers).unwrap()
+
+    draft.complete_restore().unwrap()
 }
 
 fn limits() -> NativeSigningRoundLimits {
@@ -174,53 +170,6 @@ fn assert_review(review: &SigningRoundReview, case: ProducerCase) {
             expected.pool
         );
     }
-}
-
-fn current_public_request(request: &SigningRequest) -> SigningRequest {
-    let export = public_vault(request.network).account_export().unwrap();
-    SigningRequest::new(
-        request.request_id,
-        request.network,
-        export.account_commitment,
-        request.pczt().to_vec(),
-    )
-    .unwrap()
-}
-
-fn current_public_round(request: &SigningRoundRequest) -> SigningRoundRequest {
-    assert_eq!(request.round_index(), 0);
-    let original = request.manifest().unwrap();
-    assert_eq!(original.children().len(), request.children().len());
-    let export = public_vault(request.network()).account_export().unwrap();
-    let children = request
-        .children()
-        .iter()
-        .map(|child| {
-            SigningRoundRequestChild::new(
-                child.global_ordinal(),
-                current_public_request(child.request()),
-            )
-        })
-        .collect::<Vec<_>>();
-    let manifest = LogicalSigningManifest::new(
-        original.operation_id(),
-        original.network(),
-        export.account_commitment,
-        children
-            .iter()
-            .map(|child| {
-                LogicalManifestChild::new(
-                    child.global_ordinal(),
-                    child.request().request_id,
-                    child.request().request_digest,
-                )
-            })
-            .collect(),
-        original.rounds().to_vec(),
-        original.edges().to_vec(),
-    )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, children).unwrap()
 }
 
 fn one_member_round(request: SigningRequest) -> SigningRoundRequest {
@@ -406,13 +355,9 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
         .unwrap() else {
             panic!("{} account shape", case.fixture)
         };
-        let Message::SigningRequest(request) = Message::decode_for_ur_type(
-            UrMessageType::SignRequest.as_str(),
-            &read_bound(&root, &manifest, "request"),
-        )
-        .unwrap() else {
-            panic!("{} request shape", case.fixture)
-        };
+        let round = SigningRoundRequest::decode(&read_bound(&root, &manifest, "request")).unwrap();
+        assert_eq!(round.children().len(), 1);
+        let request = round.children()[0].request().clone();
         let material = public_vault(case.network);
         let identity = material.process_viewing_identity().unwrap();
         assert_eq!(
@@ -420,14 +365,14 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
             case.network
         );
         assert_eq!(request.account_commitment, export.account_commitment);
-        assert_ne!(
+        assert_eq!(
             identity
                 .signing_account()
                 .account_export()
                 .account_commitment,
             export.account_commitment
         );
-        let request = current_public_request(&request);
+
         assert_eq!(
             request.account_commitment,
             identity
@@ -455,14 +400,9 @@ fn public_bip39_vault_preserves_finish_resource_classification() {
         .join("testnet-ordinary");
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
-    let Message::SigningRequest(request) = Message::decode_for_ur_type(
-        UrMessageType::SignRequest.as_str(),
-        &read_bound(&root, &manifest, "request"),
-    )
-    .unwrap() else {
-        panic!("testnet-ordinary request shape")
-    };
-    let request = current_public_request(&request);
+    let round = SigningRoundRequest::decode(&read_bound(&root, &manifest, "request")).unwrap();
+    assert_eq!(round.children().len(), 1);
+    let request = round.children()[0].request().clone();
     let material = public_vault(NetworkId::Testnet);
     let identity = material.process_viewing_identity().unwrap();
     let prepared = identity
@@ -527,7 +467,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
             .account_commitment,
         export.account_commitment
     );
-    let request = current_public_round(&request);
+
     assert_eq!(
         request.account_commitment(),
         identity
@@ -604,7 +544,7 @@ fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() 
     .unwrap() else {
         panic!("linked request shape")
     };
-    let request = current_public_round(&request);
+
     let original_manifest = request.manifest().unwrap();
     let parent = request.children()[0].request();
     let pczt = pczt::Pczt::parse(parent.pczt()).unwrap();
@@ -706,7 +646,7 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
         .unwrap() else {
             panic!("{fixture} request shape")
         };
-        let linked = current_public_round(&linked);
+
         let requests = linked
             .children()
             .iter()

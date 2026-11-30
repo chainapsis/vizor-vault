@@ -909,7 +909,7 @@ mod tests {
         },
     };
 
-    use crate::spend_v2::{SpendPolicyV2, SpendScopeV2, validate_spend_v2};
+    use crate::spend_v2::{SpendPolicyV2, SpendScopeV2, validate_fixture_member};
 
     use super::*;
     use crate::verified_graph::tests::{
@@ -994,7 +994,7 @@ mod tests {
             fixture.manifest.edges().to_vec(),
         )
         .unwrap();
-        crate::current_account_binding_vectors::assert_vector(
+        crate::wire_binding_vectors::assert_vector(
             &format!("approved-manifest-{}-digest", shape.name),
             manifest.digest().as_bytes(),
         );
@@ -1125,7 +1125,7 @@ mod tests {
         assert_eq!(prefix.graph.next_ordinal, 3);
         assert_eq!(prefix.digest, digest(&prefix.canonical_cbor));
         let original = prefix.digest;
-        crate::current_account_binding_vectors::assert_vector("shielded-prefix-digest", &original);
+        crate::wire_binding_vectors::assert_vector("shielded-prefix-digest", &original);
         prefix.members.reverse();
         prefix.graph.shielded_inputs.reverse();
         prefix.graph.transparent_inputs.reverse();
@@ -1354,7 +1354,7 @@ mod tests {
             repeated_request.pczt(),
         )
         .unwrap();
-        let repeated = validate_spend_v2(
+        let repeated = validate_fixture_member(
             SpendPolicyV2::provisional(NetworkId::Testnet),
             &repeated_request,
             &fixture.account,
@@ -1423,10 +1423,7 @@ mod tests {
         assert!(usage.transparent_script_capacity_bytes > 0);
         assert_eq!(prefix.digest, digest(&prefix.canonical_cbor));
         let original = prefix.digest;
-        crate::current_account_binding_vectors::assert_vector(
-            "transparent-prefix-digest",
-            &original,
-        );
+        crate::wire_binding_vectors::assert_vector("transparent-prefix-digest", &original);
         prefix.members.reverse();
         prefix.graph.shielded_inputs.reverse();
         prefix.graph.transparent_inputs.reverse();

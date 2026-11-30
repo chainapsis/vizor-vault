@@ -1,4 +1,6 @@
-use vault_core::{Error, NetworkId, Policy, SupportedConsensusBranch as Branch};
+use vault_core::{
+    Error, NetworkId, SupportedConsensusBranch as Branch, spend_v2::SpendPolicyV2 as Policy,
+};
 
 #[test]
 fn signing_branch_admission_is_closed_and_policies_remain_exact() {
@@ -12,10 +14,13 @@ fn signing_branch_admission_is_closed_and_policies_remain_exact() {
     }
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
         assert_eq!(
-            Policy::nu6_3(network),
-            Policy::exact(network, Branch::Nu6_3)
+            Policy::provisional(network),
+            Policy::provisional_exact(network, Branch::Nu6_3)
         );
-        assert_ne!(Policy::nu6_3(network), Policy::exact(network, Branch::Nu7));
+        assert_ne!(
+            Policy::provisional(network),
+            Policy::provisional_exact(network, Branch::Nu7)
+        );
     }
 }
 

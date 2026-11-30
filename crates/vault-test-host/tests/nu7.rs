@@ -1,11 +1,8 @@
 use pczt::Pczt;
 use vault_core::{
-    AccountContext, Policy, SupportedConsensusBranch,
-    multiple_recipient::{
-        MAX_RECIPIENTS, MultipleRecipientPolicy, sign_multiple_recipient_authorized,
-        validate_multiple_recipient_signing_request,
-    },
-    sign_authorized, validate_signing_request,
+    SupportedConsensusBranch,
+    native_vault::VaultDraft,
+    spend_v2::{SpendPolicyV2, SpendReviewV2},
 };
 use vault_protocol::{AccountExport, NetworkId, RequestId, SeedFingerprint, SigningRequest};
 use vault_test_host::{
@@ -52,22 +49,9 @@ fn fresh_mainnet_and_testnet_nu7_builders_sign_and_finalize_the_original_pczts()
             fixture.signer_pczt.clone(),
         )
         .unwrap();
-        let account = AccountContext::from_ufvk(
-            network,
-            &fixture.account_ufvk,
-            account_export.account_commitment,
-        )
-        .unwrap();
-        let validated = validate_signing_request(
-            Policy::exact(network, SupportedConsensusBranch::Nu7),
-            &request,
-            &account,
-        )
-        .unwrap();
-        assert_eq!(validated.effect_hash(), &fixture.effect_hash);
-        let review_hash = *validated.review_hash();
-        let response =
-            sign_authorized(validated.authorize_for_test(), &SYNTHETIC_VAULT_SEED).unwrap();
+        let (review, response) = sign_current(&account_export, &request);
+        assert_eq!(review.effect_hash, fixture.effect_hash);
+        let review_hash = response.review_hash;
         let finalized =
             verify_and_finalize(&fixture.proven_pczt, &request, review_hash, &response).unwrap();
         let transaction = Transaction::read(&finalized.bytes[..], BranchId::Nu7).unwrap();
@@ -81,7 +65,7 @@ fn fresh_mainnet_and_testnet_nu7_multiple_recipient_builders_sign_and_finalize_o
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
         let fixture = build_multiple_recipient_vault_nu7_fixture_for_seed_and_network(
             &SYNTHETIC_VAULT_SEED,
-            MAX_RECIPIENTS,
+            4,
             network,
         )
         .unwrap();
@@ -108,26 +92,17 @@ fn fresh_mainnet_and_testnet_nu7_multiple_recipient_builders_sign_and_finalize_o
             fixture.signer_pczt.clone(),
         )
         .unwrap();
-        let account = AccountContext::from_ufvk(
-            network,
-            &fixture.account_ufvk,
-            account_export.account_commitment,
-        )
-        .unwrap();
-        let validated = validate_multiple_recipient_signing_request(
-            MultipleRecipientPolicy::exact(network, SupportedConsensusBranch::Nu7),
-            &request,
-            &account,
-        )
-        .unwrap();
-        assert_eq!(validated.effect_hash(), &fixture.effect_hash);
-        assert_eq!(validated.review().recipients.len(), MAX_RECIPIENTS);
-        let review_hash = *validated.review_hash();
-        let response = sign_multiple_recipient_authorized(
-            validated.authorize_for_test(),
-            &SYNTHETIC_VAULT_SEED,
-        )
-        .unwrap();
+        let (review, response) = sign_current(&account_export, &request);
+        assert_eq!(review.effect_hash, fixture.effect_hash);
+        assert_eq!(
+            review
+                .outputs
+                .iter()
+                .filter(|o| o.role == vault_core::spend_v2::OutputRoleV2::ExternalPayment)
+                .count(),
+            4
+        );
+        let review_hash = response.review_hash;
         let finalized =
             verify_and_finalize(&fixture.proven_pczt, &request, review_hash, &response).unwrap();
         let transaction = Transaction::read(&finalized.bytes[..], BranchId::Nu7).unwrap();
@@ -135,4 +110,41 @@ fn fresh_mainnet_and_testnet_nu7_multiple_recipient_builders_sign_and_finalize_o
         assert_eq!(finalized.txid, fixture.effect_hash);
         assert_eq!(finalized.txid, *transaction.txid().as_ref());
     }
+}
+
+fn sign_current(
+    account: &AccountExport,
+    request: &SigningRequest,
+) -> (SpendReviewV2, vault_protocol::SigningResponse) {
+    let mut words = [0; 24];
+    words[23] = 102;
+    let material = VaultDraft::restore_for_network(&words, request.network)
+        .unwrap()
+        .complete_restore()
+        .unwrap();
+    assert_eq!(material.account_export().unwrap(), *account);
+    let round = vault_test_host::round_fixture::single_request(request.clone()).unwrap();
+    let identity = material.process_viewing_identity().unwrap();
+    let prepared = identity
+        .prepare_signing_round_zero(
+            SpendPolicyV2::provisional_exact(request.network, SupportedConsensusBranch::Nu7),
+            round,
+            vault_test_host::round_fixture::limits(),
+        )
+        .unwrap();
+    let (_, review, hash) = prepared.member_reviews_with_hashes().next().unwrap();
+    let review = review.payment().unwrap().clone();
+    let binding = prepared.review().binding();
+    let operation = prepared.approve(binding).unwrap();
+    let lease = *operation.lease_bytes();
+    let completed = material.finish_signing_round(operation, &lease).unwrap();
+    let response = vault_protocol::SigningResponse::new(
+        request.request_id,
+        request.account_commitment,
+        request.request_digest,
+        hash,
+        completed.response().children()[0].signatures().to_vec(),
+    )
+    .unwrap();
+    (review, response)
 }

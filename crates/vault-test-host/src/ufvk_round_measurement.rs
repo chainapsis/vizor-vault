@@ -28,11 +28,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
-    AccountContext,
     native_vault::VaultDraft,
     signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningRoundLimits},
-    spend_v2::{SpendPolicyV2, preflight_spend_v2},
+    spend_v2::{SpendPolicyV2, SpendScopeV2},
 };
 use vault_protocol::{
     AccountExport, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SEQUENCE_NUMBER,
@@ -151,13 +150,9 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
         .map_err(|error| anyhow::anyhow!("restore public reference wallet: {error:?}"))?;
-    let answers = draft
-        .confirmation_positions()
-        .iter()
-        .map(|position| words[*position as usize])
-        .collect::<Vec<_>>();
+
     let material = draft
-        .confirm(&answers)
+        .complete_restore()
         .map_err(|error| anyhow::anyhow!("confirm public reference wallet: {error:?}"))?;
     let reference_account = material
         .account_export()
@@ -810,9 +805,12 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
         pairing.account_commitment,
         signer.clone(),
     )?;
-    let account = AccountContext::from_account_export(pairing)?;
-    let validated = preflight_spend_v2(SpendPolicyV2::provisional(network), request.clone())?
-        .validate(&account)?;
+    let account = SigningAccountContext::from_account_export(pairing)?;
+    let validated = account.validate_member(
+        SpendPolicyV2::provisional(network),
+        &request,
+        SpendScopeV2::Single,
+    )?;
     ensure!(
         validated.required_signatures().len() == signature_count,
         "core required signature count changed"
@@ -1319,12 +1317,8 @@ mod tests {
         let mut words = [0_u16; 24];
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(&words, NetworkId::Mainnet).unwrap();
-        let answers = draft
-            .confirmation_positions()
-            .iter()
-            .map(|position| words[*position as usize])
-            .collect::<Vec<_>>();
-        draft.confirm(&answers).unwrap().account_export().unwrap()
+
+        draft.complete_restore().unwrap().account_export().unwrap()
     }
 
     fn response_frames(response: &SigningRoundResponse) -> Vec<String> {

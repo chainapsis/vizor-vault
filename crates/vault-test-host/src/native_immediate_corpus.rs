@@ -21,19 +21,11 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use vault_core::{
     native_vault::VaultDraft,
-    spend_v2::{
-        InputAuthorizationV2, OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendReviewV2,
-        preflight_spend_v2, review_hash_for_account_projection_for_test,
-    },
+    spend_v2::{InputAuthorizationV2, OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendReviewV2},
 };
 use vault_protocol::{ActionSignature, Message, NetworkId, PoolId, ReviewHash, SigningRequest};
 
-use crate::{
-    fixture::txid_from_io_finalized_pczt,
-    native_producer_corpus::{
-        historical_orchard_transparent_account, validate_historical_captured_account_identity,
-    },
-};
+use crate::fixture::txid_from_io_finalized_pczt;
 
 const VIZOR_OWNER_KEY: &str = "vizor:send-lock-owner-v1";
 
@@ -359,61 +351,44 @@ fn validate_case_bytes(
         .map_err(|_| anyhow::anyhow!("derive public native account export"))?;
     let account =
         vault_core::signing_account::SigningAccountContext::from_account_export(&account_export)?;
-    let historical_account = historical_orchard_transparent_account(case.network())?;
-    validate_historical_captured_account_identity(
-        case.label(),
-        &historical_account,
-        &historical_account,
-        &account_export,
-    )?;
-    let message = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::SignRequest.as_str(),
-        request_bytes,
-    )?;
-    ensure!(message.encode()? == request_bytes, "non-canonical request");
-    let Message::SigningRequest(request) = message else {
-        anyhow::bail!("Immediate request is not a sign-request")
-    };
+    use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundResponse};
+    let round = SigningRoundRequest::decode(request_bytes)?;
+    ensure!(round.encode()? == request_bytes, "non-canonical request");
     ensure!(
-        request.account_commitment == historical_account.account_commitment,
-        "historical Immediate request account differs"
+        round.children().len() == 1,
+        "single-member Immediate request"
     );
-    let current_request = SigningRequest::new(
-        request.request_id,
-        request.network,
-        account_export.account_commitment,
-        request.pczt().to_vec(),
-    )?;
-    let validated = preflight_spend_v2(
+    let request = round.children()[0].request().clone();
+    ensure!(
+        request.account_commitment == account_export.account_commitment,
+        "current Immediate account differs"
+    );
+    let validated = account.validate_member(
         SpendPolicyV2::provisional(policy_network),
-        current_request.clone(),
-    )?
-    .validate(account.account_context())?;
-
-    ensure_original_continuity(original_bytes, request.pczt())?;
-
-    let response = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::SignResponse.as_str(),
-        response_bytes,
+        &request,
+        vault_core::spend_v2::SpendScopeV2::Single,
     )?;
+    ensure_original_continuity(original_bytes, request.pczt())?;
+    let response = SigningRoundResponse::decode(response_bytes)?;
     ensure!(
         response.encode()? == response_bytes,
         "non-canonical response"
     );
-    let Message::SigningResponse(response) = response else {
-        anyhow::bail!("Immediate response is not a sign-response")
-    };
-    let historical_review_hash = review_hash_for_account_projection_for_test(
-        validated.review(),
-        request.account_commitment,
-        request.request_digest,
-    )?;
-    response.verify_binding(&request, historical_review_hash)?;
-    let signatures = response.signatures;
+    let prepared = vault_core::signing_round_verification::prepare_round_zero(
+        &account,
+        SpendPolicyV2::provisional(policy_network),
+        round,
+        crate::round_fixture::limits(),
+    )
+    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    prepared
+        .verify_response(response_bytes)
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let signatures = response.children()[0].signatures().to_vec();
     verify_original_signatures(original_bytes, &signatures, &validated)?;
 
     Ok(ValidatedNativeImmediateCase {
-        request: current_request,
+        request,
         review_hash: *validated.review_hash(),
         effect_hash: *validated.effect_hash(),
         review: validated.review().clone(),
@@ -426,13 +401,9 @@ fn public_vault(network: NetworkId) -> Result<vault_core::native_vault::VaultMat
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, network)
         .map_err(|_| anyhow::anyhow!("restore public native vault"))?;
-    let answers = draft
-        .confirmation_positions()
-        .iter()
-        .map(|position| words[*position as usize])
-        .collect::<Vec<_>>();
+
     draft
-        .confirm(&answers)
+        .complete_restore()
         .map_err(|_| anyhow::anyhow!("confirm public native vault"))
 }
 
@@ -696,11 +667,11 @@ pub fn verify_and_finalize_case_response(
             .map_err(|_| anyhow::anyhow!("derive fresh public native account export"))?;
         let context =
             vault_core::signing_account::SigningAccountContext::from_account_export(&export)?;
-        preflight_spend_v2(
+        context.validate_member(
             SpendPolicyV2::provisional(case.network()),
-            validated.request.clone(),
+            &validated.request,
+            vault_core::spend_v2::SpendScopeV2::Single,
         )?
-        .validate(context.account_context())?
     };
     let signed = verify_original_signatures(
         case.bytes().original,
@@ -818,18 +789,16 @@ mod tests {
             assert!(validate_case_with_network(case, other).is_err());
         }
 
-        let left = validate_case(NativeImmediateCase::MainnetThree).unwrap();
-        let Message::SigningResponse(wrong) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignResponse.as_str(),
-            NativeImmediateCase::TestnetThree.bytes().response,
-        )
-        .unwrap() else {
-            panic!("expected response")
-        };
+        let case = NativeImmediateCase::MainnetThree;
         assert!(
-            wrong
-                .verify_binding(&left.request, left.review_hash)
-                .is_err()
+            validate_case_bytes(
+                case,
+                case.network(),
+                case.bytes().original,
+                case.bytes().request,
+                NativeImmediateCase::TestnetThree.bytes().response
+            )
+            .is_err()
         );
     }
 
@@ -838,18 +807,16 @@ mod tests {
         let case = NativeImmediateCase::MainnetThree;
         let bytes = case.bytes();
 
-        let Message::SigningRequest(request) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignRequest.as_str(),
-            bytes.request,
-        )
-        .unwrap() else {
-            panic!("expected request")
+        use vault_protocol::signing_round::{
+            SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
         };
+        let round = SigningRoundRequest::decode(bytes.request).unwrap();
+        let request = round.children()[0].request();
         let wrong_network = match case.network() {
             NetworkId::Mainnet => NetworkId::Testnet,
             NetworkId::Testnet => NetworkId::Mainnet,
         };
-        let wrong_network_request = Message::SigningRequest(
+        let wrong_network_request = crate::round_fixture::single_request(
             SigningRequest::new(
                 request.request_id,
                 wrong_network,
@@ -858,6 +825,7 @@ mod tests {
             )
             .unwrap(),
         )
+        .unwrap()
         .encode()
         .unwrap();
         assert!(
@@ -896,7 +864,7 @@ mod tests {
                 .finish()
                 .serialize()
                 .unwrap();
-        let changed_compact_request = Message::SigningRequest(
+        let changed_compact_request = crate::round_fixture::single_request(
             SigningRequest::new(
                 request.request_id,
                 request.network,
@@ -905,6 +873,7 @@ mod tests {
             )
             .unwrap(),
         )
+        .unwrap()
         .encode()
         .unwrap();
         assert!(
@@ -926,15 +895,18 @@ mod tests {
                 signatures.last_mut().unwrap().action_index = 99;
             },
         ] {
-            let Message::SigningResponse(mut response) = Message::decode_for_ur_type(
-                vault_protocol::UrMessageType::SignResponse.as_str(),
-                bytes.response,
+            let response = SigningRoundResponse::decode(bytes.response).unwrap();
+            let mut signatures = response.children()[0].signatures().to_vec();
+            mutation(&mut signatures);
+            let mutated = SigningRoundResponse::new(
+                &round,
+                response.aggregate_review_hash(),
+                response.accepted_prefix_digest(),
+                vec![SigningRoundResponseItem::new(signatures)],
             )
-            .unwrap() else {
-                panic!("expected response")
-            };
-            mutation(&mut response.signatures);
-            let mutated = Message::SigningResponse(response).encode().unwrap();
+            .unwrap()
+            .encode()
+            .unwrap();
             assert!(
                 validate_case_bytes(
                     case,
@@ -947,16 +919,17 @@ mod tests {
             );
         }
 
-        let Message::SigningResponse(mut duplicate) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignResponse.as_str(),
-            bytes.response,
-        )
-        .unwrap() else {
-            panic!("expected response")
-        };
-        duplicate.signatures.push(duplicate.signatures[0].clone());
+        let duplicate = SigningRoundResponse::decode(bytes.response).unwrap();
+        let mut signatures = duplicate.children()[0].signatures().to_vec();
+        signatures.push(signatures[0].clone());
         assert!(
-            Message::SigningResponse(duplicate).encode().is_err(),
+            SigningRoundResponse::new(
+                &round,
+                duplicate.aggregate_review_hash(),
+                duplicate.accepted_prefix_digest(),
+                vec![SigningRoundResponseItem::new(signatures)]
+            )
+            .is_err(),
             "duplicate signature location must be rejected before admission"
         );
     }

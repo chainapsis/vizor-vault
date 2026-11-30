@@ -41,7 +41,7 @@ use zcash_protocol::{
 use transparent::keys::AccountPrivKey;
 use vault_core::{
     AccountContext,
-    spend_v2::{SignatureLocationV2, SpendPolicyV2, SpendScopeV2, validate_spend_v2},
+    spend_v2::{SignatureLocationV2, SpendPolicyV2, SpendScopeV2},
     transparent_inputs::{
         TransparentAccountContext, TransparentOutputClassification, classify_transparent_outputs,
         validate_transparent_inputs,
@@ -800,10 +800,12 @@ pub fn build_owned_round_tex_fixture_for_seed_and_network(
         account.account_commitment(),
         fixture.funding_pczt.clone(),
     )?;
-    let funding_validated = validate_spend_v2(
+    let signing = vault_core::signing_account::SigningAccountContext::from_account_export(
+        &crate::round_fixture::account_from_seed(network, seed)?,
+    )?;
+    let funding_validated = signing.validate_member(
         SpendPolicyV2::provisional(network),
         &funding_request,
-        &account,
         SpendScopeV2::Single,
     )?;
     let funding_signature_locations = funding_validated.required_signatures().to_vec();

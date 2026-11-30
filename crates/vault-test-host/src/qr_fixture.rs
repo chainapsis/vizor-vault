@@ -8,7 +8,9 @@ use serde_json::json;
 use vault_core::native_vault::{VaultDraft, VaultMaterial};
 use vault_protocol::{AccountExport, Message, NetworkId, UrFragmentEncoder, UrMessageType};
 
-const REQUEST: &[u8] = include_bytes!("../../../fixtures/ordinary-send/request.cbor");
+const REQUEST: &[u8] = include_bytes!(
+    "../../vault-core/tests/fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+);
 const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");
 const CURRENT_ACCOUNT: &[u8] =
     include_bytes!("../../../fixtures/sapling-viewing-account/testnet-account.cbor");
@@ -20,17 +22,13 @@ const IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS: usize = 200;
 const DEFAULT_FRAME_INTERVAL_MS: usize = 250;
 const SCALE: usize = 4;
 const QUIET: usize = 4;
-const NATIVE_CORPUS_INDEX_SHA256: &str =
-    "75a7498c65098e034ee3d8e4781f9183647ccb4df4ee009ac3835a31d6f8432f";
-const NATIVE_CORPUS_PRODUCER_COMMIT: &str = "cee14604d3e6ef7855f44a277ce63f9303a1183e";
-
 pub fn write_fixture(destination: &Path) -> Result<()> {
     write_message(
         destination,
         REQUEST,
         MAX_FRAGMENT_DATA_BYTES,
-        UrMessageType::SignRequest,
-        "SigningRequest",
+        UrMessageType::RoundRequest,
+        "SigningRoundRequest",
     )
 }
 
@@ -91,8 +89,11 @@ pub fn write_companion_account_vectors(destination: &Path) -> Result<()> {
     for (name, relative, frozen) in [
         (
             "ordinary-send",
-            "fixtures/ordinary-send/account-export.cbor",
-            include_bytes!("../../../fixtures/ordinary-send/account-export.cbor").as_slice(),
+            "fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor",
+            include_bytes!(
+                "../../../fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+            )
+            .as_slice(),
         ),
         (
             "native-vault",
@@ -154,8 +155,8 @@ pub fn write_vault_request_fixture(destination: &Path) -> Result<()> {
         destination,
         request,
         MAX_FRAGMENT_DATA_BYTES,
-        UrMessageType::SignRequest,
-        "SigningRequest",
+        UrMessageType::RoundRequest,
+        "SigningRoundRequest",
     )
 }
 
@@ -172,7 +173,7 @@ pub fn write_native_producer_request_fixture(
         destination,
         profile.request_bytes(),
         MAX_FRAGMENT_DATA_BYTES,
-        UrMessageType::SignRequest,
+        UrMessageType::RoundRequest,
         "NativeProducerSigningRequest",
     )?;
     fs::write(destination.join("review.json"), review)?;
@@ -189,7 +190,7 @@ pub fn write_native_producer_response_fixture(
         destination,
         bytes,
         400,
-        UrMessageType::SignResponse,
+        UrMessageType::RoundResponse,
         "NativeProducerSigningResponse",
     )?;
     write_response_matrices(destination, bytes, "native producer response")
@@ -201,7 +202,7 @@ pub fn verify_native_producer_response_frames(
     original: &[u8],
 ) -> Result<()> {
     crate::native_producer_spend_fixture::verify_response(profile, original)?;
-    verify_frames(path, original, 12, UrMessageType::SignResponse)
+    verify_frames(path, original, 12, UrMessageType::RoundResponse)
 }
 
 /// Write immutable account/request inputs and the independently derived
@@ -235,7 +236,7 @@ pub fn write_native_corpus_request_fixture(
         &destination.join("request-qr"),
         request,
         MAX_FRAGMENT_DATA_BYTES,
-        UrMessageType::SignRequest,
+        UrMessageType::RoundRequest,
         "NativeCorpusSigningRequest",
     )?;
     fs::write(
@@ -244,18 +245,13 @@ pub fn write_native_corpus_request_fixture(
             "schema": "vizor.native-corpus-ui-fixture.v1",
             "case": case.label(),
             "network": network(case.network()),
-            "source": {
-                "producer_commit": NATIVE_CORPUS_PRODUCER_COMMIT,
-                "corpus_index_sha256": crate::native_producer_corpus::index_sha256()
-                    .unwrap_or_else(|| NATIVE_CORPUS_INDEX_SHA256.to_owned()),
-            },
             "account_export": file_commitment(account_export),
             "request": file_commitment(request),
             "expected_review": file_commitment(&review),
             "source_manifest": file_commitment(source_manifest),
             "account_ur_type": UrMessageType::Account.as_str(),
-            "request_ur_type": UrMessageType::SignRequest.as_str(),
-            "expected_response_ur_type": UrMessageType::SignResponse.as_str(),
+            "request_ur_type": UrMessageType::RoundRequest.as_str(),
+            "expected_response_ur_type": UrMessageType::RoundResponse.as_str(),
             "proof_or_finalization_verified": false,
         }))?,
     )?;
@@ -277,7 +273,7 @@ pub fn write_native_corpus_response_fixture(
         &qr,
         response,
         400,
-        UrMessageType::SignResponse,
+        UrMessageType::RoundResponse,
         "NativeCorpusSigningResponse",
     )?;
     write_response_matrices(&qr, response, "native corpus response")?;
@@ -287,11 +283,6 @@ pub fn write_native_corpus_response_fixture(
             "schema": "vizor.native-corpus-response-fixture.v1",
             "case": case.label(),
             "network": network(case.network()),
-            "source": {
-                "producer_commit": NATIVE_CORPUS_PRODUCER_COMMIT,
-                "corpus_index_sha256": crate::native_producer_corpus::index_sha256()
-                    .unwrap_or_else(|| NATIVE_CORPUS_INDEX_SHA256.to_owned()),
-            },
             "response": file_commitment(response),
             "signature_count": signature_count,
             "proof_or_finalization_verified": false,
@@ -306,7 +297,7 @@ pub fn verify_native_corpus_response_frames(
     response: &[u8],
 ) -> Result<()> {
     crate::native_producer_corpus::verify_case_response(case, response)?;
-    verify_frames(path, response, 12, UrMessageType::SignResponse)
+    verify_frames(path, response, 12, UrMessageType::RoundResponse)
 }
 
 /// Verify platform-decoded account frames against the exact immutable account
@@ -327,9 +318,8 @@ pub fn verify_native_corpus_account_frames(
         envelope.network == case.network(),
         "native corpus account network differs"
     );
-    // validate_case independently binds the frozen O+T capture to the public
-    // seed's unchanged Orchard/transparent keys before projecting current O+S+T
-    // policy. This historical carrier must retain its original account bytes.
+    // validate_case binds these exact O+S+T bytes to the public seed and
+    // cryptographically verifies the current round response.
     verify_frames(path, account_export, 6, UrMessageType::Account)
 }
 
@@ -368,12 +358,12 @@ pub fn write_native_immediate_request_fixture(
         &destination.join("request-qr"),
         request,
         IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
-        UrMessageType::SignRequest,
+        UrMessageType::RoundRequest,
         "ImmediateSigningRequest",
         IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS,
     )?;
     let request_primary_frame_count = UrFragmentEncoder::new(
-        &Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), request)
+        &Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), request)
             .context("decode native Immediate request")?,
         IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
     )?
@@ -408,8 +398,8 @@ pub fn write_native_immediate_request_fixture(
             "source_index": file_commitment(crate::native_immediate_corpus::index_bytes()),
             "cases": file_commitment(crate::native_immediate_corpus::cases_bytes()),
             "account_ur_type": UrMessageType::Account.as_str(),
-            "request_ur_type": UrMessageType::SignRequest.as_str(),
-            "expected_response_ur_type": UrMessageType::SignResponse.as_str(),
+            "request_ur_type": UrMessageType::RoundRequest.as_str(),
+            "expected_response_ur_type": UrMessageType::RoundResponse.as_str(),
             "request_transport": {
                 "fragment_data_bytes": IMMEDIATE_REQUEST_FRAGMENT_DATA_BYTES,
                 "primary_frame_interval_ms": IMMEDIATE_REQUEST_PRIMARY_FRAME_INTERVAL_MS,
@@ -456,7 +446,7 @@ pub fn write_native_immediate_response_fixture(
         &qr,
         response,
         400,
-        UrMessageType::SignResponse,
+        UrMessageType::RoundResponse,
         "ImmediateSigningResponse",
     )?;
     write_response_matrices(&qr, response, "native Immediate response")?;
@@ -484,7 +474,7 @@ pub fn verify_native_immediate_response_frames(
     response: &[u8],
 ) -> Result<()> {
     crate::native_immediate_corpus::verify_case_response(case, response)?;
-    verify_frames(path, response, 12, UrMessageType::SignResponse)
+    verify_frames(path, response, 12, UrMessageType::RoundResponse)
 }
 
 pub fn verify_native_immediate_account_frames(
@@ -506,9 +496,9 @@ pub fn verify_native_immediate_account_frames(
 
 pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() <= 1536, "response exceeds display input bound");
-    let message = Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), bytes)?;
+    let message = Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), bytes)?;
     ensure!(
-        matches!(message, Message::SigningResponse(_)),
+        matches!(message, Message::SigningRoundResponse(_)),
         "expected signing response"
     );
     ensure!(message.encode()? == bytes, "response must be canonical");
@@ -516,8 +506,8 @@ pub fn write_response_fixture(destination: &Path, bytes: &[u8]) -> Result<()> {
         destination,
         bytes,
         256,
-        UrMessageType::SignResponse,
-        "SigningResponse",
+        UrMessageType::RoundResponse,
+        "SigningRoundResponse",
     )
 }
 
@@ -528,14 +518,14 @@ pub fn write_shared_response_fixture(destination: &Path, bytes: &[u8]) -> Result
         destination,
         bytes,
         400,
-        UrMessageType::SignResponse,
-        "SigningResponse",
+        UrMessageType::RoundResponse,
+        "SigningRoundResponse",
     )?;
     write_response_matrices(destination, bytes, "shared response")
 }
 
 fn write_response_matrices(destination: &Path, bytes: &[u8], label: &str) -> Result<()> {
-    let message = Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), bytes)?;
+    let message = Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), bytes)?;
     let mut encoder = UrFragmentEncoder::new(&message, 400)?;
     let count = encoder.fragment_count();
     ensure!(count <= 12, "{label} exceeds native frame bound");
@@ -562,7 +552,7 @@ fn write_response_matrices(destination: &Path, bytes: &[u8], label: &str) -> Res
 
 pub fn verify_shared_response_frames(path: &Path, original: &[u8]) -> Result<()> {
     crate::shared_spend_fixture::verify_response(original)?;
-    verify_frames(path, original, 12, UrMessageType::SignResponse)
+    verify_frames(path, original, 12, UrMessageType::RoundResponse)
 }
 
 /// Verify the macOS-decoded QR frames against the exact synthetic account
@@ -627,13 +617,9 @@ fn synthetic_vault_material() -> Result<VaultMaterial> {
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
         .map_err(|_| anyhow::anyhow!("restore public BIP39 vault fixture"))?;
-    let answers: Vec<_> = draft
-        .confirmation_positions()
-        .iter()
-        .map(|position| words[*position as usize])
-        .collect();
+
     draft
-        .confirm(&answers)
+        .complete_restore()
         .map_err(|_| anyhow::anyhow!("confirm public BIP39 vault fixture"))
 }
 
@@ -657,13 +643,9 @@ fn foreign_synthetic_vault_account_context() -> Result<Vec<u8>> {
     });
     let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
         .map_err(|_| anyhow::anyhow!("restore foreign public BIP39 vault fixture"))?;
-    let answers: Vec<_> = draft
-        .confirmation_positions()
-        .iter()
-        .map(|position| words[*position as usize])
-        .collect();
+
     let material = draft
-        .confirm(&answers)
+        .complete_restore()
         .map_err(|_| anyhow::anyhow!("confirm foreign public BIP39 vault fixture"))?;
     let account = material
         .account_export()
@@ -821,7 +803,7 @@ pub fn verify_account_frames(path: &Path) -> Result<()> {
 }
 
 pub fn verify_vault_request_frames(path: &Path) -> Result<()> {
-    verify_frames(path, VAULT_REQUEST, 128, UrMessageType::SignRequest)
+    verify_frames(path, VAULT_REQUEST, 128, UrMessageType::RoundRequest)
 }
 
 pub fn verify_response_frames(path: &Path, original: &[u8]) -> Result<()> {
@@ -831,12 +813,12 @@ pub fn verify_response_frames(path: &Path, original: &[u8]) -> Result<()> {
     );
     ensure!(
         matches!(
-            Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), original)?,
-            Message::SigningResponse(_)
+            Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), original)?,
+            Message::SigningRoundResponse(_)
         ),
         "expected signing response"
     );
-    verify_frames(path, original, 6, UrMessageType::SignResponse)
+    verify_frames(path, original, 6, UrMessageType::RoundResponse)
 }
 
 fn verify_frames(
@@ -982,7 +964,10 @@ mod tests {
         let cases = document["cases"].as_array().unwrap();
         assert_eq!(cases.len(), 2);
         for (case, original) in cases.iter().zip([
-            include_bytes!("../../../fixtures/ordinary-send/account-export.cbor").as_slice(),
+            include_bytes!(
+                "../../../fixtures/native-producer-roundtrip/testnet-ordinary/account-export.cbor"
+            )
+            .as_slice(),
             ACCOUNT,
         ]) {
             assert_eq!(
@@ -1023,7 +1008,7 @@ mod tests {
                 serde_json::from_slice(&fs::read(directory.path().join("review.json")).unwrap())
                     .unwrap();
             let fixture = validate_fixture(profile).unwrap();
-            assert_eq!(review["schema_version"], 2);
+            assert_eq!(review["schema_version"], 3);
             assert_eq!(
                 review["request_digest"],
                 hex::encode(fixture.validated.request_digest().as_bytes())
@@ -1040,7 +1025,7 @@ mod tests {
                 &directory.path().join("frames.json"),
                 profile.request_bytes(),
                 128,
-                UrMessageType::SignRequest,
+                UrMessageType::RoundRequest,
             )
             .unwrap();
         }
@@ -1073,7 +1058,7 @@ mod tests {
                 &destination.join("request-qr/frames.json"),
                 case.request_bytes(),
                 128,
-                UrMessageType::SignRequest,
+                UrMessageType::RoundRequest,
             )
             .unwrap();
             let review_bytes = fs::read(destination.join("expected-review.json")).unwrap();
@@ -1087,7 +1072,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(keys, REVIEW_KEYS);
             let validated = validate_case(case).unwrap();
-            assert_eq!(review["schema_version"], 2);
+            assert_eq!(review["schema_version"], 3);
             assert_eq!(review["network"], network(case.network()));
             assert_eq!(
                 review["review_hash"],
@@ -1100,14 +1085,7 @@ mod tests {
                     .unwrap();
             assert_eq!(manifest["case"], case.label());
             assert_eq!(manifest["network"], network(case.network()));
-            assert_eq!(
-                manifest["source"]["producer_commit"],
-                NATIVE_CORPUS_PRODUCER_COMMIT
-            );
-            assert_eq!(
-                manifest["source"]["corpus_index_sha256"],
-                NATIVE_CORPUS_INDEX_SHA256
-            );
+            assert!(manifest.get("source").is_none());
             assert_eq!(manifest["proof_or_finalization_verified"], false);
             assert!(write_native_corpus_request_fixture(&destination, case).is_err());
         }
@@ -1217,8 +1195,8 @@ mod tests {
             &wrong_message,
             mainnet.request_bytes(),
             250,
-            UrMessageType::SignRequest,
-            "SigningRequest",
+            UrMessageType::RoundRequest,
+            "SigningRoundRequest",
         )
         .unwrap();
         assert!(
@@ -1265,7 +1243,7 @@ mod tests {
                 &destination.join("request-qr/frames.json"),
                 case.request_bytes(),
                 128,
-                UrMessageType::SignRequest,
+                UrMessageType::RoundRequest,
             )
             .unwrap();
             let request_frames: serde_json::Value = serde_json::from_slice(
@@ -1409,7 +1387,7 @@ mod tests {
         assert_eq!(manifest["cadenceMs"], DEFAULT_FRAME_INTERVAL_MS);
         let frames = manifest["frames"].as_array().unwrap();
         assert!(frames.len() > 1);
-        let mut receiver = UrReassembler::new_for(UrMessageType::SignRequest);
+        let mut receiver = UrReassembler::new_for(UrMessageType::RoundRequest);
         for (index, frame) in frames.iter().enumerate() {
             let frame = frame.as_str().unwrap();
             let status = receiver.receive(frame, Duration::ZERO).unwrap();
@@ -1493,7 +1471,9 @@ mod tests {
         assert!(
             verify_response_frames(
                 &path,
-                include_bytes!("../../../fixtures/ordinary-send/response.cbor")
+                include_bytes!(
+                    "../../../fixtures/native-producer-roundtrip/testnet-ordinary/response.cbor"
+                )
             )
             .is_err()
         );

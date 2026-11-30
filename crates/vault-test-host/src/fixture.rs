@@ -1053,7 +1053,7 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
         change_index < recipient_count + 1,
         "change output must remain in the bounded bundle"
     );
-    if recipient_count == MAX_RECIPIENTS {
+    if recipient_count == MULTIPLE_RECIPIENT_VALUES.len() {
         ensure!(
             change_value == MULTIPLE_RECIPIENT_CHANGE_VALUE
                 && expected_fee == MULTIPLE_RECIPIENT_FEE_VALUE,
@@ -1073,7 +1073,7 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     })
 }
 
-fn canonical_vault_ufvk(
+pub(crate) fn canonical_vault_ufvk(
     params: &Network,
     seed: &[u8],
     account: zip32::AccountId,

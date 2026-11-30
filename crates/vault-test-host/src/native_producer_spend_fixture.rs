@@ -3,7 +3,6 @@
 //! Historical Sapling-positive profiles are no longer admitted. Keeping one
 //! original-PCZT verifier avoids a second fixture schema or projection path.
 
-pub use crate::native_producer_corpus::NativeCorpusRequest as NativeProducerRequest;
 use crate::native_producer_corpus::{self, NativeCorpusCase};
 use anyhow::Result;
 use std::path::Path;
@@ -61,7 +60,7 @@ impl NativeProducerProfile {
 
 pub struct ValidatedNativeProducerFixture {
     pub profile: NativeProducerProfile,
-    pub request: NativeProducerRequest,
+    pub request: vault_protocol::SigningRequest,
     pub validated: ValidatedSpendV2,
 }
 
@@ -78,13 +77,9 @@ pub fn public_vault_material() -> Result<VaultMaterial> {
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
         .map_err(|_| anyhow::anyhow!("restore public native vault failed"))?;
-    let answers = draft
-        .confirmation_positions()
-        .iter()
-        .map(|position| words[*position as usize])
-        .collect::<Vec<_>>();
+
     draft
-        .confirm(&answers)
+        .complete_restore()
         .map_err(|_| anyhow::anyhow!("confirm public native vault failed"))
 }
 
@@ -121,7 +116,7 @@ pub fn verify_response_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_protocol::{Message, ReviewHash};
+    use vault_protocol::ReviewHash;
 
     #[test]
     fn current_profiles_verify_original_signatures_and_reject_cross_request_responses() {
@@ -140,31 +135,31 @@ mod tests {
     #[test]
     fn changed_review_or_original_signature_cannot_verify() {
         for profile in NativeProducerProfile::ALL {
-            let Message::SigningResponse(mut response) = Message::decode_for_ur_type(
-                vault_protocol::UrMessageType::SignResponse.as_str(),
+            let request =
+                vault_protocol::signing_round::SigningRoundRequest::decode(profile.request_bytes())
+                    .unwrap();
+            let response = vault_protocol::signing_round::SigningRoundResponse::decode(
                 profile.response_bytes(),
             )
-            .unwrap() else {
-                panic!("ordinary response")
-            };
-            let correct = response.review_hash;
-            response.review_hash = ReviewHash::new([0; 32]);
-            assert!(
-                verify_response(
-                    profile,
-                    &Message::SigningResponse(response.clone()).encode().unwrap()
-                )
-                .is_err()
-            );
-            response.review_hash = correct;
-            response.signatures[0].signature[0] ^= 1;
-            assert!(
-                verify_response(
-                    profile,
-                    &Message::SigningResponse(response).encode().unwrap()
-                )
-                .is_err()
-            );
+            .unwrap();
+            let wrong_review = vault_protocol::signing_round::SigningRoundResponse::new(
+                &request,
+                ReviewHash::new([0; 32]),
+                response.accepted_prefix_digest(),
+                response.children().to_vec(),
+            )
+            .unwrap();
+            assert!(verify_response(profile, &wrong_review.encode().unwrap()).is_err());
+            let mut signatures = response.children()[0].signatures().to_vec();
+            signatures[0].signature[0] ^= 1;
+            let wrong_signature = vault_protocol::signing_round::SigningRoundResponse::new(
+                &request,
+                response.aggregate_review_hash(),
+                response.accepted_prefix_digest(),
+                vec![vault_protocol::signing_round::SigningRoundResponseItem::new(signatures)],
+            )
+            .unwrap();
+            assert!(verify_response(profile, &wrong_signature.encode().unwrap()).is_err());
         }
     }
 

@@ -16,17 +16,6 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
-        Some("fee-review-projections") => {
-            let source = args.next().map(PathBuf::from).context("source tree")?;
-            let destination = args
-                .next()
-                .map(PathBuf::from)
-                .context("fresh destination")?;
-            if args.next().is_some() {
-                bail!("usage: vault-test-host fee-review-projections <source> <destination>");
-            }
-            vault_test_host::schema2_review::write_fee_warning_projections(&source, &destination)
-        }
         Some("byte-boundary-fixtures") => {
             let destination = args
                 .next()

@@ -365,9 +365,9 @@ mod tests {
 
     fn fixture() -> Message {
         Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignRequest.as_str(),
+            vault_protocol::UrMessageType::RoundRequest.as_str(),
             include_bytes!(
-                "../../../fixtures/producer-contract/immediate-migration-17-inputs/legacy-request.cbor"
+                "../../../fixtures/native-immediate-producer/test-immediate-17/request.cbor"
             ),
         )
         .unwrap()

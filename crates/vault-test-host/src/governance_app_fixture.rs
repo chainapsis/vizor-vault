@@ -24,9 +24,7 @@ use vault_protocol::{
 };
 
 use crate::{
-    native_producer_corpus::{
-        historical_orchard_transparent_projection, validate_historical_captured_account_identity,
-    },
+    native_producer_corpus::validate_captured_account_identity,
     signing_round_verification_fixture::CapturedSigningRoundVerification,
 };
 
@@ -160,11 +158,9 @@ fn verify_source() -> Result<String> {
                 Message::AccountExport(captured_pairing.clone()).encode()? == f.pairing,
                 "recoverable pairing is not canonical"
             );
-            let historical = historical_orchard_transparent_projection(&authenticated_pairing)?;
-            validate_historical_captured_account_identity(
+            validate_captured_account_identity(
                 "recoverable voting",
                 &captured_pairing,
-                &historical,
                 &authenticated_pairing,
             )?;
             ensure!(

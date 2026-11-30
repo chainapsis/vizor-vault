@@ -58,7 +58,8 @@ fn fixture_for(
         .encode(&network);
     cases.push(json!({"name":"internal_change","address":internal,"ownership":"internal"}));
     let original: serde_json::Value = serde_json::from_slice(review_bytes)?;
-    cases.push(json!({"name":"other_account","address":original["external"]["address"],"ownership":"not_owned"}));
+    let external=original["outputs"].as_array().context("current payment outputs")?.iter().find(|o|o["role"]=="external_payment").context("external payment receiver")?["address"].as_str().context("external address")?;
+    cases.push(json!({"name":"other_account","address":external,"ownership":"not_owned"}));
     let other = UnifiedSpendingKey::from_seed(
         &network,
         &crate::fixture::SYNTHETIC_VAULT_SEED,

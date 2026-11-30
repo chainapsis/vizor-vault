@@ -20,23 +20,14 @@ use pczt::{
         signer::{Signer, SpendAuthSignature, extract_orchard_spend_auth_signatures},
     },
 };
-use sha2::{Digest, Sha256};
 use vault_core::{
-    AccountContext,
     native_vault::{VaultDraft, VaultMaterial},
-    spend_v2::{
-        OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendReviewV2, ValidatedSpendV2,
-        preflight_spend_v2, review_hash_for_account_projection_for_test,
-    },
+    spend_v2::{OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendReviewV2, ValidatedSpendV2},
 };
 use vault_protocol::{AccountExport, ActionSignature, Message, NetworkId, PoolId, SigningRequest};
-use zcash_address::unified::{Encoding, Fvk, Ufvk};
-use zcash_keys::keys::{UnifiedFullViewingKey, UnifiedSpendingKey};
-use zcash_protocol::consensus::{Network, Parameters};
-use zip32::AccountId;
 
 use crate::{
-    fixture::{SYNTHETIC_VAULT_SEED, txid_from_io_finalized_pczt},
+    fixture::txid_from_io_finalized_pczt,
     native_producer_finalization::{
         FinalizedProvenTransaction, verify_and_finalize_bound_proven_original,
         verify_bound_signed_proven,
@@ -220,13 +211,6 @@ fn load_staged_corpus(root: &Path, case: NativeCorpusCase) -> CorpusBytes {
         .expect("native corpus case index")]
 }
 
-pub(crate) fn index_sha256() -> Option<String> {
-    let root = std::env::var_os("VAULT_PROTOCOL_V1_STAGED_ROOT")?;
-    let bytes =
-        fs::read(Path::new(&root).join("fixtures/native-producer-roundtrip/INDEX.json")).ok()?;
-    Some(hex::encode(Sha256::digest(bytes)))
-}
-
 fn load_staged_case(root: &Path, case: NativeCorpusCase) -> CorpusBytes {
     let directory = root
         .join("fixtures/native-producer-roundtrip")
@@ -252,14 +236,10 @@ fn load_staged_case(root: &Path, case: NativeCorpusCase) -> CorpusBytes {
     }
 }
 
-pub enum NativeCorpusRequest {
-    Legacy(SigningRequest),
-}
-
 pub struct ValidatedNativeCorpusCase {
     pub case: NativeCorpusCase,
-    pub request: NativeCorpusRequest,
-    pub current_request: SigningRequest,
+    pub request: SigningRequest,
+    pub round: vault_protocol::signing_round::SigningRoundRequest,
     pub validated: ValidatedSpendV2,
     pub signatures: Vec<ActionSignature>,
 }
@@ -280,32 +260,29 @@ fn verify_response_signatures(
     fixture: &ValidatedNativeCorpusCase,
     response_bytes: &[u8],
 ) -> Result<Vec<ActionSignature>> {
-    let response = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::SignResponse.as_str(),
-        response_bytes,
-    )?;
+    use vault_core::signing_account::SigningAccountContext;
+    use vault_core::signing_round_verification::prepare_round_zero;
+    use vault_protocol::signing_round::SigningRoundResponse;
+    let account = public_vault_material(case.network())?
+        .account_export()
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let context = SigningAccountContext::from_account_export(&account)?;
+    let response = SigningRoundResponse::decode(response_bytes)?;
     ensure!(
         response.encode()? == response_bytes,
         "non-canonical mobile response"
     );
-    let signatures = match (&fixture.request, response) {
-        (NativeCorpusRequest::Legacy(request), Message::SigningResponse(response)) => {
-            let historical_review_hash = review_hash_for_account_projection_for_test(
-                fixture.validated.review(),
-                request.account_commitment,
-                request.request_digest,
-            )?;
-            if response
-                .verify_binding(request, historical_review_hash)
-                .is_err()
-            {
-                response
-                    .verify_binding(&fixture.current_request, *fixture.validated.review_hash())?;
-            }
-            response.signatures
-        }
-        _ => anyhow::bail!("{} response has the wrong message kind", case.label()),
-    };
+    let prepared = prepare_round_zero(
+        &context,
+        SpendPolicyV2::provisional(case.network()),
+        fixture.round.clone(),
+        crate::round_fixture::limits(),
+    )
+    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    prepared
+        .verify_response(response_bytes)
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let signatures = response.children()[0].signatures().to_vec();
     verify_original_authorization(case, &fixture.validated, &signatures, None)?;
     Ok(signatures)
 }
@@ -334,79 +311,42 @@ fn validate_case_with_policy(
         Message::AccountExport(captured_account.clone()).encode()? == case.account_export_bytes(),
         "non-canonical account export"
     );
-    let historical_account = historical_orchard_transparent_account(case.network())?;
-    validate_historical_captured_account_identity(
-        case.label(),
-        &captured_account,
-        &historical_account,
-        &expected_account,
-    )?;
-    let context = AccountContext::from_account_export(&expected_account)?;
-
+    validate_captured_account_identity(case.label(), &captured_account, &expected_account)?;
+    let context =
+        vault_core::signing_account::SigningAccountContext::from_account_export(&expected_account)?;
     ensure_compact_continuity(case)?;
-    let message = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::SignRequest.as_str(),
-        case.request_bytes(),
-    )?;
+    let round = vault_protocol::signing_round::SigningRoundRequest::decode(case.request_bytes())?;
     ensure!(
-        message.encode()? == case.request_bytes(),
+        round.encode()? == case.request_bytes(),
         "non-canonical request"
     );
-    let (request, current_request, validated) = match message {
-        Message::SigningRequest(request) => {
-            ensure!(
-                request.account_commitment == historical_account.account_commitment,
-                "{} historical request account differs",
-                case.label()
-            );
-            let current_request = SigningRequest::new(
-                request.request_id,
-                request.network,
-                expected_account.account_commitment,
-                request.pczt().to_vec(),
-            )?;
-            let validated = preflight_spend_v2(
-                SpendPolicyV2::provisional(policy_network),
-                current_request.clone(),
-            )?
-            .validate(&context)?;
-            (
-                NativeCorpusRequest::Legacy(request),
-                current_request,
-                validated,
-            )
-        }
-        _ => anyhow::bail!("{} request has the wrong message kind", case.label()),
-    };
-    validate_expected_review(case, validated.review())?;
-    let response = Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::SignResponse.as_str(),
-        case.response_bytes(),
-    )?;
+    ensure!(round.children().len() == 1, "single-member corpus request");
+    let request = round.children()[0].request().clone();
     ensure!(
-        response.encode()? == case.response_bytes(),
-        "non-canonical response"
+        request.account_commitment == expected_account.account_commitment,
+        "current request account differs"
     );
-    let signatures = match (&request, response) {
-        (NativeCorpusRequest::Legacy(request), Message::SigningResponse(response)) => {
-            let historical_review_hash = review_hash_for_account_projection_for_test(
-                validated.review(),
-                request.account_commitment,
-                request.request_digest,
-            )?;
-            response.verify_binding(request, historical_review_hash)?;
-            response.signatures
-        }
-        _ => anyhow::bail!("{} response has the wrong message kind", case.label()),
-    };
-    verify_original_authorization(case, &validated, &signatures, Some(case.signed_pczt()))?;
-    Ok(ValidatedNativeCorpusCase {
+    let validated = context.validate_member(
+        SpendPolicyV2::provisional(policy_network),
+        &request,
+        vault_core::spend_v2::SpendScopeV2::Single,
+    )?;
+    validate_expected_review(case, validated.review())?;
+    let mut result = ValidatedNativeCorpusCase {
         case,
         request,
-        current_request,
+        round,
         validated,
-        signatures,
-    })
+        signatures: Vec::new(),
+    };
+    result.signatures = verify_response_signatures(case, &result, case.response_bytes())?;
+    verify_original_authorization(
+        case,
+        &result.validated,
+        &result.signatures,
+        Some(case.signed_pczt()),
+    )?;
+    Ok(result)
 }
 
 pub(crate) fn validate_captured_account_identity(
@@ -419,103 +359,6 @@ pub(crate) fn validate_captured_account_identity(
         "{label} account identity differs"
     );
     Ok(())
-}
-
-pub(crate) fn validate_historical_captured_account_identity(
-    label: &str,
-    captured: &AccountExport,
-    historical: &AccountExport,
-    authenticated: &AccountExport,
-) -> Result<()> {
-    ensure!(
-        captured == historical,
-        "{label} historical account identity differs"
-    );
-    ensure!(
-        captured.network == authenticated.network
-            && captured.account_index == authenticated.account_index
-            && captured.seed_fingerprint == authenticated.seed_fingerprint,
-        "{label} current account metadata differs"
-    );
-    let params = match captured.network {
-        NetworkId::Mainnet => Network::MainNetwork,
-        NetworkId::Testnet => Network::TestNetwork,
-    };
-    let historical = UnifiedFullViewingKey::decode(&params, &captured.canonical_ufvk)
-        .map_err(|error| anyhow::anyhow!("{label} decode historical account: {error}"))?;
-    let current = UnifiedFullViewingKey::decode(&params, &authenticated.canonical_ufvk)
-        .map_err(|error| anyhow::anyhow!("{label} decode current account: {error}"))?;
-    ensure!(
-        historical.orchard().map(|key| key.to_bytes())
-            == current.orchard().map(|key| key.to_bytes())
-            && historical.transparent().map(|key| key.serialize())
-                == current.transparent().map(|key| key.serialize()),
-        "{label} historical account is not the O/T projection of the current account"
-    );
-    Ok(())
-}
-
-pub(crate) fn historical_orchard_transparent_projection(
-    authenticated: &AccountExport,
-) -> Result<AccountExport> {
-    let params = match authenticated.network {
-        NetworkId::Mainnet => Network::MainNetwork,
-        NetworkId::Testnet => Network::TestNetwork,
-    };
-    let current = UnifiedFullViewingKey::decode(&params, &authenticated.canonical_ufvk)
-        .map_err(|error| anyhow::anyhow!("decode current account projection: {error}"))?;
-    let orchard = current
-        .orchard()
-        .context("current account projection has no Orchard key")?;
-    let transparent: [u8; 65] = current
-        .transparent()
-        .context("current account projection has no transparent key")?
-        .serialize()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("current transparent account key length"))?;
-    let canonical_ufvk = Ufvk::try_from_items(vec![
-        Fvk::Orchard(orchard.to_bytes()),
-        Fvk::P2pkh(transparent),
-    ])?
-    .encode(&params.network_type());
-    Ok(AccountExport::new(
-        authenticated.network,
-        authenticated.account_index,
-        authenticated.seed_fingerprint,
-        canonical_ufvk,
-    )?)
-}
-
-pub(crate) fn historical_orchard_transparent_account(network: NetworkId) -> Result<AccountExport> {
-    let params = match network {
-        NetworkId::Mainnet => Network::MainNetwork,
-        NetworkId::Testnet => Network::TestNetwork,
-    };
-    let full = UnifiedSpendingKey::from_seed(&params, &SYNTHETIC_VAULT_SEED, AccountId::ZERO)
-        .map_err(|error| anyhow::anyhow!("derive historical public account: {error:?}"))?
-        .to_unified_full_viewing_key();
-    let orchard = full
-        .orchard()
-        .context("historical account has no Orchard key")?;
-    let transparent: [u8; 65] = full
-        .transparent()
-        .context("historical account has no transparent key")?
-        .serialize()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("historical transparent account key length"))?;
-    let canonical_ufvk = Ufvk::try_from_items(vec![
-        Fvk::Orchard(orchard.to_bytes()),
-        Fvk::P2pkh(transparent),
-    ])?
-    .encode(&params.network_type());
-    let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED)
-        .context("historical public seed fingerprint")?;
-    Ok(AccountExport::new(
-        network,
-        0,
-        vault_protocol::SeedFingerprint::new(fingerprint.to_bytes()),
-        canonical_ufvk,
-    )?)
 }
 
 pub fn verify_and_finalize_case(case: NativeCorpusCase) -> Result<FinalizedProvenTransaction> {
@@ -595,13 +438,9 @@ fn public_vault_material(network: NetworkId) -> Result<VaultMaterial> {
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, network)
         .map_err(|_| anyhow::anyhow!("restore public native vault failed"))?;
-    let answers = draft
-        .confirmation_positions()
-        .iter()
-        .map(|position| words[*position as usize])
-        .collect::<Vec<_>>();
+
     draft
-        .confirm(&answers)
+        .complete_restore()
         .map_err(|_| anyhow::anyhow!("confirm public native vault failed"))
 }
 
@@ -643,13 +482,9 @@ fn ensure_compact_continuity(case: NativeCorpusCase) -> Result<()> {
 }
 
 fn request_pczt(case: NativeCorpusCase) -> Result<Vec<u8>> {
-    match Message::decode_for_ur_type(
-        vault_protocol::UrMessageType::SignRequest.as_str(),
-        case.request_bytes(),
-    )? {
-        Message::SigningRequest(request) => Ok(request.into_pczt()),
-        _ => anyhow::bail!("wrong request kind"),
-    }
+    let round = vault_protocol::signing_round::SigningRoundRequest::decode(case.request_bytes())?;
+    ensure!(round.children().len() == 1, "single member request");
+    Ok(round.children()[0].request().pczt().to_vec())
 }
 
 fn verify_original_authorization(
@@ -881,7 +716,6 @@ mod tests {
         let case = NativeCorpusCase::MainnetOrdinary;
         let material = public_vault_material(case.network()).unwrap();
         let authenticated = material.account_export().unwrap();
-        let historical = historical_orchard_transparent_account(case.network()).unwrap();
         let Message::AccountExport(captured) = Message::decode_for_ur_type(
             vault_protocol::UrMessageType::Account.as_str(),
             case.account_export_bytes(),
@@ -890,23 +724,12 @@ mod tests {
             panic!("account export")
         };
 
-        validate_historical_captured_account_identity(
-            case.label(),
-            &captured,
-            &historical,
-            &authenticated,
-        )
-        .unwrap();
+        validate_captured_account_identity(case.label(), &captured, &authenticated).unwrap();
         let mut substituted = captured.clone();
         substituted.seed_fingerprint = vault_protocol::SeedFingerprint::new([0; 32]);
         assert!(
-            validate_historical_captured_account_identity(
-                case.label(),
-                &substituted,
-                &historical,
-                &authenticated,
-            )
-            .is_err()
+            validate_captured_account_identity(case.label(), &substituted, &authenticated,)
+                .is_err()
         );
     }
 
@@ -927,19 +750,13 @@ mod tests {
 
     #[test]
     fn responses_cannot_be_substituted_between_cases() {
-        let left = validate_case(NativeCorpusCase::MainnetOrdinary).unwrap();
-        let wrong_response = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignResponse.as_str(),
-            NativeCorpusCase::MainnetSelfPayment.response_bytes(),
-        )
-        .unwrap();
-        let binding = match (&left.request, wrong_response) {
-            (NativeCorpusRequest::Legacy(request), Message::SigningResponse(response)) => {
-                response.verify_binding(request, *left.validated.review_hash())
-            }
-            _ => panic!("unexpected request or response kind"),
-        };
-        assert!(binding.is_err());
+        assert!(
+            verify_case_response(
+                NativeCorpusCase::MainnetOrdinary,
+                NativeCorpusCase::MainnetSelfPayment.response_bytes()
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -949,15 +766,20 @@ mod tests {
             verify_case_response(case, case.response_bytes()).unwrap(),
             2
         );
-        let Message::SigningResponse(mut response) = Message::decode_for_ur_type(
-            vault_protocol::UrMessageType::SignResponse.as_str(),
-            case.response_bytes(),
+        use vault_protocol::signing_round::{SigningRoundResponse, SigningRoundResponseItem};
+        let fixture = validate_case(case).unwrap();
+        let response = SigningRoundResponse::decode(case.response_bytes()).unwrap();
+        let mut signatures = response.children()[0].signatures().to_vec();
+        signatures[0].signature[0] ^= 1;
+        let changed = SigningRoundResponse::new(
+            &fixture.round,
+            response.aggregate_review_hash(),
+            response.accepted_prefix_digest(),
+            vec![SigningRoundResponseItem::new(signatures)],
         )
-        .unwrap() else {
-            panic!("sign-response family")
-        };
-        response.signatures[0].signature[0] ^= 1;
-        let changed = Message::SigningResponse(response).encode().unwrap();
+        .unwrap()
+        .encode()
+        .unwrap();
         assert!(verify_case_response(case, &changed).is_err());
     }
 

@@ -5,9 +5,6 @@ use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
 use vault_protocol::{Message, UrMessageType};
 
-#[path = "current_governance_account.rs"]
-mod current_governance_account;
-
 pub struct Fixture {
     pub manifest: &'static str,
     pub pairing: &'static [u8],
@@ -36,7 +33,6 @@ pub const FIXTURES: [Fixture; 8] = [
 ];
 
 pub fn account(fixture: &Fixture) -> SigningAccountContext {
-    let manifest: Value = serde_json::from_str(fixture.manifest).unwrap();
     let Message::AccountExport(export) =
         Message::decode_for_ur_type(UrMessageType::Account.as_str(), fixture.pairing).unwrap()
     else {
@@ -46,9 +42,7 @@ pub fn account(fixture: &Fixture) -> SigningAccountContext {
         Message::AccountExport(export.clone()).encode().unwrap(),
         fixture.pairing
     );
-    assert!(SigningAccountContext::from_account_export(&export).is_err());
-    let current = current_governance_account::account_export(&manifest, export.network);
-    SigningAccountContext::from_account_export(&current).unwrap()
+    SigningAccountContext::from_account_export(&export).unwrap()
 }
 
 pub fn decorate(fixture: &Fixture, i: usize) -> Vec<u8> {
