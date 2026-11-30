@@ -19,8 +19,15 @@ const CHILD_MIN_ENCODED_BYTES: usize = 70;
 const ROUND_MIN_ENCODED_BYTES: usize = 4;
 const EDGE_MIN_ENCODED_BYTES: usize = 7;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LogicalOperationId([u8; 32]);
+
+// Correlatable digests stay out of diagnostic output.
+impl std::fmt::Debug for LogicalOperationId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("LogicalOperationId").finish_non_exhaustive()
+    }
+}
 
 impl LogicalOperationId {
     pub const fn new(bytes: [u8; 32]) -> Self {
@@ -32,8 +39,16 @@ impl LogicalOperationId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LogicalManifestDigest([u8; 32]);
+
+// Correlatable digests stay out of diagnostic output.
+impl std::fmt::Debug for LogicalManifestDigest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("LogicalManifestDigest")
+            .finish_non_exhaustive()
+    }
+}
 
 impl LogicalManifestDigest {
     pub const fn new(bytes: [u8; 32]) -> Self {

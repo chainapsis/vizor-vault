@@ -488,4 +488,13 @@ fn debug_output_omits_private_payloads() {
     let response = signing_response(vec![signature]);
     let rendered = format!("{response:?}");
     assert!(!rendered.contains("171"), "{rendered}");
+    // Request ID, account commitment, request digest and review hash bytes.
+    for byte in ["17, 17", "18, 18", "19, 19", "20, 20"] {
+        assert!(!rendered.contains(byte), "{rendered}");
+    }
+    assert!(rendered.contains("RequestId(..)"), "{rendered}");
+
+    let rendered = format!("{:?}", batch_request());
+    assert!(!rendered.contains("total_"), "{rendered}");
+    assert!(!rendered.contains("33, 33"), "{rendered}");
 }

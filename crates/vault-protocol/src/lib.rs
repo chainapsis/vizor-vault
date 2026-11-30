@@ -125,8 +125,16 @@ impl TryFrom<u8> for NetworkId {
 
 macro_rules! digest_type {
     ($name:ident) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
         pub struct $name(pub [u8; 32]);
+
+        // Identifiers and digests are correlatable private wallet data, so
+        // diagnostic output names the type without its bytes.
+        impl std::fmt::Debug for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_tuple(stringify!($name)).finish_non_exhaustive()
+            }
+        }
 
         impl $name {
             pub const fn new(bytes: [u8; 32]) -> Self {
@@ -590,7 +598,7 @@ impl IndependentBatchRequestItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct IndependentBatchRequest {
     pub batch_id: BatchId,
     pub network: NetworkId,
@@ -600,6 +608,16 @@ pub struct IndependentBatchRequest {
     pub total_fee_zat: u64,
     pub total_debit_zat: u64,
     pub batch_digest: BatchDigest,
+}
+
+// Batch totals are private wallet data and stay out of diagnostic output.
+impl std::fmt::Debug for IndependentBatchRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IndependentBatchRequest")
+            .field("network", &self.network)
+            .field("items", &self.items)
+            .finish_non_exhaustive()
+    }
 }
 
 impl IndependentBatchRequest {

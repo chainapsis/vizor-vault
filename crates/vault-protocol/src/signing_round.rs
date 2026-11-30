@@ -217,8 +217,15 @@ impl SigningRoundResponseReassembler {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SigningRoundDigest([u8; 32]);
+
+// Correlatable digests stay out of diagnostic output.
+impl std::fmt::Debug for SigningRoundDigest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SigningRoundDigest").finish_non_exhaustive()
+    }
+}
 
 impl SigningRoundDigest {
     pub const fn new(bytes: [u8; 32]) -> Self {
@@ -230,8 +237,16 @@ impl SigningRoundDigest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AcceptedPrefixDigest([u8; 32]);
+
+// Correlatable digests stay out of diagnostic output.
+impl std::fmt::Debug for AcceptedPrefixDigest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("AcceptedPrefixDigest")
+            .finish_non_exhaustive()
+    }
+}
 
 impl AcceptedPrefixDigest {
     pub const fn new(bytes: [u8; 32]) -> Self {
