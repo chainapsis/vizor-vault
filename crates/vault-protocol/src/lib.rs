@@ -176,6 +176,22 @@ pub struct AccountExport {
     pub wallet_start_height: Option<u32>,
 }
 
+// Every owner of an export, including clones and exports rejected by a later
+// builder step, clears its UFVK and display name.
+impl Drop for AccountExport {
+    fn drop(&mut self) {
+        self.canonical_ufvk.zeroize();
+        if let Some(name) = &mut self.display_name {
+            name.zeroize();
+        }
+        #[cfg(test)]
+        record_account_export_drop(
+            self.canonical_ufvk.is_empty()
+                && self.display_name.as_ref().is_none_or(String::is_empty),
+        );
+    }
+}
+
 // Private wallet data (the UFVK, name, commitment, fingerprint and start
 // height) stays out of diagnostic output.
 impl std::fmt::Debug for AccountExport {
@@ -317,6 +333,9 @@ std::thread_local! {
     pub(crate) static UFVK_TEMP_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> = const {
         std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
     };
+    pub(crate) static ACCOUNT_EXPORT_DROPS: std::cell::Cell<SensitiveCleanupStats> = const {
+        std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
+    };
 }
 
 #[cfg(test)]
@@ -331,6 +350,15 @@ pub(crate) fn record_pczt_constructor_cleanup(cleared: bool) {
 #[cfg(test)]
 pub(crate) fn record_action_signature_drop(cleared: bool) {
     ACTION_SIGNATURE_DROPS.with(|stats| {
+        let mut value = stats.get();
+        value.record(cleared);
+        stats.set(value);
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn record_account_export_drop(cleared: bool) {
+    ACCOUNT_EXPORT_DROPS.with(|stats| {
         let mut value = stats.get();
         value.record(cleared);
         stats.set(value);

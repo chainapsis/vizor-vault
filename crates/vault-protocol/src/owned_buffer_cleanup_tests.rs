@@ -498,3 +498,27 @@ fn debug_output_omits_private_payloads() {
     assert!(!rendered.contains("total_"), "{rendered}");
     assert!(!rendered.contains("33, 33"), "{rendered}");
 }
+
+#[test]
+fn account_export_clears_ufvk_and_name_for_every_owner() {
+    let account = AccountExport::new(
+        NetworkId::Testnet,
+        0,
+        SeedFingerprint([0x53; 32]),
+        "owned-sensitive-ufvk".to_owned(),
+    )
+    .unwrap()
+    .with_display_name(Some("Wallet 1".to_owned()))
+    .unwrap();
+    let clone = account.clone();
+    reset(&ACCOUNT_EXPORT_DROPS);
+    drop(clone);
+    drop(account);
+    assert_eq!(
+        stats(&ACCOUNT_EXPORT_DROPS),
+        SensitiveCleanupStats {
+            observed: 2,
+            cleared: 2,
+        }
+    );
+}
