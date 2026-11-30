@@ -1523,7 +1523,11 @@ mod tests {
         assert!(read_private_account_export(&path, NetworkId::Testnet).is_err());
 
         let raw_path = temp.path().join("account.ufvk");
-        fs::write(&raw_path, public_mainnet_pairing().canonical_ufvk).unwrap();
+        fs::write(
+            &raw_path,
+            public_mainnet_pairing().canonical_ufvk.as_bytes(),
+        )
+        .unwrap();
         fs::set_permissions(&raw_path, fs::Permissions::from_mode(0o600)).unwrap();
         let raw = read_private_account_export(&raw_path, NetworkId::Mainnet).unwrap();
         assert_eq!(
