@@ -24,25 +24,46 @@ fn signing_request_clones_clear_owned_payload_and_explicit_transfer_keeps_owners
     assert!(transferred.is_empty());
 }
 #[test]
-fn signing_request_cbor_and_digest_rejections_drop_fully_owned_children() {
-    let encoded = Zeroizing::new(encode_internal_signing_request(&request()).unwrap());
+fn round_cbor_and_digest_rejections_drop_fully_owned_children() {
+    use crate::logical_manifest::{
+        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
+    };
+    use crate::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
+    let child = request();
+    let manifest = LogicalSigningManifest::new(
+        LogicalOperationId::new([1; 32]),
+        child.network,
+        child.account_commitment,
+        vec![LogicalManifestChild::new(
+            0,
+            child.request_id,
+            child.request_digest,
+        )],
+        vec![LogicalManifestRound::new(0, 0, 1)],
+        vec![],
+    )
+    .unwrap();
+    let round =
+        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, child)])
+            .unwrap();
+    let encoded = round.encode_sensitive().unwrap();
     SIGNING_REQUEST_DROPS.with(|count| count.set(0));
-    let decoded = decode_internal_signing_request(&encoded).unwrap();
-    assert_eq!(decoded.pczt(), &[0x53; 64]);
+    let decoded = SigningRoundRequest::decode(&encoded).unwrap();
+    assert_eq!(decoded.children()[0].request.pczt(), &[0x53; 64]);
     drop(decoded);
     assert_eq!(SIGNING_REQUEST_DROPS.with(Cell::get), 1);
     for end in 0..encoded.len() {
-        assert!(decode_internal_signing_request(&encoded[..end]).is_err());
+        assert!(SigningRoundRequest::decode(&encoded[..end]).is_err());
     }
     // Before a complete claimed digest, decoding only borrows incoming bytes.
-    assert_eq!(SIGNING_REQUEST_DROPS.with(Cell::get), 1);
+    let before_changed = SIGNING_REQUEST_DROPS.with(Cell::get);
     let mut changed = encoded.to_vec();
     *changed.last_mut().unwrap() ^= 1;
     assert!(matches!(
-        decode_internal_signing_request(&changed),
-        Err(Error::RequestDigestMismatch)
+        SigningRoundRequest::decode(&changed),
+        Err(Error::InvalidSigningRound("round digest"))
     ));
-    assert_eq!(SIGNING_REQUEST_DROPS.with(Cell::get), 2);
+    assert_eq!(SIGNING_REQUEST_DROPS.with(Cell::get), before_changed + 1);
     assert!(matches!(
         SigningRequest::new(
             RequestId::new([0; 32]),

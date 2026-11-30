@@ -230,10 +230,10 @@ mod tests {
     #[test]
     fn mixed_inputs_are_verified_and_sign_the_exact_original_with_the_base_ask() {
         use crate::spend_v2::{
-            SpendPolicyV2, SpendScopeV2, sign_operation_member, validate_spend_v2,
+            SpendPolicyV2, SpendScopeV2, sign_fixture_member, validate_fixture_member,
         };
         let (request, account, _) = mixed_request();
-        let validated = validate_spend_v2(
+        let validated = validate_fixture_member(
             SpendPolicyV2::provisional(account.network),
             &request,
             &account,
@@ -254,16 +254,16 @@ mod tests {
                 AddressSourceV2::Standard
             ]
         );
-        let wrong_seed = validate_spend_v2(
+        let wrong_seed = validate_fixture_member(
             SpendPolicyV2::provisional(account.network),
             &request,
             &account,
             SpendScopeV2::Single,
         )
         .unwrap();
-        assert!(sign_operation_member(wrong_seed, &[1; 32]).is_err());
+        assert!(sign_fixture_member(wrong_seed, &[1; 32]).is_err());
         let expected_sighash = validated.review().shielded_sighash;
-        let response = sign_operation_member(validated, &[0; 32]).unwrap();
+        let response = sign_fixture_member(validated, &[0; 32]).unwrap();
         assert_eq!(response.signatures.len(), 3);
         let mut original = pczt::Pczt::parse(request.pczt()).unwrap();
         original.resolve_fields().unwrap();
@@ -321,7 +321,7 @@ mod tests {
         value: serde_json::Value,
         account: &AccountContext,
     ) -> Result<crate::spend_v2::ValidatedSpendV2, SpendError> {
-        crate::spend_v2::validate_spend_v2(
+        crate::spend_v2::validate_fixture_member(
             crate::spend_v2::SpendPolicyV2::provisional(account.network),
             &request_from_json(value, account),
             account,
@@ -422,7 +422,7 @@ mod tests {
         foreign.account_commitment.0[0] ^= 1;
         let policy = crate::spend_v2::SpendPolicyV2::provisional(account.network);
         assert!(
-            crate::spend_v2::validate_spend_v2(
+            crate::spend_v2::validate_fixture_member(
                 policy,
                 &request,
                 &foreign,
@@ -433,7 +433,7 @@ mod tests {
         let wrong_network =
             crate::spend_v2::SpendPolicyV2::provisional(vault_protocol::NetworkId::Mainnet);
         assert!(
-            crate::spend_v2::validate_spend_v2(
+            crate::spend_v2::validate_fixture_member(
                 wrong_network,
                 &request,
                 &account,
@@ -444,7 +444,7 @@ mod tests {
         let mut bounded = policy;
         bounded.max_signer_pczt_bytes = 1;
         assert!(
-            crate::spend_v2::validate_spend_v2(
+            crate::spend_v2::validate_fixture_member(
                 bounded,
                 &request,
                 &account,
@@ -455,9 +455,8 @@ mod tests {
     }
 
     #[test]
-    fn raw_duplicate_tags_and_legacy_admission_fail_before_map_collapse() {
+    fn raw_duplicate_tags_fail_before_map_collapse() {
         let (request, _, value) = mixed_request();
-        assert!(crate::bounded::preflight(request.pczt(), vault_protocol::MAX_PCZT_BYTES).is_err());
         assert!(
             crate::bounded::preflight_spend(request.pczt(), vault_protocol::MAX_PCZT_BYTES).is_ok()
         );
@@ -523,7 +522,7 @@ mod tests {
             validated.review().external_payment_zat + validated.review().fee_zat
         );
         assert_eq!(
-            crate::spend_v2::sign_operation_member(validated, &[0; 32])
+            crate::spend_v2::sign_fixture_member(validated, &[0; 32])
                 .unwrap()
                 .signatures
                 .len(),
@@ -644,7 +643,7 @@ mod tests {
             AddressSourceV2::Refund
         );
         assert_eq!(
-            crate::spend_v2::sign_operation_member(validated, &[0; 32])
+            crate::spend_v2::sign_fixture_member(validated, &[0; 32])
                 .unwrap()
                 .signatures
                 .len(),
@@ -666,12 +665,8 @@ mod tests {
             vault_protocol::NetworkId::Testnet,
         )
         .unwrap();
-        let answers = draft
-            .confirmation_positions()
-            .iter()
-            .map(|p| words[*p as usize])
-            .collect::<Vec<_>>();
-        draft.confirm(&answers).unwrap()
+
+        draft.complete_restore().unwrap()
     }
 
     // Retarget the existing public pre-proof fixture with SDK note/key primitives.
@@ -859,7 +854,7 @@ mod tests {
                 prepare_round_zero(identity.signing_account(), policy, round.clone(), limits)
                     .unwrap();
             let prepared = identity
-                .prepare_signing_round_zero(policy, round, limits)
+                .prepare_signing_round_zero(policy, round.clone(), limits)
                 .unwrap();
             let (_, review, _) = prepared.member_reviews_with_hashes().next().unwrap();
             let review = review.payment().unwrap();
@@ -904,13 +899,7 @@ mod tests {
                     [Some(0), Some(0), Some(0)] => path.with_extension("refund.cbor"),
                     _ => path,
                 };
-                std::fs::write(
-                    path,
-                    vault_protocol::Message::SigningRequest(request)
-                        .encode()
-                        .unwrap(),
-                )
-                .unwrap();
+                std::fs::write(path, round.encode().unwrap()).unwrap();
             }
         }
     }

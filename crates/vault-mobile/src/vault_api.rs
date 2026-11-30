@@ -1,8 +1,6 @@
 //! Native-only volatile recovery drafts and authenticated vault payload access.
 
 use super::*;
-#[cfg(test)]
-use vault_core::native_vault::{BackupConfirmation, CONFIRMATION_COUNT};
 use vault_core::native_vault::{
     BackupQuizSnapshot, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial, WORD_COUNT,
     english_word,
@@ -17,16 +15,6 @@ static DRAFT: OnceLock<Mutex<DraftOwner>> = OnceLock::new();
 pub struct VaultBackupCheckResult {
     pub status: VaultNativeStatus,
     pub attempts_remaining: u32,
-}
-
-#[cfg(test)]
-impl VaultBackupCheckResult {
-    fn failure(status: VaultNativeStatus) -> Self {
-        Self {
-            status,
-            attempts_remaining: 0,
-        }
-    }
 }
 
 struct PendingDraft {
@@ -191,74 +179,6 @@ impl DraftOwner {
         }
     }
 
-    #[cfg(test)]
-    fn challenge(
-        &mut self,
-        token: VaultNativeToken,
-        now: Instant,
-    ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
-        let pending = self.current(token, now)?;
-        if pending.provenance == BackupProvenance::Restored {
-            return Err(VaultNativeStatus::BindingMismatch);
-        }
-        Ok(Zeroizing::new(
-            pending.draft.confirmation_positions().to_vec(),
-        ))
-    }
-
-    #[cfg(test)]
-    fn check_confirmation(
-        &mut self,
-        token: VaultNativeToken,
-        answers: &[u16],
-        now: Instant,
-    ) -> Result<VaultBackupCheckResult, VaultNativeStatus> {
-        let pending = self.current_mut(token, now)?;
-        if pending.provenance == BackupProvenance::Restored {
-            return Err(VaultNativeStatus::BindingMismatch);
-        }
-        let outcome = pending
-            .draft
-            .check_confirmation(answers)
-            .map_err(|_| VaultNativeStatus::InvalidInput)?;
-        Ok(match outcome {
-            BackupConfirmation::Matched { attempts_remaining } => VaultBackupCheckResult {
-                status: VaultNativeStatus::Ok,
-                attempts_remaining: u32::from(attempts_remaining),
-            },
-            BackupConfirmation::Mismatch { attempts_remaining } => VaultBackupCheckResult {
-                status: VaultNativeStatus::BackupMismatch,
-                attempts_remaining: u32::from(attempts_remaining),
-            },
-            BackupConfirmation::Exhausted => {
-                // The core erased the entropy; drop only the exact locked owner.
-                self.pending = None;
-                VaultBackupCheckResult::failure(VaultNativeStatus::BackupExhausted)
-            }
-        })
-    }
-
-    #[cfg(test)]
-    fn take_confirmation(
-        &mut self,
-        token: VaultNativeToken,
-        now: Instant,
-    ) -> Result<VaultDraft, VaultNativeStatus> {
-        let pending = self.current(token, now)?;
-        if pending.provenance == BackupProvenance::Restored
-            || !pending.draft.confirmation_verified()
-        {
-            return Err(VaultNativeStatus::BindingMismatch);
-        }
-        let pending = self.pending.take().ok_or(VaultNativeStatus::InvalidLease)?;
-        self.confirming = Some(ConfirmingDraft {
-            token: pending.token,
-            opened_at: now,
-            timeout: DRAFT_TIMEOUT,
-        });
-        Ok(pending.draft)
-    }
-
     fn take_quiz_completion(
         &mut self,
         token: VaultNativeToken,
@@ -421,12 +341,9 @@ pub(super) fn commit_wallet_storage(token: VaultNativeToken) -> Result<(), Vault
 }
 
 #[cfg(test)]
-fn derive_confirmed_payload(
-    draft: VaultDraft,
-    answers: &[u16],
-) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
+fn derive_quiz_payload(draft: VaultDraft) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     let material = draft
-        .confirm(answers)
+        .complete_backup_quiz()
         .map_err(|_| VaultNativeStatus::InvalidInput)?;
     let payload = material
         .protected_payload()
@@ -635,15 +552,6 @@ pub extern "C" fn vault_custody_quiz_return(token: VaultNativeToken) -> VaultNat
         .unwrap_or(VaultNativeStatus::Internal)
 }
 
-#[cfg(test)]
-fn vault_custody_challenge(token: VaultNativeToken) -> VaultNativeFinishResult {
-    let _network_entry = crate::network_api::entry();
-    buffer_result(
-        catch_unwind(|| with_draft(|draft| draft.challenge(token, Instant::now()))?)
-            .unwrap_or(Err(VaultNativeStatus::Internal)),
-    )
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_custody_abort(token: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
@@ -836,20 +744,9 @@ mod tests {
         let draft = if restored {
             owner.take_restore_completion(token, now).unwrap()
         } else {
-            let positions = owner.challenge(token, now).unwrap();
-            let answers = positions
-                .iter()
-                .map(|p| words[*p as usize])
-                .collect::<Vec<_>>();
-            assert_eq!(
-                owner
-                    .check_confirmation(token, &answers, now)
-                    .unwrap()
-                    .status,
-                VaultNativeStatus::Ok
-            );
+            finish_quiz(&mut owner, token, now);
             std::hint::black_box(&mut *owner);
-            owner.take_confirmation(token, now).unwrap()
+            owner.take_quiz_completion(token, now).unwrap()
         };
         let moved_words_match = draft.word_indices().unwrap().as_slice() == words.as_slice();
         // SAFETY: DRAFT's mutex still owns the original live allocation and
@@ -880,19 +777,36 @@ mod tests {
         check_secret_source_slot_after_draft_transfer(true);
     }
 
-    fn confirm(
+    fn finish_quiz(owner: &mut DraftOwner, token: VaultNativeToken, now: Instant) {
+        let words = packet_words(&owner.words(token, now).unwrap());
+        let mut state = owner
+            .quiz_payload(token, now, VaultDraft::begin_backup_quiz)
+            .unwrap();
+        for word in words {
+            let generation = u64::from_be_bytes(state[4..12].try_into().unwrap());
+            let position = state[12..]
+                .chunks_exact(2)
+                .position(|v| u16::from_be_bytes(v.try_into().unwrap()) == word)
+                .unwrap() as u8;
+            state = owner
+                .quiz_payload(token, now, |draft| {
+                    draft.choose_backup_word(generation, position)
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            state[1],
+            vault_core::native_vault::BackupQuizOutcome::Complete as u8
+        );
+    }
+
+    fn complete_creation(
         owner: &mut DraftOwner,
         token: VaultNativeToken,
-        answers: &[u16],
         now: Instant,
     ) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
-        let checked = owner.check_confirmation(token, answers, now)?;
-        if checked.status != VaultNativeStatus::Ok {
-            return Err(checked.status);
-        }
-        let draft = owner.take_confirmation(token, now)?;
-        let payload = derive_confirmed_payload(draft, answers);
-        owner.commit_confirmation(token, payload, now)
+        let draft = owner.take_quiz_completion(token, now)?;
+        owner.commit_confirmation(token, derive_quiz_payload(draft), now)
     }
 
     fn complete_restore(
@@ -970,43 +884,40 @@ mod tests {
         let now = Instant::now();
         let token = owner.begin(None, now).unwrap();
         assert_eq!(
-            owner.take_confirmation(token, now).err(),
+            owner.take_quiz_completion(token, now).err(),
             Some(VaultNativeStatus::BindingMismatch)
         );
         let words = packet_words(&owner.words(token, now).unwrap());
-        let mut positions = owner.challenge(token, now).unwrap();
+        let mut state = owner
+            .quiz_payload(token, now, VaultDraft::begin_backup_quiz)
+            .unwrap();
         for remaining in [2, 1] {
-            let mut wrong = Zeroizing::new(
-                positions
-                    .iter()
-                    .map(|p| words[*p as usize])
-                    .collect::<Vec<_>>(),
-            );
-            wrong[0] = (wrong[0] + 1) % 2048;
-            let result = owner.check_confirmation(token, &wrong, now).unwrap();
-            assert_eq!(result.status, VaultNativeStatus::BackupMismatch);
-            assert_eq!(result.attempts_remaining, remaining);
-            let next = owner.challenge(token, now).unwrap();
-            assert!(next.iter().all(|position| !positions.contains(position)));
-            positions = next;
+            let generation = u64::from_be_bytes(state[4..12].try_into().unwrap());
+            let wrong = state[12..]
+                .chunks_exact(2)
+                .position(|v| u16::from_be_bytes(v.try_into().unwrap()) != words[0])
+                .unwrap() as u8;
+            state = owner
+                .quiz_payload(token, now, |d| d.choose_backup_word(generation, wrong))
+                .unwrap();
+            assert_eq!(state[3], remaining);
             assert_eq!(packet_words(&owner.words(token, now).unwrap()), words);
             assert!(owner.confirming.is_none());
+            assert!(owner.take_quiz_completion(token, now).is_err());
         }
-        let correct = Zeroizing::new(
-            positions
-                .iter()
-                .map(|p| words[*p as usize])
-                .collect::<Vec<_>>(),
-        );
-        for _ in 0..2 {
-            let result = owner.check_confirmation(token, &correct, now).unwrap();
-            assert_eq!(result.status, VaultNativeStatus::Ok);
-            assert_eq!(result.attempts_remaining, 0);
-            assert!(owner.confirming.is_none());
+        for word in words {
+            let generation = u64::from_be_bytes(state[4..12].try_into().unwrap());
+            let correct = state[12..]
+                .chunks_exact(2)
+                .position(|v| u16::from_be_bytes(v.try_into().unwrap()) == word)
+                .unwrap() as u8;
+            state = owner
+                .quiz_payload(token, now, |d| d.choose_backup_word(generation, correct))
+                .unwrap();
         }
-        assert!(confirm(&mut owner, token, &correct, now).is_ok());
+        assert!(complete_creation(&mut owner, token, now).is_ok());
         assert_eq!(
-            owner.check_confirmation(token, &correct, now).err(),
+            owner.take_quiz_completion(token, now).err(),
             Some(VaultNativeStatus::InvalidLease)
         );
     }
@@ -1017,54 +928,31 @@ mod tests {
         let now = Instant::now();
         let token = owner.begin(None, now).unwrap();
         let words = packet_words(&owner.words(token, now).unwrap());
-        let positions = owner.challenge(token, now).unwrap();
-        let mut wrong = Zeroizing::new(
-            positions
-                .iter()
-                .map(|p| (words[*p as usize] + 1) % 2048)
-                .collect::<Vec<_>>(),
-        );
-        for status in [
-            VaultNativeStatus::BackupMismatch,
-            VaultNativeStatus::BackupMismatch,
-            VaultNativeStatus::BackupExhausted,
-        ] {
-            let current = owner.challenge(token, now).unwrap();
-            for (answer, position) in wrong.iter_mut().zip(current.iter()) {
-                *answer = (words[*position as usize] + 1) % 2048;
-            }
-            assert_eq!(
-                owner.check_confirmation(token, &wrong, now).unwrap().status,
-                status
-            );
+        let mut state = owner
+            .quiz_payload(token, now, VaultDraft::begin_backup_quiz)
+            .unwrap();
+        for remaining in [2, 1, 0] {
+            let generation = u64::from_be_bytes(state[4..12].try_into().unwrap());
+            let wrong = state[12..]
+                .chunks_exact(2)
+                .position(|v| u16::from_be_bytes(v.try_into().unwrap()) != words[0])
+                .unwrap() as u8;
+            state = owner
+                .quiz_payload(token, now, |d| d.choose_backup_word(generation, wrong))
+                .unwrap();
+            assert_eq!(state[3], remaining);
         }
-        assert!(owner.pending.is_none() && owner.confirming.is_none());
-        assert_eq!(
-            owner.take_confirmation(token, now).err(),
-            Some(VaultNativeStatus::InvalidLease)
-        );
+        assert!(owner.take_quiz_completion(token, now).is_err());
+        assert_eq!(owner.abort(token, now), VaultNativeStatus::Ok);
         let next = owner.begin(None, now).unwrap();
-        assert_eq!(
-            owner.check_confirmation(token, &wrong, now).err(),
-            Some(VaultNativeStatus::InvalidLease)
+        assert!(
+            owner
+                .quiz_payload(token, now, VaultDraft::begin_backup_quiz)
+                .is_err()
         );
         assert_eq!(owner.abort(token, now), VaultNativeStatus::InvalidLease);
-        wrong[0] = 2048;
-        assert_eq!(
-            owner.check_confirmation(next, &wrong, now).err(),
-            Some(VaultNativeStatus::InvalidInput)
-        );
-        let words = packet_words(&owner.words(next, now).unwrap());
-        let positions = owner.challenge(next, now).unwrap();
-        let answers = Zeroizing::new(
-            positions
-                .iter()
-                .map(|p| words[*p as usize])
-                .collect::<Vec<_>>(),
-        );
-        let result = owner.check_confirmation(next, &answers, now).unwrap();
-        assert_eq!(result.status, VaultNativeStatus::Ok);
-        assert_eq!(result.attempts_remaining, 2);
+        finish_quiz(&mut owner, next, now);
+        assert!(complete_creation(&mut owner, next, now).is_ok());
     }
 
     #[test]
@@ -1072,25 +960,16 @@ mod tests {
         let mut owner = DraftOwner::default();
         let now = Instant::now();
         let token = owner.begin(None, now).unwrap();
-        let word_packet = owner.words(token, now).unwrap();
-        let words = packet_words(&word_packet);
         assert_eq!(
             owner.begin(None, now).err(),
             Some(VaultNativeStatus::Pending)
         );
-        let positions = owner.challenge(token, now).unwrap();
-        assert_eq!(*owner.challenge(token, now).unwrap(), *positions);
-        let answers = Zeroizing::new(
-            positions
-                .iter()
-                .map(|position| words[*position as usize])
-                .collect::<Vec<_>>(),
-        );
-        let payload = confirm(&mut owner, token, &answers, now).unwrap();
+        finish_quiz(&mut owner, token, now);
+        let payload = complete_creation(&mut owner, token, now).unwrap();
         assert_eq!(payload.len(), PAYLOAD_BYTES);
         assert!(VaultMaterial::from_protected_payload(&payload).is_ok());
         assert_eq!(
-            confirm(&mut owner, token, &answers, now).err(),
+            complete_creation(&mut owner, token, now).err(),
             Some(VaultNativeStatus::InvalidLease)
         );
         let next = owner.begin(None, now).unwrap();
@@ -1110,11 +989,13 @@ mod tests {
         let words = words();
         let restored = owner.begin(Some(&words), now).unwrap();
         assert_eq!(
-            owner.challenge(restored, now).err(),
+            owner
+                .quiz_payload(restored, now, VaultDraft::begin_backup_quiz)
+                .err(),
             Some(VaultNativeStatus::BindingMismatch)
         );
         assert_eq!(
-            owner.take_confirmation(restored, now).err(),
+            owner.take_quiz_completion(restored, now).err(),
             Some(VaultNativeStatus::BindingMismatch)
         );
         let payload = complete_restore(&mut owner, restored, now).unwrap();
@@ -1130,7 +1011,11 @@ mod tests {
             owner.take_restore_completion(generated, now).err(),
             Some(VaultNativeStatus::BindingMismatch)
         );
-        assert!(owner.challenge(generated, now).is_ok());
+        assert!(
+            owner
+                .quiz_payload(generated, now, VaultDraft::begin_backup_quiz)
+                .is_ok()
+        );
         assert_eq!(owner.abort(generated, now), VaultNativeStatus::Ok);
     }
 
@@ -1187,7 +1072,7 @@ mod tests {
         // SAFETY: The encoded 24-word region remains readable for the call.
         let restored = unsafe { vault_custody_restore(encoded.as_ptr(), encoded.len()) };
         assert_eq!(restored.status, VaultNativeStatus::Ok);
-        let obsolete_challenge = vault_custody_challenge(restored.lease);
+        let obsolete_challenge = vault_custody_quiz_begin(restored.lease);
         assert_eq!(
             obsolete_challenge.status,
             VaultNativeStatus::BindingMismatch
@@ -1213,9 +1098,9 @@ mod tests {
         assert_eq!(bypass.status, VaultNativeStatus::BindingMismatch);
         assert!(bypass.response.data.is_null());
         assert_eq!(bypass.response.len, 0);
-        let challenge = vault_custody_challenge(created.lease);
+        let challenge = vault_custody_quiz_begin(created.lease);
         assert_eq!(challenge.status, VaultNativeStatus::Ok);
-        assert_eq!(challenge.response.len, CONFIRMATION_COUNT);
+        assert_eq!(challenge.response.len, 22);
         unsafe { vault_mobile_free(challenge.response) };
         assert_eq!(vault_custody_abort(created.lease), VaultNativeStatus::Ok);
         reset_draft();
@@ -1226,38 +1111,18 @@ mod tests {
         let mut owner = DraftOwner::default();
         let now = Instant::now();
         let token = owner.begin(None, now).unwrap();
-        let words = packet_words(&owner.words(token, now).unwrap());
-        let positions = owner.challenge(token, now).unwrap();
-        let mut answers = positions
-            .iter()
-            .map(|position| words[*position as usize])
-            .collect::<Vec<_>>();
-        answers[0] = (answers[0] + 1) % 2048;
         assert_eq!(
-            confirm(&mut owner, token, &answers, now).err(),
-            Some(VaultNativeStatus::BackupMismatch)
+            complete_creation(&mut owner, token, now).err(),
+            Some(VaultNativeStatus::BindingMismatch)
         );
         assert!(owner.pending.is_some());
-        assert_eq!(
-            confirm(&mut owner, token, &answers, now).err(),
-            Some(VaultNativeStatus::BackupMismatch)
-        );
-        assert_eq!(
-            confirm(&mut owner, token, &answers, now).err(),
-            Some(VaultNativeStatus::BackupExhausted)
-        );
-        assert!(owner.pending.is_none());
-        let token = owner.begin(None, now).unwrap();
-        let after_old_deadline = now + DRAFT_TIMEOUT + Duration::from_secs(1);
-        assert!(owner.words(token, after_old_deadline).is_ok());
-        assert_eq!(
-            owner.abort(token, after_old_deadline),
-            VaultNativeStatus::Ok
-        );
-        let token = owner.begin(None, after_old_deadline).unwrap();
+        let later = now + DRAFT_TIMEOUT + Duration::from_secs(1);
+        assert!(owner.words(token, later).is_ok());
+        assert_eq!(owner.abort(token, later), VaultNativeStatus::Ok);
+        let token = owner.begin(None, later).unwrap();
         owner.reset();
         assert_eq!(
-            owner.words(token, now).err(),
+            owner.words(token, later).err(),
             Some(VaultNativeStatus::InvalidLease)
         );
     }
@@ -1277,26 +1142,12 @@ mod tests {
             let mut owner = DraftOwner::default();
             let now = Instant::now();
             let token = owner.begin(None, now).unwrap();
-            let words = packet_words(&owner.words(token, now).unwrap());
-            let positions = owner.challenge(token, now).unwrap();
-            let answers = Zeroizing::new(
-                positions
-                    .iter()
-                    .map(|p| words[*p as usize])
-                    .collect::<Vec<_>>(),
-            );
+            finish_quiz(&mut owner, token, now);
+            let draft = owner.take_quiz_completion(token, now).unwrap();
             assert_eq!(
-                owner
-                    .check_confirmation(token, &answers, now)
-                    .unwrap()
-                    .status,
-                VaultNativeStatus::Ok
+                owner.take_quiz_completion(token, now).err(),
+                Some(VaultNativeStatus::Pending)
             );
-            let draft = owner.take_confirmation(token, now).unwrap();
-            assert!(matches!(
-                owner.take_confirmation(token, now),
-                Err(VaultNativeStatus::Pending)
-            ));
             assert_eq!(
                 owner.begin(None, now).err(),
                 Some(VaultNativeStatus::Pending)
@@ -1312,7 +1163,7 @@ mod tests {
                 _ => assert!(owner.expire(later)),
             }
             let next = owner.begin(None, later).unwrap();
-            let payload = derive_confirmed_payload(draft, &answers);
+            let payload = derive_quiz_payload(draft);
             assert_eq!(
                 owner.commit_confirmation(token, payload, later).err(),
                 Some(VaultNativeStatus::InvalidLease)
@@ -1324,34 +1175,15 @@ mod tests {
     #[test]
     fn generated_confirmation_starts_a_fresh_subordinate_300_second_bound() {
         let now = Instant::now();
-
-        let mut generated = DraftOwner::default();
-        let generated_token = generated.begin(None, now).unwrap();
-        let generated_submit = now + DRAFT_TIMEOUT + Duration::from_secs(1);
-        let words = packet_words(&generated.words(generated_token, generated_submit).unwrap());
-        let positions = generated
-            .challenge(generated_token, generated_submit)
-            .unwrap();
-        let answers = Zeroizing::new(
-            positions
-                .iter()
-                .map(|p| words[*p as usize])
-                .collect::<Vec<_>>(),
-        );
-        assert_eq!(
-            generated
-                .check_confirmation(generated_token, &answers, generated_submit)
-                .unwrap()
-                .status,
-            VaultNativeStatus::Ok
-        );
-        let _generated_draft = generated
-            .take_confirmation(generated_token, generated_submit)
-            .unwrap();
-        let generated_confirming = generated.confirming.as_ref().unwrap();
-        assert_eq!(generated_confirming.opened_at, generated_submit);
-        assert_eq!(generated_confirming.timeout, DRAFT_TIMEOUT);
-        assert!(!generated.expire(generated_submit + DRAFT_TIMEOUT - Duration::from_nanos(1)));
-        assert!(generated.expire(generated_submit + DRAFT_TIMEOUT));
+        let mut owner = DraftOwner::default();
+        let token = owner.begin(None, now).unwrap();
+        let submitted = now + DRAFT_TIMEOUT + Duration::from_secs(1);
+        finish_quiz(&mut owner, token, submitted);
+        let _draft = owner.take_quiz_completion(token, submitted).unwrap();
+        let confirming = owner.confirming.as_ref().unwrap();
+        assert_eq!(confirming.opened_at, submitted);
+        assert_eq!(confirming.timeout, DRAFT_TIMEOUT);
+        assert!(!owner.expire(submitted + DRAFT_TIMEOUT - Duration::from_nanos(1)));
+        assert!(owner.expire(submitted + DRAFT_TIMEOUT));
     }
 }

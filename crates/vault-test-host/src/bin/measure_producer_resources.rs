@@ -276,13 +276,10 @@ fn inspect_request_file(path: &Path, ur_type: vault_protocol::UrMessageType) -> 
 
 fn request_kind(message: &Message) -> Option<&'static str> {
     match message {
-        Message::SigningRequest(_) => Some("signing-request"),
         Message::SigningRoundRequest(_) => Some("signing-round-request"),
-        Message::IndependentBatchRequest(_) => Some("independent-batch-request"),
         Message::AccountExport(_)
-        | Message::SigningResponse(_)
         | Message::SigningRoundResponse(_)
-        | Message::IndependentBatchResponse(_) => None,
+        => None,
     }
 }
 

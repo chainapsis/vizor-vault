@@ -97,7 +97,9 @@ impl SigningAccountContext {
         &self.account_export
     }
 
-    pub(crate) fn validate_member(
+    /// Validates one immutable payment member with the complete canonical
+    /// account viewing context. This grants no approval or signing authority.
+    pub fn validate_member(
         &self,
         policy: SpendPolicyV2,
         request: &vault_protocol::SigningRequest,

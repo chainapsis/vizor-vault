@@ -12,7 +12,6 @@ use rand::{SeedableRng, rngs::StdRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
-use vault_core::multiple_recipient::{MAX_RECIPIENTS, MIN_RECIPIENTS};
 use zcash_note_encryption::try_note_decryption;
 use zcash_primitives::transaction::{
     TxId,
@@ -739,7 +738,7 @@ fn build_independent_batch_item_for_seed_and_network_at_height(
 /// Builds the public maximum-cap software vector for the separate bounded
 /// multiple-recipient profile. It does not alter the frozen ordinary fixture.
 pub fn build_multiple_recipient_fixture() -> Result<MultipleRecipientFixtureBuild> {
-    build_multiple_recipient_fixture_for_count(MAX_RECIPIENTS)
+    build_multiple_recipient_fixture_for_count(MULTIPLE_RECIPIENT_VALUES.len())
 }
 
 /// Builds a fresh synthetic PCZT for one supported recipient count.
@@ -821,7 +820,7 @@ fn build_multiple_recipient_fixture_for_seed_and_network_at_height(
     target_height: u32,
 ) -> Result<MultipleRecipientFixtureBuild> {
     ensure!(
-        (MIN_RECIPIENTS..=MAX_RECIPIENTS).contains(&recipient_count),
+        (2..=MULTIPLE_RECIPIENT_VALUES.len()).contains(&recipient_count),
         "multiple-recipient fixture count is outside the supported range"
     );
     let params = match network {

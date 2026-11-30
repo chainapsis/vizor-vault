@@ -30,30 +30,53 @@ fn signing_response(signatures: Vec<ActionSignature>) -> SigningResponse {
     .unwrap()
 }
 
-fn batch_item(index: u32, fill: u8) -> IndependentBatchRequestItem {
-    IndependentBatchRequestItem::new(
-        index,
-        RequestId([fill; 32]),
-        NetworkId::Testnet,
-        AccountCommitment([0x21; 32]),
-        vec![fill; 32],
-        ReviewHash([fill.wrapping_add(1); 32]),
-        EffectHash([fill.wrapping_add(2); 32]),
-        10,
-        2,
-        12,
+pub(super) fn round_request(request: SigningRequest) -> Message {
+    use crate::logical_manifest::{
+        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
+    };
+    use crate::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
+    let manifest = LogicalSigningManifest::new(
+        LogicalOperationId::new([5; 32]),
+        request.network,
+        request.account_commitment,
+        vec![LogicalManifestChild::new(
+            0,
+            request.request_id,
+            request.request_digest,
+        )],
+        vec![LogicalManifestRound::new(0, 0, 1)],
+        vec![],
     )
-    .unwrap()
+    .unwrap();
+    Message::SigningRoundRequest(Box::new(
+        SigningRoundRequest::round_zero(manifest, vec![SigningRoundRequestChild::new(0, request)])
+            .unwrap(),
+    ))
 }
-
-fn batch_request() -> IndependentBatchRequest {
-    IndependentBatchRequest::new(
-        BatchId([0x21; 32]),
-        NetworkId::Testnet,
-        AccountCommitment([0x21; 32]),
-        vec![batch_item(0, 0x23), batch_item(1, 0x24)],
-    )
-    .unwrap()
+pub(super) fn round_response(signatures: Vec<ActionSignature>) -> Message {
+    use crate::signing_round::{
+        AcceptedPrefixDigest, SigningRoundResponse, SigningRoundResponseItem,
+    };
+    let Message::SigningRoundRequest(request) = round_request(
+        SigningRequest::new(
+            RequestId([1; 32]),
+            NetworkId::Testnet,
+            AccountCommitment([2; 32]),
+            vec![3; 32],
+        )
+        .unwrap(),
+    ) else {
+        unreachable!()
+    };
+    Message::SigningRoundResponse(Box::new(
+        SigningRoundResponse::new(
+            &request,
+            ReviewHash([4; 32]),
+            AcceptedPrefixDigest::new([5; 32]),
+            vec![SigningRoundResponseItem::new(signatures)],
+        )
+        .unwrap(),
+    ))
 }
 
 fn decode(kind: UrMessageType, wire: &[u8]) -> Result<Message, Error> {
@@ -84,48 +107,14 @@ fn current_pczt_leaves_are_zeroizing_cloneable_and_movable() {
         vec![0x30; 31],
     )
     .unwrap();
-    let batch = batch_item(0, 0x31);
     let request_copy = request.clone();
-    let batch_copy = batch.clone();
     assert_eq!(request, request_copy);
-    assert_eq!(batch, batch_copy);
-    let owners: [Zeroizing<Vec<u8>>; 4] = [
+    let owners = [
         Zeroizing::new(request.into_pczt()),
         Zeroizing::new(request_copy.into_pczt()),
-        batch.into_pczt_for_test(),
-        batch_copy.into_pczt_for_test(),
     ];
     assert_eq!(owners[0].as_slice(), &[0x30; 31]);
     assert_eq!(owners[1].as_slice(), &[0x30; 31]);
-    assert_eq!(owners[2].as_slice(), &[0x31; 32]);
-    assert_eq!(owners[3].as_slice(), &[0x31; 32]);
-}
-
-#[test]
-fn batch_pczt_constructor_clears_rejected_owned_input() {
-    reset(&PCZT_CONSTRUCTOR_CLEANUPS);
-    assert!(matches!(
-        IndependentBatchRequestItem::new(
-            0,
-            RequestId([0x42; 32]),
-            NetworkId::Testnet,
-            AccountCommitment([0x21; 32]),
-            vec![0x42; 32],
-            ReviewHash([0x43; 32]),
-            EffectHash([0x44; 32]),
-            10,
-            2,
-            13,
-        ),
-        Err(Error::BatchAmountMismatch)
-    ));
-    assert_eq!(
-        stats(&PCZT_CONSTRUCTOR_CLEANUPS),
-        SensitiveCleanupStats {
-            observed: 1,
-            cleared: 1,
-        }
-    );
 }
 
 #[test]
@@ -172,18 +161,6 @@ fn account_export_clears_owned_ufvk_on_constructor_and_decode_failures() {
 }
 
 #[test]
-fn batch_digest_tamper_preserves_the_typed_validation_error() {
-    let mut wire = Message::IndependentBatchRequest(batch_request())
-        .encode()
-        .unwrap();
-    *wire.last_mut().unwrap() ^= 1;
-    assert!(matches!(
-        decode(UrMessageType::BatchRequest, &wire),
-        Err(Error::BatchDigestMismatch)
-    ));
-}
-
-#[test]
 fn action_signatures_clear_on_success_constructor_failure_and_partial_decode() {
     reset(&ACTION_SIGNATURE_DROPS);
     let response = signing_response(vec![signature(0, 0x71)]);
@@ -216,35 +193,30 @@ fn action_signatures_clear_on_success_constructor_failure_and_partial_decode() {
         }
     );
 
-    let wire = Message::SigningResponse(signing_response(vec![
-        signature(0, 0x78),
-        signature(1, 0x79),
-    ]))
-    .encode()
-    .unwrap();
+    let wire = round_response(vec![signature(0, 0x78), signature(1, 0x79)])
+        .encode()
+        .unwrap();
     reset(&ACTION_SIGNATURE_DROPS);
-    assert!(decode(UrMessageType::SignResponse, &wire[..wire.len() - 1]).is_err());
+    assert!(decode(UrMessageType::RoundResponse, &wire[..wire.len() - 1]).is_err());
     let cleanup = stats(&ACTION_SIGNATURE_DROPS);
     assert_eq!(cleanup.observed, cleanup.cleared);
 }
 
 #[test]
 fn late_noncanonical_signature_order_clears_every_decoded_signature() {
-    let mut wire = Message::SigningResponse(signing_response(vec![
-        signature(0, 0x7a),
-        signature(1, 0x7b),
-    ]))
-    .encode()
-    .unwrap();
+    let mut wire = round_response(vec![signature(0, 0x7a), signature(1, 0x7b)])
+        .encode()
+        .unwrap();
     let mut decoder = minicbor::Decoder::new(&wire);
     let fields = decoder.map().unwrap().unwrap();
     let mut indexes = Vec::new();
     for _ in 0..fields {
         let key = decoder.u8().unwrap();
-        if key != 6 {
+        if key != 10 {
             decoder.skip().unwrap();
             continue;
         }
+        assert_eq!(decoder.array().unwrap(), Some(1));
         assert_eq!(decoder.array().unwrap(), Some(2));
         for _ in 0..2 {
             assert_eq!(decoder.array().unwrap(), Some(3));
@@ -259,7 +231,7 @@ fn late_noncanonical_signature_order_clears_every_decoded_signature() {
     wire[indexes[1]] = 0;
     reset(&ACTION_SIGNATURE_DROPS);
     assert_eq!(
-        decode(UrMessageType::SignResponse, &wire),
+        decode(UrMessageType::RoundResponse, &wire),
         Err(Error::NonCanonicalActionOrder)
     );
     assert_eq!(
@@ -288,7 +260,7 @@ fn signing_round_parent_cleanup_keeps_signature_leaf_cleanup() {
 
 #[test]
 fn current_request_decoders_reject_every_truncation_offset() {
-    let signing = Message::SigningRequest(
+    let signing = round_request(
         SigningRequest::new(
             RequestId([0x82; 32]),
             NetworkId::Testnet,
@@ -299,11 +271,7 @@ fn current_request_decoders_reject_every_truncation_offset() {
     )
     .encode()
     .unwrap();
-    assert_all_truncations_are_rejected(UrMessageType::SignRequest, &signing);
-    let batch = Message::IndependentBatchRequest(batch_request())
-        .encode()
-        .unwrap();
-    assert_all_truncations_are_rejected(UrMessageType::BatchRequest, &batch);
+    assert_all_truncations_are_rejected(UrMessageType::RoundRequest, &signing);
 }
 
 #[test]
@@ -343,36 +311,10 @@ fn signature_count_rejections_clear_every_owned_signature() {
 
 #[test]
 fn response_decoders_clear_completed_signatures_at_all_truncation_offsets() {
-    let signing = Message::SigningResponse(signing_response(vec![
-        signature(0, 0xb1),
-        signature(1, 0xb2),
-    ]))
-    .encode()
-    .unwrap();
-    assert_all_truncations_clear_signatures(UrMessageType::SignResponse, &signing);
-
-    let batch = batch_request();
-    let items = batch
-        .items
-        .iter()
-        .map(|item| IndependentBatchResponseItem {
-            index: item.index,
-            effect_hash: item.effect_hash,
-            response: SigningResponse::new(
-                item.request_id,
-                batch.account_commitment,
-                item.request_digest,
-                item.review_hash,
-                vec![signature(0, 0xb3 + item.index as u8)],
-            )
-            .unwrap(),
-        })
-        .collect();
-    let response = IndependentBatchResponse::new(&batch, items).unwrap();
-    let wire = Message::IndependentBatchResponse(response)
+    let signing = round_response(vec![signature(0, 0xb1), signature(1, 0xb2)])
         .encode()
         .unwrap();
-    assert_all_truncations_clear_signatures(UrMessageType::BatchResponse, &wire);
+    assert_all_truncations_clear_signatures(UrMessageType::RoundResponse, &signing);
 }
 
 #[test]
@@ -395,7 +337,7 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
     assert_eq!(decoded_account.display_name.as_deref(), Some("Vault"));
     let messages = vec![
         account_message,
-        Message::SigningRequest(
+        round_request(
             SigningRequest::new(
                 RequestId([1; 32]),
                 NetworkId::Testnet,
@@ -404,8 +346,7 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
             )
             .unwrap(),
         ),
-        Message::SigningResponse(signing_response(vec![signature(0, 0xc1)])),
-        Message::IndependentBatchRequest(batch_request()),
+        round_response(vec![signature(0, 0xc1)]),
     ];
     for message in messages {
         let mut reference = minicbor::Encoder::new(Vec::new());
@@ -440,29 +381,8 @@ fn current_message_encoding_matches_bounded_and_public_writers() {
 
 #[test]
 fn responses_reject_removed_software_metadata() {
-    let request = batch_request();
-    let items = request
-        .items
-        .iter()
-        .map(|item| IndependentBatchResponseItem {
-            index: item.index,
-            effect_hash: item.effect_hash,
-            response: SigningResponse::new(
-                item.request_id,
-                request.account_commitment,
-                item.request_digest,
-                item.review_hash,
-                vec![signature(0, 7)],
-            )
-            .unwrap(),
-        })
-        .collect();
-    let batch = IndependentBatchResponse::new(&request, items).unwrap();
-    batch.verify_binding(&request).unwrap();
-    for message in [
-        Message::IndependentBatchResponse(batch),
-        Message::SigningResponse(signing_response(vec![signature(0, 7)])),
-    ] {
+    let message = round_response(vec![signature(0, 7)]);
+    {
         let mut bytes = message.encode().unwrap();
         assert_eq!(decode(message.message_type(), &bytes).unwrap(), message);
         bytes[0] += 1;
@@ -481,7 +401,13 @@ fn debug_output_omits_private_payloads() {
     assert!(rendered.contains("action_index: 7"));
     assert!(!rendered.contains("171"), "{rendered}");
 
-    let request = batch_request();
+    let request = SigningRequest::new(
+        RequestId([1; 32]),
+        NetworkId::Testnet,
+        AccountCommitment([2; 32]),
+        vec![35; 32],
+    )
+    .unwrap();
     let rendered = format!("{request:?}");
     assert!(!rendered.contains("35, 35"), "{rendered}");
 
@@ -494,7 +420,7 @@ fn debug_output_omits_private_payloads() {
     }
     assert!(rendered.contains("RequestId(..)"), "{rendered}");
 
-    let rendered = format!("{:?}", batch_request());
+    let rendered = format!("{:?}", round_response(vec![self::signature(0, 0xab)]));
     assert!(!rendered.contains("total_"), "{rendered}");
     assert!(!rendered.contains("33, 33"), "{rendered}");
 }

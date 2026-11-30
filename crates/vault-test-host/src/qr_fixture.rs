@@ -839,21 +839,6 @@ pub fn verify_response_frames(path: &Path, original: &[u8]) -> Result<()> {
     verify_frames(path, original, 6, UrMessageType::SignResponse)
 }
 
-pub fn verify_independent_response_frames(path: &Path, original: &[u8]) -> Result<()> {
-    ensure!(
-        original.len() <= 1536,
-        "response exceeds display input bound"
-    );
-    ensure!(
-        matches!(
-            Message::decode_for_ur_type(UrMessageType::BatchResponse.as_str(), original)?,
-            Message::IndependentBatchResponse(_)
-        ),
-        "expected independent batch response"
-    );
-    verify_frames(path, original, 6, UrMessageType::BatchResponse)
-}
-
 fn verify_frames(
     path: &Path,
     original: &[u8],
@@ -1526,48 +1511,6 @@ mod tests {
         assert!(verify_response_frames(&path, original).is_err());
         fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
         assert!(verify_response_frames(&path, original).is_err());
-    }
-
-    #[test]
-    fn independent_response_frames_require_the_exact_complete_profile() {
-        let original = include_bytes!(
-            "../../vault-mobile/test-fixtures/independent-batch-native-vault/response.cbor"
-        );
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("frames.json");
-        write_message(
-            directory.path(),
-            original,
-            256,
-            UrMessageType::BatchResponse,
-            "IndependentBatchResponse",
-        )
-        .unwrap();
-        verify_independent_response_frames(&path, original).unwrap();
-        assert!(verify_response_frames(&path, original).is_err());
-        assert!(verify_independent_response_frames(&path, ACCOUNT).is_err());
-        assert!(verify_independent_response_frames(&path, &vec![0; 1537]).is_err());
-        assert!(
-            verify_independent_response_frames(
-                &path,
-                include_bytes!("../../../fixtures/native-vault/response.cbor")
-            )
-            .is_err()
-        );
-        let report: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let mut incomplete = report.clone();
-        incomplete["frames"].as_array_mut().unwrap().pop();
-        fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
-        assert!(verify_independent_response_frames(&path, original).is_err());
-        let mut duplicated = report.clone();
-        duplicated["frames"]
-            .as_array_mut()
-            .unwrap()
-            .push(report["frames"][0].clone());
-        fs::write(&path, serde_json::to_vec(&duplicated).unwrap()).unwrap();
-        assert!(verify_independent_response_frames(&path, original).is_err());
-        fs::write(&path, vec![0; 96 * 1024 + 1]).unwrap();
-        assert!(verify_independent_response_frames(&path, original).is_err());
     }
 
     #[test]

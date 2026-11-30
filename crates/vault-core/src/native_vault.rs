@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bip39::{Language, Mnemonic};
 use sha2::{Digest as _, Sha256};
-use subtle::ConstantTimeEq;
 use vault_protocol::{AccountExport, SeedFingerprint};
 use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_protocol::consensus::Parameters as _;
@@ -30,7 +29,6 @@ use backup_quiz::BackupQuiz;
 pub use backup_quiz::{BACKUP_QUIZ_OPTIONS, BackupQuizOutcome, BackupQuizSnapshot};
 
 pub const WORD_COUNT: usize = 24;
-pub const CONFIRMATION_COUNT: usize = 3;
 pub const MAX_CONFIRMATION_ATTEMPTS: u8 = 3;
 pub const PAYLOAD_BYTES: usize = 80;
 const MAGIC: &[u8; 8] = b"VZOFFV1\0";
@@ -55,14 +53,6 @@ pub enum VaultError {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum VaultAddressError {
-    InvalidAddress,
-    UnsupportedReceiverSet,
-    NotOwned,
-    DerivationFailed,
-}
-
-#[derive(Debug, PartialEq, Eq)]
 pub enum VaultSigningRoundFinishError {
     Material(VaultError),
     Round(SigningRoundFinishError),
@@ -71,19 +61,8 @@ pub enum VaultSigningRoundFinishError {
 /// Owns a phrase only while a native backup-confirmation screen is active.
 pub struct VaultDraft {
     material: VaultMaterial,
-    positions: [u8; CONFIRMATION_COUNT],
     origin: VaultDraftOrigin,
-    confirmation_attempts: u8,
-    confirmation_verified: bool,
     quiz: BackupQuiz,
-}
-
-/// Bounded facts only; no expected word or failed-position information.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BackupConfirmation {
-    Matched { attempts_remaining: u8 },
-    Mismatch { attempts_remaining: u8 },
-    Exhausted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -608,111 +587,13 @@ impl VaultDraft {
     fn new(material: VaultMaterial, origin: VaultDraftOrigin) -> Result<Self, VaultError> {
         Ok(Self {
             material,
-            positions: Self::sample_positions(&[])?,
             origin,
-            confirmation_attempts: 0,
-            confirmation_verified: false,
             quiz: BackupQuiz::default(),
         })
     }
 
-    fn sample_positions(excluded: &[u8]) -> Result<[u8; CONFIRMATION_COUNT], VaultError> {
-        let mut positions = [0; CONFIRMATION_COUNT];
-        let mut filled = 0;
-        // Bounded rejection sampling avoids modulo bias and duplicate positions.
-        for _ in 0..128 {
-            let mut sample = Zeroizing::new([0; 1]);
-            getrandom::fill(sample.as_mut()).map_err(|_| VaultError::EntropyUnavailable)?;
-            if sample[0] >= 240 {
-                continue;
-            }
-            let candidate = sample[0] % WORD_COUNT as u8;
-            if !excluded.contains(&candidate) && !positions[..filled].contains(&candidate) {
-                positions[filled] = candidate;
-                filled += 1;
-                if filled == CONFIRMATION_COUNT {
-                    return Ok(positions);
-                }
-            }
-        }
-        Err(VaultError::EntropyUnavailable)
-    }
-
     pub fn word_indices(&self) -> Result<Zeroizing<[u16; WORD_COUNT]>, VaultError> {
-        if self.confirmation_attempts == MAX_CONFIRMATION_ATTEMPTS && !self.confirmation_verified {
-            return Err(VaultError::InvalidConfirmation);
-        }
         self.material.word_indices()
-    }
-
-    pub fn confirmation_positions(&self) -> &[u8; CONFIRMATION_COUNT] {
-        &self.positions
-    }
-
-    /// Checks one complete answer set without releasing the draft or material.
-    /// Attempts belong to this entropy owner, not its native presentation.
-    pub fn check_confirmation(
-        &mut self,
-        answers: &[u16],
-    ) -> Result<BackupConfirmation, VaultError> {
-        if self.origin != VaultDraftOrigin::Created {
-            return Err(VaultError::InvalidDraftProvenance);
-        }
-        if self.confirmation_attempts == MAX_CONFIRMATION_ATTEMPTS && !self.confirmation_verified {
-            return Ok(BackupConfirmation::Exhausted);
-        }
-        if answers.len() != CONFIRMATION_COUNT || answers.iter().any(|word| *word >= 2048) {
-            return Err(VaultError::InvalidConfirmation);
-        }
-        let words = self.material.word_indices()?;
-        let matched = self.answers_match(&words, answers);
-        if self.confirmation_verified && matched {
-            return Ok(BackupConfirmation::Matched {
-                attempts_remaining: MAX_CONFIRMATION_ATTEMPTS - self.confirmation_attempts,
-            });
-        }
-        self.confirmation_verified = false;
-        if self.confirmation_attempts == MAX_CONFIRMATION_ATTEMPTS {
-            self.material.entropy.zeroize();
-            return Ok(BackupConfirmation::Exhausted);
-        }
-        self.confirmation_attempts += 1;
-        let attempts_remaining = MAX_CONFIRMATION_ATTEMPTS - self.confirmation_attempts;
-        if matched {
-            self.confirmation_verified = true;
-            return Ok(BackupConfirmation::Matched { attempts_remaining });
-        }
-        if attempts_remaining == 0 {
-            self.material.entropy.zeroize();
-            Ok(BackupConfirmation::Exhausted)
-        } else {
-            self.positions = Self::sample_positions(&self.positions)?;
-            Ok(BackupConfirmation::Mismatch { attempts_remaining })
-        }
-    }
-
-    pub const fn confirmation_verified(&self) -> bool {
-        self.confirmation_verified
-    }
-
-    fn answers_match(&self, words: &[u16; WORD_COUNT], answers: &[u16]) -> bool {
-        // Callers validate the public length before comparing all three words.
-        // Keep the gathered expected answers inside a zeroizing native owner.
-        let expected = Zeroizing::new(self.positions.map(|position| words[position as usize]));
-        bool::from(expected.as_slice().ct_eq(answers))
-    }
-
-    /// Makes one operation-local copy for atomic slot storage. The original draft
-    /// remains owned until the platform's exact durable document acknowledgement.
-    pub fn prepare_confirmed_storage(&self, answers: &[u16]) -> Result<VaultMaterial, VaultError> {
-        if self.origin != VaultDraftOrigin::Created
-            || !self.confirmation_verified
-            || answers.len() != CONFIRMATION_COUNT
-            || !self.answers_match(&*self.material.word_indices()?, answers)
-        {
-            return Err(VaultError::InvalidConfirmation);
-        }
-        Ok(self.copy_storage_material())
     }
 
     pub fn begin_backup_quiz(&mut self) -> Result<BackupQuizSnapshot, VaultError> {
@@ -785,23 +666,6 @@ impl VaultDraft {
         }
     }
 
-    /// The final transfer remains consuming and independently rechecks answers.
-    pub fn confirm(self, answers: &[u16]) -> Result<VaultMaterial, VaultError> {
-        if (self.origin == VaultDraftOrigin::Created && !self.confirmation_verified)
-            || answers.len() != CONFIRMATION_COUNT
-        {
-            return Err(VaultError::InvalidConfirmation);
-        }
-        let words = self.material.word_indices()?;
-        if !self.answers_match(&words, answers) {
-            return Err(VaultError::InvalidConfirmation);
-        }
-        Ok(self.material)
-    }
-
-    /// Completes only a checksum-validated restore draft without asking the
-    /// user to prove words the user just entered. Creation drafts must still
-    /// pass the ordinary backup-confirmation challenge.
     pub fn complete_restore(self) -> Result<VaultMaterial, VaultError> {
         if self.origin != VaultDraftOrigin::Restored {
             return Err(VaultError::InvalidDraftProvenance);
@@ -1090,29 +954,6 @@ impl VaultMaterial {
         Ok(material)
     }
 
-    pub fn verify_address(
-        &self,
-        address: &str,
-    ) -> Result<crate::AddressOwnership, VaultAddressError> {
-        crate::validate_orchard_only_address_format(self.network, address).map_err(|error| {
-            match error {
-                crate::Error::UnsupportedReceiverSet => VaultAddressError::UnsupportedReceiverSet,
-                _ => VaultAddressError::InvalidAddress,
-            }
-        })?;
-        let seed = self
-            .seed()
-            .map_err(|_| VaultAddressError::DerivationFailed)?;
-        crate::validate_orchard_only_address(self.network, address, seed.as_slice()).map_err(
-            |error| match error {
-                crate::Error::AddressNotOwned => VaultAddressError::NotOwned,
-                crate::Error::UnsupportedReceiverSet => VaultAddressError::UnsupportedReceiverSet,
-                crate::Error::InvalidAddress => VaultAddressError::InvalidAddress,
-                _ => VaultAddressError::DerivationFailed,
-            },
-        )
-    }
-
     /// Completes one approved round after the caller's fresh protected
     /// retrieval. This method does not perform or attest OS authentication.
     pub fn finish_signing_round(
@@ -1222,7 +1063,7 @@ mod tests {
                     bytes,
                 )
                 .unwrap();
-                let validated = spend_v2::validate_spend_v2(
+                let validated = spend_v2::validate_fixture_member(
                     SpendPolicyV2::provisional(network),
                     &request,
                     &account,
@@ -1263,7 +1104,7 @@ mod tests {
                     spend_v2::sign_revalidated_bundle_member_with_keys(member, &keys).unwrap();
                 assert_eq!(signed.signatures.len(), 1);
                 assert_eq!(signed.signatures[0].pool, vault_protocol::PoolId::Sapling);
-                let validated = spend_v2::validate_spend_v2(
+                let validated = spend_v2::validate_fixture_member(
                     SpendPolicyV2::provisional(network),
                     &request,
                     &account,
@@ -1288,8 +1129,7 @@ mod tests {
                     .seed()
                     .unwrap();
                 assert_eq!(
-                    spend_v2::sign_spend_v2(validated.authorize_for_test(), test_seed.as_slice())
-                        .unwrap_err(),
+                    spend_v2::sign_fixture_member(validated, test_seed.as_slice()).unwrap_err(),
                     spend_v2::SpendError::WrongRequestProfile
                 );
             }
@@ -1605,15 +1445,23 @@ mod tests {
             let (all_receivers, _) = decoded
                 .default_address(UnifiedAddressRequest::AllAvailableKeys)
                 .unwrap();
-            assert!(matches!(
-                parsed
-                    .verify_orchard_only_address(&Address::Unified(all_receivers).encode(&params)),
-                Err(crate::Error::UnsupportedReceiverSet)
-            ));
-            let seed = vault.seed().unwrap();
-            let orchard_only =
-                crate::derive_orchard_only_address(network, seed.as_slice(), [0; 11]).unwrap();
-            assert!(parsed.verify_orchard_only_address(&orchard_only).is_ok());
+            assert_eq!(
+                crate::address_check::verify_address(
+                    &parsed,
+                    &Address::Unified(all_receivers).encode(&params),
+                    |_| true
+                )
+                .unwrap()
+                .verdict(),
+                crate::address_check::AddressVerdict::OwnedReceive
+            );
+            let orchard_only = parsed.orchard_receive_address([0; 11]);
+            assert_eq!(
+                crate::address_check::verify_address(&parsed, &orchard_only, |_| true)
+                    .unwrap()
+                    .verdict(),
+                crate::address_check::AddressVerdict::OwnedReceive
+            );
             let restored = confirmed_for_network(&words, network)
                 .into_signing_account_context()
                 .unwrap();
@@ -1683,11 +1531,11 @@ mod tests {
                 NetworkId::Mainnet => "mainnet",
                 NetworkId::Testnet => "testnet",
             };
-            crate::current_account_binding_vectors::assert_vector(
+            crate::wire_binding_vectors::assert_vector(
                 &format!("{label}-sapling-dfvk"),
                 &expected.to_bytes(),
             );
-            crate::current_account_binding_vectors::assert_vector(
+            crate::wire_binding_vectors::assert_vector(
                 &format!("{label}-account-ufvk"),
                 view.account_export().unwrap().canonical_ufvk.as_bytes(),
             );
@@ -1723,31 +1571,29 @@ mod tests {
     }
 
     #[test]
-    fn address_errors_preserve_not_owned_and_unsupported_types() {
+    fn viewing_address_checks_preserve_rotation_foreign_and_malformed_results() {
+        use crate::address_check::{AddressCheckError, AddressVerdict, verify_address};
         let vault = confirmed(&synthetic_words());
+        let account = vault.into_review_context().unwrap();
         let vectors: serde_json::Value = serde_json::from_slice(include_bytes!(
             "../../../fixtures/native-vault/receive-addresses.json"
         ))
         .unwrap();
         for case in vectors["cases"].as_array().unwrap() {
-            let result = vault.verify_address(case["address"].as_str().unwrap());
-            match case["ownership"].as_str().unwrap() {
-                "external" => assert_eq!(result.unwrap().scope, crate::AddressScope::External),
-                "internal" => assert_eq!(result.unwrap().scope, crate::AddressScope::Internal),
-                "not_owned" => assert_eq!(result.err(), Some(VaultAddressError::NotOwned)),
-                _ => unreachable!(),
-            }
+            let result =
+                verify_address(&account, case["address"].as_str().unwrap(), |_| true).unwrap();
+            let expected = match case["ownership"].as_str().unwrap() {
+                "external" => AddressVerdict::OwnedReceive,
+                "internal" => AddressVerdict::OwnedChange,
+                "not_owned" => AddressVerdict::Foreign,
+                _ => panic!("ownership fixture"),
+            };
+            assert_eq!(result.verdict(), expected);
         }
-        assert_eq!(
-            vault
-                .verify_address("tmHQF7bVtsvvFHtLjR2SWUAhKQTSbpNozsc")
-                .err(),
-            Some(VaultAddressError::UnsupportedReceiverSet)
-        );
-        assert_eq!(
-            vault.verify_address("not an address").err(),
-            Some(VaultAddressError::InvalidAddress)
-        );
+        assert!(matches!(
+            verify_address(&account, "not an address", |_| true),
+            Err(AddressCheckError::NotAdmitted)
+        ));
     }
 
     fn synthetic_words() -> [u16; WORD_COUNT] {
@@ -1826,216 +1672,81 @@ mod tests {
         ));
     }
 
+    fn complete_quiz_for_test(draft: &mut VaultDraft) {
+        let words = draft.word_indices().unwrap();
+        let mut state = draft.begin_backup_quiz().unwrap();
+        for index in 0..WORD_COUNT {
+            assert_eq!(state.index as usize, index);
+            assert!(draft.prepare_quiz_confirmed_storage().is_err());
+            let position = state
+                .options
+                .iter()
+                .position(|word| *word == words[index])
+                .unwrap() as u8;
+            state = draft
+                .choose_backup_word(state.generation, position)
+                .unwrap();
+        }
+        assert_eq!(state.outcome, BackupQuizOutcome::Complete);
+    }
+
     #[test]
-    fn prepared_storage_material_requires_approval_and_does_not_consume_draft() {
+    fn prepared_quiz_storage_requires_every_answer_and_keeps_the_draft() {
         let words = synthetic_words();
         let mut created =
             VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
                 .unwrap();
-        let answers = Zeroizing::new(
-            created
-                .confirmation_positions()
-                .map(|position| words[position as usize]),
-        );
-        assert!(matches!(
-            created.prepare_confirmed_storage(answers.as_slice()),
-            Err(VaultError::InvalidConfirmation)
-        ));
-        assert!(matches!(
-            created.prepare_restored_storage(),
-            Err(VaultError::InvalidDraftProvenance)
-        ));
-        created.check_confirmation(answers.as_slice()).unwrap();
-        let snapshot = created
-            .prepare_confirmed_storage(answers.as_slice())
-            .unwrap();
+        assert!(created.prepare_quiz_confirmed_storage().is_err());
+        assert!(created.prepare_restored_storage().is_err());
+        complete_quiz_for_test(&mut created);
+        let snapshot = created.prepare_quiz_confirmed_storage().unwrap();
         assert_eq!(*created.word_indices().unwrap(), words);
-        let mut wrong = Zeroizing::new(*answers);
-        wrong[0] ^= 1;
-        assert!(matches!(
-            created.prepare_confirmed_storage(wrong.as_slice()),
-            Err(VaultError::InvalidConfirmation)
-        ));
-        let completed = created.confirm(answers.as_slice()).unwrap();
+        let completed = created.complete_backup_quiz().unwrap();
+        let restored = VaultDraft::restore(&words).unwrap();
+        assert!(restored.prepare_quiz_confirmed_storage().is_err());
+        let restore_snapshot = restored.prepare_restored_storage().unwrap();
+        assert_eq!(
+            *snapshot.protected_payload().unwrap(),
+            *restore_snapshot.protected_payload().unwrap()
+        );
         assert_eq!(
             *snapshot.protected_payload().unwrap(),
             *completed.protected_payload().unwrap()
         );
-        let restored = VaultDraft::restore_for_network(&words, NetworkId::Mainnet).unwrap();
-        assert!(matches!(
-            restored.prepare_confirmed_storage(answers.as_slice()),
-            Err(VaultError::InvalidConfirmation)
-        ));
-        let snapshot = restored.prepare_restored_storage().unwrap();
-        assert_eq!(*restored.word_indices().unwrap(), words);
-        let completed = restored.complete_restore().unwrap();
         assert_eq!(
-            *snapshot.protected_payload().unwrap(),
-            *completed.protected_payload().unwrap()
-        );
-    }
-
-    #[test]
-    fn confirmation_has_distinct_positions_and_checks_each_answer() {
-        for wrong in 0..CONFIRMATION_COUNT {
-            let words = synthetic_words();
-            let mut draft =
-                VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
-                    .unwrap();
-            let positions = draft.confirmation_positions();
-            assert!(
-                positions
-                    .iter()
-                    .all(|position| *position < WORD_COUNT as u8)
-            );
-            assert_ne!(positions[0], positions[1]);
-            assert_ne!(positions[0], positions[2]);
-            assert_ne!(positions[1], positions[2]);
-            let mut answers = Zeroizing::new(positions.map(|position| words[position as usize]));
-            answers[wrong] ^= 1;
-            assert_eq!(
-                draft.check_confirmation(answers.as_slice()).unwrap(),
-                BackupConfirmation::Mismatch {
-                    attempts_remaining: 2
-                }
-            );
-            assert_eq!(*draft.word_indices().unwrap(), words);
-        }
-    }
-
-    #[test]
-    fn backup_checks_retain_budget_and_allow_correct_third_then_idempotent_match() {
-        let words = synthetic_words();
-        let mut draft =
-            VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
-                .unwrap();
-        for remaining in [2, 1] {
-            let previous = draft.positions;
-            let mut wrong = Zeroizing::new(previous.map(|p| words[p as usize]));
-            wrong[0] ^= 1;
-            assert_eq!(
-                draft.check_confirmation(wrong.as_slice()).unwrap(),
-                BackupConfirmation::Mismatch {
-                    attempts_remaining: remaining
-                }
-            );
-            assert!(
-                draft
-                    .positions
-                    .iter()
-                    .all(|position| !previous.contains(position))
-            );
-            assert_eq!(
-                draft
-                    .positions
-                    .iter()
-                    .copied()
-                    .collect::<BTreeSet<_>>()
-                    .len(),
-                3
-            );
-            assert_eq!(*draft.word_indices().unwrap(), words);
-        }
-        let correct = Zeroizing::new(draft.positions.map(|p| words[p as usize]));
-        assert_eq!(
-            draft.check_confirmation(correct.as_slice()).unwrap(),
-            BackupConfirmation::Matched {
-                attempts_remaining: 0
-            }
-        );
-        assert_eq!(
-            draft.check_confirmation(correct.as_slice()).unwrap(),
-            BackupConfirmation::Matched {
-                attempts_remaining: 0
-            }
-        );
-        assert!(draft.confirm(correct.as_slice()).is_ok());
-    }
-
-    #[test]
-    fn third_wrong_erases_and_changed_answers_cannot_use_a_verified_draft() {
-        let words = synthetic_words();
-        let make = || {
-            VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
+            *restore_snapshot.protected_payload().unwrap(),
+            *restored
+                .complete_restore()
                 .unwrap()
-        };
-        let mut draft = make();
-        let correct = Zeroizing::new(draft.positions.map(|p| words[p as usize]));
-        let mut wrong = Zeroizing::new(*correct);
-        wrong.iter_mut().for_each(|word| *word ^= 1);
-        for remaining in [2, 1] {
-            assert_eq!(
-                draft.check_confirmation(wrong.as_slice()).unwrap(),
-                BackupConfirmation::Mismatch {
-                    attempts_remaining: remaining
-                }
-            );
-        }
-        assert_eq!(
-            draft.check_confirmation(wrong.as_slice()).unwrap(),
-            BackupConfirmation::Exhausted
+                .protected_payload()
+                .unwrap()
         );
-        assert_eq!(**draft.material.entropy, [0; 32]);
-        assert!(draft.word_indices().is_err());
-        assert_eq!(
-            draft.check_confirmation(correct.as_slice()).unwrap(),
-            BackupConfirmation::Exhausted
-        );
-        assert!(matches!(
-            draft.confirm(correct.as_slice()),
-            Err(VaultError::InvalidConfirmation)
-        ));
-        let mut verified = make();
-        let correct = Zeroizing::new(verified.positions.map(|p| words[p as usize]));
-        assert!(matches!(
-            verified.check_confirmation(correct.as_slice()),
-            Ok(BackupConfirmation::Matched { .. })
-        ));
-        let mut changed = Zeroizing::new(*correct);
-        changed[1] ^= 1;
-        assert!(matches!(
-            verified.confirm(changed.as_slice()),
-            Err(VaultError::InvalidConfirmation)
-        ));
-        let unchecked = make();
-        let correct = Zeroizing::new(unchecked.positions.map(|p| words[p as usize]));
-        assert!(matches!(
-            unchecked.confirm(correct.as_slice()),
-            Err(VaultError::InvalidConfirmation)
-        ));
     }
 
     #[test]
-    fn malformed_checks_preserve_verified_state_and_remaining_budget() {
+    fn exhausted_quiz_cannot_prepare_storage_without_explicit_restart_and_all_answers() {
         let mut draft =
             VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet)
                 .unwrap();
-        let words = synthetic_words();
-        let correct = Zeroizing::new(draft.positions.map(|p| words[p as usize]));
-        assert!(draft.check_confirmation(&[2048; 3]).is_err());
-        assert!(draft.check_confirmation(&[]).is_err());
-        assert_eq!(
-            draft.check_confirmation(correct.as_slice()).unwrap(),
-            BackupConfirmation::Matched {
-                attempts_remaining: 2
-            }
-        );
-        assert!(draft.check_confirmation(&[2048; 3]).is_err());
-        assert_eq!(
-            draft.check_confirmation(correct.as_slice()).unwrap(),
-            BackupConfirmation::Matched {
-                attempts_remaining: 2
-            }
-        );
-        let mut wrong = Zeroizing::new(*correct);
-        wrong[2] ^= 1;
-        assert_eq!(
-            draft.check_confirmation(wrong.as_slice()).unwrap(),
-            BackupConfirmation::Mismatch {
-                attempts_remaining: 1
-            }
-        );
-        assert!(!draft.confirmation_verified());
+        let words = draft.word_indices().unwrap();
+        let mut state = draft.begin_backup_quiz().unwrap();
+        let initial_generation = state.generation;
+        for remaining in (0..MAX_CONFIRMATION_ATTEMPTS).rev() {
+            let wrong = state
+                .options
+                .iter()
+                .position(|word| *word != words[state.index as usize])
+                .unwrap() as u8;
+            state = draft.choose_backup_word(state.generation, wrong).unwrap();
+            assert_eq!(state.remaining, remaining);
+            assert!(draft.prepare_quiz_confirmed_storage().is_err());
+        }
+        assert_eq!(state.outcome, BackupQuizOutcome::Exhausted);
+        assert!(draft.choose_backup_word(initial_generation, 0).is_err());
+        assert!(draft.begin_backup_quiz().is_err());
+        draft.return_to_backup_words().unwrap();
+        complete_quiz_for_test(&mut draft);
+        assert!(draft.prepare_quiz_confirmed_storage().is_ok());
     }
 
     #[test]
@@ -2189,16 +1900,20 @@ mod tests {
             Err(VaultError::InvalidPayload)
         ));
 
-        let mainnet_address = crate::derive_orchard_only_address(
-            NetworkId::Mainnet,
-            mainnet.seed().unwrap().as_slice(),
-            [0; 11],
-        )
-        .unwrap();
-        assert!(mainnet.verify_address(&mainnet_address).is_ok());
+        let mainnet_account = mainnet.into_review_context().unwrap();
+        let testnet_account = testnet.into_review_context().unwrap();
+        let mainnet_address = mainnet_account.orchard_receive_address([0; 11]);
         assert_eq!(
-            testnet.verify_address(&mainnet_address),
-            Err(VaultAddressError::InvalidAddress)
+            crate::address_check::verify_address(&mainnet_account, &mainnet_address, |_| true)
+                .unwrap()
+                .verdict(),
+            crate::address_check::AddressVerdict::OwnedReceive
+        );
+        assert_eq!(
+            crate::address_check::verify_address(&testnet_account, &mainnet_address, |_| true)
+                .unwrap()
+                .verdict(),
+            crate::address_check::AddressVerdict::WrongNetwork
         );
     }
 
@@ -2206,12 +1921,8 @@ mod tests {
     fn generated_entropy_and_recovery_produce_the_same_account() {
         let mut draft = VaultDraft::generate().unwrap();
         let words = draft.word_indices().unwrap();
-        let answers = Zeroizing::new(draft.positions.map(|position| words[position as usize]));
-        assert!(matches!(
-            draft.check_confirmation(answers.as_slice()),
-            Ok(BackupConfirmation::Matched { .. })
-        ));
-        let created = draft.confirm(answers.as_slice()).unwrap();
+        complete_quiz_for_test(&mut draft);
+        let created = draft.complete_backup_quiz().unwrap();
         let recovered = VaultDraft::restore(words.as_slice())
             .unwrap()
             .complete_restore()

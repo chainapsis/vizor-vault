@@ -91,7 +91,7 @@ fn round_request_decoder_is_typed_and_does_not_fall_back_to_sign_request() {
             Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &body),
             Ok(Message::SigningRoundRequest(Box::new(request))),
         );
-        assert!(Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &body).is_err());
+        assert!(Message::decode_for_ur_type("vv-sign-request", &body).is_err());
     }
 }
 
@@ -124,11 +124,7 @@ fn duplicate_fragment_does_not_advance_round_progress() {
 fn round_receiver_rejects_other_current_and_removed_families() {
     let request = &fixture_requests()[0];
     let round = fragments(request, 128);
-    let sign = round[0].replacen(
-        UrMessageType::RoundRequest.as_str(),
-        UrMessageType::SignRequest.as_str(),
-        1,
-    );
+    let sign = round[0].replacen(UrMessageType::RoundRequest.as_str(), "vv-sign-request", 1);
     let legacy = round[0].replacen(UrMessageType::RoundRequest.as_str(), "bytes", 1);
     let mut receiver = UrReassembler::new_for(UrMessageType::RoundRequest);
     assert_eq!(

@@ -12,7 +12,7 @@ use serde_with::{As, Same};
 use thiserror::Error;
 use transparent::{
     address::TransparentAddress,
-    keys::{AccountPrivKey, AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
+    keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
 };
 use vault_protocol::{AccountCommitment, NetworkId};
 use zcash_protocol::{
@@ -22,7 +22,11 @@ use zcash_protocol::{
 use zcash_script::script::Evaluable;
 use zeroize::Zeroize;
 
-use crate::{AccountContext, derive_matching_spending_key, network_params};
+#[cfg(test)]
+use crate::derive_matching_spending_key;
+use crate::{AccountContext, network_params};
+#[cfg(test)]
+use transparent::keys::AccountPrivKey;
 
 const SIGHASH_ALL: u8 = 1;
 const ACCOUNT_INDEX: u32 = 0;
@@ -89,6 +93,7 @@ impl TransparentAccountContext {
 
     /// Verifies that this retained public context belongs to the freshly
     /// selected O+T account before any member in a group is signed.
+    #[cfg(test)]
     pub(crate) fn verify_selected_seed(
         &self,
         ordinary: &AccountContext,
@@ -327,14 +332,14 @@ pub fn classify_transparent_outputs(
         return Err(TransparentInputError::NetworkMismatch);
     }
     let wire = transparent_wire(pczt)?;
-    if wire.outputs.len() > max_outputs {
+    if wire._outputs.len() > max_outputs {
         return Err(TransparentInputError::OutputLimit {
-            actual: wire.outputs.len(),
+            actual: wire._outputs.len(),
             maximum: max_outputs,
         });
     }
     let expected_coin_type = network_params(network).network_type().coin_type();
-    wire.outputs
+    wire._outputs
         .iter()
         .enumerate()
         .map(|(index, output)| {
@@ -384,7 +389,7 @@ pub fn classify_transparent_outputs(
                 action_index: index
                     .try_into()
                     .map_err(|_| TransparentInputError::OutputLimit {
-                        actual: wire.outputs.len(),
+                        actual: wire._outputs.len(),
                         maximum: u32::MAX as usize,
                     })?,
                 value_zat: output.value,
@@ -453,7 +458,8 @@ fn validate_owned_path(
 }
 
 /// Revalidates and signs the exact reviewed transparent input set.
-pub fn sign_transparent_inputs(
+#[cfg(test)]
+pub(crate) fn sign_transparent_inputs(
     network: NetworkId,
     pczt: &Pczt,
     context: &TransparentAccountContext,
@@ -615,8 +621,8 @@ pub(crate) fn verify_transparent_input_signature(
 #[cfg_attr(test, derive(serde::Serialize))]
 struct TransparentBundleWire {
     inputs: Vec<TransparentInputWire>,
-    #[allow(dead_code)]
-    outputs: Vec<TransparentOutputWire>,
+    #[serde(rename = "outputs")]
+    _outputs: Vec<TransparentOutputWire>,
 }
 
 #[derive(Deserialize)]
@@ -652,10 +658,10 @@ struct TransparentOutputWire {
     redeem_script: Option<Vec<u8>>,
     #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
     bip32_derivation: BTreeMap<[u8; 33], Zip32Wire>,
-    #[allow(dead_code)]
-    user_address: Option<String>,
-    #[allow(dead_code)]
-    proprietary: BTreeMap<String, Vec<u8>>,
+    #[serde(rename = "user_address")]
+    _user_address: Option<String>,
+    #[serde(rename = "proprietary")]
+    _proprietary: BTreeMap<String, Vec<u8>>,
 }
 
 #[derive(Deserialize)]
@@ -740,7 +746,7 @@ pub(crate) fn with_public_fixture_transparent_input(
 ) -> Vec<u8> {
     let mut bundle = transparent_wire(template).unwrap();
     bundle.inputs.truncate(1);
-    bundle.outputs.clear();
+    bundle._outputs.clear();
     bundle.inputs[0].value = value_zat;
     let bundle = postcard::to_allocvec(&bundle).unwrap();
     let mut bytes = pczt.clone().serialize().unwrap();
@@ -758,7 +764,7 @@ pub(crate) fn with_public_fixture_internal_change_output(
     child_index: u32,
 ) -> Vec<u8> {
     let mut bundle = transparent_wire(pczt).unwrap();
-    assert_eq!(bundle.outputs.len(), 1);
+    assert_eq!(bundle._outputs.len(), 1);
     let child = NonHardenedChildIndex::from_index(child_index).unwrap();
     let pubkey = context
         .account_pubkey
@@ -769,7 +775,7 @@ pub(crate) fn with_public_fixture_internal_change_output(
         TransparentAddress::from_pubkey(&secp256k1::PublicKey::from_slice(&pubkey).unwrap())
             .script()
             .to_bytes();
-    let output = &mut bundle.outputs[0];
+    let output = &mut bundle._outputs[0];
     output.script_pubkey = script;
     output.bip32_derivation.clear();
     output.bip32_derivation.insert(
@@ -843,21 +849,13 @@ mod tests {
         use crate::native_vault::VaultDraft;
         use zeroize::Zeroizing;
 
-        let mut draft =
+        let draft =
             VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Testnet)
                 .unwrap();
         let words = draft.word_indices().unwrap();
-        let answers = Zeroizing::new(
-            draft
-                .confirmation_positions()
-                .map(|position| words[position as usize]),
-        );
-        draft.check_confirmation(answers.as_slice()).unwrap();
-        let export = draft
-            .confirm(answers.as_slice())
-            .unwrap()
-            .account_export()
-            .unwrap();
+
+        let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Testnet).unwrap();
+        let export = draft.complete_restore().unwrap().account_export().unwrap();
         let signing =
             crate::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
         let ordinary = signing.account_context().clone();
@@ -1056,16 +1054,12 @@ mod tests {
             .unwrap()
             .to_seed_normalized("");
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            let mut vault =
+            let vault =
                 VaultDraft::from_entropy_for_network(Zeroizing::new([0u8; 32]), network).unwrap();
             let words = vault.word_indices().unwrap();
-            let answers = Zeroizing::new(
-                vault
-                    .confirmation_positions()
-                    .map(|position| words[position as usize]),
-            );
-            vault.check_confirmation(answers.as_slice()).unwrap();
-            let vault = vault.confirm(answers.as_slice()).unwrap();
+
+            let vault = VaultDraft::restore_for_network(words.as_slice(), network).unwrap();
+            let vault = vault.complete_restore().unwrap();
             let account = vault.account_export().unwrap();
             let ordinary = AccountContext::from_account_export(&account).unwrap();
             let context = TransparentAccountContext::new(
@@ -1077,18 +1071,13 @@ mod tests {
             .unwrap();
             context.verify_selected_seed(&ordinary, &seed).unwrap();
 
-            let mut foreign_vault =
+            let foreign_vault =
                 VaultDraft::from_entropy_for_network(Zeroizing::new([1u8; 32]), network).unwrap();
             let foreign_words = foreign_vault.word_indices().unwrap();
-            let foreign_answers = Zeroizing::new(
-                foreign_vault
-                    .confirmation_positions()
-                    .map(|position| foreign_words[position as usize]),
-            );
-            foreign_vault
-                .check_confirmation(foreign_answers.as_slice())
+            let foreign_vault = VaultDraft::restore_for_network(foreign_words.as_slice(), network)
+                .unwrap()
+                .complete_restore()
                 .unwrap();
-            let foreign_vault = foreign_vault.confirm(foreign_answers.as_slice()).unwrap();
             let foreign_account = foreign_vault.account_export().unwrap();
             let foreign_ordinary = AccountContext::from_account_export(&foreign_account).unwrap();
             let substituted = TransparentAccountContext::new(

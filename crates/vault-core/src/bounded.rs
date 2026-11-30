@@ -32,18 +32,6 @@ pub(crate) enum PcztPurpose {
     Governance,
 }
 
-pub(crate) fn preflight(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
-    match inspect_purpose_with_mode(bytes, max_bytes, false)? {
-        PcztPurpose::Payment => Ok(()),
-        // Existing callers have payment-only reviews. They cannot sign a
-        // governance marker until the purpose-aware review boundary is ready.
-        PcztPurpose::Governance => Err(Error::Preflight(
-            "governance requires a purpose-aware review".to_owned(),
-        )),
-    }
-}
-
-/// Payment-member validators understand the closed one-time input policy.
 pub(crate) fn preflight_spend(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
     match inspect_purpose(bytes, max_bytes)? {
         PcztPurpose::Payment => Ok(()),
@@ -54,14 +42,6 @@ pub(crate) fn preflight_spend(bytes: &[u8], max_bytes: usize) -> Result<(), Erro
 }
 
 pub(crate) fn inspect_purpose(bytes: &[u8], max_bytes: usize) -> Result<PcztPurpose, Error> {
-    inspect_purpose_with_mode(bytes, max_bytes, true)
-}
-
-fn inspect_purpose_with_mode(
-    bytes: &[u8],
-    max_bytes: usize,
-    one_time_allowed: bool,
-) -> Result<PcztPurpose, Error> {
     if bytes.len() > max_bytes {
         return Err(Error::PcztTooLarge);
     }
@@ -89,11 +69,6 @@ fn inspect_purpose_with_mode(
         .map_err(|e| Error::Preflight(e.to_string()))?;
     if !remaining.is_empty() {
         return Err(Error::Preflight("trailing PCZT bytes".to_owned()));
-    }
-    if state.one_time.get() && !one_time_allowed {
-        return Err(Error::Preflight(
-            "one-time inputs require payment-member validation".to_owned(),
-        ));
     }
     if state.governance.get() && state.one_time.get() {
         return Err(Error::Preflight(
@@ -1036,7 +1011,7 @@ mod tests {
                 inspect_purpose(&bytes, MAX_PCZT_BYTES).unwrap(),
                 PcztPurpose::Governance
             );
-            assert!(preflight(&bytes, MAX_PCZT_BYTES).is_err());
+            assert!(preflight_spend(&bytes, MAX_PCZT_BYTES).is_err());
         }
     }
 
@@ -1127,7 +1102,7 @@ mod tests {
             inspect_purpose(&bytes, MAX_PCZT_BYTES).unwrap(),
             PcztPurpose::Payment
         );
-        preflight(&bytes, MAX_PCZT_BYTES).unwrap();
+        preflight_spend(&bytes, MAX_PCZT_BYTES).unwrap();
     }
 
     #[test]
@@ -1189,11 +1164,11 @@ mod tests {
     #[test]
     fn rejects_trailing_pczt_bytes() {
         let mut bytes = empty_v2_pczt();
-        assert!(preflight(&bytes, MAX_PCZT_BYTES).is_ok());
+        assert!(preflight_spend(&bytes, MAX_PCZT_BYTES).is_ok());
 
         bytes.push(0);
         assert!(matches!(
-            preflight(&bytes, MAX_PCZT_BYTES),
+            preflight_spend(&bytes, MAX_PCZT_BYTES),
             Err(Error::Preflight(message)) if message == "trailing PCZT bytes"
         ));
     }
@@ -1255,14 +1230,14 @@ mod tests {
         let mut bytes = b"PCZT".to_vec();
         bytes.extend_from_slice(&2u32.to_le_bytes());
         bytes.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x0f]);
-        assert!(preflight(&bytes, MAX_PCZT_BYTES).is_err());
+        assert!(preflight_spend(&bytes, MAX_PCZT_BYTES).is_err());
     }
 
     #[test]
     fn rejects_raw_size_before_deserialization() {
         let bytes = vec![0; MAX_PCZT_BYTES + 1];
         assert!(matches!(
-            preflight(&bytes, MAX_PCZT_BYTES),
+            preflight_spend(&bytes, MAX_PCZT_BYTES),
             Err(Error::PcztTooLarge)
         ));
     }

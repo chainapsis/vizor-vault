@@ -1,3 +1,5 @@
+#[path = "support/round_messages.rs"]
+mod round_messages;
 use std::time::Duration;
 
 use vault_protocol::{
@@ -6,7 +8,7 @@ use vault_protocol::{
 };
 
 fn signing_request() -> Message {
-    Message::SigningRequest(
+    round_messages::round(
         SigningRequest::new(
             RequestId([0x11; 32]),
             NetworkId::Testnet,
@@ -18,11 +20,11 @@ fn signing_request() -> Message {
 }
 
 #[test]
-fn current_protocol_has_exactly_seven_distinct_typed_families() {
+fn current_protocol_has_exactly_three_distinct_typed_families() {
     let mut names = UrMessageType::ALL.map(UrMessageType::as_str).to_vec();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), 7);
+    assert_eq!(names.len(), 3);
     assert!(names.iter().all(|name| !name.is_empty()));
 
     for family in UrMessageType::ALL {
@@ -35,6 +37,10 @@ fn current_protocol_has_exactly_seven_distinct_typed_families() {
 fn removed_and_generic_ur_families_are_unsupported_requests() {
     let removed = [
         "ur:bytes/deadbeef",
+        "ur:vv-sign-request/deadbeef",
+        "ur:vv-sign-response/deadbeef",
+        "ur:vv-batch-request/deadbeef",
+        "ur:vv-batch-response/deadbeef",
         "ur:vv-linked-tex-request/deadbeef",
         "ur:vv-linked-tex-response/deadbeef",
         "ur:vv-transparent-operation-request/deadbeef",
@@ -75,11 +81,11 @@ fn old_array_envelopes_are_not_admitted_by_any_current_family() {
 fn typed_body_cannot_be_reinterpreted_as_another_family() {
     let body = signing_request().encode().unwrap();
     assert_eq!(
-        Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &body),
+        Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &body),
         Ok(signing_request()),
     );
     for family in UrMessageType::ALL {
-        if family != UrMessageType::SignRequest {
+        if family != UrMessageType::RoundRequest {
             assert!(
                 Message::decode_for_ur_type(family.as_str(), &body).is_err(),
                 "{} reinterpreted a sign request",
@@ -100,7 +106,20 @@ fn each_typed_family_rejects_an_independent_version_change() {
     body[0] += 1;
     body.splice(1..1, [1, 2]);
     assert_eq!(
-        Message::decode_for_ur_type(UrMessageType::SignRequest.as_str(), &body),
+        Message::decode_for_ur_type(UrMessageType::RoundRequest.as_str(), &body),
         Err(Error::CborShape),
     );
+}
+
+#[test]
+fn round_response_is_a_distinct_current_family() {
+    let response = round_messages::response(
+        &signing_request(),
+        vec![vault_protocol::ActionSignature {
+            pool: vault_protocol::PoolId::Ironwood,
+            action_index: 0,
+            signature: [4; 64],
+        }],
+    );
+    assert_eq!(response.message_type(), UrMessageType::RoundResponse);
 }

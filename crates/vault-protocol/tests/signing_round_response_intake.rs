@@ -93,7 +93,7 @@ fn round_response_decoder_is_typed_and_does_not_fall_back_to_sign_response() {
             Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &body),
             Ok(Message::SigningRoundResponse(Box::new(response))),
         );
-        assert!(Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &body).is_err());
+        assert!(Message::decode_for_ur_type("vv-sign-response", &body).is_err());
     }
 }
 

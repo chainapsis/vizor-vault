@@ -30,8 +30,8 @@ use zcash_protocol::{
 
 use crate::transparent_inputs::{
     ReviewedTransparentInput, ReviewedTransparentOutput, TransparentAccountContext,
-    TransparentOutputClassification, classify_transparent_outputs, sign_transparent_inputs,
-    validate_transparent_inputs, verify_transparent_input_signature,
+    TransparentOutputClassification, classify_transparent_outputs, validate_transparent_inputs,
+    verify_transparent_input_signature,
 };
 #[cfg(feature = "native-vault")]
 use crate::transparent_inputs::{TransparentChildId, sign_transparent_inputs_prepared};
@@ -40,9 +40,10 @@ use crate::verified_facts::{
 };
 use crate::{
     AccountContext, MemoKind, ReviewNetwork, bounded, classify_memo, coin_type, custom,
-    decode_global, derive_matching_spending_key, network_params, orchard_only_address, pczt_verify,
-    transaction_effect_hash,
+    decode_global, network_params, orchard_only_address, pczt_verify, transaction_effect_hash,
 };
+#[cfg(test)]
+use crate::{derive_matching_spending_key, transparent_inputs::sign_transparent_inputs};
 use vault_protocol::{
     ActionSignature, NetworkId, PoolId, RequestDigest, RequestId, ReviewHash, SigningRequest,
     SigningResponse,
@@ -54,7 +55,7 @@ use zeroize::Zeroizing;
 mod sapling_spend;
 pub(crate) use sapling_spend::SaplingKeyScope;
 
-pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 2;
+pub const SPEND_REVIEW_SCHEMA_VERSION: u8 = 3;
 pub const PROVISIONAL_MAX_SIGNER_PCZT_BYTES: usize = 64 * 1024;
 pub const PROVISIONAL_MAX_ACTIONS_PER_POOL: usize = 64;
 pub const PROVISIONAL_MAX_TOTAL_ACTIONS: usize = 128;
@@ -110,7 +111,6 @@ pub struct SpendPolicyV2 {
     pub max_required_signatures: usize,
     pub max_review_items: usize,
     pub max_review_cbor_bytes: usize,
-    allow_dependent: bool,
 }
 
 impl SpendPolicyV2 {
@@ -132,15 +132,7 @@ impl SpendPolicyV2 {
             max_required_signatures: PROVISIONAL_MAX_REQUIRED_SIGNATURES,
             max_review_items: PROVISIONAL_MAX_REVIEW_ITEMS,
             max_review_cbor_bytes: PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
-            allow_dependent: false,
         }
-    }
-
-    #[cfg(any(test, feature = "test-authorization"))]
-    #[allow(dead_code)] // Used by unit tests; never available without the test feature.
-    fn with_test_dependent_authority(mut self) -> Self {
-        self.allow_dependent = true;
-        self
     }
 
     pub(crate) fn validate(self) -> Result<(), SpendError> {
@@ -177,58 +169,6 @@ impl SpendPolicyV2 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpendScopeV2 {
     Single,
-    Dependent(ApprovedDependentScopeV2),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DependentSpendPlanV2 {
-    pub operation_id: [u8; 32],
-    pub parent_effect_hashes: Vec<[u8; 32]>,
-    pub stage_index: u32,
-    pub part_index: u32,
-    pub scheduled_height: u32,
-    pub target_height: u32,
-    pub approved_effect_hash: [u8; 32],
-    pub approved_sighash: [u8; 32],
-    pub allowed_anchor_updates: Vec<DeferredAnchorUpdateV2>,
-}
-
-/// A dependent plan accepted from the trusted native coordinator.
-///
-/// Its fields cannot be constructed or deserialized as an approval. The current
-/// production policy still rejects this scope until the native approval-record
-/// store is integrated.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ApprovedDependentScopeV2 {
-    plan: DependentSpendPlanV2,
-    approval_record_digest: [u8; 32],
-}
-
-impl ApprovedDependentScopeV2 {
-    #[allow(dead_code)] // Root-owned native coordinator will call this after record verification.
-    pub(crate) fn from_trusted_record(
-        plan: DependentSpendPlanV2,
-        approval_record_digest: [u8; 32],
-    ) -> Result<Self, SpendError> {
-        if approval_record_digest == [0; 32] {
-            return Err(SpendError::MissingDependentAuthority);
-        }
-        Ok(Self {
-            plan,
-            approval_record_digest,
-        })
-    }
-
-    fn plan(&self) -> &DependentSpendPlanV2 {
-        &self.plan
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeferredAnchorUpdateV2 {
-    pub pool: ReviewPoolV2,
-    pub action_index: u32,
-    pub nullifier: [u8; 32],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -427,77 +367,25 @@ pub struct SignatureLocationV2 {
 
 pub struct ValidatedSpendV2 {
     exact_pczt: Zeroizing<Vec<u8>>,
+    #[cfg(any(test, feature = "native-vault"))]
     policy: SpendPolicyV2,
     request_id: RequestId,
     account_commitment: vault_protocol::AccountCommitment,
     request_digest: RequestDigest,
     review_hash: ReviewHash,
     account: AccountContext,
+    #[cfg(any(test, feature = "native-vault"))]
     transparent_context: Option<TransparentAccountContext>,
     review: SpendReviewV2,
     verified_facts: VerifiedSpendFactsV2,
 }
 
-/// An exact kind-2 request that passed every account-independent bound and
-/// structural check. It carries no signing or ownership authority.
-pub struct PreflightedSpendV2 {
-    policy: SpendPolicyV2,
-    request: SigningRequest,
-}
-
-impl PreflightedSpendV2 {
-    pub fn request_id(&self) -> &RequestId {
-        &self.request.request_id
-    }
-
-    pub fn request_digest(&self) -> &RequestDigest {
-        &self.request.request_digest
-    }
-
-    pub fn network(&self) -> NetworkId {
-        self.request.network
-    }
-
-    pub fn account_commitment(&self) -> vault_protocol::AccountCommitment {
-        self.request.account_commitment
-    }
-
-    /// Adds authenticated private account context and performs the complete
-    /// ownership, commitment, fee, effect and signature-set validation.
-    pub fn validate(self, account: &AccountContext) -> Result<ValidatedSpendV2, SpendError> {
-        validate_spend_v2(self.policy, &self.request, account, SpendScopeV2::Single)
-    }
-}
-
-/// Performs the bounded, keyless admission used while the camera is active.
-/// The complete validator is deliberately deferred until the camera has been
-/// stopped and protected account material has been freshly retrieved.
-pub fn preflight_spend_v2(
-    policy: SpendPolicyV2,
-    request: SigningRequest,
-) -> Result<PreflightedSpendV2, SpendError> {
-    policy.validate()?;
-    if request.network != policy.network {
-        return Err(SpendError::NetworkMismatch);
-    }
-    let expected_digest = vault_protocol::compute_request_digest(
-        request.request_id,
-        request.network,
-        request.account_commitment,
-        request.pczt(),
-    )
-    .map_err(|e| SpendError::Protocol(e.to_string()))?;
-    if request.request_digest != expected_digest {
-        return Err(SpendError::RequestDigestMismatch);
-    }
-    preflight_spend_bytes(policy, request.pczt())?;
-    Ok(PreflightedSpendV2 { policy, request })
-}
-
+#[cfg(test)]
 fn preflight_spend_bytes(policy: SpendPolicyV2, bytes: &[u8]) -> Result<(), SpendError> {
     preflight_spend_bytes_with_transparent(policy, bytes, false)
 }
 
+#[cfg(test)]
 fn preflight_spend_bytes_with_transparent(
     policy: SpendPolicyV2,
     bytes: &[u8],
@@ -575,19 +463,8 @@ impl ValidatedSpendV2 {
         bytes[0] ^= 1;
         self.review_hash = ReviewHash::new(bytes);
     }
-    #[allow(dead_code)] // Used by the platform adapter once Root wires the native operation.
     pub(crate) fn account_commitment(&self) -> vault_protocol::AccountCommitment {
         self.account_commitment
-    }
-
-    #[cfg(any(test, feature = "test-authorization"))]
-    pub fn authorize_for_test(self) -> AuthorizedSpendV2 {
-        AuthorizedSpendV2 { validated: self }
-    }
-
-    #[allow(dead_code)] // Consumed only by the platform adapter's terminal finish path.
-    pub(crate) fn authorize_native(self) -> AuthorizedSpendV2 {
-        AuthorizedSpendV2 { validated: self }
     }
 }
 
@@ -697,12 +574,9 @@ pub(crate) fn verify_spend_v2_response(
     Ok(())
 }
 
-pub struct AuthorizedSpendV2 {
-    validated: ValidatedSpendV2,
-}
-
+#[cfg(any(test, feature = "native-vault"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct BindingV2 {
+struct RevalidationBinding {
     request_digest: RequestDigest,
     effect_hash: [u8; 32],
     sighash: [u8; 32],
@@ -711,7 +585,8 @@ struct BindingV2 {
     scope: SpendScopeV2,
 }
 
-impl From<&ValidatedSpendV2> for BindingV2 {
+#[cfg(any(test, feature = "native-vault"))]
+impl From<&ValidatedSpendV2> for RevalidationBinding {
     fn from(value: &ValidatedSpendV2) -> Self {
         Self {
             request_digest: value.request_digest,
@@ -780,24 +655,6 @@ impl SpendRequestView for SigningRequest {
         }
         Ok(())
     }
-}
-
-pub fn validate_spend_v2(
-    policy: SpendPolicyV2,
-    request: &SigningRequest,
-    account: &AccountContext,
-    scope: SpendScopeV2,
-) -> Result<ValidatedSpendV2, SpendError> {
-    validate_spend_request(policy, request, account, scope)
-}
-
-fn validate_spend_request<R: SpendRequestView>(
-    policy: SpendPolicyV2,
-    request: &R,
-    account: &AccountContext,
-    scope: SpendScopeV2,
-) -> Result<ValidatedSpendV2, SpendError> {
-    validate_spend_request_with_transparent(policy, request, account, scope, None)
 }
 
 /// The operation owner supplies the paired transparent context explicitly.
@@ -1029,16 +886,11 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
 
     let effect_hash = transaction_effect_hash(pczt.clone())
         .map_err(|e| SpendError::InvalidCommitment(e.to_string()))?;
-    validate_scope(policy, &scope, effect_hash, sighash, &inputs)?;
     let required_signature_count = required.len() as u32;
 
     let global = pczt.global();
     let mut review = SpendReviewV2 {
-        schema_version: if transparent_context.is_some() {
-            3
-        } else {
-            SPEND_REVIEW_SCHEMA_VERSION
-        },
+        schema_version: SPEND_REVIEW_SCHEMA_VERSION,
         request_id: *request.request_id().as_bytes(),
         request_digest: *request.request_digest().as_bytes(),
         network: policy.network.into(),
@@ -1124,31 +976,25 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
 
     Ok(ValidatedSpendV2 {
         exact_pczt: Zeroizing::new(request.pczt().to_vec()),
+        #[cfg(any(test, feature = "native-vault"))]
         policy,
         request_id: request.request_id(),
         account_commitment: request.account_commitment(),
         request_digest: request.request_digest(),
         review_hash,
         account: account.clone(),
+        #[cfg(any(test, feature = "native-vault"))]
         transparent_context: transparent_context.cloned(),
         review,
         verified_facts,
     })
 }
 
-pub fn sign_spend_v2(
-    authorized: AuthorizedSpendV2,
-    seed: &[u8],
-) -> Result<SigningResponse, SpendError> {
-    sign_operation_member(authorized.validated, seed)
-}
-
-pub(crate) fn sign_operation_member(
+#[cfg(test)]
+pub(crate) fn sign_fixture_member(
     validated: ValidatedSpendV2,
     seed: &[u8],
 ) -> Result<SigningResponse, SpendError> {
-    // Scoped proof-key responses belong exclusively to the canonical round
-    // owner. The retired flat response cannot carry this authority.
     if validated
         .required_signatures()
         .iter()
@@ -1156,7 +1002,8 @@ pub(crate) fn sign_operation_member(
     {
         return Err(SpendError::WrongRequestProfile);
     }
-    let signed = sign_validated_spend_v2(validated, seed)?;
+    revalidate_validated_spend(&validated)?;
+    let signed = sign_revalidated_spend(validated, seed)?;
     SigningResponse::new(
         signed.request_id,
         signed.account_commitment,
@@ -1167,10 +1014,15 @@ pub(crate) fn sign_operation_member(
     .map_err(|e| SpendError::Protocol(e.to_string()))
 }
 
+#[cfg(any(test, feature = "native-vault"))]
 pub(crate) struct SignedSpendV2 {
+    #[cfg(test)]
     pub(crate) request_id: RequestId,
+    #[cfg(test)]
     pub(crate) account_commitment: vault_protocol::AccountCommitment,
+    #[cfg(test)]
     pub(crate) request_digest: RequestDigest,
+    #[cfg(test)]
     pub(crate) review_hash: ReviewHash,
     pub(crate) signatures: Vec<ActionSignature>,
 }
@@ -1197,14 +1049,6 @@ impl RevalidatedBundleMember {
     }
 }
 
-fn sign_validated_spend_v2(
-    validated: ValidatedSpendV2,
-    seed: &[u8],
-) -> Result<SignedSpendV2, SpendError> {
-    revalidate_validated_spend(&validated)?;
-    sign_revalidated_spend(validated, seed)
-}
-
 #[cfg(feature = "native-vault")]
 pub(crate) fn revalidate_bundle_member_with_context(
     validated: ValidatedSpendV2,
@@ -1226,13 +1070,14 @@ pub(crate) fn revalidate_bundle_member_with_context(
     Ok(RevalidatedBundleMember { validated: fresh })
 }
 
+#[cfg(any(test, feature = "native-vault"))]
 fn revalidate_validated_spend(
     validated: &ValidatedSpendV2,
 ) -> Result<ValidatedSpendV2, SpendError> {
     if ReviewHash::new(hash_review(&validated.review)?) != validated.review_hash {
         return Err(SpendError::ReviewBinding);
     }
-    let expected = BindingV2::from(validated);
+    let expected = RevalidationBinding::from(validated);
     let request = SigningRequest::new(
         validated.request_id,
         validated.policy.network,
@@ -1247,7 +1092,7 @@ fn revalidate_validated_spend(
         validated.review.scope.clone(),
         validated.transparent_context.as_ref(),
     )?;
-    if BindingV2::from(&fresh) != expected {
+    if RevalidationBinding::from(&fresh) != expected {
         return Err(SpendError::ReviewBinding);
     }
 
@@ -1332,6 +1177,7 @@ pub(crate) fn bundle_sign_observer() -> usize {
     BUNDLE_SIGN_OBSERVER.with(std::cell::Cell::get)
 }
 
+#[cfg(test)]
 fn sign_revalidated_spend(
     validated: ValidatedSpendV2,
     seed: &[u8],
@@ -1358,6 +1204,7 @@ fn sign_revalidated_spend(
     finish_revalidated_spend(validated, pczt, &ask, transparent_signatures, Vec::new())
 }
 
+#[cfg(any(test, feature = "native-vault"))]
 fn finish_revalidated_spend(
     validated: ValidatedSpendV2,
     pczt: Pczt,
@@ -1408,9 +1255,13 @@ fn finish_revalidated_spend(
     }
 
     Ok(SignedSpendV2 {
+        #[cfg(test)]
         request_id: validated.request_id,
+        #[cfg(test)]
         account_commitment: validated.account_commitment,
+        #[cfg(test)]
         request_digest: validated.request_digest,
+        #[cfg(test)]
         review_hash: validated.review_hash,
         signatures,
     })
@@ -1418,6 +1269,7 @@ fn finish_revalidated_spend(
 
 /// Shared signing primitive for already fully revalidated member purposes.
 /// Admission and fresh selected-account verification remain with the owner.
+#[cfg(any(test, feature = "native-vault"))]
 pub(crate) fn sign_shielded_actions(
     pczt: Pczt,
     required: &[SignatureLocationV2],
@@ -1441,6 +1293,7 @@ pub(crate) fn sign_shielded_actions(
     Ok(signer.finish())
 }
 
+#[cfg(any(test, feature = "native-vault"))]
 pub(crate) fn shielded_action_signature(
     signed: &Pczt,
     location: &SignatureLocationV2,
@@ -1506,7 +1359,7 @@ fn validate_global(policy: SpendPolicyV2, pczt: &Pczt) -> Result<(), SpendError>
 fn validate_shape_limits(
     policy: SpendPolicyV2,
     pczt: &Pczt,
-    scope: &SpendScopeV2,
+    _scope: &SpendScopeV2,
 ) -> Result<(), SpendError> {
     let orchard = pczt.orchard().actions().len();
     let ironwood = pczt.ironwood().actions().len();
@@ -1530,31 +1383,13 @@ fn validate_shape_limits(
     let ironwood_items = ironwood
         .checked_mul(2)
         .ok_or(SpendError::ResourceReviewItems)?;
-    let mut review_items = orchard_items
+    let review_items = orchard_items
         .checked_add(ironwood_items)
         .and_then(|value| value.checked_add(sapling_spends))
         .and_then(|value| value.checked_add(sapling_outputs))
         .and_then(|value| value.checked_add(transparent_inputs))
         .and_then(|value| value.checked_add(transparent_outputs))
         .ok_or(SpendError::ResourceReviewItems)?;
-    if let SpendScopeV2::Dependent(approved) = scope {
-        if !policy.allow_dependent {
-            return Err(SpendError::DependentNotEnabled);
-        }
-        if *pczt.global().tx_version() != V6_TX_VERSION {
-            return Err(SpendError::DependentRequiresV6);
-        }
-        let plan = approved.plan();
-        review_items = review_items
-            .checked_add(plan.parent_effect_hashes.len())
-            .and_then(|value| value.checked_add(plan.allowed_anchor_updates.len()))
-            .ok_or(SpendError::ResourceReviewItems)?;
-        if plan.parent_effect_hashes.len() > policy.max_review_items
-            || plan.allowed_anchor_updates.len() > policy.max_required_signatures
-        {
-            return Err(SpendError::ResourceReviewItems);
-        }
-    }
     if review_items > policy.max_review_items {
         return Err(SpendError::ResourceReviewItems);
     }
@@ -2218,79 +2053,10 @@ fn sum_outputs(outputs: &[SpendOutputV2], pool: ReviewPoolV2) -> Result<u64, Spe
         .ok_or(SpendError::Overflow)
 }
 
-fn validate_scope(
-    policy: SpendPolicyV2,
-    scope: &SpendScopeV2,
-    effect_hash: [u8; 32],
-    sighash: [u8; 32],
-    inputs: &[SpendInputV2],
-) -> Result<(), SpendError> {
-    match scope {
-        SpendScopeV2::Single => Ok(()),
-        SpendScopeV2::Dependent(approved) => {
-            if !policy.allow_dependent {
-                return Err(SpendError::DependentNotEnabled);
-            }
-            let dependent = approved.plan();
-            if dependent.operation_id == [0; 32]
-                || dependent.parent_effect_hashes.is_empty()
-                || dependent.allowed_anchor_updates.is_empty()
-            {
-                return Err(SpendError::MissingDependentAuthority);
-            }
-            if dependent.approved_effect_hash != effect_hash
-                || dependent.approved_sighash != sighash
-            {
-                return Err(SpendError::DeferredMutation);
-            }
-            let mut actual = inputs
-                .iter()
-                .filter(|input| input.authorization == InputAuthorizationV2::Required)
-                .map(|input| (input.pool as u8, input.action_index, input.nullifier))
-                .collect::<Vec<_>>();
-            let mut allowed = dependent
-                .allowed_anchor_updates
-                .iter()
-                .map(|update| (update.pool as u8, update.action_index, update.nullifier))
-                .collect::<Vec<_>>();
-            actual.sort_unstable();
-            allowed.sort_unstable();
-            allowed.dedup();
-            if actual != allowed {
-                return Err(SpendError::DependentAuthorityMismatch);
-            }
-            Ok(())
-        }
-    }
-}
-
-/// Hashes historical public-fixture review identity fields without admitting
-/// that historical account profile or granting signing authority.
-///
-/// The fixture caller must independently establish that the current account
-/// and frozen account have the same transaction viewing keys. Economic facts
-/// are retained from complete current-account validation; only the old account
-/// commitment and its request digest are projected for the old response check.
-#[cfg(any(test, feature = "test-authorization"))]
-pub fn review_hash_for_account_projection_for_test(
-    review: &SpendReviewV2,
-    account_commitment: vault_protocol::AccountCommitment,
-    request_digest: vault_protocol::RequestDigest,
-) -> Result<vault_protocol::ReviewHash, SpendError> {
-    let mut historical = review.clone();
-    historical.account_commitment = *account_commitment.as_bytes();
-    historical.request_digest = *request_digest.as_bytes();
-    hash_review(&historical).map(vault_protocol::ReviewHash::new)
-}
-
 fn hash_review(review: &SpendReviewV2) -> Result<[u8; 32], SpendError> {
     let encoded = encode_review_cbor(review)?;
     let mut hasher = Sha256::new();
-    hasher.update(if review.schema_version == 3 {
-        b"zcash-offline-signer/spend-review/v3".as_slice()
-    } else {
-        b"zcash-offline-signer/spend-review/v2".as_slice()
-    });
+    hasher.update(b"zcash-offline-signer/spend-review/v3");
     hasher.update([0]);
     hasher.update(encoded);
     Ok(hasher.finalize().into())
@@ -2298,9 +2064,12 @@ fn hash_review(review: &SpendReviewV2) -> Result<[u8; 32], SpendError> {
 
 type CborError = minicbor::encode::Error<std::convert::Infallible>;
 
-/// Canonical schema-2 review encoding. Fixed arrays avoid map ordering and field-name
+/// Canonical schema-3 review encoding. Fixed arrays avoid map ordering and field-name
 /// ambiguities; enum discriminants are frozen by the schema handoff.
 fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
+    if review.schema_version != SPEND_REVIEW_SCHEMA_VERSION {
+        return Err(SpendError::ReviewBinding);
+    }
     fn pool(value: ReviewPoolV2) -> u8 {
         match value {
             ReviewPoolV2::Transparent => 0,
@@ -2359,35 +2128,13 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
             SpendScopeV2::Single => {
                 e.array(1)?.u8(0)?;
             }
-            SpendScopeV2::Dependent(approved) => {
-                let value = approved.plan();
-                e.array(11)?.u8(1)?.bytes(&value.operation_id)?;
-                e.array(value.parent_effect_hashes.len() as u64)?;
-                for parent in &value.parent_effect_hashes {
-                    e.bytes(parent)?;
-                }
-                e.u32(value.stage_index)?
-                    .u32(value.part_index)?
-                    .u32(value.scheduled_height)?
-                    .u32(value.target_height)?
-                    .bytes(&value.approved_effect_hash)?
-                    .bytes(&value.approved_sighash)?;
-                e.array(value.allowed_anchor_updates.len() as u64)?;
-                for update in &value.allowed_anchor_updates {
-                    e.array(3)?
-                        .u8(pool(update.pool))?
-                        .u32(update.action_index)?
-                        .bytes(&update.nullifier)?;
-                }
-                e.bytes(&approved.approval_record_digest)?;
-            }
         }
         Ok(())
     }
 
     let mut e = minicbor::Encoder::new(Vec::new());
     let result: Result<(), CborError> = (|| {
-        e.array(if review.schema_version == 3 { 22 } else { 21 })?
+        e.array(22)?
             .bytes(&review.request_id)?
             .bytes(&review.request_digest)?
             .u8(network(review.network))?
@@ -2477,7 +2224,7 @@ fn encode_review_cbor(review: &SpendReviewV2) -> Result<Vec<u8>, SpendError> {
             .u32(review.resource_usage.total_actions)?
             .u32(review.resource_usage.required_signatures)?
             .u32(review.resource_usage.review_cbor_bytes)?;
-        if review.schema_version == 3 {
+        {
             e.array(review.transparent_inputs.len() as u64)?;
             for input in &review.transparent_inputs {
                 use crate::transparent_inputs::TransparentInputScope;
@@ -2569,16 +2316,6 @@ pub enum SpendError {
     ReviewBinding,
     #[error("signing function does not match the request profile")]
     WrongRequestProfile,
-    #[error("dependent operation authority is incomplete")]
-    MissingDependentAuthority,
-    #[error("dependent spend authorization is not enabled in the production policy")]
-    DependentNotEnabled,
-    #[error("dependent spend authorization requires a V6 transaction")]
-    DependentRequiresV6,
-    #[error("deferred transaction differs from its approved effects or sighash")]
-    DeferredMutation,
-    #[error("dependent anchor-update authority does not match the exact required spends")]
-    DependentAuthorityMismatch,
     #[error("seed does not match the paired account")]
     SeedMismatch,
     #[error("signature generation failed: {0}")]
@@ -2592,6 +2329,23 @@ pub enum SpendError {
     ReviewEncoding(String),
     #[error("protocol error: {0}")]
     Protocol(String),
+}
+
+#[cfg(test)]
+pub(crate) fn validate_fixture_member(
+    policy: SpendPolicyV2,
+    request: &SigningRequest,
+    account: &AccountContext,
+    scope: SpendScopeV2,
+) -> Result<ValidatedSpendV2, SpendError> {
+    let transparent = TransparentAccountContext::new(
+        account,
+        crate::ACCOUNT_INDEX,
+        [0; 32],
+        account.transparent_account_pubkey(),
+    )
+    .map_err(|e| SpendError::TransparentInput(e.to_string()))?;
+    validate_spend_with_transparent_context(policy, request, account, &transparent, scope)
 }
 
 #[cfg(test)]
@@ -2660,13 +2414,13 @@ mod tests {
     #[test]
     fn spend_signing_still_rejects_an_invalid_seed() {
         let validated = fixture("ordinary-zero-change");
-        assert!(sign_operation_member(validated, &[0]).is_err());
+        assert!(sign_fixture_member(validated, &[0]).is_err());
     }
 
     #[test]
     fn spend_fresh_revalidation_and_signing_still_succeed() {
         let validated = fixture("ordinary-zero-change");
-        let result = sign_operation_member(validated, &SEED).unwrap();
+        let result = sign_fixture_member(validated, &SEED).unwrap();
         assert!(!result.signatures.is_empty());
         assert_eq!(result.signatures.capacity(), result.signatures.len());
     }
@@ -2716,7 +2470,7 @@ mod tests {
 
     fn fixture(name: &str) -> ValidatedSpendV2 {
         let (request, account) = fixture_request(name);
-        validate_spend_v2(
+        validate_fixture_member(
             SpendPolicyV2::provisional(NetworkId::Testnet),
             &request,
             &account,
@@ -2741,7 +2495,7 @@ mod tests {
                 && output.receiver().is_none()
                 && output.role().is_none()
         ));
-        let result = sign_operation_member(validated, &SEED).unwrap();
+        let result = sign_fixture_member(validated, &SEED).unwrap();
         assert!(!result.signatures.is_empty());
     }
 
@@ -2749,7 +2503,7 @@ mod tests {
         // Three real inputs, so changing an output does not invalidate any
         // preauthorized dummy signature in the public producer fixture.
         let (request, account) = fixture_request("ordinary-multi-input");
-        let reviewed = validate_spend_v2(
+        let reviewed = validate_fixture_member(
             SpendPolicyV2::provisional(NetworkId::Testnet),
             &request,
             &account,
@@ -2817,7 +2571,7 @@ mod tests {
             true,
         );
         assert!(matches!(
-            validate_spend_v2(SpendPolicyV2::provisional(NetworkId::Testnet), &request, &account, SpendScopeV2::Single),
+            validate_fixture_member(SpendPolicyV2::provisional(NetworkId::Testnet), &request, &account, SpendScopeV2::Single),
             Err(SpendError::InvalidCommitment(reason)) if reason.contains("incomplete zero-output review")
         ));
 
@@ -2827,7 +2581,7 @@ mod tests {
             serde_json::json!({"MemoPlaintext": message.as_slice()}),
             false,
         );
-        let validated = validate_spend_v2(
+        let validated = validate_fixture_member(
             SpendPolicyV2::provisional(NetworkId::Testnet),
             &request,
             &account,
@@ -2854,7 +2608,7 @@ mod tests {
         assert!(account.orchard_fvk.scope_for_address(&recipient).is_none());
         crate::verify_user_address(request.network, &output.address, &recipient).unwrap();
         assert_eq!(
-            sign_operation_member(validated, &SEED)
+            sign_fixture_member(validated, &SEED)
                 .unwrap()
                 .signatures
                 .len(),
@@ -2866,7 +2620,7 @@ mod tests {
     fn zero_output_host_ciphertext_keeps_explicit_opaque_review() {
         let (request, account) =
             zero_output_with_memo(serde_json::json!({"Encrypted": vec![0x42u8; 580]}), true);
-        let validated = validate_spend_v2(
+        let validated = validate_fixture_member(
             SpendPolicyV2::provisional(NetworkId::Testnet),
             &request,
             &account,
@@ -2895,13 +2649,13 @@ mod tests {
             1
         );
         assert!(
-            !sign_operation_member(padding, &SEED)
+            !sign_fixture_member(padding, &SEED)
                 .unwrap()
                 .signatures
                 .is_empty()
         );
         assert!(
-            !sign_operation_member(validated, &SEED)
+            !sign_fixture_member(validated, &SEED)
                 .unwrap()
                 .signatures
                 .is_empty()
@@ -2912,7 +2666,7 @@ mod tests {
     fn empty_memo_without_user_address_keeps_padding_behavior() {
         let (request, account) =
             zero_output_with_memo(serde_json::json!({"MemoPlaintext": [0xf6]}), true);
-        let validated = validate_spend_v2(
+        let validated = validate_fixture_member(
             SpendPolicyV2::provisional(NetworkId::Testnet),
             &request,
             &account,
@@ -2929,7 +2683,7 @@ mod tests {
             2
         );
         assert_eq!(
-            sign_operation_member(validated, &SEED)
+            sign_fixture_member(validated, &SEED)
                 .unwrap()
                 .signatures
                 .len(),
@@ -2955,7 +2709,7 @@ mod tests {
             bytes,
         )
         .unwrap();
-        let validated = validate_spend_v2(
+        let validated = validate_fixture_member(
             SpendPolicyV2::provisional(NetworkId::Testnet),
             &request,
             &account,
@@ -2964,7 +2718,7 @@ mod tests {
         .unwrap();
         assert_eq!(validated.review().expiry_height, 0);
         assert_eq!(
-            sign_operation_member(validated, &SEED)
+            sign_fixture_member(validated, &SEED)
                 .unwrap()
                 .signatures
                 .len(),
@@ -3032,70 +2786,6 @@ mod tests {
         decoded
     }
 
-    fn approve_test(plan: DependentSpendPlanV2) -> ApprovedDependentScopeV2 {
-        ApprovedDependentScopeV2::from_trusted_record(plan, [0xa5; 32]).unwrap()
-    }
-
-    fn synthetic_dependent_scope(
-        manifest_bytes: &[u8],
-        manifest: &Value,
-        preview: &ValidatedSpendV2,
-    ) -> SpendScopeV2 {
-        let details = &manifest["details"];
-        let mut parent_effect_hashes = details["parents"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|value| decode_hash(value.as_str().unwrap()))
-            .collect::<Vec<_>>();
-        if parent_effect_hashes.is_empty()
-            && let Some(parent) = details["parent_txid"].as_str()
-        {
-            parent_effect_hashes.push(decode_hash(parent));
-        }
-        assert!(!parent_effect_hashes.is_empty());
-        let mut operation_hasher = Sha256::new();
-        operation_hasher.update(b"synthetic-fixture-dependent-authority/v1");
-        operation_hasher.update(manifest_bytes);
-        let original_details = manifest["details"]["original_fixture"]
-            .as_str()
-            .map(|name| {
-                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../fixtures/producer-contract")
-                    .join(name)
-                    .join("manifest.json");
-                serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()
-            });
-        let schedule_details = original_details
-            .as_ref()
-            .map(|value| &value["details"])
-            .unwrap_or(details);
-        SpendScopeV2::Dependent(approve_test(DependentSpendPlanV2 {
-            // The frozen producer snapshot predates an operation-id wire field. This
-            // test-only identity proves the SDK seam; production must supply its own
-            // producer-authorized operation ID through the trusted native coordinator.
-            operation_id: operation_hasher.finalize().into(),
-            parent_effect_hashes,
-            stage_index: details["stage_index"].as_u64().unwrap_or(0) as u32,
-            part_index: details["part_index"].as_u64().unwrap_or(0) as u32,
-            scheduled_height: schedule_details["scheduled_height"].as_u64().unwrap() as u32,
-            target_height: schedule_details["target_height"].as_u64().unwrap() as u32,
-            approved_effect_hash: *preview.effect_hash(),
-            approved_sighash: *preview.shielded_sighash(),
-            allowed_anchor_updates: preview
-                .review()
-                .inputs
-                .iter()
-                .filter(|input| input.authorization == InputAuthorizationV2::Required)
-                .map(|input| DeferredAnchorUpdateV2 {
-                    pool: input.pool,
-                    action_index: input.action_index,
-                    nullifier: input.nullifier,
-                })
-                .collect(),
-        }))
-    }
-
     fn verify_resolved_signer_binding(name: &str, validated: &ValidatedSpendV2) {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/producer-contract")
@@ -3128,7 +2818,7 @@ mod tests {
             "preparation-multi-stage-0",
         ] {
             let validated = fixture(name);
-            assert_eq!(validated.review.schema_version, 2, "{name}");
+            assert_eq!(validated.review.schema_version, 3, "{name}");
         }
     }
 
@@ -3151,16 +2841,27 @@ mod tests {
     }
 
     #[test]
-    fn schema_two_review_hash_has_a_golden_value() {
+    fn obsolete_review_schemas_are_not_reinterpreted_as_schema_three() {
+        let validated = fixture("ordinary-positive-change");
+        for schema in [0, 1, 2, 4, u8::MAX] {
+            let mut review = validated.review().clone();
+            review.schema_version = schema;
+            assert_eq!(encode_review_cbor(&review), Err(SpendError::ReviewBinding));
+            assert_eq!(hash_review(&review), Err(SpendError::ReviewBinding));
+        }
+    }
+
+    #[test]
+    fn schema_three_review_hash_has_a_golden_value() {
         let review = fixture("ordinary-positive-change");
         let encoded = encode_review_cbor(review.review()).unwrap();
-        assert_eq!(encoded[0], 0x95); // fixed array(21), without a schema-version element
-        crate::current_account_binding_vectors::assert_vector("spend-review-cbor", &encoded);
-        crate::current_account_binding_vectors::assert_vector(
+        assert_eq!(encoded[0], 0x96); // fixed array(22), without a schema-version element
+        crate::wire_binding_vectors::assert_vector("spend-review-cbor", &encoded);
+        crate::wire_binding_vectors::assert_vector(
             "spend-review-cbor-sha256",
             &Sha256::digest(&encoded),
         );
-        crate::current_account_binding_vectors::assert_vector(
+        crate::wire_binding_vectors::assert_vector(
             "spend-review-hash",
             review.review_hash().as_bytes(),
         );
@@ -3240,7 +2941,7 @@ mod tests {
     fn refuses_sapling_outputs_without_a_positive_owned_sapling_source() {
         let (request, account) = fixture_request("v5-orchard-to-sapling");
         assert!(matches!(
-            validate_spend_v2(
+            validate_fixture_member(
                 SpendPolicyV2::provisional(NetworkId::Testnet),
                 &request,
                 &account,
@@ -3263,7 +2964,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            validate_spend_v2(
+            validate_fixture_member(
                 SpendPolicyV2::provisional(NetworkId::Testnet),
                 &incomplete,
                 &account,
@@ -3279,7 +2980,7 @@ mod tests {
         let mut item_policy = SpendPolicyV2::provisional(NetworkId::Testnet);
         item_policy.max_review_items = 1;
         assert_eq!(
-            validate_spend_v2(item_policy, &request, &account, SpendScopeV2::Single,)
+            validate_fixture_member(item_policy, &request, &account, SpendScopeV2::Single,)
                 .err()
                 .expect("review item bound must fail"),
             SpendError::ResourceReviewItems
@@ -3288,7 +2989,7 @@ mod tests {
         let mut byte_policy = SpendPolicyV2::provisional(NetworkId::Testnet);
         byte_policy.max_review_cbor_bytes = 1;
         assert_eq!(
-            validate_spend_v2(byte_policy, &request, &account, SpendScopeV2::Single,)
+            validate_fixture_member(byte_policy, &request, &account, SpendScopeV2::Single,)
                 .err()
                 .expect("review byte bound must fail"),
             SpendError::ResourceReviewBytes
@@ -3296,65 +2997,7 @@ mod tests {
     }
 
     #[test]
-    fn dependent_scope_is_production_disabled_and_v6_only() {
-        for (name, expected) in [
-            (
-                "scheduled-child-direct-canonical-0-after-anchor-update",
-                SpendError::DependentNotEnabled,
-            ),
-            ("v5-orchard-to-transparent", SpendError::DependentRequiresV6),
-        ] {
-            let (request, account) = fixture_request(name);
-            let preview = validate_spend_v2(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
-                &request,
-                &account,
-                SpendScopeV2::Single,
-            )
-            .unwrap();
-            let plan = DependentSpendPlanV2 {
-                operation_id: [7; 32],
-                parent_effect_hashes: vec![[8; 32]],
-                stage_index: 0,
-                part_index: 0,
-                scheduled_height: 4_134_020,
-                target_height: 4_134_011,
-                approved_effect_hash: *preview.effect_hash(),
-                approved_sighash: *preview.shielded_sighash(),
-                allowed_anchor_updates: preview
-                    .review()
-                    .inputs
-                    .iter()
-                    .filter(|input| input.authorization == InputAuthorizationV2::Required)
-                    .map(|input| DeferredAnchorUpdateV2 {
-                        pool: input.pool,
-                        action_index: input.action_index,
-                        nullifier: input.nullifier,
-                    })
-                    .collect(),
-            };
-            let policy = if expected == SpendError::DependentNotEnabled {
-                SpendPolicyV2::provisional(NetworkId::Testnet)
-            } else {
-                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority()
-            };
-            assert_eq!(
-                validate_spend_v2(
-                    policy,
-                    &request,
-                    &account,
-                    SpendScopeV2::Dependent(approve_test(plan)),
-                )
-                .err()
-                .expect("dependent scope must be rejected"),
-                expected,
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
-    fn validates_and_signs_all_frozen_producer_shapes_under_explicit_scope() {
+    fn validates_and_signs_all_producer_member_shapes() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/producer-contract");
         let mut directories = std::fs::read_dir(root)
@@ -3372,12 +3015,12 @@ mod tests {
             let manifest_bytes = std::fs::read(directory.join("manifest.json")).unwrap();
             let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap();
             let (request, account) = fixture_request(name);
-            let preview = match preflight_spend_v2(
+            let preview = match validate_fixture_member(
                 SpendPolicyV2::provisional(NetworkId::Testnet),
-                request.clone(),
-            )
-            .and_then(|preflight| preflight.validate(&account))
-            {
+                &request,
+                &account,
+                SpendScopeV2::Single,
+            ) {
                 Ok(preview) => preview,
                 Err(SpendError::SaplingNewFunds) => {
                     rejected_sapling += 1;
@@ -3385,25 +3028,18 @@ mod tests {
                 }
                 Err(error) => panic!("{name}: keyless preview failed: {error}"),
             };
-            let scope = if manifest["details"]["deferred"].as_bool().unwrap_or(false) {
-                synthetic_dependent_scope(&manifest_bytes, &manifest, &preview)
-            } else {
-                SpendScopeV2::Single
-            };
-            let policy = if matches!(scope, SpendScopeV2::Dependent(_)) {
-                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority()
-            } else {
-                SpendPolicyV2::provisional(NetworkId::Testnet)
-            };
-            let validated = validate_spend_v2(policy, &request, &account, scope)
+            let scope = SpendScopeV2::Single;
+            let policy = SpendPolicyV2::provisional(NetworkId::Testnet);
+            let validated = validate_fixture_member(policy, &request, &account, scope)
                 .unwrap_or_else(|error| panic!("{name}: validation failed: {error}"));
+            assert_eq!(preview.review_hash(), validated.review_hash(), "{name}");
             assert_eq!(
                 validated.required_signatures().len() as u64,
                 manifest["total_required_signatures"].as_u64().unwrap(),
                 "{name}"
             );
             verify_resolved_signer_binding(name, &validated);
-            let response = sign_spend_v2(validated.authorize_for_test(), &SEED)
+            let response = sign_fixture_member(validated, &SEED)
                 .unwrap_or_else(|error| panic!("{name}: signing failed: {error}"));
             assert_eq!(
                 response.signatures.len() as u64,
@@ -3433,7 +3069,7 @@ mod tests {
     fn signs_both_pools_with_the_exact_required_set() {
         let validated = fixture("v6-both-input-pools");
         assert_eq!(validated.required_signatures().len(), 3);
-        let response = sign_spend_v2(validated.authorize_for_test(), &SEED).unwrap();
+        let response = sign_fixture_member(validated, &SEED).unwrap();
         assert_eq!(response.signatures.len(), 3);
         assert!(
             response
@@ -3572,56 +3208,6 @@ mod tests {
     }
 
     #[test]
-    fn dependent_scope_requires_complete_immutable_authority() {
-        let base = fixture("scheduled-child-multi-stage-0-after-anchor-update");
-        let mut plan = DependentSpendPlanV2 {
-            operation_id: [0; 32],
-            parent_effect_hashes: vec![[1; 32]],
-            stage_index: 1,
-            part_index: 0,
-            scheduled_height: 4_134_010,
-            target_height: 4_134_011,
-            approved_effect_hash: *base.effect_hash(),
-            approved_sighash: *base.shielded_sighash(),
-            allowed_anchor_updates: vec![DeferredAnchorUpdateV2 {
-                pool: ReviewPoolV2::Orchard,
-                action_index: 0,
-                nullifier: base.review.inputs[0].nullifier,
-            }],
-        };
-        assert_eq!(
-            validate_scope(
-                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority(),
-                &SpendScopeV2::Dependent(approve_test(plan.clone())),
-                *base.effect_hash(),
-                *base.shielded_sighash(),
-                &base.review.inputs,
-            ),
-            Err(SpendError::MissingDependentAuthority)
-        );
-        plan.operation_id = [9; 32];
-        validate_scope(
-            SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority(),
-            &SpendScopeV2::Dependent(approve_test(plan.clone())),
-            *base.effect_hash(),
-            *base.shielded_sighash(),
-            &base.review.inputs,
-        )
-        .unwrap();
-        plan.approved_sighash[0] ^= 1;
-        assert_eq!(
-            validate_scope(
-                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority(),
-                &SpendScopeV2::Dependent(approve_test(plan)),
-                *base.effect_hash(),
-                *base.shielded_sighash(),
-                &base.review.inputs,
-            ),
-            Err(SpendError::DeferredMutation)
-        );
-    }
-
-    #[test]
     fn rejects_foreign_spends_and_duplicate_actions() {
         let (original, _) = fixture_request("v6-both-input-pools");
         let foreign = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[7; 32]).unwrap();
@@ -3633,7 +3219,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            validate_spend_v2(
+            validate_fixture_member(
                 SpendPolicyV2::provisional(NetworkId::Testnet),
                 &foreign_request,
                 &foreign,
@@ -3656,7 +3242,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            validate_spend_v2(
+            validate_fixture_member(
                 SpendPolicyV2::provisional(NetworkId::Testnet),
                 &duplicated_request,
                 &account,
@@ -3710,7 +3296,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            validate_spend_v2(
+            validate_fixture_member(
                 source.policy,
                 &request,
                 &source.account,
@@ -3737,7 +3323,7 @@ mod tests {
         assert!(over.len() > MAX_REVIEW_ADDRESS_BYTES);
 
         let accepted = replace_external_address(&source, external, within);
-        validate_spend_v2(
+        validate_fixture_member(
             source.policy,
             &accepted,
             &source.account,
@@ -3747,7 +3333,7 @@ mod tests {
 
         let rejected = replace_external_address(&source, external, over);
         assert!(matches!(
-            validate_spend_v2(
+            validate_fixture_member(
                 source.policy,
                 &rejected,
                 &source.account,
@@ -3768,7 +3354,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            validate_spend_v2(
+            validate_fixture_member(
                 source.policy,
                 &unsupported,
                 &source.account,
@@ -3783,7 +3369,7 @@ mod tests {
         let mut request_substitution = fixture("ordinary-positive-change");
         request_substitution.exact_pczt = fixture("ordinary-zero-change").exact_pczt;
         assert_eq!(
-            sign_spend_v2(request_substitution.authorize_for_test(), &SEED),
+            sign_fixture_member(request_substitution, &SEED),
             Err(SpendError::ReviewBinding)
         );
 
@@ -3802,7 +3388,7 @@ mod tests {
             .remove(zero_position);
         assert_eq!(location.action_index, zero_position as u32);
         assert_eq!(
-            sign_spend_v2(omitted_zero_spend.authorize_for_test(), &SEED),
+            sign_fixture_member(omitted_zero_spend, &SEED),
             Err(SpendError::ReviewBinding)
         );
 
@@ -3811,63 +3397,8 @@ mod tests {
         changed_review.review.fee_zat += 1;
         changed_review.review.required_signatures[0].pool = ReviewPoolV2::Ironwood;
         assert_eq!(
-            sign_spend_v2(changed_review.authorize_for_test(), &SEED),
+            sign_fixture_member(changed_review, &SEED),
             Err(SpendError::ReviewBinding)
-        );
-    }
-
-    #[test]
-    fn dependent_authority_rejects_wrong_nullifier_and_effects() {
-        let preview = fixture("scheduled-child-direct-canonical-0-after-anchor-update");
-        let mut plan = DependentSpendPlanV2 {
-            operation_id: [7; 32],
-            parent_effect_hashes: vec![[8; 32]],
-            stage_index: 0,
-            part_index: 0,
-            scheduled_height: 4_134_020,
-            target_height: 4_134_011,
-            approved_effect_hash: *preview.effect_hash(),
-            approved_sighash: *preview.shielded_sighash(),
-            allowed_anchor_updates: preview
-                .review
-                .inputs
-                .iter()
-                .filter(|input| input.authorization == InputAuthorizationV2::Required)
-                .map(|input| DeferredAnchorUpdateV2 {
-                    pool: input.pool,
-                    action_index: input.action_index,
-                    nullifier: input.nullifier,
-                })
-                .collect(),
-        };
-        plan.allowed_anchor_updates[0].nullifier[0] ^= 1;
-        assert_eq!(
-            validate_scope(
-                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority(),
-                &SpendScopeV2::Dependent(approve_test(plan.clone())),
-                *preview.effect_hash(),
-                *preview.shielded_sighash(),
-                &preview.review.inputs,
-            ),
-            Err(SpendError::DependentAuthorityMismatch)
-        );
-        plan.allowed_anchor_updates[0].nullifier = preview
-            .review
-            .inputs
-            .iter()
-            .find(|input| input.authorization == InputAuthorizationV2::Required)
-            .unwrap()
-            .nullifier;
-        plan.approved_effect_hash[0] ^= 1;
-        assert_eq!(
-            validate_scope(
-                SpendPolicyV2::provisional(NetworkId::Testnet).with_test_dependent_authority(),
-                &SpendScopeV2::Dependent(approve_test(plan)),
-                *preview.effect_hash(),
-                *preview.shielded_sighash(),
-                &preview.review.inputs,
-            ),
-            Err(SpendError::DeferredMutation)
         );
     }
 

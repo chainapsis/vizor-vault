@@ -1,43 +1,48 @@
 //! Generated public inputs only; no custody material or platform adapters.
+#[path = "support/round_messages.rs"]
+mod round_messages;
 use std::time::Duration;
 
 use proptest::prelude::*;
 use vault_protocol::{
     AccountCommitment, AccountExport, ActionSignature, Error, MAX_ENVELOPE_BYTES,
     MAX_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES, Message, NetworkId, PoolId, ReceiveStatus,
-    RequestId, ReviewHash, SeedFingerprint, SigningRequest, SigningResponse, UrFragmentEncoder,
-    UrMessageType, UrReassembler,
+    RequestId, SeedFingerprint, SigningRequest, UrFragmentEncoder, UrMessageType, UrReassembler,
 };
 
+fn child(payload: Vec<u8>) -> SigningRequest {
+    SigningRequest::new(
+        RequestId([11; 32]),
+        NetworkId::Testnet,
+        AccountCommitment([12; 32]),
+        payload,
+    )
+    .unwrap()
+}
 fn request(payload: Vec<u8>) -> Message {
-    Message::SigningRequest(
-        SigningRequest::new(
-            RequestId([11; 32]),
-            NetworkId::Testnet,
-            AccountCommitment([12; 32]),
-            payload,
-        )
-        .unwrap(),
+    round_messages::round(child(payload))
+}
+fn response() -> Message {
+    round_messages::response(
+        &request(vec![13; 300]),
+        vec![ActionSignature {
+            pool: PoolId::Ironwood,
+            action_index: 0,
+            signature: [15; 64],
+        }],
     )
 }
 
-fn response() -> Message {
-    let Message::SigningRequest(request) = request(vec![13; 300]) else {
-        unreachable!()
-    };
-    Message::SigningResponse(
-        SigningResponse::new(
-            request.request_id,
-            request.account_commitment,
-            request.request_digest,
-            ReviewHash([14; 32]),
-            vec![ActionSignature {
+fn standard_response() -> Message {
+    round_messages::response(
+        &request(vec![13; 300]),
+        (0..64)
+            .map(|index| ActionSignature {
                 pool: PoolId::Ironwood,
-                action_index: 0,
+                action_index: index,
                 signature: [15; 64],
-            }],
-        )
-        .unwrap(),
+            })
+            .collect(),
     )
 }
 
@@ -81,58 +86,6 @@ fn public_corpus() -> &'static [(UrMessageType, Vec<u8>)] {
             for message in [request(vec![42; 100]), response()] {
                 cases.push((message.message_type(), message.encode().unwrap()));
             }
-            let items = (0..2)
-                .map(|i| {
-                    vault_protocol::IndependentBatchRequestItem::new(
-                        i,
-                        RequestId([30 + i as u8; 32]),
-                        NetworkId::Testnet,
-                        AccountCommitment([12; 32]),
-                        vec![40 + i as u8; 100],
-                        ReviewHash([50 + i as u8; 32]),
-                        vault_protocol::EffectHash([60 + i as u8; 32]),
-                        10_000,
-                        5_000,
-                        15_000,
-                    )
-                    .unwrap()
-                })
-                .collect();
-            let batch = vault_protocol::IndependentBatchRequest::new(
-                vault_protocol::BatchId([70; 32]),
-                NetworkId::Testnet,
-                AccountCommitment([12; 32]),
-                items,
-            )
-            .unwrap();
-            let responses = batch
-                .items
-                .iter()
-                .map(|item| vault_protocol::IndependentBatchResponseItem {
-                    index: item.index,
-                    effect_hash: item.effect_hash,
-                    response: SigningResponse::new(
-                        item.request_id,
-                        batch.account_commitment,
-                        item.request_digest,
-                        item.review_hash,
-                        vec![ActionSignature {
-                            pool: PoolId::Ironwood,
-                            action_index: 0,
-                            signature: [80; 64],
-                        }],
-                    )
-                    .unwrap(),
-                })
-                .collect();
-            let response =
-                vault_protocol::IndependentBatchResponse::new(&batch, responses).unwrap();
-            for message in [
-                Message::IndependentBatchRequest(batch),
-                Message::IndependentBatchResponse(response),
-            ] {
-                cases.push((message.message_type(), message.encode().unwrap()));
-            }
             cases
         });
     &CORPUS
@@ -146,10 +99,7 @@ fn top_keys_are_known(kind: UrMessageType, bytes: &[u8]) -> bool {
         d.skip().unwrap();
         match kind {
             UrMessageType::Account => (2..=6).contains(&key) || matches!(key, 21 | 22),
-            UrMessageType::SignRequest | UrMessageType::SignResponse => (2..=6).contains(&key),
             UrMessageType::RoundRequest | UrMessageType::RoundResponse => (2..=10).contains(&key),
-            UrMessageType::BatchRequest => (2..=9).contains(&key),
-            UrMessageType::BatchResponse => (2..=5).contains(&key),
             UrMessageType::Unknown => false,
         }
     })
@@ -160,7 +110,7 @@ proptest! {
 
     #[test]
     fn arbitrary_typed_bodies_refuse_or_have_a_stable_canonical_projection(
-        bytes in proptest::collection::vec(any::<u8>(), 0..4096), kind in 0usize..7,
+        bytes in proptest::collection::vec(any::<u8>(), 0..4096), kind in 0usize..UrMessageType::ALL.len(),
     ) {
         let kind = UrMessageType::ALL[kind];
         if let Ok(decoded) = Message::decode_for_ur_type(kind.as_str(), &bytes) {
@@ -215,12 +165,12 @@ proptest! {
         let mut extra = minicbor::Encoder::new(Vec::new());
         extra.u8(key).unwrap().u64(value).unwrap();
         with_info.extend(extra.into_writer());
-        let decoded = Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &with_info).unwrap();
+        let decoded = Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &with_info).unwrap();
         prop_assert_eq!(decoded.encode().unwrap(), original);
         let mut nonminimal = with_info;
         nonminimal[0] = 0xb8;
         nonminimal.insert(1, 6);
-        prop_assert!(Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &nonminimal).is_err());
+        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &nonminimal).is_err());
     }
 
     #[test]
@@ -291,7 +241,7 @@ proptest! {
 
 #[test]
 fn duplicate_ingest_budget_is_finite_and_resets_after_refusal() {
-    let message = request(vec![1; 1000]);
+    let message = standard_response();
     let mut encoder = UrFragmentEncoder::new(&message, 200).unwrap();
     let frame = encoder.next_fragment().unwrap();
     let mut receiver = UrReassembler::new_untimed();
@@ -342,7 +292,7 @@ fn rewrite_fountain(frame: &str, corrupt_checksum: bool, corrupt_data: bool) -> 
         .unwrap();
     format!(
         "ur:{}/{}-{}/{}",
-        UrMessageType::SignRequest.as_str(),
+        UrMessageType::RoundRequest.as_str(),
         sequence,
         count,
         ur::bytewords::encode(&e.into_writer(), ur::bytewords::Style::Minimal)
@@ -384,11 +334,11 @@ proptest! {
         nested.push(23);
         nested.extend(std::iter::repeat_n(0x81, depth));
         nested.push(0);
-        prop_assert!(Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &nested).is_err());
+        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &nested).is_err());
         let mut nonminimal = original;
         nonminimal[0] += 1;
         nonminimal.extend([23, 0x18, integer]);
-        prop_assert!(Message::decode_for_ur_type(UrMessageType::SignResponse.as_str(), &nonminimal).is_err());
+        prop_assert!(Message::decode_for_ur_type(UrMessageType::RoundResponse.as_str(), &nonminimal).is_err());
     }
 }
 
@@ -405,9 +355,7 @@ fn near_limit_round_requests_use_the_round_budget_and_return_exact_bytes() {
         vault_protocol::MAX_PCZT_BYTES - 1,
         vault_protocol::MAX_PCZT_BYTES,
     ] {
-        let Message::SigningRequest(child) = request(vec![13; size]) else {
-            unreachable!()
-        };
+        let child = child(vec![13; size]);
         let manifest = LogicalSigningManifest::new(
             LogicalOperationId::new([90; 32]),
             child.network,
@@ -491,7 +439,7 @@ fn received_clock_and_fragment_size_boundaries_reset_the_session() {
     }
     let oversized = format!(
         "ur:{}/{}",
-        UrMessageType::SignRequest.as_str(),
+        UrMessageType::RoundRequest.as_str(),
         "a".repeat(MAX_UR_FRAGMENT_BYTES)
     );
     assert!(matches!(
@@ -505,9 +453,7 @@ fn public_round(payload: Vec<u8>) -> Message {
         LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
     };
     use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundRequestChild};
-    let Message::SigningRequest(child) = request(payload) else {
-        unreachable!()
-    };
+    let child = child(payload);
     let manifest = LogicalSigningManifest::new(
         LogicalOperationId::new([91; 32]),
         child.network,
@@ -533,9 +479,10 @@ fn actual_fountain_frames_reach_both_unique_fragment_budgets_without_completing(
         let message = if round {
             public_round(vec![9; 45_000])
         } else {
-            request(vec![9; 45_000])
+            standard_response()
         };
-        let mut encoder = UrFragmentEncoder::new(&message, 400).unwrap();
+        let body = message.encode().unwrap();
+        let mut encoder = ur::Encoder::new(&body, 400, message.ur_type()).unwrap();
         let limit = if round {
             vault_protocol::MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS
         } else {
@@ -545,7 +492,7 @@ fn actual_fountain_frames_reach_both_unique_fragment_budgets_without_completing(
         let mut admitted = 0;
         let mut refused = false;
         for _ in 0..vault_protocol::MAX_SEQUENCE_NUMBER {
-            let frame = encoder.next_fragment().unwrap();
+            let frame = encoder.next_part().unwrap();
             let (_, cbor) = ur::decode(&frame).unwrap();
             let part: ur::fountain::Part = minicbor::decode(&cbor).unwrap();
             // Withhold every equation involving source part zero. Independent
@@ -575,7 +522,7 @@ fn duplicate_frames_charge_both_cumulative_text_budgets() {
         let message = if round {
             public_round(vec![9; 20_000])
         } else {
-            request(vec![9; 20_000])
+            standard_response()
         };
         let mut encoder =
             UrFragmentEncoder::new(&message, vault_protocol::MAX_FRAGMENT_DATA_BYTES).unwrap();
