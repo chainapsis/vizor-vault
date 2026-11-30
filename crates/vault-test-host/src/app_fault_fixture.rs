@@ -7,7 +7,7 @@
 //! finalization or PCZT effect verification.
 
 use std::{
-    fs::{self, File, Metadata, OpenOptions},
+    fs::{self, Metadata, OpenOptions},
     io::Read,
     path::{Path, PathBuf},
     time::Duration,
@@ -22,7 +22,6 @@ use pczt::{
     roles::signer::{Signer, SpendAuthSignature},
 };
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use vault_core::{
     AccountContext,
     spend_v2::{ReviewPoolV2, SpendPolicyV2, ValidatedSpendV2, preflight_spend_v2},
@@ -695,7 +694,6 @@ fn write_companion_return_faults_inner(
 
     let selected = &response.signatures[replaced_index];
     let donor_selected = donor_response_signature(donor_bytes, replaced_index)?;
-    let generator = generator_receipt()?;
     let manifest = json!({
         "schema": "vizor.companion-return-faults.v1",
         "syntheticOnly": true,
@@ -705,7 +703,6 @@ fn write_companion_return_faults_inner(
             "request": input_receipt(request_input, UrMessageType::SignRequest),
             "response": input_receipt(response_input, UrMessageType::SignResponse),
         },
-        "generator": generator,
         "baseline": baseline,
         "compactValidation": {
             "accountContextValidated": true,
@@ -772,7 +769,14 @@ fn read_digested_input(input: &DigestedInput, name: &str) -> Result<InputBytes> 
         "{name} input handle is not a regular file"
     );
     let mut bytes = Vec::with_capacity(before.len() as usize);
-    file.read_to_end(&mut bytes)?;
+    // Never read past the envelope bound, even if the file grows after the checks above.
+    (&mut file)
+        .take(MAX_ENVELOPE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= MAX_ENVELOPE_BYTES,
+        "{name} input has an invalid byte length"
+    );
     let after = file.metadata()?;
     let final_path_metadata = fs::symlink_metadata(&input.path)?;
     ensure!(
@@ -1092,45 +1096,6 @@ fn input_receipt(input: &InputBytes, ur_type: UrMessageType) -> Value {
         "bytes": input.bytes.len(),
         "sha256": input.sha256,
     })
-}
-
-fn generator_receipt() -> Result<Value> {
-    let source = include_bytes!("app_fault_fixture.rs");
-    let executable = std::env::current_exe().context("resolve generator executable")?;
-    let (binary_sha256, binary_bytes) = sha256_regular_file(&executable)?;
-    Ok(json!({
-        "sourceBytes": source.len(),
-        "sourceSha256": hex::encode(sha256(source)),
-        "binaryBytes": binary_bytes,
-        "binarySha256": hex::encode(binary_sha256),
-    }))
-}
-
-fn sha256_regular_file(path: &Path) -> Result<([u8; 32], u64)> {
-    let mut file = File::open(path)?;
-    let metadata = file.metadata()?;
-    ensure!(
-        metadata.is_file(),
-        "generator executable is not a regular file"
-    );
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    let mut bytes = 0_u64;
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-        bytes = bytes
-            .checked_add(read as u64)
-            .context("generator executable length overflow")?;
-    }
-    ensure!(
-        bytes == metadata.len(),
-        "generator executable changed while hashing"
-    );
-    Ok((hasher.finalize().into(), bytes))
 }
 
 fn network_label(network: NetworkId) -> &'static str {
