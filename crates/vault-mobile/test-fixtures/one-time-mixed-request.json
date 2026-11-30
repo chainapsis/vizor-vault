@@ -1,23 +1,23 @@
 {
   "files": [
     {
-      "bytes": 2110,
+      "bytes": 2372,
       "path": "one-time-mixed-request.cbor",
-      "sha256": "752ab89fa3e417845160e0331e56a337603e9e94b29dff6e3b976abe202c8b7e"
+      "sha256": "84ef1066c5dba2398ddc8dec6eecf92774a8d7ab87f71aae0bbd06e8a76f496d"
     },
     {
-      "bytes": 2136,
+      "bytes": 2398,
       "path": "one-time-mixed-request.receive.cbor",
-      "sha256": "0c708317baa7cfc770fc5a262dcde438e3672b06e00ad81ddb1f8b1db57ca3a8"
+      "sha256": "5eb6ce675f8831feadf73a0ddb130f32cc11cfd250ee9d1c0552f9c2a9594f14"
     },
     {
-      "bytes": 2136,
+      "bytes": 2398,
       "path": "one-time-mixed-request.refund.cbor",
-      "sha256": "1095e2027887571ca60d88d47e0a981554072b2a22fa434a18a6d815bbc0d64f"
+      "sha256": "f337b76c80f88c204ce3038f85e11132387f65887b373eb1cdd25ac78e83ce39"
     }
   ],
   "funded": false,
-  "identity": "public BIP39 256-bit entropy-zero vector; Testnet canonical O+T account 0; empty passphrase",
+  "identity": "public BIP39 256-bit entropy-zero vector; Testnet canonical O+S+T account 0; empty passphrase",
   "metadata_key": "vv:one_time_ivk",
   "proven": false,
   "schema": "vizor.protocol-v1-one-time-fixtures.v1",
