@@ -60,32 +60,18 @@ fn temporary_capture_has_exact_inventory_and_verifies() {
             .contains("review facts")
     );
 
-    let descriptor = temp.path().join("descriptor-corruption");
-    copy_tree(&destination, &descriptor);
-    let provenance_path = descriptor.join("provenance.json");
-    let mut provenance: Value =
-        serde_json::from_slice(&fs::read(&provenance_path).unwrap()).unwrap();
-    provenance["files"][0]["bytes"] = Value::from(0);
-    fs::write(
-        &provenance_path,
-        serde_json::to_vec_pretty(&provenance).unwrap(),
-    )
-    .unwrap();
+    let digest_mismatch = temp.path().join("checksum-mismatch");
+    copy_tree(&destination, &digest_mismatch);
+    let case_path = digest_mismatch.join("testnet/base-ordinary-ironwood/case.json");
+    let mut case_bytes = fs::read(&case_path).unwrap();
+    case_bytes.push(b'\n');
+    fs::write(&case_path, case_bytes).unwrap();
     assert!(
-        verify_generated_tree_integrity(&descriptor)
+        verify_generated_tree_integrity(&digest_mismatch)
             .unwrap_err()
             .to_string()
-            .contains("descriptor length")
+            .contains("SHA256SUMS digest mismatch")
     );
-    assert_descriptor_mutation(&destination, temp.path(), "descriptor-path", |entry| {
-        entry["path"] = Value::String("not/a/corpus/path".into());
-    });
-    assert_descriptor_mutation(&destination, temp.path(), "descriptor-hash", |entry| {
-        entry["sha256"] = Value::String("00".repeat(32));
-    });
-    assert_descriptor_mutation(&destination, temp.path(), "descriptor-class", |entry| {
-        entry["comparison"] = Value::String("not_a_comparison_class".into());
-    });
 
     let extra = temp.path().join("extra-artifact");
     copy_tree(&destination, &extra);
@@ -129,20 +115,6 @@ fn temporary_capture_has_exact_inventory_and_verifies() {
     refresh_integrity(&manifest);
     verify_generated_tree_integrity(&manifest).unwrap();
     assert!(verify_tree(&manifest).is_err());
-
-    let provenance = temp.path().join("semantic-provenance-corruption");
-    copy_tree(&destination, &provenance);
-    let provenance_path = provenance.join("provenance.json");
-    let mut value: Value = serde_json::from_slice(&fs::read(&provenance_path).unwrap()).unwrap();
-    value["acceptedBase"] = Value::String("00".repeat(20));
-    fs::write(&provenance_path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
-    refresh_checksums_only(&provenance);
-    assert!(
-        verify_generated_tree_integrity(&provenance)
-            .unwrap_err()
-            .to_string()
-            .contains("accepted base")
-    );
 }
 
 #[test]
@@ -210,20 +182,6 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 fn refresh_integrity(root: &Path) {
-    let provenance_path = root.join("provenance.json");
-    let mut provenance: Value =
-        serde_json::from_slice(&fs::read(&provenance_path).unwrap()).unwrap();
-    for descriptor in provenance["files"].as_array_mut().unwrap() {
-        let path = descriptor["path"].as_str().unwrap();
-        let bytes = fs::read(root.join(path)).unwrap();
-        descriptor["bytes"] = Value::from(bytes.len());
-        descriptor["sha256"] = Value::String(digest(&bytes));
-    }
-    fs::write(
-        &provenance_path,
-        serde_json::to_vec_pretty(&provenance).unwrap(),
-    )
-    .unwrap();
     refresh_checksums_only(root);
 }
 
@@ -251,19 +209,4 @@ fn corrupt_first_signature(root: &Path) {
         .unwrap();
     bytes[offset] ^= 1;
     fs::write(path, bytes).unwrap();
-}
-
-fn assert_descriptor_mutation(
-    source: &Path,
-    parent: &Path,
-    name: &str,
-    mutate: impl FnOnce(&mut Value),
-) {
-    let root = parent.join(name);
-    copy_tree(source, &root);
-    let path = root.join("provenance.json");
-    let mut provenance: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    mutate(&mut provenance["files"][0]);
-    fs::write(path, serde_json::to_vec_pretty(&provenance).unwrap()).unwrap();
-    assert!(verify_generated_tree_integrity(&root).is_err());
 }

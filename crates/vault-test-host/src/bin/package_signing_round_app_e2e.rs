@@ -86,7 +86,10 @@ fn checksum_inventory(root: &Path) -> Result<BTreeMap<String, String>> {
             "duplicate checksum path"
         );
     }
-    ensure!(result.len() == 109, "accepted fixture inventory changed");
+    ensure!(
+        result.len() == vault_test_host::signing_round_verification_fixture::SHA_ENTRY_COUNT,
+        "accepted fixture inventory changed"
+    );
     Ok(result)
 }
 

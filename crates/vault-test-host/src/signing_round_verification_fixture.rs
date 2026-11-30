@@ -8,7 +8,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::Arc,
 };
 
@@ -63,26 +62,11 @@ use crate::{
 mod current_round_bindings;
 
 pub const FIXTURE_RELATIVE_DESTINATION: &str = "crates/vault-core/tests/fixtures/signing-round-v1";
-pub const ACCEPTED_BASE: &str = "956640a41cfa77546016b569ee3a04a9f521c3c0";
 pub const CASE_FILE_COUNT: usize = 108;
-pub const SHA_ENTRY_COUNT: usize = 109;
-pub const TOTAL_FILE_COUNT: usize = 110;
+pub const SHA_ENTRY_COUNT: usize = 108;
+pub const TOTAL_FILE_COUNT: usize = 109;
 const FRAGMENT_DATA_BYTES: usize = 400;
 const MAX_PRIMARY_FRAGMENTS: usize = 12;
-const CURRENT_SOURCE_PATHS: [&str; 4] = [
-    "crates/vault-test-host/src/lib.rs",
-    "crates/vault-test-host/src/signing_round_verification_fixture.rs",
-    "crates/vault-test-host/src/bin/generate_signing_round_verification_fixture.rs",
-    "crates/vault-test-host/tests/signing_round_verification_fixture.rs",
-];
-const FROZEN_SOURCE_PATHS: [&str; 4] = [
-    "crates/seal-test-host/src/lib.rs",
-    "crates/seal-test-host/src/signing_round_verification_fixture.rs",
-    "crates/seal-test-host/src/bin/generate_signing_round_verification_fixture.rs",
-    "crates/seal-test-host/tests/signing_round_verification_fixture.rs",
-];
-const CURRENT_INTENDED_RELEASE_COMMAND: &str = "cargo run --locked --offline -p vault-test-host --bin generate_signing_round_verification_fixture";
-const FROZEN_INTENDED_RELEASE_COMMAND: &str = "cargo run --locked --offline -p seal-test-host --bin generate_signing_round_verification_fixture";
 
 /// The comparison class is fixed before generation. No runtime mismatch can
 /// downgrade an exact artifact to semantic comparison.
@@ -171,16 +155,10 @@ pub const COMPARISON_RULES: &[ComparisonRule] = &[
         verifier: "exact bindings to this capture's canonical artifacts",
     },
     ComparisonRule {
-        artifact: "provenance.json",
-        field: "complete capture provenance",
-        class: ComparisonClass::RandomizedBoundAndVerified,
-        verifier: "exact source closure and 108 descriptors for this capture",
-    },
-    ComparisonRule {
         artifact: "SHA256SUMS",
         field: "complete checksum index",
         class: ComparisonClass::RandomizedBoundAndVerified,
-        verifier: "sorted exact 108 case paths plus provenance; excludes itself",
+        verifier: "sorted exact 108 case paths; excludes itself",
     },
 ];
 
@@ -318,43 +296,6 @@ struct FileDescriptor {
     comparison: ComparisonClass,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SourceSnapshot {
-    head: String,
-    status: String,
-    cargo_lock_sha256: String,
-    rustc: String,
-    cargo: String,
-    sources: Vec<Value>,
-    source_closure_digest: String,
-}
-
-impl SourceSnapshot {
-    fn capture() -> Result<Self> {
-        let sources = source_manifest()?;
-        let source_closure_digest = source_manifest_digest(&sources)?;
-        Ok(Self {
-            head: git_output(["rev-parse", "HEAD"])?.trim().to_owned(),
-            status: git_output(["status", "--short"])?,
-            cargo_lock_sha256: sha256_hex(&fs::read(workspace_root().join("Cargo.lock"))?),
-            rustc: command_output("rustc", &["--version"])?.trim().to_owned(),
-            cargo: command_output("cargo", &["--version"])?.trim().to_owned(),
-            sources,
-            source_closure_digest,
-        })
-    }
-
-    fn same_source_as(&self, other: &Self) -> bool {
-        self.head == other.head
-            && self.cargo_lock_sha256 == other.cargo_lock_sha256
-            && self.rustc == other.rustc
-            && self.cargo == other.cargo
-            && self.sources == other.sources
-            && self.source_closure_digest == other.source_closure_digest
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InjectedFailure {
     None,
@@ -391,7 +332,6 @@ pub fn expected_relative_paths() -> Vec<String> {
             }
         }
     }
-    paths.push("provenance.json".into());
     paths.push("SHA256SUMS".into());
     paths.sort();
     paths
@@ -409,10 +349,9 @@ pub fn generate_to_absent_destination(destination: &Path, failure: InjectedFailu
         !path_exists(&staging),
         "fixture staging path already exists"
     );
-    let before = SourceSnapshot::capture()?;
     fs::create_dir(&staging)?;
     let result = (|| {
-        generate_tree(&staging, &before)?;
+        generate_tree(&staging)?;
         verify_tree_integrity(&staging)?;
         if failure == InjectedFailure::BeforePublication {
             bail!("injected late fixture failure");
@@ -566,53 +505,6 @@ fn verify_tree_integrity(root: &Path) -> Result<()> {
     collect_files(root, root, &mut actual)?;
     actual.sort();
     ensure!(actual == expected, "fixture inventory mismatch");
-    let provenance: Value = serde_json::from_slice(&fs::read(root.join("provenance.json"))?)?;
-    verify_provenance(&provenance)?;
-    let descriptor_values = provenance["files"].as_array().context("provenance files")?;
-    ensure!(
-        provenance["comparisonRules"] == serde_json::to_value(COMPARISON_RULES)?,
-        "provenance comparison contract"
-    );
-    ensure!(
-        provenance["sourceManifest"]
-            .as_array()
-            .is_some_and(|value| value.len() == CURRENT_SOURCE_PATHS.len())
-            && provenance["sourceClosureDigest"]
-                .as_str()
-                .is_some_and(|value| value.len() == 64),
-        "provenance source closure"
-    );
-    ensure!(
-        descriptor_values.len() == CASE_FILE_COUNT,
-        "provenance descriptor count"
-    );
-    let expected_case_paths = expected_relative_paths()
-        .into_iter()
-        .filter(|path| path != "provenance.json" && path != "SHA256SUMS")
-        .collect::<Vec<_>>();
-    let mut descriptor_paths = Vec::new();
-    for descriptor in descriptor_values {
-        let path = descriptor["path"].as_str().context("descriptor path")?;
-        let bytes = fs::read(root.join(path))?;
-        ensure!(
-            descriptor["bytes"].as_u64() == Some(bytes.len() as u64),
-            "descriptor length for {path}"
-        );
-        ensure!(
-            descriptor["sha256"].as_str() == Some(sha256_hex(&bytes).as_str()),
-            "descriptor digest for {path}"
-        );
-        let class = comparison_class_for_path(path)?;
-        ensure!(
-            descriptor["comparison"] == serde_json::to_value(class)?,
-            "descriptor comparison class for {path}"
-        );
-        descriptor_paths.push(path.to_owned());
-    }
-    ensure!(
-        descriptor_paths == expected_case_paths,
-        "provenance descriptor paths/order"
-    );
     let sums = fs::read_to_string(root.join("SHA256SUMS"))?;
     let lines = sums.lines().collect::<Vec<_>>();
     ensure!(lines.len() == SHA_ENTRY_COUNT, "SHA256SUMS entry count");
@@ -640,100 +532,7 @@ fn verify_tree_integrity(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn verify_provenance(provenance: &Value) -> Result<()> {
-    ensure!(
-        provenance["schema"] == "vizor-signing-round-fixture-provenance-v1",
-        "provenance schema"
-    );
-    ensure!(
-        provenance["acceptedBase"] == ACCEPTED_BASE,
-        "provenance accepted base"
-    );
-    let expected_cases = CASES
-        .iter()
-        .map(|case| format!("{}/{}", network_label(case.network), case.directory))
-        .collect::<Vec<_>>();
-    ensure!(
-        provenance["cases"] == serde_json::to_value(expected_cases)?,
-        "provenance cases"
-    );
-    ensure!(
-        provenance["limits"]
-            == json!({"members":64,"facts":4096,"signatures":64,"prefixBytes":8388608,"reviewBytes":8388608,"responseItems":64}),
-        "provenance limits"
-    );
-    let intended_release_command = provenance["intendedReleaseCommand"]
-        .as_str()
-        .context("provenance intended command")?;
-    let expected_source_paths = match intended_release_command {
-        CURRENT_INTENDED_RELEASE_COMMAND => CURRENT_SOURCE_PATHS,
-        FROZEN_INTENDED_RELEASE_COMMAND => FROZEN_SOURCE_PATHS,
-        _ => bail!("provenance intended command"),
-    };
-    ensure!(
-        provenance["actualInvocation"]
-            .as_array()
-            .is_some_and(|value| !value.is_empty())
-            && provenance["captureHeadBeforeCases"]
-                .as_str()
-                .is_some_and(|v| v.len() == 40)
-            && provenance["captureHeadAfterCasesBeforeProvenancePublication"]
-                .as_str()
-                .is_some_and(|v| v.len() == 40)
-            && provenance["statusBeforeCases"].is_string()
-            && provenance["statusAfterCasesBeforeProvenancePublication"].is_string()
-            && provenance["cargoLockSha256"]
-                .as_str()
-                .is_some_and(|v| v.len() == 64)
-            && provenance["rustc"].is_string()
-            && provenance["cargo"].is_string(),
-        "provenance capture fields"
-    );
-    ensure!(
-        provenance["captureHeadBeforeCases"]
-            == provenance["captureHeadAfterCasesBeforeProvenancePublication"],
-        "provenance head changed during cases"
-    );
-    let sources = provenance["sourceManifest"]
-        .as_array()
-        .context("source manifest")?;
-    ensure!(
-        sources.len() == expected_source_paths.len(),
-        "source manifest count"
-    );
-    for (source, expected_path) in sources.iter().zip(expected_source_paths) {
-        ensure!(source["path"] == expected_path, "source manifest path");
-        ensure!(source["mode"].as_u64().is_some(), "source manifest mode");
-        ensure!(source["bytes"].as_u64().is_some(), "source manifest bytes");
-        ensure!(
-            source["sha256"]
-                .as_str()
-                .is_some_and(|value| hex::decode(value).is_ok_and(|v| v.len() == 32)),
-            "source manifest digest"
-        );
-    }
-    let digest = source_manifest_digest(sources)?;
-    ensure!(
-        provenance["sourceClosureDigest"] == digest,
-        "source closure digest"
-    );
-    ensure!(
-        provenance["sourceClosureBinding"]["kind"]
-            == "domain-and-length-delimited-four-source-closure-v1"
-            && provenance["sourceClosureBinding"]["sha256"] == digest
-            && provenance["externalFourPathPatch"]["externalInspectablePatchRequired"] == true
-            && provenance["externalFourPathPatch"]["digestRecordedInCaptureReceipt"] == true,
-        "source closure binding"
-    );
-    ensure!(
-        provenance["responseEntropy"]
-            == "producer proofs, PCZT bytes, signing signatures, responses and dependent bindings are capture-randomized; the runtime lease is not retained and is not signature entropy",
-        "provenance response entropy"
-    );
-    Ok(())
-}
-
-fn generate_tree(root: &Path, before: &SourceSnapshot) -> Result<()> {
+fn generate_tree(root: &Path) -> Result<()> {
     let mut descriptors = Vec::with_capacity(CASE_FILE_COUNT);
     for case in CASES {
         generate_case(root, case, &mut descriptors).with_context(|| {
@@ -749,40 +548,6 @@ fn generate_tree(root: &Path, before: &SourceSnapshot) -> Result<()> {
         descriptors.len() == CASE_FILE_COUNT,
         "case descriptor count"
     );
-    let after = SourceSnapshot::capture()?;
-    ensure!(
-        before.same_source_as(&after),
-        "source closure changed during fixture generation"
-    );
-    let provenance = json!({
-        "schema": "vizor-signing-round-fixture-provenance-v1",
-        "acceptedBase": ACCEPTED_BASE,
-        "captureHeadBeforeCases": before.head,
-        "captureHeadAfterCasesBeforeProvenancePublication": after.head,
-        "statusBeforeCases": before.status,
-        "statusAfterCasesBeforeProvenancePublication": after.status,
-        "cargoLockSha256": before.cargo_lock_sha256,
-        "rustc": before.rustc,
-        "cargo": before.cargo,
-        "sourceManifest": before.sources,
-        "sourceClosureDigest": before.source_closure_digest,
-        "sourceClosureBinding": {
-            "kind": "domain-and-length-delimited-four-source-closure-v1",
-            "sha256": before.source_closure_digest,
-        },
-        "externalFourPathPatch": {
-            "externalInspectablePatchRequired": true,
-            "digestRecordedInCaptureReceipt": true,
-        },
-        "actualInvocation": std::env::args_os().map(|value|value.to_string_lossy().into_owned()).collect::<Vec<_>>(),
-        "intendedReleaseCommand": CURRENT_INTENDED_RELEASE_COMMAND,
-        "cases": CASES.iter().map(|case| format!("{}/{}", network_label(case.network), case.directory)).collect::<Vec<_>>(),
-        "limits": { "members":64, "facts":4096, "signatures":64, "prefixBytes":8388608, "reviewBytes":8388608, "responseItems":64 },
-        "responseEntropy": "producer proofs, PCZT bytes, signing signatures, responses and dependent bindings are capture-randomized; the runtime lease is not retained and is not signature entropy",
-        "comparisonRules": COMPARISON_RULES,
-        "files": descriptors,
-    });
-    write_json(root.join("provenance.json"), &provenance)?;
     let mut sum_paths = expected_relative_paths()
         .into_iter()
         .filter(|path| path != "SHA256SUMS")
@@ -2516,10 +2281,6 @@ fn write_case_file(
     });
     Ok(())
 }
-fn write_json(path: PathBuf, value: &Value) -> Result<()> {
-    fs::write(path, serde_json::to_vec_pretty(value)?)?;
-    Ok(())
-}
 fn collect_files(root: &Path, current: &Path, out: &mut Vec<String>) -> Result<()> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
@@ -2539,9 +2300,7 @@ fn comparison_class_for_path(path: &str) -> Result<ComparisonClass> {
     let leaf = path.rsplit('/').next().context("artifact leaf")?;
     Ok(match leaf {
         "account-export.cbor" => ComparisonClass::ExactBytes,
-        "manifest.cbor" | "case.json" | "provenance.json" | "SHA256SUMS" => {
-            ComparisonClass::RandomizedBoundAndVerified
-        }
+        "manifest.cbor" | "case.json" | "SHA256SUMS" => ComparisonClass::RandomizedBoundAndVerified,
         value
             if value.ends_with("-original.pczt")
                 || value.ends_with("-signer.pczt")
@@ -2582,49 +2341,8 @@ fn id_bytes(case: CaseSpec, index: usize, domain: &[u8]) -> [u8; 32] {
     h.update(domain);
     h.finalize().into()
 }
-fn command_output(program: &str, args: &[&str]) -> Result<String> {
-    let o = Command::new(program).args(args).output()?;
-    ensure!(o.status.success(), "{program} failed");
-    Ok(String::from_utf8(o.stdout)?)
-}
 fn debug_error(error: impl std::fmt::Debug) -> anyhow::Error {
     anyhow::anyhow!("{error:?}")
-}
-fn git_output<const N: usize>(args: [&str; N]) -> Result<String> {
-    command_output("git", &args)
-}
-fn source_manifest() -> Result<Vec<Value>> {
-    CURRENT_SOURCE_PATHS
-        .iter()
-        .map(|p| {
-            let full = workspace_root().join(p);
-            let b = fs::read(&full)?;
-            #[cfg(unix)]
-            use std::os::unix::fs::PermissionsExt;
-            #[cfg(unix)]
-            let mode = fs::metadata(&full)?.permissions().mode() & 0o7777;
-            #[cfg(not(unix))]
-            let mode = 0u32;
-            Ok(json!({"path":p,"mode":mode,"bytes":b.len(),"sha256":sha256_hex(&b)}))
-        })
-        .collect()
-}
-fn source_manifest_digest(sources: &[Value]) -> Result<String> {
-    let mut hash = Sha256::new();
-    hash.update(b"vizor-signing-round-source-closure/v1\0");
-    for source in sources {
-        let path = source["path"].as_str().context("source path")?;
-        let mode = u32::try_from(source["mode"].as_u64().context("source mode")?)?;
-        let bytes = source["bytes"].as_u64().context("source bytes")?;
-        let digest = hex::decode(source["sha256"].as_str().context("source digest")?)?;
-        ensure!(digest.len() == 32, "source digest length");
-        hash.update((path.len() as u64).to_be_bytes());
-        hash.update(path.as_bytes());
-        hash.update(mode.to_be_bytes());
-        hash.update(bytes.to_be_bytes());
-        hash.update(digest);
-    }
-    Ok(hex::encode(hash.finalize()))
 }
 
 fn workspace_root() -> PathBuf {
@@ -2636,7 +2354,7 @@ mod tests {
     use super::*;
     #[test]
     fn comparison_contract_is_static_and_complete() {
-        assert_eq!(COMPARISON_RULES.len(), 13);
+        assert_eq!(COMPARISON_RULES.len(), 12);
         assert!(
             COMPARISON_RULES
                 .iter()

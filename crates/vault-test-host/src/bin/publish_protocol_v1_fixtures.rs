@@ -1,6 +1,7 @@
 //! Installs only the coordinated public fixture outputs after manifest verification.
+//! It writes the verified files and no separate publication record.
 use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -68,14 +69,9 @@ fn main() -> Result<()> {
         installed.push(entry.clone());
     }
     ensure!(!installed.is_empty(), "no public outputs");
-    let receipt = json!({"schema":"vizor.vault-protocol-publication.v1","protocolNamespace":"vv","syntheticOnly":true,"generator":"generate_protocol_v1_fixtures","publisher":"publish_protocol_v1_fixtures","coordinatedManifestSha256":hex::encode(Sha256::digest(&manifest_bytes)),"coordinatedOutputFiles":manifest["files"].as_array().unwrap().len(),"installedFiles":installed});
-    fs::write(
-        workspace.join("fixtures/protocol-v1-publication.json"),
-        serde_json::to_vec_pretty(&receipt)?,
-    )?;
     println!(
         "installed {} verified public files; runtime inputs remain in generated evidence",
-        receipt["installedFiles"].as_array().unwrap().len()
+        installed.len()
     );
     Ok(())
 }
