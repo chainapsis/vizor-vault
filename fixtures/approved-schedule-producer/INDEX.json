@@ -1,6 +1,6 @@
 {
   "account_export_derivation": {
-    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+    "account_export": "derived by the current Vault canonical Orchard-plus-Sapling-plus-P2PKH account export",
     "authority": "public raw 32-byte zero seed",
     "producer_artifacts": "retained from the original producer source"
   },
@@ -8,33 +8,33 @@
     {
       "fixture": "direct-canonical",
       "manifest": {
-        "bytes": 6595,
+        "bytes": 6608,
         "path": "manifest.json",
-        "sha256": "4a467d6cf4e044386c97d8e2bbccf38ecceb675f13434cef9b753448c0ad5e64"
+        "sha256": "975c931a22a6cb7fee4e8087e0a5cfc3528e8b7648be707a4ea26ecc1fcabdc1"
       }
     },
     {
       "fixture": "consolidation",
       "manifest": {
-        "bytes": 11131,
+        "bytes": 11144,
         "path": "manifest.json",
-        "sha256": "b6e00b2fcb94a9f0a69c329c1ee3bf52f897ea5b32cf3a573e24cce39dea172b"
+        "sha256": "f776f320214fe1a676016ab721d0b6bf93f563748665f2981a44f1c6d471653e"
       }
     },
     {
       "fixture": "fanout",
       "manifest": {
-        "bytes": 30615,
+        "bytes": 30628,
         "path": "manifest.json",
-        "sha256": "87c7800450e8235f0cf3c107c010360ee628b60a4b813bb706aeab2bfde62b0a"
+        "sha256": "d4edf96c09f45425d3ead2c1210befba0ff404f23310c4820f3c4886118a874d"
       }
     },
     {
       "fixture": "multi-stage",
       "manifest": {
-        "bytes": 109358,
+        "bytes": 109371,
         "path": "manifest.json",
-        "sha256": "4ae5a2940e56afea6b64ef8342d3a0765c8234a6223a49054027f73ea99d9056"
+        "sha256": "c608176b0e6705b43dc8d0ce890262cfc09c1c28640b54dbb8df970370499c79"
       }
     }
   ],
