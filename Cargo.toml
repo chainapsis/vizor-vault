@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/vault-protocol", "crates/vault-core"]
+members = ["crates/vault-protocol", "crates/vault-core", "crates/vault-test-host"]
 default-members = ["crates/vault-protocol", "crates/vault-core"]
 # Guarded assemblies under the ignored artifacts directory keep their own workspace.
 exclude = ["artifacts"]
