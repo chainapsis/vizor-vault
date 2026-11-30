@@ -1,0 +1,115 @@
+{
+  "account_index": 0,
+  "account_pairing": {
+    "bytes": 481,
+    "path": "account-pairing.cbor",
+    "sha256": "bcb41bea0f45c2f0f00caf0940472f54d588fed566dd00e1bcce56d3cb83766a"
+  },
+  "admission": "native shared kind2 preparation passes; paired device signing/proof/chain acceptance still separate",
+  "authorization_check": "complete ordered public synthetic O/I signatures checked against retained original; missing, extra and corrupt sets rejected",
+  "base_account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
+  "compact": {
+    "bytes": 2001,
+    "path": "compact.pczt",
+    "sha256": "a858ebca132d85b7035ae33498a080b59f1b6b16a5fb7e1580ec3be16c74641e"
+  },
+  "fixture": "maximum-no-change",
+  "network": "testnet",
+  "original": {
+    "bytes": 7202,
+    "path": "original.pczt",
+    "sha256": "d5fa64e3079debc76d147f2f9466335ea03709a874d3504afc9af8592309bcc9"
+  },
+  "producer": {
+    "fee_zat": 15000,
+    "payment_zat": 105000,
+    "positive_change_count": 0,
+    "producer": "exact retained Offline ordinary/MaxSpendable Proposal",
+    "proposed_tx_version": "None",
+    "reserved_input_count": 3,
+    "selected_input_count": 3
+  },
+  "public_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "public_seed_kind": "BIP39 zero256 entropy,24 words,empty passphrase,64-byte derived seed",
+  "request": {
+    "bytes": 2052,
+    "path": "request.cbor",
+    "sha256": "7bc7eeb0cc85b8aff8d9e9ee54159a4b5612318bd656ece865cbeebf41a89d89"
+  },
+  "request_kind": 2,
+  "schema": "vizor.native-vault-matching-producer.fixture.v1",
+  "shape_note": "exact unmodified ordinary/Max production proposal",
+  "single_review_diagnostic": {
+    "effect_hash": "3cb943c107873bd9f0f9266aef597162089c04e45ab5210be5113c08c9be533e",
+    "external_debit_zat": 120000,
+    "external_payment_zat": 105000,
+    "fee_zat": 15000,
+    "outputs": [
+      {
+        "address": "utest193cp07fx3zftz4vaq6aks7c7n96e70fqmmtwwa2vzjq0xhk5pjx64ezxf29erqq29ayjatenuwdvc6l8a364p8dxprvhkh7vputva6ry",
+        "amount_zat": 105000,
+        "pool": "Ironwood",
+        "role": "ExternalPayment"
+      }
+    ],
+    "required_signatures": [
+      {
+        "action_index": 0,
+        "pool": "Ironwood"
+      },
+      {
+        "action_index": 1,
+        "pool": "Ironwood"
+      },
+      {
+        "action_index": 2,
+        "pool": "Ironwood"
+      }
+    ],
+    "shielded_sighash": "3cb943c107873bd9f0f9266aef597162089c04e45ab5210be5113c08c9be533e",
+    "transaction_version": 6
+  },
+  "source": {
+    "commit": "16dabe97bcc34e258eb73ce39f6c38efc631463e",
+    "files": [
+      {
+        "bytes": 11887,
+        "path": "rust/Cargo.toml",
+        "sha256": "b396d4733bf64ea2e02ac8c50eea8f11a2ad97c549d440fa3f8e54b10e5e9c0a"
+      },
+      {
+        "bytes": 227662,
+        "path": "rust/Cargo.lock",
+        "sha256": "80ce2e9f93fbc0cf96a5e3b99def92007fa3528abab68b1ebd5e16c840f563ff"
+      },
+      {
+        "bytes": 309940,
+        "path": "rust/vendor/seal/PROVENANCE.json",
+        "sha256": "9ba26b73dd21244cba36ce2b16f1e137bdaf1c89866985f47c06d6065510e878"
+      },
+      {
+        "bytes": 20932,
+        "path": "rust/src/wallet/sync/offline_app_fixture.rs",
+        "sha256": "d93968123490d956bdc6c070030ff8657fb40c1a1a495e3b840710627140de45"
+      },
+      {
+        "bytes": 289607,
+        "path": "rust/src/wallet/sync/send.rs",
+        "sha256": "076bbce6afd7d64a6711b5a462808087b364de0316bc5de886df9fb4ceac324d"
+      },
+      {
+        "bytes": 8959,
+        "path": "rust/src/wallet/sync/send/producer_vectors.rs",
+        "sha256": "4cfc194a9c2f3944129b756d8588143bd349f470c141ca064868211a261c8ebb"
+      },
+      {
+        "bytes": 22821,
+        "path": "rust/src/wallet/sync/send/producer_vectors/paired_vault.rs",
+        "sha256": "f599d2f45ea8d7055ef09525c6a51200802b2dc7779d2baeefc477715abababf"
+      }
+    ],
+    "repository": "chainapsis/vizor-wallet-offline-companion",
+    "working_tree_clean": true
+  },
+  "synthetic_only": true
+}

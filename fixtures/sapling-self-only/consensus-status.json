@@ -1,0 +1,25 @@
+{
+  "schema": "vault.public-sapling-pool-flow-status.v1",
+  "rule": "ZIP2006: valueBalanceOrchard >=0 underNU6.3/NU7",
+  "reference": "https://zips.z.cash/zip-2006#consensus-rules",
+  "historicalCaptureFilesAndHashesUnchanged": true,
+  "cases": {
+    "orchard": {
+      "poolFlowStatus": "consensus-invalid",
+      "orchardInputZat": 0,
+      "orchardOutputZat": 1980000,
+      "valueBalanceOrchard": -1980000,
+      "currentTypedRefusal": "SaplingOrchardInflow",
+      "oldResult": "proof/signature/binding extraction only; not consensus validity"
+    },
+    "sapling": {
+      "poolFlowStatus": "no Orchard net inflow",
+      "chainMembershipOrInclusionVerified": false
+    },
+    "ironwood": {
+      "poolFlowStatus": "no Orchard net inflow",
+      "chainMembershipOrInclusionVerified": false
+    }
+  },
+  "measurementUse": "Orchard timings are retained pre-fix cryptographic measurements; exclude them from admissible transaction capacity and performance claims."
+}

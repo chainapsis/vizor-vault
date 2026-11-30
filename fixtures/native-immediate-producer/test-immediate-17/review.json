@@ -1,0 +1,86 @@
+{
+  "effect_hash": "f44c1c857faa9cf2189d9da43dc6b947697ce89a6a039f4873d0026358b57619",
+  "external_debit_zat": 90000,
+  "external_payment_zat": 0,
+  "fee_zat": 90000,
+  "outputs": [
+    {
+      "address": "utest1eq8sz267aze5y3jwmxf5w8zxksl6av4klymh0wvkhm0ey9vzqk53z78wp5g6mypq20y5w0dy2ranmdzasatld7urjhkxyezqhglmnp7f",
+      "amount_zat": 1610000,
+      "pool": "Ironwood",
+      "role": "OwnedInternal"
+    }
+  ],
+  "required_signatures": [
+    {
+      "action_index": 0,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 1,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 2,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 3,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 4,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 5,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 6,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 7,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 8,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 9,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 10,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 11,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 12,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 13,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 14,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 15,
+      "pool": "Orchard"
+    },
+    {
+      "action_index": 16,
+      "pool": "Orchard"
+    }
+  ],
+  "shielded_sighash": "f44c1c857faa9cf2189d9da43dc6b947697ce89a6a039f4873d0026358b57619",
+  "transaction_version": 6
+}

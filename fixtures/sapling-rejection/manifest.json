@@ -1,0 +1,21 @@
+{
+  "network": "testnet",
+  "nonzero": {
+    "bytes": 7774,
+    "file": "nonzero-sapling-spend.pczt",
+    "sapling_outputs": 2,
+    "sapling_spends": 1,
+    "sha256": "b0ac66a6ca1ca510ea01f1dfd970aa7b14bebbc33272055369d1103a8f3794ba",
+    "spend_value_zat": 1000000
+  },
+  "note_funding": "Sapling builder with deterministic public entropy and mock proof bytes",
+  "proof_verification": "not performed or claimed; signer rejection precedes proof and signature work",
+  "schema": "seal-sapling-rejection-fixture-v1",
+  "source": "pinned public transaction and Sapling builders",
+  "synthetic_only": true,
+  "zero_experiment": {
+    "coverage": "none",
+    "reason": "build Sapling-spend PCZT: Insufficient funds for transaction construction; need an additional ZatBalance(10000) zatoshis",
+    "status": "unavailable"
+  }
+}

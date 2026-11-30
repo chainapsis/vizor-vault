@@ -1,0 +1,196 @@
+{
+  "admission": "not established by producer measurements",
+  "children": [
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 7053,
+        "sha256": "ca9cd75e9b0170b4f82fec1ad66d24f2cbd370079a14fc5f6ca4be4af9f23da1"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 3,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "fee_zat": 15000,
+        "parent_output_index": 13,
+        "parent_txid": "9e6cef91936fb7a232d774a734ddd322344e4a1ef7504231d53344edd2947c9d",
+        "part_index": 0,
+        "producer": "create_orchard_to_ironwood_pczt_from_predicted_note",
+        "scheduled_height": 4134034,
+        "source": "predicted preparation output",
+        "target_height": 4134025
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "scheduled-child-consolidation-0",
+      "ironwood_actions": 1,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 1980,
+        "sha256": "028a8881941d12de7a3f319efd12bcaf290670b5b5fea0e949928eae7ba1755e"
+      },
+      "network": "testnet",
+      "orchard_actions": 2,
+      "orchard_required_signatures": 1,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 3805,
+        "sha256": "d345b8b0514b21ef64d6f0d0c3fe97b9d293305c97e6e01d4b98a6773f23da6c"
+      },
+      "signer": {
+        "bytes": 1871,
+        "sha256": "f86b3986bd853d61364b9c1f398036cb0f3e6c259a057e88b52cc5ccd4469224"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 1,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1371,
+        "primary_fragments": 3
+      }
+    }
+  ],
+  "cumulative_child_signer_bytes": 1871,
+  "cumulative_operation_signer_bytes": 29927,
+  "cumulative_stage_signer_bytes": 28056,
+  "fixture": "preparation-consolidation",
+  "layer_count": 2,
+  "migration_child_count": 1,
+  "operation_node_count": 3,
+  "operation_profile": "preparation graph, not independent payment batch",
+  "stage_count": 2,
+  "stages": [
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 36443,
+        "sha256": "ad32c4c67bf8332a40cb4729320924c493c8e168dae978315b0274208c4968c6"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 16,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": false,
+        "depth": 0,
+        "expected_txid": "170eec377b1d9623b382875fad6835617c52d1bb09ca29bd4b042fd14e41fb39",
+        "expiry_height": 4181760,
+        "fee_zat": 80000,
+        "input_count": 15,
+        "output_count": 1,
+        "parents": [],
+        "producer": "create_padded_orchard_denomination_pczts",
+        "scheduled_height": 4134024,
+        "stage_id": "denominations",
+        "stage_index": 0,
+        "target_height": 4134025
+      },
+      "final_transaction": {
+        "bytes": 53350,
+        "sha256": "2891d1cab594773d004d362c8fe387f15dd75b10af44b0474a026f3eb9e9ec6a"
+      },
+      "final_txid": "170eec377b1d9623b382875fad6835617c52d1bb09ca29bd4b042fd14e41fb39",
+      "fixture": "preparation-consolidation-0",
+      "ironwood_actions": 0,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 18403,
+        "sha256": "6fe2b0217a30247a8cc44881e52bbdbccc0e34c09f30801c189cb09e22239f3d"
+      },
+      "network": "testnet",
+      "orchard_actions": 16,
+      "orchard_required_signatures": 16,
+      "proof_status": "synthetic fixed-anchor round trip",
+      "proven": {
+        "bytes": 75518,
+        "sha256": "98500042e42b2a63c386f028ca5b68a04715464cb98f7f194c711d2e99fc7e0a"
+      },
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 19898,
+        "sha256": "b6f8f4cd2e2d1a42c0d59678a0ea81020cd177796c606dd58d722cf59b1d240e"
+      },
+      "signer": {
+        "bytes": 18294,
+        "sha256": "2a66dc0b9a18e3019cac1580b9ef5db4cd3b99392dd3ef63a933fd29e9142bbb"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 16,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1589,
+        "primary_fragments": 24
+      }
+    },
+    {
+      "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+      "account_index": 0,
+      "admission": "not established by producer measurements",
+      "base": {
+        "bytes": 36680,
+        "sha256": "4860b681cb645044b5f289fb28b96be842ad772d17647c57f75efd62e5c83ede"
+      },
+      "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+      "combined_actions": 16,
+      "consensus_branch_id": 933566043,
+      "details": {
+        "deferred": true,
+        "depth": 1,
+        "expected_txid": "9e6cef91936fb7a232d774a734ddd322344e4a1ef7504231d53344edd2947c9d",
+        "expiry_height": 4181760,
+        "fee_zat": 80000,
+        "input_count": 1,
+        "output_count": 2,
+        "parents": [
+          "170eec377b1d9623b382875fad6835617c52d1bb09ca29bd4b042fd14e41fb39"
+        ],
+        "producer": "create_padded_orchard_denomination_pczts",
+        "scheduled_height": 4134027,
+        "stage_id": "denominations-2",
+        "stage_index": 1,
+        "target_height": 4134025
+      },
+      "final_transaction": null,
+      "final_txid": null,
+      "fixture": "preparation-consolidation-1",
+      "ironwood_actions": 0,
+      "ironwood_required_signatures": 0,
+      "legacy_envelope": {
+        "bytes": 9871,
+        "sha256": "6daf5b9211ce30afa3adbbf147c02042259c782d5fd359ed7ee3a30208bab080"
+      },
+      "network": "testnet",
+      "orchard_actions": 16,
+      "orchard_required_signatures": 3,
+      "proof_status": "deferred anchor or Sapling parameters require separate finalization",
+      "proven": null,
+      "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "resolved_signer": {
+        "bytes": 20080,
+        "sha256": "78db27c0579657961092445d8a3938778cc55d996d29a0886455870f1c9fb9c7"
+      },
+      "signer": {
+        "bytes": 9762,
+        "sha256": "a5f81b9bef0651d59e3d16c56a231ba98d43a90e55e63f372c18d0a3acab1730"
+      },
+      "synthetic_only": true,
+      "total_required_signatures": 3,
+      "tx_version": 6,
+      "ur": {
+        "fragment_data_bytes": 800,
+        "largest_fragment_utf8_bytes": 1571,
+        "primary_fragments": 13
+      }
+    }
+  ],
+  "synthetic_only": true
+}

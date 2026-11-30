@@ -1,0 +1,67 @@
+{
+  "source": "e1e686ff59aa05c5e3e89152b2c6288f748dca14",
+  "syntheticOnly": true,
+  "network": "testnet",
+  "files": [
+    {
+      "path": "external-ironwood/original.pczt",
+      "bytes": 9163,
+      "sha256": "0ecef66a928423f0ac8c389f2d92d985bcce91df842dda85a93a8d113d055ad4"
+    },
+    {
+      "path": "external-ironwood/round-request.cbor",
+      "bytes": 6063,
+      "sha256": "f84e58d958a5b70a4c7f0ff8834d1721cd43eceb04625cb7271221c7cde29f7f"
+    },
+    {
+      "path": "external-ironwood/public-response.cbor",
+      "bytes": 494,
+      "sha256": "8de268b334981246472f1b33639d40cb7464017a6ef2ac34374c7c8aeb58f7fa"
+    },
+    {
+      "path": "transparent/original.pczt",
+      "bytes": 4479,
+      "sha256": "c51d05267110ee51dbadb2ff337cfb5f2337de2e036262e8b3b1f40b6af74f70"
+    },
+    {
+      "path": "transparent/round-request.cbor",
+      "bytes": 4789,
+      "sha256": "011cbb7f8e256f28a863bfc9e9a50e8866dabf61ddd2fa7428ddfb565423cb90"
+    },
+    {
+      "path": "transparent/public-response.cbor",
+      "bytes": 494,
+      "sha256": "07ecffe8ef007ddc2069aa9768040ae1f6e48366fb4c24a43e55963cd7801fbc"
+    },
+    {
+      "path": "owned-transparent/original.pczt",
+      "bytes": 4562,
+      "sha256": "a334fb6bd1e69bbe2a5e34207d36817dbda9bb2ae55283be97f2c178235f4cf1"
+    },
+    {
+      "path": "owned-transparent/round-request.cbor",
+      "bytes": 4872,
+      "sha256": "c96cfe6cc1604924d9a89d53912a00e4d197ef7f2ee8e96952a60b5bb4fd8bf1"
+    },
+    {
+      "path": "owned-transparent/public-response.cbor",
+      "bytes": 494,
+      "sha256": "5c90c1378300fe714b6bb9298aa5edc82ed645e8dd1675324e16b7ac889f9efd"
+    },
+    {
+      "path": "transparent-script-hash/original.pczt",
+      "bytes": 4477,
+      "sha256": "e48b1a65fb2d411478fb6175d07bc944ea566b09abb2342f464b2faa4681bd0e"
+    },
+    {
+      "path": "transparent-script-hash/round-request.cbor",
+      "bytes": 4787,
+      "sha256": "01bf6e31342100bd48ab6c699fea862c7a5d0256386845cc127aa19ac1aea095"
+    },
+    {
+      "path": "transparent-script-hash/public-response.cbor",
+      "bytes": 494,
+      "sha256": "a631654b4720c7a54a5cb480d37f6a035c0980069dab6760af2d851dd82b8b37"
+    }
+  ]
+}

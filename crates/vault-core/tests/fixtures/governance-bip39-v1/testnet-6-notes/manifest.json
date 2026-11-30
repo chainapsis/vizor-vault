@@ -1,0 +1,284 @@
+{
+  "account_commitment_hex": "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80",
+  "account_export": {
+    "bytes": 385,
+    "path": "account-export.cbor",
+    "sha256": "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7"
+  },
+  "account_export_derivation": {
+    "account_export": "derived by the current VaultMaterial semantic account export",
+    "authority": "public BIP39 256-bit entropy-zero vector, empty passphrase, account 0",
+    "producer_artifacts": "retained from the original producer source"
+  },
+  "account_index": 0,
+  "account_ur_type": "vv-account",
+  "account_uuid": "f24388cf-557c-4c6d-8f2c-ec6bf5656725",
+  "bundle_policy": {
+    "bundle_addition_threshold_zatoshi": null,
+    "max_real_notes_per_bundle": 5,
+    "planner_version": "v1",
+    "privacy_trim": {
+      "drop_bps": 100,
+      "max_bundles": 2,
+      "max_drop_zatoshi": 100000000000
+    }
+  },
+  "bundles": [
+    {
+      "action_index": 0,
+      "bundle_count": 2,
+      "bundle_index": 0,
+      "delegated_weight_zatoshi": 62500000,
+      "display_memo": "I am authorizing this hotkey managed by my wallet to vote on Vault governance producer fixture.\nAmount: 0.65000000 ZEC.",
+      "eligible_weight_zatoshi": 75000000,
+      "expiry_height": 0,
+      "governance_pczt": {
+        "bytes": 1456,
+        "path": "bundle-0.pczt",
+        "sha256": "7080289d766ca0bb0f3a434c26a2ca8574f64a97bbf6dc3f6b7de9a557d3ccf6"
+      },
+      "governance_spend_value_zatoshi": 1,
+      "hotkey_output_value_zatoshi": 0,
+      "keystone_redacted_pczt": {
+        "bytes": 1456,
+        "path": "bundle-0-keystone.pczt",
+        "sha256": "7080289d766ca0bb0f3a434c26a2ca8574f64a97bbf6dc3f6b7de9a557d3ccf6"
+      },
+      "keystone_store_verified": true,
+      "nominal_balance_difference_zatoshi": 1,
+      "pczt_sighash_hex": "cd530329a9bbecedc6aeb0abdff2472f66c80b0e511b8615dc84288dcf76bf33",
+      "producer_binding": {
+        "cmx_new_hex": "51b2faa16b9325604999e0c02f2385d24fcba74a4ea70476b368317763abb830",
+        "nf_signed_hex": "9a67f0c574895bd4df4622434c9b6d680294d8eb0c5c38941c8dcbb8ad7ec029",
+        "padded_commitments_hex": [],
+        "padding_openings": [],
+        "padding_reconstruction": "zcash_voting::VotingDb::build_governance_pczt -> action::build_governance_pczt -> voting_circuits::delegation::synthetic_padding_note_parts; captured persisted openings, same FVK and slots; isolated verification DB only",
+        "padding_slot_index_base": 0,
+        "real_notes": [
+          {
+            "commitment_hex": "5f9ded9ef5c280faa32717a901146ee12de36b0e479cd3a0dd4a9dfc8679ad0d",
+            "diversifier_hex": "3dfd06375a67036265df9a",
+            "nullifier_hex": "2c0f5396503300ab65677840ee78d8c46c3c210084eb256fea472e7470f9421d",
+            "position": 7,
+            "rho_hex": "5cd6261c32503cf715b850ff14b1ddb4311e6fa37786306562f6afd7d056ae2a",
+            "rseed_hex": "ad54ff7e4203e0acc3acfe0936e2550ac48c1e4353c29187690c13d336bc80de",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          },
+          {
+            "commitment_hex": "5c62f26b6fb23a1cf732f869b7e6197984dc932ae3354cd4c926b1a8b2c96b08",
+            "diversifier_hex": "3dfd06375a67036265df9a",
+            "nullifier_hex": "acef54f8a4a31ae036d0211ab640494b725b6552c82093e842854bfa2b8e6d0b",
+            "position": 8,
+            "rho_hex": "07e0ee370eed010aa9364bea4d3c146c944e0c52de974dc77359f6465d63461d",
+            "rseed_hex": "e7d4ed42213ec400eae835e5651734cc057a89f05184942bf840227fb4025ee7",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          },
+          {
+            "commitment_hex": "dcba3dc5954108ef47e581f0612d5cfbcc9320004933370c83e9ac8c49552232",
+            "diversifier_hex": "3dfd06375a67036265df9a",
+            "nullifier_hex": "459f7494149603f6c832b6af8c68c972616251f8c708acbad927128bfb0d7718",
+            "position": 9,
+            "rho_hex": "d603ba075193add4ca6ec5e48119eb06cb00d965d312d4b58721ea622031733a",
+            "rseed_hex": "ac429599f9701785792eb8ebcca0675aca56756e59b27ff47226f59995605700",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          },
+          {
+            "commitment_hex": "3f98c223d10a411b6ef48ddf814c0c8a0ae6aa740e831cabfd951d4c4bda6911",
+            "diversifier_hex": "3dfd06375a67036265df9a",
+            "nullifier_hex": "c54719778bba416397a8a083e5ee55f5509998ca6d071fd03777620976846c39",
+            "position": 10,
+            "rho_hex": "c0a1fb2210c8095965a8cf90637ff1f5c4b9d20b7e922c5cb026d46825768d1c",
+            "rseed_hex": "0bd2df68ce0df1e68ffbbb7b5d9252aa31432cb8504e54530d67790486b8216e",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          },
+          {
+            "commitment_hex": "cda587e0c929c39a567ea5ff8ea0874b0fef9f005354018a2622b6a4bef1a61c",
+            "diversifier_hex": "3dfd06375a67036265df9a",
+            "nullifier_hex": "33fdf104e11710b7dbc05dc85da19c56480a5a4af0b39310105bebabd6f0072b",
+            "position": 11,
+            "rho_hex": "a42638525c6f42dbdfe7a2b03862e5ba2ca38d96bf189d80716f48b36ee61b16",
+            "rseed_hex": "5910781a0246a4a347ff32ea57dc14cddc14f7811ed76214c24a83c543c43e78",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          }
+        ],
+        "rho_signed_hex": "ee76954f0948a8f7942a19266be6b187d4deb3fe1cf6318df033b30f096ba70e",
+        "van_blinding_hex": "cecacc908b25518c6f9986a2852903539a0f8ab1c93c7bd27918ce1cd938c61d",
+        "van_commitment_hex": "86d35d8721374f3b84ba541eff9b8f702f86c08242d62bd625addb60a2b40328"
+      },
+      "raw_bundle_weight_zatoshi": 65000000,
+      "reference_signature": {
+        "bytes": 64,
+        "path": "bundle-0-reference-signature.bin",
+        "sha256": "8927c590d0362fd15113157b8c4c20c264b2f5d628c3da98c332303967b6062c"
+      },
+      "repeat_request_exact": true,
+      "rk_hex": "6734c86191d3da0dca32a6065c3447d94b8d5417aff25e0a3ff125e98e68f832",
+      "round_name_authentication": "host display metadata; not independently authenticated by the offline signer"
+    },
+    {
+      "action_index": 0,
+      "bundle_count": 2,
+      "bundle_index": 1,
+      "delegated_weight_zatoshi": 12500000,
+      "display_memo": "I am authorizing this hotkey managed by my wallet to vote on Vault governance producer fixture.\nAmount: 0.13000000 ZEC.",
+      "eligible_weight_zatoshi": 75000000,
+      "expiry_height": 0,
+      "governance_pczt": {
+        "bytes": 1456,
+        "path": "bundle-1.pczt",
+        "sha256": "a9bd017e0366965678dd94df54de8a6dd6864d550bdf21399546c7568d67cc63"
+      },
+      "governance_spend_value_zatoshi": 1,
+      "hotkey_output_value_zatoshi": 0,
+      "keystone_redacted_pczt": {
+        "bytes": 1456,
+        "path": "bundle-1-keystone.pczt",
+        "sha256": "a9bd017e0366965678dd94df54de8a6dd6864d550bdf21399546c7568d67cc63"
+      },
+      "keystone_store_verified": true,
+      "nominal_balance_difference_zatoshi": 1,
+      "pczt_sighash_hex": "578c84abb3f976a0365ff84d378de9540857508764598401679f96bc23cf778c",
+      "producer_binding": {
+        "cmx_new_hex": "baa74579422139a97704b05fc76e0b03289154d86dc909aebb4ad1d662ac0805",
+        "nf_signed_hex": "75abac0e5068eab7ab674731497fb1b5eafb9630b73afa3aa65792579c8e3f08",
+        "padded_commitments_hex": [
+          "34ec16b7f1e305edc8e605c60673153f1c38cb7fcb87f65822ca939ac3ba7a36",
+          "4166602c7cd0b2d706738d7a7f38decb3913869a44c0b91c2f311f99ae108319",
+          "4cfffa2635d687cb58aab4a8ba586e27923833d08d0101229aca793635d9a40b",
+          "294a728e125fdf2e4283bac03cc4225416d7c6aa2fdfd185ec7a29635962dd2b"
+        ],
+        "padding_openings": [
+          {
+            "commitment_hex": "34ec16b7f1e305edc8e605c60673153f1c38cb7fcb87f65822ca939ac3ba7a36",
+            "nullifier_hex": "a4bb1831e559f1765c0eea59c4c7a21f497005dcac616ede63eecccd19b35f0a",
+            "rho_hex": "9a47dfe49877926a5e3999af8b12d56a3a82f48dfa5c630a725ee8b520d24e0f",
+            "rseed_hex": "37745b63f5308c268be8554cad7517c05baa5a06803ee16dcbccdb11084db467",
+            "slot_index": 1
+          },
+          {
+            "commitment_hex": "4166602c7cd0b2d706738d7a7f38decb3913869a44c0b91c2f311f99ae108319",
+            "nullifier_hex": "cbb4b1438bfd5b6a8a01a68a4d507b70529609cb6001cc54d55f793ff7374721",
+            "rho_hex": "c4729961342b038f1e8c4072e7e671ad74ccaa449cab996ae102804defe3671d",
+            "rseed_hex": "22537076d2a8b88e908ee9c9d1d7de1a2dd8aa2e775dc8fd0d9f208b7b7118c7",
+            "slot_index": 2
+          },
+          {
+            "commitment_hex": "4cfffa2635d687cb58aab4a8ba586e27923833d08d0101229aca793635d9a40b",
+            "nullifier_hex": "73652cddea6b2874624b4c1d78e53c6f8bb988dca4c1ee4e21d07e966630bf3a",
+            "rho_hex": "fbf7bd509eb264b7cbfef1e4c9d6fdba03fb3849df0f895965c550fa1cc5590d",
+            "rseed_hex": "95b04d39744908a5457461a525804a8be92bd8f56d1fd630a7a5ac0f181930fa",
+            "slot_index": 3
+          },
+          {
+            "commitment_hex": "294a728e125fdf2e4283bac03cc4225416d7c6aa2fdfd185ec7a29635962dd2b",
+            "nullifier_hex": "52beb0ecb43c61952ad35699f20597b8b8da11e61a8fe52a00fc92665326ed06",
+            "rho_hex": "1d86d2b8726494da615a25715353104de5ae2d470999fb6b1dbbb30497f3b11d",
+            "rseed_hex": "606371d3f00108f3a649fe21981399348508c0a1657f1e7cef46213e2dd27239",
+            "slot_index": 4
+          }
+        ],
+        "padding_reconstruction": "zcash_voting::VotingDb::build_governance_pczt -> action::build_governance_pczt -> voting_circuits::delegation::synthetic_padding_note_parts; captured persisted openings, same FVK and slots; isolated verification DB only",
+        "padding_slot_index_base": 0,
+        "real_notes": [
+          {
+            "commitment_hex": "35c3698636c7c055072d708a0838ccb6a0d7ca52e56bbf3853f401484f4a1c2d",
+            "diversifier_hex": "3dfd06375a67036265df9a",
+            "nullifier_hex": "3a0f470dccaa0290096ae538aa5753e24669c89dc3c8761bbb8401a79a0ddb22",
+            "position": 12,
+            "rho_hex": "8b5e79463d2831fce59b1de7b72e44baba78dc237c668384390443ab11e1320c",
+            "rseed_hex": "51f1c4fb0c8fc58e13651891aaf5340fe37a90588a0999057ae4906218b8de4e",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          }
+        ],
+        "rho_signed_hex": "9d58d45749550cc74cd3b625c02ef4d6b2815630353b5a41323c004e83e9092e",
+        "van_blinding_hex": "c38709057d4e57f633071cd3975b26bb4b54c9eadc58af575bdf84d8e42c6d26",
+        "van_commitment_hex": "fe5f0d9ce2980ef984ffe154cc45fda3d7768ef297a1af9556cf5c7891f2b729"
+      },
+      "raw_bundle_weight_zatoshi": 13000000,
+      "reference_signature": {
+        "bytes": 64,
+        "path": "bundle-1-reference-signature.bin",
+        "sha256": "92407e050302175094c34de46317b701cebd42cc05b2adafc97bb9218d08c471"
+      },
+      "repeat_request_exact": true,
+      "rk_hex": "651972f3646eddd6dc414367f9cecd7408bb0a59773d1914e8c5c2adb7bf4a14",
+      "round_name_authentication": "host display metadata; not independently authenticated by the offline signer"
+    }
+  ],
+  "canonical_ufvk": "uviewtest1evc67pl0t5aqx5zlvyv872dl76sh0nmyujryec2n2n5j78uzaxx4mzq2ppztaq03q68sd28cgkl8aqen8ygccynrwlcy3v9rsr35n6wa94wxz0fy705ddddhusr2j3jdh7jsxjh4x4d7s3lsn2yyj32qtegprlx5z5q85jdqcnzs3crwk78my5ujz08kvf30cex4f0532sp4u8tdapprwt6q4e7hdezn335udwc9v6mwcsqj7f23q46gl9tp6vkwvmspy4lyrzrdncapr9grlvdwuv0kyar7a55vc6ah",
+  "coin_type": 1,
+  "consensus_branch_id": 933566043,
+  "hotkey_raw_address_hex": "b85c621fb5137dd0acfc1bc5c8a88cc1a9b801761585d47f8bbfdda189beb0251e4904bbb0fd15db52ec39",
+  "layout": {
+    "bundle_count": 2,
+    "dropped_count": 0,
+    "eligible_weight_zatoshi": 75000000,
+    "privacy_trim_dropped_bundles": 0,
+    "privacy_trim_dropped_notes": 0,
+    "privacy_trim_dropped_value_zatoshi": 0,
+    "skipped_suffix_bundles": 0,
+    "skipped_suffix_notes": 0,
+    "skipped_suffix_value_zatoshi": 0
+  },
+  "network": "testnet",
+  "omitted": [
+    "live-chain-funding",
+    "snapshot-witness-validation",
+    "PIR",
+    "delegation-proof",
+    "Vault-admission-or-signing",
+    "broadcast",
+    "application-runtime"
+  ],
+  "producer": "zcash_voting::PreparedDelegationBundle::keystone_request",
+  "provenance": {
+    "amount_rule": "derive quantized weight from exact note metadata and verify VAN plus constrained rho; never trust a detached host amount or the zero-value payment fields",
+    "display_only": [
+      "round_name is host-provided and not independently authenticated by the offline signer"
+    ],
+    "pczt_direct": [
+      "network account derivation",
+      "consensus branch",
+      "Ironwood action",
+      "one-zatoshi spend / zero output",
+      "hotkey recipient",
+      "sighash",
+      "rk",
+      "constrained rho",
+      "memo ciphertext"
+    ],
+    "sdk_voting_context": [
+      "ordered real note identities/values",
+      "padded commitments and persisted rho/rseed openings at exact zero-based slots",
+      "VAN blinding/commitment",
+      "round id",
+      "raw and quantized delegation weight"
+    ]
+  },
+  "public_fixture_identity": {
+    "bip39_passphrase": "",
+    "entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+    "kind": "bip39-24-english",
+    "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
+    "raw_seed42_fixture": false,
+    "seed_derivation": "keys::mnemonic_to_seed_with_passphrase; BIP39; empty passphrase"
+  },
+  "public_synthetic_hotkey_secret_hex": "43434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343434343",
+  "public_synthetic_seed_hex": "408b285c123836004f4b8842c89324c1f01382450c0d439af345ba7fc49acf705489c6fc77dbd4e3dc1dd8cc6bc9f043db8ada1e243c4a0eafb290d399480840",
+  "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
+  "round_name": "Vault governance producer fixture",
+  "schema": "vizor.vault-governance-producer-fixture.v2",
+  "sdk_registry_checksum": "0d00fcfa96913ce004d2eafabebc716e45a95f996ab06e4b9a0a4f376adb9adc",
+  "sdk_version": "5.1.1-rc.3",
+  "seed_fingerprint_hex": "e62855dc1419972e2d8fd349b740de6a67d8cf6feaafe90cf2f37a2344566ccc",
+  "snapshot_height": 4134100,
+  "synthetic_note_count": 6,
+  "synthetic_notes_value_zatoshi": 78000000,
+  "synthetic_only": true
+}

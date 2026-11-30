@@ -1,0 +1,103 @@
+{
+  "artifacts": {
+    "account-export.cbor": {
+      "bytes": 274,
+      "sha256": "576830c0a8ae03e6447f1e52c899d17f501f36df068273def3c2ae9134ce9052"
+    },
+    "funding-base.pczt": {
+      "bytes": 4833,
+      "sha256": "c62c1b50247bac69b0b344fd4b93ced41cc1357a4cca88190b8a12e5d030e39f"
+    },
+    "funding-final.tx": {
+      "bytes": 9200,
+      "sha256": "3ba2962dafc35671bcf82500827c0eb056ed0c931f8df830bda31d4a4ea2a7aa"
+    },
+    "funding-proven.pczt": {
+      "bytes": 12099,
+      "sha256": "f2a6afc78ce45b30a0ede732213ac4c83e5bd394c5bddddb25a635a1161a5705"
+    },
+    "funding-signer.pczt": {
+      "bytes": 4833,
+      "sha256": "c62c1b50247bac69b0b344fd4b93ced41cc1357a4cca88190b8a12e5d030e39f"
+    },
+    "payment-base.pczt": {
+      "bytes": 398,
+      "sha256": "75157fe9336a86957afaf574c737ccb63910f665286582bec39ae9b9c56c2554"
+    },
+    "payment-final.tx": {
+      "bytes": 208,
+      "sha256": "7e8e79459d381f5ed1393999c5c492100381c6c00385a8729fa3f2a9692dcfeb"
+    },
+    "payment-proven.pczt": {
+      "bytes": 452,
+      "sha256": "9199b3f430ea73686e59d675733fbab2b530ad2d6005d1c9f993362074925127"
+    },
+    "payment-signer.pczt": {
+      "bytes": 398,
+      "sha256": "75157fe9336a86957afaf574c737ccb63910f665286582bec39ae9b9c56c2554"
+    },
+    "request-frames.json": {
+      "bytes": 12210,
+      "sha256": "11533deeb5889fbed0dc99862be95410043b4e328476d9cf447d02f584dee6fc"
+    },
+    "request.cbor": {
+      "bytes": 5832,
+      "sha256": "5ac8949dfb0bf585126c28a97a6a38854c3afee7406d2f65d441949d1ca40b8a"
+    },
+    "response.cbor": {
+      "bytes": 558,
+      "sha256": "e906602524a0bb833abe043b4abfcdbe4108449ad25c656a0843a395efc4199e"
+    },
+    "review.json": {
+      "bytes": 791,
+      "sha256": "595cd60809ae00dbf98e491372cef59e2f0fa09c176df2d97c56b57feb703082"
+    },
+    "tex-account-extension.cbor": {
+      "bytes": 140,
+      "sha256": "7f4ec14a49f56b1ce6fbdfb2220453dbed66ef6f78c39952accf939bb771cc39"
+    }
+  },
+  "bindings": {
+    "account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
+    "funding_effect_hash": "a815a09a68b06c79c1fb33f20bb0b26f7758a647c44598234c6c16157a557769",
+    "funding_final_txid": "a815a09a68b06c79c1fb33f20bb0b26f7758a647c44598234c6c16157a557769",
+    "linked_digest": "9d2eeb15f2c470991c90ef6c62cd40558ff98e36fd97ddbdce12aa2276ed4ac5",
+    "payment_effect_hash": "a1337802e835fc0cef61bc0bf672a9922fa9682c938d8c2ccfd3c35ab40246ed",
+    "payment_final_txid": "a1337802e835fc0cef61bc0bf672a9922fa9682c938d8c2ccfd3c35ab40246ed",
+    "review_hash": "23e83307ba0dcb33ad08a5104667b1056efbf0954341b273ec4da3c27dd727d4",
+    "tex_context_commitment": "22d552af41b3679ffd7b6db4f01a18df022aba79ae6742c4df54f49daa8ca776"
+  },
+  "contract_reconciliation": {
+    "binding_rebuild": "current unchanged kind-7 codecs recover the original request and response; only the outer TEX-context-dependent request, response and UR bindings are rebuilt",
+    "capability_removal": "current typed SDK re-derives the capability-free ordinary account export and TEX extension from the exact public native-vault material",
+    "changed": [
+      "account-export.cbor",
+      "tex-account-extension.cbor",
+      "request.cbor",
+      "response.cbor",
+      "request-frames.json",
+      "manifest.json"
+    ],
+    "core_review": "current LinkedTexReview without presentation-only address",
+    "preserved": "all original/base/signer/proven PCZTs, final transactions, request IDs, review, effect hashes and detached signatures",
+    "source_commit": "6a9b768",
+    "verification": "current core full validation plus both original-PCZT signature verification and exact original effect transaction IDs"
+  },
+  "physical_acceptance": "pending",
+  "profile": "linked_tex_v1",
+  "request_ids": {
+    "funding": "7676767676767676767676767676767676767676767676767676767676767676",
+    "linked": "7878787878787878787878787878787878787878787878787878787878787878",
+    "payment": "7777777777777777777777777777777777777777777777777777777777777777"
+  },
+  "review_provenance": "core linked-TEX validator output; not a captured native app envelope",
+  "schema": "haze-mobile-linked-tex-native-vault-fixture-v1",
+  "source": "public BIP39 entropy-zero native vault account",
+  "synthetic_only": true,
+  "synthetic_seed_public": true,
+  "verification": {
+    "funding_host": "verifies the preserved proof and detached Ironwood signature and extracts the exact effect transaction",
+    "payment_host": "verifies the detached DER ECDSA signature and cryptographically extracts the exact child transaction",
+    "signer": "revalidates the complete linked funding and payment pair and verifies the preserved response binding"
+  }
+}

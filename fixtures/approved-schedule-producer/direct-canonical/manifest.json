@@ -1,0 +1,154 @@
+{
+  "account_export": {
+    "bytes": 385,
+    "path": "account-export.cbor",
+    "sha256": "aff1ecbc96534b07598737c53bb94372b2cd854ecfceecef7319a2a5df15bb39"
+  },
+  "account_export_derivation": {
+    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+    "authority": "public raw 32-byte zero seed",
+    "producer_artifacts": "retained from the original producer source"
+  },
+  "account_index": 0,
+  "account_ur_type": "vv-account",
+  "admission": "test-only producer projection; no whole-operation approval, signer or wire profile",
+  "base_account_commitment": "efda40b15a84df0d2413061199907382e75a5b2388a0b211144cbe6540718b3e",
+  "base_account_ufvk": "uviewtest1ejlk52efsrqywsrp3trpd7xddqdm6gcfzu3rfn94qu5gmh0rzyarlpx20cvvfawm3ksklj840xrx8zdz906fxp0t57nd7jr4dj9g63xnks5ev5xyr5uayyaskpyzchr0ym3x2laj92zw2eh57g3q8ljp0ad74jazalwja3qt5ltqv38tx097msj850gwjw7gtp6wprtkl725pvrl0jwsghg2qnknkyez9myma3uh3htendnrg3gga35qwhf7dfu9wjssxxdnsm8d2ll5d7k3e3klwrlchxc4dcc5g6cy",
+  "canonical_watch_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+  "child_mapping": "bounded local PCZT index only; protected Core must derive and remap immutable node identity before approval",
+  "fixture": "direct-canonical",
+  "migration_count": 1,
+  "network": "testnet",
+  "node_count": 1,
+  "nodes": [
+    {
+      "admission": "single-node validation only; no dependent approval",
+      "compact": {
+        "bytes": 2452,
+        "path": "nodes/000/compact.pczt",
+        "sha256": "36e6c4628ae90ed490c695bc87e0725b94fcb7ec8ddf4ed32a4b5a7063126b8d"
+      },
+      "local_pczt_index": 0,
+      "original": {
+        "bytes": 7053,
+        "path": "nodes/000/original.pczt",
+        "sha256": "65899932255d5a9bf96954d31f2a636c3e21cc948396749d2acdf50bb62f9751"
+      },
+      "producer_diagnostic": {
+        "deferred": true,
+        "expiry_height": 4181760,
+        "part_index": 0,
+        "scheduled_height": 4134203,
+        "target_height": 4134011
+      },
+      "resolved": {
+        "bytes": 3805,
+        "path": "nodes/000/resolved.pczt",
+        "sha256": "36449b8e0056393bc8cc6d164b814a6d3568a71787d0f22d1ae61ff05e872530"
+      },
+      "role": "migration",
+      "single_request": {
+        "bytes": 2564,
+        "path": "nodes/000/single-request.cbor",
+        "sha256": "381e719d0265c0be199c71132736290b1e4c68066981ea8502b2b34011b92100"
+      },
+      "single_review_diagnostic": {
+        "effect_hash": "2e72d048e0912566c0e21fab33c19e77ef0650d848f62b922f4494772813da1d",
+        "fee_zat": 15000,
+        "ironwood_output_zat": 1000000,
+        "required_signatures": [
+          {
+            "action_index": 0,
+            "pool": "Orchard"
+          }
+        ],
+        "shielded_sighash": "2e72d048e0912566c0e21fab33c19e77ef0650d848f62b922f4494772813da1d"
+      }
+    }
+  ],
+  "preparation_count": 0,
+  "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "public_seed_kind": "raw SDK test seed, not BIP39 entropy",
+  "request_ur_type": "vv-sign-request",
+  "schedule": {
+    "entries": [
+      {
+        "block_offset": 193,
+        "local_child_pczt_index": 0,
+        "part_index": 0,
+        "value_zat": 1000000
+      }
+    ],
+    "schedule_origin_height": 4134010
+  },
+  "schedule_source": "exact get_orchard_migration_private_plan_for_targets scheduled_transfers array, frozen once",
+  "schema": "vizor.producer-approved-schedule.fixture.v1",
+  "source": {
+    "commit": "cee14604d3e6ef7855f44a277ce63f9303a1183e",
+    "files": [
+      {
+        "bytes": 12077,
+        "path": "rust/Cargo.toml",
+        "sha256": "275bb6a29d8151c60303145d1be48b7e494265e9f416976f118adb6a480dbfdf"
+      },
+      {
+        "bytes": 227780,
+        "path": "rust/Cargo.lock",
+        "sha256": "1cb4f9569d0bd366a34caa1e5eeafb734932cf164f60f0093fc5c5d27432ccc9"
+      },
+      {
+        "bytes": 321809,
+        "path": "rust/vendor/seal/PROVENANCE.json",
+        "sha256": "25429d24d3848580a0f7185fe71cecb750d7835239919a831011f35724be606c"
+      },
+      {
+        "bytes": 299184,
+        "path": "rust/src/wallet/sync/send.rs",
+        "sha256": "d81aa24dbd5a5cab2eae9783021f2c870cb082e15ea73d68d21e694b56a23497"
+      },
+      {
+        "bytes": 303900,
+        "path": "rust/src/wallet/sync/migration.rs",
+        "sha256": "73a181181a69d11dc224f8e19592527a65d83eb353651d54506e74c366cd8a9b"
+      },
+      {
+        "bytes": 8642,
+        "path": "rust/src/wallet/sync/migration/schedule.rs",
+        "sha256": "f0c9431f5660cf5b328c81e648fb669e51d08f9c4da00876c0bbf27cabdff6ea"
+      },
+      {
+        "bytes": 56910,
+        "path": "rust/src/wallet/sync/send/ironwood_migration.rs",
+        "sha256": "9192df603325f7f1f5b81e4ad0e98706ad27bde96d899bddfa84932ffb176a33"
+      },
+      {
+        "bytes": 36383,
+        "path": "rust/src/wallet/sync/send/ironwood_migration/plan_child.rs",
+        "sha256": "1307023b95c3ac1f0012e9c266ae168d28b6b57cd45d0afb00da1dd9a7f0e794"
+      },
+      {
+        "bytes": 26124,
+        "path": "rust/src/wallet/sync/send/ironwood_migration/denomination_split.rs",
+        "sha256": "3991295d415529b70a81b376eb03d2e7770cf00ec73818dd9b2d9d7d77f726a9"
+      },
+      {
+        "bytes": 33888,
+        "path": "rust/src/wallet/sync/send/ironwood_migration/keystone_requests.rs",
+        "sha256": "82911bba04a9168692ad5cf8d29fa26f79dab51baebb3e17dd40444280361fed"
+      },
+      {
+        "bytes": 9763,
+        "path": "rust/src/wallet/sync/send/producer_vectors.rs",
+        "sha256": "da7763df8661aedb0e00770b15d3092a2bb7e05b0997a1564a25b18341aaf0ae"
+      },
+      {
+        "bytes": 14922,
+        "path": "rust/src/wallet/sync/send/producer_vectors/scheduled_projection.rs",
+        "sha256": "46eb3751fe7441d8be9d562b8a9332e177af6f2a4e3888ff7dafabf7dfaf60de"
+      }
+    ],
+    "repository": "chainapsis/vizor-wallet-offline-companion",
+    "working_tree_clean": true
+  },
+  "synthetic_only": true
+}

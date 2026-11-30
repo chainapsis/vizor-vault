@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "unsupported transaction version",
+  "expected_core_error": "UnsupportedTransactionVersion",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "replace transaction version 6 with version 5",
+  "name": "unsupported-transaction-version",
+  "pczt_artifact": "negative/unsupported-transaction-version.pczt",
+  "request_artifact": "negative/unsupported-transaction-version-request.cbor",
+  "request_digest": "d4daaa22e9bd6633651c1768d70447d8a9f92ad3134709a76a26af02f81400c9"
+}

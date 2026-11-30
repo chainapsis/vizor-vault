@@ -1,0 +1,93 @@
+{
+  "account_ur_type": "vv-account",
+  "files": {
+    "account.cbor": {
+      "bytes": 381,
+      "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
+    },
+    "child-final.tx": {
+      "bytes": 207,
+      "sha256": "58248213bff523b60eca77a8671e4d6dd67f0908e1228e5fa826c8d520bf84ad"
+    },
+    "child-proven.pczt": {
+      "bytes": 390,
+      "sha256": "384a5f55cbcc467d20e0dbd232701970bc3eb0238493a9516664d0ca6c835c36"
+    },
+    "child-signed.pczt": {
+      "bytes": 549,
+      "sha256": "51976c5bb209ff0464bb5e18a1858affcee107cd7233a2ff8fed02194088b6a2"
+    },
+    "child.pczt": {
+      "bytes": 390,
+      "sha256": "384a5f55cbcc467d20e0dbd232701970bc3eb0238493a9516664d0ca6c835c36"
+    },
+    "parent-final.tx": {
+      "bytes": 9348,
+      "sha256": "21af2f5ef08c1306d60d140d5ac36124fd663026c34877ad1f20d14650f1a48e"
+    },
+    "parent-proven.pczt": {
+      "bytes": 12331,
+      "sha256": "67890aa58969d3267621bb1221e8ca66c478052043549863581a0ed383c23d14"
+    },
+    "parent-signed.pczt": {
+      "bytes": 5225,
+      "sha256": "6cda7fec5bff3b8b411ea98c0ca725227b65ce337543069e6dc16919106c96bb"
+    },
+    "parent.pczt": {
+      "bytes": 5065,
+      "sha256": "01e5e0f4ea6dd93ffcea4e9d4f8c94c4ffefe97da092aa17e34a1c30f9de94c9"
+    },
+    "request-frames.json": {
+      "bytes": 4700,
+      "sha256": "af17254b1c4e05857837ec9003d68614cb62d3cab7758b593e4be9d3e05f3c24"
+    },
+    "request.cbor": {
+      "bytes": 2249,
+      "sha256": "5238aa4f079ce88ed8623eef5437490d1710e0c5688fc8d437929faf8fc641c8"
+    },
+    "response.cbor": {
+      "bytes": 357,
+      "sha256": "34519d138e1595f10997f96938c18c775716ffe3ddb3a0c8d0dd198f53870a70"
+    },
+    "review.json": {
+      "bytes": 1176,
+      "sha256": "a7f08aa2510ddeee17e39651ea9ab832ea3360be2e858566bb29660f18a97160"
+    }
+  },
+  "fixture": "linked-ordinary-transparent-parent-mainnet",
+  "native_vault_signing": true,
+  "network": "mainnet",
+  "original_pczt_signatures_verified": true,
+  "producer_manifest": {
+    "account_index": 0,
+    "canonical_ufvk": "uview1fqtjm5ajjlk35cmc2tclzd66wxtq8j4gzx0c8gn5xv2qfazgv0fju8gsdrrx6ss2nsypvs2kfqeew6shs69uvx5m6wkrkq6gf49ydk8lj5zzkryrytll5tr2wwrxfa9rf783r7e5w9d0zn76k5phqvgef7xvtqg5r2acs0pzuhx2f6ykh8wp4syth79c87yhv06r4dtyc0a4zfve8edsntmkljxa9kytwgyrjj8zk73puh5kye5v2y7nwjm44zjxpgd5jyka37wqt5kuy0qfpwj8s9mp3rjcsvdygmaf",
+    "child_bytes": 390,
+    "edge": {
+      "child_input": 0,
+      "child_item": 1,
+      "parent_item": 0,
+      "parent_output": 0
+    },
+    "fixture": "linked-ordinary-transparent-parent-mainnet",
+    "mnemonic_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+    "network": "mainnet",
+    "parent_bytes": 5065,
+    "pczt_count": 2,
+    "producer": "vizor wallet two-step proposal + create_pczt_from_proposal",
+    "recipient_policy": "ordinary transparent P2PKH",
+    "seed_fingerprint_hex": "e62855dc1419972e2d8fd349b740de6a67d8cf6feaafe90cf2f37a2344566ccc",
+    "synthetic_only": true,
+    "transparent_account_pubkey_hex": "6c45319b1c8584ecd4dba2a3007b2a888763ed598deae0c7a8cfbcb22979a6250312be82c958a3c40ea8ada4f598568e47a46d9e00f0a33b3eba876bd99520de59"
+  },
+  "proof_and_final_transaction_verified": true,
+  "protocol_v1_transition": {
+    "account": "current semantic Orchard-plus-P2PKH account export",
+    "request": "current one-round logical signing request over exact retained PCZT leaves",
+    "response": "retained valid signatures rebound to current validator review and round hashes",
+    "source": "removed unreleased kind-15 wrapper"
+  },
+  "request_ur_type": "vv-round-request",
+  "response_ur_type": "vv-round-response",
+  "synthetic_only": true,
+  "tex_source_restriction": false
+}

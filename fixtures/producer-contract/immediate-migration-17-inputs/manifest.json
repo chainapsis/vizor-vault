@@ -1,0 +1,55 @@
+{
+  "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+  "account_index": 0,
+  "admission": "not established by producer measurements",
+  "base": {
+    "bytes": 41028,
+    "sha256": "931460a96bb8de4d8796d43404e652b1bad244816cb016665a8d1e89d58ba4a0"
+  },
+  "canonical_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
+  "combined_actions": 18,
+  "consensus_branch_id": 933566043,
+  "details": {
+    "deferred": false,
+    "fee_zat": 90000,
+    "migrated_zat": 16910000,
+    "producer": "build_orchard_migration_immediate_pczt"
+  },
+  "final_transaction": {
+    "bytes": 62490,
+    "sha256": "e72a8e78887de5c484ff689f9aa61fc678f5fc93c8d0d8b0846a03fe042f7498"
+  },
+  "final_txid": "a51eab6c2e2441b4a2091923cc909ae353dd018e4e8538a3190af5674a4bfe5f",
+  "fixture": "immediate-migration-17-inputs",
+  "ironwood_actions": 1,
+  "ironwood_required_signatures": 0,
+  "legacy_envelope": {
+    "bytes": 20786,
+    "sha256": "8c5ab82e743cd5678be2226f75c054f56c4cfce1a44c41fdd411a22804c034e9"
+  },
+  "network": "testnet",
+  "orchard_actions": 17,
+  "orchard_required_signatures": 17,
+  "proof_status": "synthetic fixed-anchor round trip",
+  "proven": {
+    "bytes": 87369,
+    "sha256": "859210b871da488d0dd8edeea3ed2c6aa2d750d74631e5094c3e7293e053d209"
+  },
+  "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "resolved_signer": {
+    "bytes": 22409,
+    "sha256": "8a0428334b38ecda206e6e82e09f69344bc8c5add34fd45744eca78ade8f0c68"
+  },
+  "signer": {
+    "bytes": 20677,
+    "sha256": "f8040479c8255772a51c38860cac8baa388a29916722f71003eb3d42ed7f1c87"
+  },
+  "synthetic_only": true,
+  "total_required_signatures": 17,
+  "tx_version": 6,
+  "ur": {
+    "fragment_data_bytes": 800,
+    "largest_fragment_utf8_bytes": 1655,
+    "primary_fragments": 26
+  }
+}
