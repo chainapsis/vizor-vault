@@ -1,0 +1,46 @@
+.DS_Store
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+target/
+.gradle/
+.kotlin/
+android/local.properties
+local.properties
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.p8
+*.mobileprovision
+*.provisionprofile
+*.apk
+*.aab
+*.hprof
+*.dmp
+local-secrets/
+artifacts/
+
+# Version product/technical specifications and linked agent guides under docs/.
+# Goals, execution plans, review reports, and research notes stay local.
+/docs/*
+!/docs/ARCHITECTURE.md
+!/docs/SECURITY.md
+!/docs/QR_TRANSPORT.md
+
+# Dependency lockfiles are versioned once their build systems exist.
+
+# Flutter SDK symlinks are local; .fvmrc pins the SDK.
+.fvm/
+
+# Native mobile libraries are rebuilt from the pinned Rust source.
+/app/android/app/src/main/jniLibs/
+/app/ios/Native/
