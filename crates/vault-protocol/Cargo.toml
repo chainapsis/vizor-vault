@@ -1,0 +1,28 @@
+[package]
+name = "vault-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Exact versions are pinned in Cargo.lock. Vizor depends on the same crates.
+[dependencies]
+# Uniform Resources (BCR-2020-005) fountain encoding for multi-part QR.
+# KeystoneHQ fork of dspicher/ur-rs; MIT.
+keystone-ur = "=0.1.1"
+# Canonical CBOR encoding and decoding of every message body. BlueOak-1.0.0.
+minicbor = { version = "=0.19.1", features = ["alloc"] }
+# SHA-256 for request, review, effect and manifest hashes. RustCrypto; MIT OR Apache-2.0.
+sha2 = "=0.10.9"
+# CRC-32 (ISO-HDLC) transport checksum of the UR payload. MIT OR Apache-2.0.
+crc = "=3.4.0"
+# Clears owned key, signature and payload buffers on drop. RustCrypto; Apache-2.0 OR MIT.
+zeroize = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dev-dependencies]
+# Property tests for codec round trips and bounds. MIT OR Apache-2.0.
+proptest = "=1.6.0"

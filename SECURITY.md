@@ -72,6 +72,9 @@ for example by showing Vault a crafted signing request.
   display exists on either platform.
 - Copies of secrets inside dependencies, the OS or the hardware. Vault erases
   only the buffers it owns.
+- Transient copies that Vizor's QR encoding and decoding leave in freed memory,
+  including those inside the UR library. Vizor already holds the same PCZTs,
+  signatures and Sapling proof keys to prove and broadcast.
 - iOS reports a screenshot only after it is taken.
 - App permissions and Airplane Mode do not prove that the phone is offline.
 - Viewing access that the user grants deliberately by showing the account QR
