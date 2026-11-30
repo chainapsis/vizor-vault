@@ -1,0 +1,38 @@
+# vault-test-host
+
+Host-only crate for the Vault workspace. It builds public synthetic fixtures and runs end-to-end checks against `vault-core` and `vault-protocol`. It is not part of the app and is not a default workspace member.
+
+## Public fixture publication
+
+One coordinated host pass publishes all public protocol fixtures:
+
+```text
+cargo run --locked --offline -p vault-test-host \
+  --bin generate_protocol_v1_fixtures -- \
+  <workspace-source> <fresh-destination>
+```
+
+The destination must not exist. Producers use only public synthetic keys and never overwrite an existing fixture tree.
+
+`protocol-v1-manifest.json` records:
+
+- the schema `vizor.vault-protocol-fixtures.v1`;
+- the SDK namespace;
+- all seven typed UR names;
+- every emitted family;
+- the byte length and SHA-256 digest of every file created before the root manifest.
+
+The same pass publishes the Android and iOS app end-to-end inputs under `runtime-inputs/`:
+
+- `compiled-account`
+- `request-qr`
+- `app-faults`
+- `intake-budgets`
+- `byte-boundaries`
+- `source-part-boundary`
+- `native-producer-qr/<profile>`
+- `native-corpus-qr/<case>`
+- `native-immediate-qr/<case>`
+- `signing-round-v1`
+
+`package_signing_round_app_e2e` produces the round app fixtures in the same pass. Platform packaging reads these paths from the root manifest. It does not run a second wire producer with its own fixture selection.
