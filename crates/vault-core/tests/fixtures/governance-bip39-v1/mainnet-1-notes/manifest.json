@@ -1,9 +1,9 @@
 {
-  "account_commitment_hex": "2d76d597363efbeff47247e7d3f408fc0036147f031e65cc01f151270b1d4297",
+  "account_commitment_hex": "c549028edae2820e0591f92cac47038df5abfb0f82528dff5b51dc314f00fbd6",
   "account_export": {
-    "bytes": 381,
+    "bytes": 589,
     "path": "account-export.cbor",
-    "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
+    "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
   },
   "account_export_derivation": {
     "account_export": "derived by the current VaultMaterial semantic account export",
@@ -39,11 +39,6 @@
       },
       "governance_spend_value_zatoshi": 1,
       "hotkey_output_value_zatoshi": 0,
-      "keystone_redacted_pczt": {
-        "bytes": 1453,
-        "path": "bundle-0-keystone.pczt",
-        "sha256": "0ff659f7d6c9a485c7eaf2bedc1708f478eeaf21b4c61e50c922a9f1454ce231"
-      },
       "keystone_store_verified": true,
       "nominal_balance_difference_zatoshi": 1,
       "pczt_sighash_hex": "c6e23fafb0019f21a49f52f61131520267b419706c1fdc689b6db2f6870c62a7",
@@ -115,7 +110,7 @@
       "round_name_authentication": "host display metadata; not independently authenticated by the offline signer"
     }
   ],
-  "canonical_ufvk": "uview1fqtjm5ajjlk35cmc2tclzd66wxtq8j4gzx0c8gn5xv2qfazgv0fju8gsdrrx6ss2nsypvs2kfqeew6shs69uvx5m6wkrkq6gf49ydk8lj5zzkryrytll5tr2wwrxfa9rf783r7e5w9d0zn76k5phqvgef7xvtqg5r2acs0pzuhx2f6ykh8wp4syth79c87yhv06r4dtyc0a4zfve8edsntmkljxa9kytwgyrjj8zk73puh5kye5v2y7nwjm44zjxpgd5jyka37wqt5kuy0qfpwj8s9mp3rjcsvdygmaf",
+  "canonical_ufvk": "uview1wj07tp4y3rwzjplg68c3lum2avq4v3j0w0mf0urdlxzthnfr26q8ssz9hvylspj638tuh2r233gaxm2qh27gj6m9q25prk7gt8xwqzmwxm580tg0f5llvr7d6h4y6jc2t7zl7lz9ge60ta6226jyysgk8xpu2wqxesrw4q2mydrhj5dea5l9scl0p3l4ayqgfej54wex5aa2ylq89nyqg94l4lh6dawuc2e3s8v7737zn7p5fl96hhpjqg4jucnp2r2jjqxev3z7lp3k9ulfpl2gw0lng8vfe8hj8afggqzdwxgfaq6dy82guvh34kv4q5ay7gq6n0ujg7exu0mgznpr4wf0agjdhnd4k6af5md3f3msqedw364vx3lyd3hwekvrulywa4c0ja4ze2fxtcm0vrz0278g9n37y0jg6dx847g3peyq9lwmm04ac3tt4sldnrcfc5ew3k0aqgycnryfvv44zxzng485ks27wky2ulfy9q8hu97l",
   "coin_type": 133,
   "consensus_branch_id": 933566043,
   "hotkey_raw_address_hex": "87420ff98a6655ad1ad49b0c42f5a51cdaa29f8b3ffb8e7b404c46064312897b38ccae48f55feabafc1e01",

@@ -1,9 +1,9 @@
 {
-  "account_commitment_hex": "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80",
+  "account_commitment_hex": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
   "account_export": {
-    "bytes": 385,
+    "bytes": 593,
     "path": "account-export.cbor",
-    "sha256": "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7"
+    "sha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
   },
   "account_export_derivation": {
     "account_export": "derived by the current VaultMaterial semantic account export",
@@ -39,11 +39,6 @@
       },
       "governance_spend_value_zatoshi": 1,
       "hotkey_output_value_zatoshi": 0,
-      "keystone_redacted_pczt": {
-        "bytes": 1456,
-        "path": "bundle-0-keystone.pczt",
-        "sha256": "b47fb0c8c386b096eb73c6f36200324c1b6e4ae465ea8460bb087b3bcc5f0129"
-      },
       "keystone_store_verified": true,
       "nominal_balance_difference_zatoshi": 1,
       "pczt_sighash_hex": "419e7d6d705ae45733ba395af61d5a2225ca8604bd7671c22a7c1b9ebdf854b7",
@@ -135,11 +130,6 @@
       },
       "governance_spend_value_zatoshi": 1,
       "hotkey_output_value_zatoshi": 0,
-      "keystone_redacted_pczt": {
-        "bytes": 1456,
-        "path": "bundle-1-keystone.pczt",
-        "sha256": "77a90b11a68dcc6f5544cb960bfeea1cc3e26b24e64ddd3a67e5b36997447d07"
-      },
       "keystone_store_verified": true,
       "nominal_balance_difference_zatoshi": 1,
       "pczt_sighash_hex": "a4a656225185e0f731b2a19e727be054b0791d7876cf28a3ba9fd6cee3a55974",
@@ -217,7 +207,7 @@
       "round_name_authentication": "host display metadata; not independently authenticated by the offline signer"
     }
   ],
-  "canonical_ufvk": "uviewtest1evc67pl0t5aqx5zlvyv872dl76sh0nmyujryec2n2n5j78uzaxx4mzq2ppztaq03q68sd28cgkl8aqen8ygccynrwlcy3v9rsr35n6wa94wxz0fy705ddddhusr2j3jdh7jsxjh4x4d7s3lsn2yyj32qtegprlx5z5q85jdqcnzs3crwk78my5ujz08kvf30cex4f0532sp4u8tdapprwt6q4e7hdezn335udwc9v6mwcsqj7f23q46gl9tp6vkwvmspy4lyrzrdncapr9grlvdwuv0kyar7a55vc6ah",
+  "canonical_ufvk": "uviewtest1w4wqdd4qw09p5hwll0u5wgl9m359nzn0z5hevyllf9ymg7a2ep7ndk5rhh4gut0gaanep78eylutxdua5unlpcpj8gvh9tjwf7r20de8074g7g6ywvawjuhuxc0hlsxezvn64cdsr49pcyzncjx5q084fcnk9qwa2hj5ae3dplstlg9yv950hgs9jjfnxvtcvu79mdrq66ajh62t5zrvp8tqkqsgh8r4xa6dr2v0mdruac46qk4hlddm58h3khmrrn8awwdm20vfxsr9n6a94vkdf3dzyfpdul558zgxg80kkgth4ghzudd7nx5gvry49sxs78l9xft0lme0llmc5pkh0a4dv4ju6xv4a2y7xh6ekrnehnyrhwcfnpsqw4qwwm3q6c8r02fnqxt9adqwuj5hyzedt9ms9sk0j35ku7j6sm6z0m2x4cesch6nhe9ln44wpw8e7nnyak0up92d6mm6dwdx4r60pyaq7k8vj0r2neqxtqmsgcrd",
   "coin_type": 1,
   "consensus_branch_id": 933566043,
   "hotkey_raw_address_hex": "b85c621fb5137dd0acfc1bc5c8a88cc1a9b801761585d47f8bbfdda189beb0251e4904bbb0fd15db52ec39",
