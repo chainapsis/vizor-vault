@@ -227,9 +227,9 @@ mod tests {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
-        let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
+
         draft
-            .confirm(answers.as_slice())
+            .complete_restore()
             .unwrap()
             .protected_payload()
             .unwrap()
@@ -239,9 +239,9 @@ mod tests {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Testnet).unwrap();
-        let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
+
         draft
-            .confirm(answers.as_slice())
+            .complete_restore()
             .unwrap()
             .protected_payload()
             .unwrap()

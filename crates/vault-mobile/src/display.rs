@@ -785,12 +785,8 @@ mod tests {
             let mut words = [0; WORD_COUNT];
             words[23] = 102;
             let draft = VaultDraft::restore_for_network(&words, network).unwrap();
-            let answers = Zeroizing::new(
-                draft
-                    .confirmation_positions()
-                    .map(|position| words[position as usize]),
-            );
-            let material = draft.confirm(answers.as_slice()).unwrap();
+
+            let material = draft.complete_restore().unwrap();
 
             let base = material.account_export().unwrap();
             let hidden = material

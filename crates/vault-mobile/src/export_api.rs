@@ -316,29 +316,19 @@ mod tests {
     fn material(last_word: u16) -> VaultMaterial {
         let mut words = Zeroizing::new(vec![0; vault_core::native_vault::WORD_COUNT]);
         words[23] = last_word;
-        let draft = VaultDraft::restore_for_network(&words, selected_network()).unwrap();
-        let answers = Zeroizing::new(
-            draft
-                .confirmation_positions()
-                .iter()
-                .map(|position| words[*position as usize])
-                .collect::<Vec<_>>(),
-        );
-        draft.confirm(&answers).unwrap()
+        let draft = VaultDraft::restore_for_network(words.as_slice(), selected_network()).unwrap();
+
+        draft.complete_restore().unwrap()
     }
 
     fn generated_material() -> VaultMaterial {
-        let mut draft = VaultDraft::generate_for_network(selected_network()).unwrap();
+        let draft = VaultDraft::generate_for_network(selected_network()).unwrap();
         let words = draft.word_indices().unwrap();
-        let answers = Zeroizing::new(
-            draft
-                .confirmation_positions()
-                .iter()
-                .map(|position| words[*position as usize])
-                .collect::<Vec<_>>(),
-        );
-        draft.check_confirmation(&answers).unwrap();
-        draft.confirm(&answers).unwrap()
+
+        VaultDraft::restore_for_network(words.as_slice(), selected_network())
+            .unwrap()
+            .complete_restore()
+            .unwrap()
     }
 
     fn select_wallet_start_with_material(
@@ -488,7 +478,7 @@ mod tests {
             // Product custody remains a Mainnet record after selecting Testnet.
             let mut words = [0u16; vault_core::native_vault::WORD_COUNT];
             words[23] = 102;
-            let payload = VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
+            let payload = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
                 .unwrap()
                 .complete_restore()
                 .unwrap()
@@ -749,9 +739,13 @@ mod tests {
                 }
             );
             let address = display["address"].as_str().unwrap();
-            let owner = account.verify_orchard_only_address(address).unwrap();
-            assert_eq!(owner.scope, vault_core::AddressScope::External);
-            assert_ne!(owner.diversifier_index, [0; 11]);
+            let owner =
+                vault_core::address_check::verify_address(&account, address, |_| true).unwrap();
+            assert_eq!(
+                owner.verdict(),
+                vault_core::address_check::AddressVerdict::OwnedReceive
+            );
+            assert_ne!(address, account.orchard_receive_address([0; 11]));
             let matrix = &display["frame"];
             let expected =
                 qrcode::QrCode::with_error_correction_level(address.as_bytes(), qrcode::EcLevel::M)
@@ -772,7 +766,12 @@ mod tests {
             addresses.push(address.to_owned());
         }
         assert_ne!(addresses[0], addresses[1]);
-        assert!(account.verify_orchard_only_address(&addresses[0]).is_ok());
+        assert_eq!(
+            vault_core::address_check::verify_address(&account, &addresses[0], |_| true)
+                .unwrap()
+                .verdict(),
+            vault_core::address_check::AddressVerdict::OwnedReceive
+        );
         assert_eq!(viewing_api::wallet_selection::lock(), VaultNativeStatus::Ok);
         assert_ne!(
             export_for_test(RECEIVE_ADDRESS_EXPORT_KIND).status,

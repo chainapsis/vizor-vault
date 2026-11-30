@@ -600,6 +600,18 @@ mod android {
 }
 
 #[cfg(test)]
+pub(crate) fn public_orchard_address(
+    network: vault_protocol::NetworkId,
+    seed: &[u8],
+    index: [u8; 11],
+) -> Result<String, vault_core::Error> {
+    Ok(
+        vault_core::AccountContext::from_synthetic_seed(network, seed)?
+            .orchard_receive_address(index),
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -608,16 +620,8 @@ mod tests {
         let mut words = [0; WORD_COUNT];
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(&words, network).unwrap();
-        let answers = Zeroizing::new(
-            draft
-                .confirmation_positions()
-                .map(|position| words[position as usize]),
-        );
-        draft
-            .confirm(answers.as_slice())
-            .unwrap()
-            .account_export()
-            .unwrap()
+
+        draft.complete_restore().unwrap().account_export().unwrap()
     }
 
     pub(crate) fn selected_vault_wires() -> &'static (Vec<u8>, Vec<u8>) {
@@ -642,7 +646,10 @@ mod tests {
                 .unwrap();
                 (
                     Message::AccountExport(account).encode().unwrap(),
-                    Message::SigningRequest(request).encode().unwrap(),
+                    vault_test_host::round_fixture::single_request(request)
+                        .unwrap()
+                        .encode()
+                        .unwrap(),
                 )
             }
         })
@@ -803,26 +810,42 @@ mod tests {
 
     #[test]
     fn retired_headers_preserve_native_refusal_without_decoding_the_body() {
-        for (name, expected) in [("sign-request",2), ("sign-response",3), ("batch-request",6), ("batch-response",7)] {
+        for (name, expected) in [
+            ("sign-request", 2),
+            ("sign-response", 3),
+            ("batch-request", 6),
+            ("batch-response", 7),
+        ] {
             let frame = format!("ur:vv-{name}/not-a-body");
             assert_eq!(native_ur_message_type(frame.as_bytes()), expected);
-            assert_eq!(unsupported_request_status(&frame), VaultNativeStatus::UnsupportedRequest);
+            assert_eq!(
+                unsupported_request_status(&frame),
+                VaultNativeStatus::UnsupportedRequest
+            );
         }
         assert_eq!(native_ur_message_type(b"ur:vv-future/body"), 8);
-        assert_eq!(unsupported_request_status("ur:vv-future/body"), VaultNativeStatus::UnsupportedVersion);
-        for frame in ["ur:vv-sign-request", "ur:vv-SIGN-request/body", "ur:vv-sign-request!/body", "ur:other-sign-request/body"] {
+        assert_eq!(
+            unsupported_request_status("ur:vv-future/body"),
+            VaultNativeStatus::UnsupportedVersion
+        );
+        for frame in [
+            "ur:vv-sign-request",
+            "ur:vv-SIGN-request/body",
+            "ur:vv-sign-request!/body",
+            "ur:other-sign-request/body",
+        ] {
             assert_eq!(native_ur_message_type(frame.as_bytes()), 0);
-            assert_eq!(unsupported_request_status(frame), VaultNativeStatus::UnsupportedRequest);
+            assert_eq!(
+                unsupported_request_status(frame),
+                VaultNativeStatus::UnsupportedRequest
+            );
         }
     }
 
     #[test]
     fn oversized_known_frame_retains_its_typed_classification() {
         let _global = crate::global_c_abi_test_guard();
-        let header = format!(
-            "ur:{}/",
-            "vv-sign-request"
-        );
+        let header = format!("ur:{}/", "vv-sign-request");
         let frame = [
             header.as_bytes(),
             &[0xff; vault_protocol::MAX_UR_FRAGMENT_BYTES],

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 #[cfg(test)]
-use vault_core::spend_v2::{SpendPolicyV2, preflight_spend_v2};
+use vault_core::spend_v2::SpendPolicyV2;
 use vault_core::{
     native_operation::{
         SigningRoundMemberChangeIndexReview, SigningRoundPoolReview,
@@ -1493,12 +1493,8 @@ mod tests {
         let mut words = [0; WORD_COUNT];
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(&words, NetworkId::Mainnet).unwrap();
-        let answers = Zeroizing::new(
-            draft
-                .confirmation_positions()
-                .map(|position| words[position as usize]),
-        );
-        draft.confirm(answers.as_slice()).unwrap()
+
+        draft.complete_restore().unwrap()
     }
 
     fn request() -> vault_protocol::SigningRequest {
@@ -1508,13 +1504,14 @@ mod tests {
             }
             NetworkId::Mainnet => crate::tests::selected_vault_wires().1.as_slice(),
         };
-        let Message::SigningRequest(request) =
-            Message::decode_for_ur_type(vault_protocol::UrMessageType::SignRequest.as_str(), bytes)
-                .unwrap()
-        else {
+        let Message::SigningRoundRequest(round) = Message::decode_for_ur_type(
+            vault_protocol::UrMessageType::RoundRequest.as_str(),
+            bytes,
+        )
+        .unwrap() else {
             panic!("kind-2 request")
         };
-        request
+        round.children()[0].request().clone()
     }
 
     fn schema3_review() -> (SpendReviewV2, ReviewHash) {
@@ -1522,14 +1519,20 @@ mod tests {
         // policy and viewing context on the same selection.
         let _serial = crate::global_c_abi_test_guard();
         let material = vault_material();
-        let context = material.into_review_context().unwrap();
+        let context = vault_core::signing_account::SigningAccountContext::from_account_export(
+            &material.account_export().unwrap(),
+        )
+        .unwrap();
         let request = request();
-        let validated = preflight_spend_v2(SpendPolicyV2::provisional(selected_network()), request)
-            .unwrap()
-            .validate(&context)
+        let validated = context
+            .validate_member(
+                SpendPolicyV2::provisional(selected_network()),
+                &request,
+                vault_core::spend_v2::SpendScopeV2::Single,
+            )
             .unwrap();
-        let mut review = validated.review().clone();
-        review.schema_version = 3;
+        let review = validated.review().clone();
+        assert_eq!(review.schema_version, 3);
         (review, *validated.review_hash())
     }
 
@@ -1707,7 +1710,7 @@ mod tests {
             .unwrap_err(),
             VaultNativeStatus::BindingMismatch
         );
-        review.schema_version = 3;
+        assert_eq!(review.schema_version, 3);
         let mut oversized_address = review.clone();
         oversized_address.outputs[0].address = "x".repeat(vault_core::MAX_REVIEW_ADDRESS_BYTES + 1);
         assert_eq!(

@@ -2223,10 +2223,7 @@ fn map_intake_transport(error: vault_protocol::Error) -> VaultNativeStatus {
         Error::AccountCommitmentMismatch
         | Error::RequestDigestMismatch
         | Error::RequestBindingMismatch
-        | Error::ReviewBindingMismatch
-        | Error::BatchDigestMismatch
-        | Error::BatchBindingMismatch
-        | Error::BatchItemBindingMismatch(_) => VaultNativeStatus::BindingMismatch,
+        | Error::ReviewBindingMismatch => VaultNativeStatus::BindingMismatch,
         _ => VaultNativeStatus::InvalidInput,
     }
 }
@@ -7937,16 +7934,16 @@ mod tests {
             include_bytes!("../test-fixtures/one-time-mixed-request.receive.cbor").as_slice(),
             include_bytes!("../test-fixtures/one-time-mixed-request.refund.cbor").as_slice(),
         ] {
-            let vault_protocol::Message::SigningRequest(child) =
+            let vault_protocol::Message::SigningRoundRequest(round) =
                 vault_protocol::Message::decode_for_ur_type(
-                    vault_protocol::UrMessageType::SignRequest.as_str(),
+                    vault_protocol::UrMessageType::RoundRequest.as_str(),
                     bytes,
                 )
                 .unwrap()
             else {
                 panic!("public payment")
             };
-            let child = current_public_request(&child);
+            let child = current_public_request(round.children()[0].request());
             let result = prepare_round_zero(
                 final_one_child_round(child),
                 SpendPolicyV2::provisional(crate::selected_network()),
@@ -7980,16 +7977,16 @@ mod tests {
             include_bytes!("../test-fixtures/one-time-mixed-request.receive.cbor").as_slice(),
             include_bytes!("../test-fixtures/one-time-mixed-request.refund.cbor").as_slice(),
         ] {
-            let vault_protocol::Message::SigningRequest(child) =
+            let vault_protocol::Message::SigningRoundRequest(round) =
                 vault_protocol::Message::decode_for_ur_type(
-                    vault_protocol::UrMessageType::SignRequest.as_str(),
+                    vault_protocol::UrMessageType::RoundRequest.as_str(),
                     bytes,
                 )
                 .unwrap()
             else {
                 panic!("public one-time child")
             };
-            let child = current_public_request(&child);
+            let child = current_public_request(round.children()[0].request());
             let manifest = LogicalSigningManifest::new(
                 LogicalOperationId::new([0x71; 32]),
                 child.network,
@@ -8101,16 +8098,16 @@ mod tests {
             .children()[0]
             .request()
             .clone();
-        let vault_protocol::Message::SigningRequest(later) =
+        let vault_protocol::Message::SigningRoundRequest(round) =
             vault_protocol::Message::decode_for_ur_type(
-                vault_protocol::UrMessageType::SignRequest.as_str(),
+                vault_protocol::UrMessageType::RoundRequest.as_str(),
                 include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
             )
             .unwrap()
         else {
             panic!("public later child")
         };
-        let later = current_public_request(&later);
+        let later = current_public_request(round.children()[0].request());
         let manifest = LogicalSigningManifest::new(
             LogicalOperationId::new([0x71; 32]),
             later.network,
@@ -8187,16 +8184,16 @@ mod tests {
         );
         let selection = install_one_time_testnet_selection();
         let selected = crate::viewing_api::snapshot().unwrap();
-        let vault_protocol::Message::SigningRequest(child) =
+        let vault_protocol::Message::SigningRoundRequest(round) =
             vault_protocol::Message::decode_for_ur_type(
-                vault_protocol::UrMessageType::SignRequest.as_str(),
+                vault_protocol::UrMessageType::RoundRequest.as_str(),
                 include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
             )
             .unwrap()
         else {
             panic!("public one-time request");
         };
-        let child = current_public_request(&child);
+        let child = current_public_request(round.children()[0].request());
         assert_eq!(child.network, crate::selected_network());
         assert_eq!(
             child.account_commitment,

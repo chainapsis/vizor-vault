@@ -239,9 +239,9 @@ mod tests {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(words.as_slice(), selected_network()).unwrap();
-        let answers = Zeroizing::new(draft.confirmation_positions().map(|i| words[i as usize]));
+
         let payload = draft
-            .confirm(answers.as_slice())
+            .complete_restore()
             .unwrap()
             .protected_payload()
             .unwrap();
@@ -250,7 +250,7 @@ mod tests {
     }
 
     fn own_address() -> String {
-        vault_core::derive_orchard_only_address(
+        crate::public_orchard_address(
             selected_network(),
             &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
             [0; 11],
