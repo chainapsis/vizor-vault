@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 fn frozen_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../vault-core/tests/fixtures/governance-common4-components.json")
+        .join("../../fixtures/governance-common4-components.json")
 }
 
 fn oracle() -> Value {

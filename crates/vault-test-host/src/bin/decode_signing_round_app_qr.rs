@@ -302,8 +302,7 @@ mod tests {
     };
 
     fn case_fixture(case: &str, name: &str) -> Vec<u8> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../vault-core/tests/fixtures/signing-round-v1");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
         let projected =
             vault_test_host::signing_round_verification_fixture::load_captured_case(&root, case)
                 .unwrap();

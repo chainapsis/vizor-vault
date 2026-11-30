@@ -21,7 +21,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 BASELINE = "7337dee9d3aae60ad3b76cd543caa37aa2e9c0a7"
-FIXTURES = Path(__file__).resolve().parent / "fixtures/account_wallet_start"
+FIXTURES = ROOT / "fixtures" / "account-wallet-start"
 PROBE = Path(__file__).resolve().parent / "support/pre_wallet_start_decoder.rs"
 
 

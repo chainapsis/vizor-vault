@@ -2458,7 +2458,7 @@ mod tests {
         let _serial = crate::global_c_abi_test_guard();
         call(6, [&[]; 8]);
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../tests/fixtures/multi-wallet-ambiguous-public.json"
+            "../../../fixtures/mobile/multi-wallet-ambiguous-public.json"
         ))
         .unwrap();
         assert_eq!(fixture["public_fixture_only"], true);

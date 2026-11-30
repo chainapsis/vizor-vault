@@ -530,7 +530,7 @@ claims a preview was shared when it does not match the receipt. Public native
 fixtures exercise absent, floor, selected-month, table-cap and u32::MAX hints;
 those historical O+T vectors fit the former one-frame account plate. Current O+S+T account vectors use the bounded 2/4/8-frame presentation described above.
 
-`app/test/fixtures/wire-compaction-provenance.json` records the historical
+`fixtures/app/wire-compaction-provenance.json` records the historical
 schema-1 publication, not the current schema-2 adapter receipt checksum.
 The historical `account-display.json` adds only nullable `walletStartHeight`
 and changes its local `protocolVersion` from 1 to 2; its historical account QR

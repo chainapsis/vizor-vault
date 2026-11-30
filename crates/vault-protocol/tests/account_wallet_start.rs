@@ -37,7 +37,7 @@ fn decode(bytes: &[u8]) -> Result<Message, vault_protocol::Error> {
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/account_wallet_start")
+        .join("../../fixtures/account-wallet-start")
         .join(format!("{name}.hex"));
     let text = fs::read_to_string(path).unwrap();
     let text = text.trim();

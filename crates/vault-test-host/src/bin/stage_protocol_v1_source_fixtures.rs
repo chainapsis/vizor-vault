@@ -14,8 +14,8 @@ use vault_core::{
 use vault_protocol::{
     AccountExport, Message, NetworkId, UrMessageType, signing_round::SigningRoundRequest,
 };
-const GOVERNANCE_BIP39: &str = "crates/vault-core/tests/fixtures/governance-bip39-v1";
-const GOVERNANCE_RAW: &str = "crates/vault-core/tests/fixtures/governance-v3";
+const GOVERNANCE_BIP39: &str = "fixtures/governance-bip39-v1";
+const GOVERNANCE_RAW: &str = "fixtures/governance-v3";
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let source = PathBuf::from(args.next().context("source root")?);

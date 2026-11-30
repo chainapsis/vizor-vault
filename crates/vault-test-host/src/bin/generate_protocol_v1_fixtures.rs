@@ -16,11 +16,11 @@ const NATIVE_CORPUS: &str = "fixtures/native-producer-roundtrip";
 const NATIVE_VAULT: &str = "fixtures/native-vault";
 const NATIVE_IMMEDIATE: &str = "fixtures/native-immediate-producer";
 const APPROVED_SCHEDULE: &str = "fixtures/approved-schedule-producer";
-const GOVERNANCE_BIP39: &str = "crates/vault-core/tests/fixtures/governance-bip39-v1";
-const GOVERNANCE_RAW: &str = "crates/vault-core/tests/fixtures/governance-v3";
+const GOVERNANCE_BIP39: &str = "fixtures/governance-bip39-v1";
+const GOVERNANCE_RAW: &str = "fixtures/governance-v3";
 const TRANSPARENT_OPERATIONS: &str = "fixtures/transparent-operations";
 const TRANSPARENT_TEX_OPERATIONS: &str = "fixtures/transparent-tex-operations";
-const ONE_TIME_DIRECTORY: &str = "crates/vault-mobile/test-fixtures";
+const ONE_TIME_DIRECTORY: &str = "fixtures/mobile";
 const ONE_TIME_STEM: &str = "one-time-mixed-request";
 const RUNTIME_INPUTS: &str = "runtime-inputs";
 const NATIVE_PRODUCER_PROFILES: [&str; 3] = ["maximum-no-change", "ordinary", "self-payment"];
@@ -153,7 +153,7 @@ fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
     // Guard against accidentally staging the removed linked-TEX wire family.
     ensure!(
         !stage
-            .join("crates/vault-mobile/test-fixtures/linked-tex-native-vault")
+            .join("fixtures/mobile/linked-tex-native-vault")
             .exists(),
         "removed linked-TEX wire fixture was staged"
     );

@@ -7932,9 +7932,11 @@ mod tests {
         let _guard = crate::lock_process_owner_for_test();
         let _selection = install_one_time_testnet_selection();
         for bytes in [
-            include_bytes!("../test-fixtures/one-time-mixed-request.cbor").as_slice(),
-            include_bytes!("../test-fixtures/one-time-mixed-request.receive.cbor").as_slice(),
-            include_bytes!("../test-fixtures/one-time-mixed-request.refund.cbor").as_slice(),
+            include_bytes!("../../../fixtures/mobile/one-time-mixed-request.cbor").as_slice(),
+            include_bytes!("../../../fixtures/mobile/one-time-mixed-request.receive.cbor")
+                .as_slice(),
+            include_bytes!("../../../fixtures/mobile/one-time-mixed-request.refund.cbor")
+                .as_slice(),
         ] {
             let vault_protocol::Message::SigningRoundRequest(round) =
                 vault_protocol::Message::decode_for_ur_type(
@@ -7975,9 +7977,11 @@ mod tests {
             .request()
             .clone();
         for bytes in [
-            include_bytes!("../test-fixtures/one-time-mixed-request.cbor").as_slice(),
-            include_bytes!("../test-fixtures/one-time-mixed-request.receive.cbor").as_slice(),
-            include_bytes!("../test-fixtures/one-time-mixed-request.refund.cbor").as_slice(),
+            include_bytes!("../../../fixtures/mobile/one-time-mixed-request.cbor").as_slice(),
+            include_bytes!("../../../fixtures/mobile/one-time-mixed-request.receive.cbor")
+                .as_slice(),
+            include_bytes!("../../../fixtures/mobile/one-time-mixed-request.refund.cbor")
+                .as_slice(),
         ] {
             let vault_protocol::Message::SigningRoundRequest(round) =
                 vault_protocol::Message::decode_for_ur_type(
@@ -8103,7 +8107,7 @@ mod tests {
         let vault_protocol::Message::SigningRoundRequest(round) =
             vault_protocol::Message::decode_for_ur_type(
                 vault_protocol::UrMessageType::RoundRequest.as_str(),
-                include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
+                include_bytes!("../../../fixtures/mobile/one-time-mixed-request.cbor"),
             )
             .unwrap()
         else {
@@ -8189,7 +8193,7 @@ mod tests {
         let vault_protocol::Message::SigningRoundRequest(round) =
             vault_protocol::Message::decode_for_ur_type(
                 vault_protocol::UrMessageType::RoundRequest.as_str(),
-                include_bytes!("../test-fixtures/one-time-mixed-request.cbor"),
+                include_bytes!("../../../fixtures/mobile/one-time-mixed-request.cbor"),
             )
             .unwrap()
         else {

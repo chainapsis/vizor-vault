@@ -155,8 +155,7 @@ fn temporary_capture_refuses_existing_destination_and_cleans_late_failure() {
 
 #[test]
 fn frozen_capture_replay_requires_the_authorized_consumer_tree() {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../vault-core/tests/fixtures/signing-round-v1");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
     verify_tree(&root).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let fresh = temp.path().join("fresh");

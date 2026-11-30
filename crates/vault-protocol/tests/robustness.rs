@@ -50,7 +50,7 @@ fn public_corpus() -> &'static [(UrMessageType, Vec<u8>)] {
     static CORPUS: std::sync::LazyLock<Vec<(UrMessageType, Vec<u8>)>> =
         std::sync::LazyLock::new(|| {
             let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../vault-core/tests/fixtures/signing-round-v1");
+                .join("../../fixtures/signing-round-v1");
             let mut cases = Vec::new();
             for network in ["mainnet", "testnet"] {
                 for case in [

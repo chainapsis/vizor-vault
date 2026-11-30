@@ -279,7 +279,7 @@ mod tests {
             std::array::from_fn(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).unwrap())
         }
         let fixture: Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/governance-common4-components.json"
+            "../../../../fixtures/governance-common4-components.json"
         ))
         .unwrap();
         let cases = fixture["cases"].as_array().unwrap();

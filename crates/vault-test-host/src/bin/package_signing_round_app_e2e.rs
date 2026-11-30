@@ -51,7 +51,7 @@ fn run() -> Result<()> {
         PathBuf::from(stage)
             .join(vault_test_host::signing_round_verification_fixture::FIXTURE_RELATIVE_DESTINATION)
     } else {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../vault-core/tests/fixtures/signing-round-v1")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1")
     };
     let expected = checksum_inventory(&root)?;
     let parent = destination.parent().context("destination has no parent")?;
@@ -340,8 +340,7 @@ mod tests {
 
     #[test]
     fn packaged_native_accounts_preserve_canonical_bytes() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../vault-core/tests/fixtures/signing-round-v1");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/signing-round-v1");
         let output = tempfile::tempdir().unwrap();
         package(&root, output.path(), &checksum_inventory(&root).unwrap()).unwrap();
 
