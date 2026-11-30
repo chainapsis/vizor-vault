@@ -212,6 +212,10 @@ impl std::fmt::Debug for AccountExport {
     }
 }
 
+/// Equality is semantic account identity: network, account index, seed
+/// fingerprint, UFVK and account commitment. The display name and the
+/// wallet-start hint are non-authority information and are deliberately
+/// ignored. Compare encoded bytes when wire equality matters.
 impl PartialEq for AccountExport {
     fn eq(&self, other: &Self) -> bool {
         self.network == other.network
