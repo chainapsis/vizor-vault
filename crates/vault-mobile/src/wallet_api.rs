@@ -1,0 +1,4406 @@
+//! Direct native-only multi-wallet commit protocol. No JSON/Flutter dispatch can reach it.
+//! Inputs are eight length-prefixed binary fields; PIN/root/material never become strings.
+
+use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use vault_core::multi_wallet::{
+    AttemptBudget, AttemptKind, AttemptReservation, Clock, CommittedDocument, MultiWalletError,
+    Passcode, PasscodeChange, PendingWrite, PreparedAddition, RootRecord, SelectedWallet,
+    SetupOrigin, UnlockedWallet, VaultDocument, WalletPlaintext, WalletStart,
+};
+use viewing_api::wallet_selection::{self as selection, SwitchTicket, WalletAction};
+
+const MAX_PACKET: usize = 4096;
+const OK: u32 = 0;
+const MISMATCH: u32 = 1;
+const DUPLICATE: u32 = 2;
+const FULL: u32 = 3;
+const DELAYED: u32 = 4;
+const STORAGE: u32 = 5;
+const STALE: u32 = 6;
+const PENDING: u32 = 7;
+const INVALID: u32 = 8;
+const EMPTY_TOKEN: [u8; 32] = [0; 32];
+
+static GATE: OnceLock<Mutex<Gate>> = OnceLock::new();
+static WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Default)]
+struct Gate {
+    epoch: u64,
+    busy: bool,
+    entry: Option<([u8; 32], Entry)>,
+    entry_deadline: Option<Instant>,
+    change: Option<([u8; 32], Authorization)>,
+    addition: Option<([u8; 32], AdditionAuthorization)>,
+    read: Option<([u8; 32], ReadAuthorization)>,
+}
+enum Entry {
+    Reserved(Reserved),
+    Prepared(Prepared),
+    Cancelling(SwitchTicket),
+}
+struct Authorization {
+    action: WalletAction,
+    change: PasscodeChange,
+    deadline: Instant,
+}
+struct AdditionAuthorization {
+    ticket: selection::SetupTicket,
+    prepared: PreparedAddition,
+    document: Vec<u8>,
+    counter: Vec<u8>,
+    deadline: Option<Instant>,
+}
+struct ReadAuthorization {
+    action: WalletAction,
+    intent: [u8; 33],
+    deadline: Instant,
+}
+enum Operation {
+    Open(selection::SetupTicket),
+    Add(selection::SetupTicket, AdditionLifetime),
+    BeginChange(WalletAction),
+    Change(Authorization),
+    Remove(WalletAction),
+    Reauthorize(WalletAction, [u8; 33]),
+}
+#[derive(Clone, Copy)]
+enum AdditionLifetime {
+    Immediate,
+    RecoveryOwner,
+}
+
+struct Reserved {
+    snapshot: Vec<u8>,
+    budget: AttemptBudget,
+    reservation: AttemptReservation,
+    operation: Operation,
+}
+struct Proof {
+    draft: Option<crate::VaultNativeToken>,
+    pending: Option<PendingWrite>,
+    committed: Option<CommittedDocument>,
+}
+impl Proof {
+    fn acknowledge(self, bytes: &[u8]) -> Result<CommittedDocument, MultiWalletError> {
+        let committed = match (self.pending, self.committed) {
+            (Some(write), None) => write.acknowledge(bytes),
+            (None, Some(committed)) => Ok(committed),
+            _ => Err(MultiWalletError::InvalidDocument),
+        }?;
+        if let Some(token) = self.draft {
+            crate::vault_api::commit_wallet_storage(token)
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+        }
+        Ok(committed)
+    }
+}
+enum Publication {
+    Open(selection::SetupTicket, UnlockedWallet, Proof),
+    Opening(SwitchTicket, UnlockedWallet, CommittedDocument),
+    ChangeAuthorization(Authorization),
+    AdditionAuthorization(selection::SetupTicket, PreparedAddition, AdditionLifetime),
+    AdditionRetry(MultiWalletError, selection::SetupTicket),
+    ReadAuthorization(ReadAuthorization),
+    Changed(WalletAction, SelectedWallet, Proof),
+    Removal(selection::PreparedRemoval),
+    RemovalDraining(selection::CommittedRemoval),
+    Failure(MultiWalletError, Option<Authorization>),
+}
+struct Prepared {
+    remaining_delay_ms: u64,
+    original_document: Vec<u8>,
+    document: Vec<u8>,
+    counter: Vec<u8>,
+    publication: Publication,
+}
+thread_local! {
+    static CURRENT_WORKERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// Claims never move threads: the local depth identifies only the new selection's
+// own ACK work, which must not wait for itself during its owned switch drain.
+struct Worker(std::marker::PhantomData<std::rc::Rc<()>>);
+impl Worker {
+    fn begin() -> Self {
+        WORKERS.fetch_add(1, Ordering::AcqRel);
+        CURRENT_WORKERS.with(|depth| depth.set(depth.get() + 1));
+        Self(std::marker::PhantomData)
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        CURRENT_WORKERS.with(|depth| depth.set(depth.get() - 1));
+        WORKERS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+pub(crate) fn workers_pending() -> bool {
+    WORKERS.load(Ordering::Acquire) != 0
+}
+
+pub(crate) fn other_workers_pending_for_switch() -> bool {
+    WORKERS.load(Ordering::Acquire) > CURRENT_WORKERS.with(std::cell::Cell::get)
+}
+
+pub(crate) fn invalidate_pending() {
+    if let Ok(mut gate) = gate() {
+        gate.epoch = gate.epoch.saturating_add(1);
+        gate.busy = false;
+        gate.entry = None;
+        gate.entry_deadline = None;
+        gate.change = None;
+        gate.addition = None;
+        gate.read = None;
+    }
+}
+
+fn gate() -> Result<std::sync::MutexGuard<'static, Gate>, MultiWalletError> {
+    match GATE.get_or_init(|| Mutex::new(Gate::default())).lock() {
+        Ok(guard) => Ok(guard),
+        Err(poisoned) => {
+            let mut guard = poisoned.into_inner();
+            guard.entry = None;
+            guard.entry_deadline = None;
+            guard.change = None;
+            guard.addition = None;
+            guard.read = None;
+            Err(MultiWalletError::InvalidDocument)
+        }
+    }
+}
+fn token() -> Result<[u8; 32], MultiWalletError> {
+    let mut token = [0; 32];
+    getrandom::fill(&mut token).map_err(|_| MultiWalletError::Random)?;
+    if token == EMPTY_TOKEN {
+        return Err(MultiWalletError::Random);
+    }
+    Ok(token)
+}
+fn fields(bytes: &[u8]) -> Result<[&[u8]; 8], MultiWalletError> {
+    let mut remaining = bytes;
+    let mut fields = [&[][..]; 8];
+    for field in &mut fields {
+        let (length, rest) = remaining
+            .split_at_checked(4)
+            .ok_or(MultiWalletError::InvalidInput)?;
+        let length =
+            u32::from_be_bytes(length.try_into().expect("fixed binary field length")) as usize;
+        let (value, rest) = rest
+            .split_at_checked(length)
+            .ok_or(MultiWalletError::InvalidInput)?;
+        *field = value;
+        remaining = rest;
+    }
+    if !remaining.is_empty() {
+        return Err(MultiWalletError::InvalidInput);
+    }
+    Ok(fields)
+}
+fn network_read_token(bytes: &[u8]) -> Result<Option<crate::VaultNativeToken>, MultiWalletError> {
+    if bytes.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(crate::VaultNativeToken {
+            bytes: bytes
+                .try_into()
+                .map_err(|_| MultiWalletError::InvalidInput)?,
+        }))
+    }
+}
+
+fn clock(bytes: &[u8]) -> Result<Clock, MultiWalletError> {
+    if bytes.len() != 24 {
+        return Err(MultiWalletError::InvalidInput);
+    }
+    Ok(Clock {
+        boot: bytes[..16].try_into().expect("fixed boot id"),
+        milliseconds: u64::from_be_bytes(bytes[16..].try_into().expect("fixed clock")),
+    })
+}
+fn outcome(error: &MultiWalletError) -> (u32, u64) {
+    match error {
+        MultiWalletError::PasscodeMismatch => (MISMATCH, 0),
+        MultiWalletError::DuplicatePasscode => (DUPLICATE, 0),
+        MultiWalletError::Full => (FULL, 0),
+        MultiWalletError::Delayed(ms) => (DELAYED, *ms),
+        MultiWalletError::StaleSelection | MultiWalletError::InvalidAttempt => (STALE, 0),
+        MultiWalletError::AttemptInProgress => (PENDING, 0),
+        MultiWalletError::InvalidPasscode | MultiWalletError::InvalidInput => (INVALID, 0),
+        _ => (STORAGE, 0),
+    }
+}
+fn response(
+    code: u32,
+    delay: u64,
+    handle: [u8; 32],
+    counter: &[u8],
+    document: &[u8],
+    extra: &[u8],
+) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(56 + counter.len() + document.len() + extra.len());
+    bytes.extend_from_slice(&code.to_be_bytes());
+    bytes.extend_from_slice(&delay.to_be_bytes());
+    bytes.extend_from_slice(&handle);
+    for value in [counter, document, extra] {
+        bytes.extend_from_slice(&(value.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(value);
+    }
+    bytes
+}
+fn refused(error: MultiWalletError) -> Vec<u8> {
+    let (code, delay) = outcome(&error);
+    response(code, delay, EMPTY_TOKEN, &[], &[], &[])
+}
+
+fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    let read_intent = if f[7] == [7] {
+        let intent: [u8; 33] = f[4]
+            .try_into()
+            .map_err(|_| MultiWalletError::InvalidInput)?;
+        if !(1..=4).contains(&intent[0]) || intent[1..] == EMPTY_TOKEN {
+            return Err(MultiWalletError::InvalidInput);
+        }
+        Some(intent)
+    } else {
+        None
+    };
+    let root = RootRecord::from_protected_record(f[0])?;
+    let document = VaultDocument::open(&root, f[1])?;
+    let now = clock(f[5])?;
+    let mut budget = AttemptBudget::restore(
+        &root,
+        (!f[2].is_empty()).then_some(f[2]),
+        document.occupied() != 0,
+        now,
+    )?;
+    if f[2].is_empty() && document.occupied() != 0 {
+        // Persist loss recovery before showing the delay. Recreating this checkpoint on
+        // every retry would restart the maximum wait forever, even without a reboot.
+        return Ok(response(
+            DELAYED,
+            vault_core::multi_wallet::FAILURE_DECAY_MS,
+            EMPTY_TOKEN,
+            &budget.seal(&root)?,
+            &[],
+            &[],
+        ));
+    }
+    let kind = match f[7] {
+        [1] => AttemptKind::Unlock,
+        [6] | [6, 1] | [4] => AttemptKind::Duplicate,
+        [3] => AttemptKind::Change,
+        [5] => AttemptKind::Delete,
+        [7] => AttemptKind::Reauthorize,
+        _ => return Err(MultiWalletError::InvalidInput),
+    };
+    let mut gate = gate()?;
+    if gate.busy
+        || gate.entry.is_some()
+        || gate.addition.is_some()
+        || gate.read.is_some()
+        || workers_pending()
+    {
+        return Err(MultiWalletError::AttemptInProgress);
+    }
+    let reservation = match budget.begin(kind, now, &root) {
+        Ok(reservation) => reservation,
+        Err(MultiWalletError::Delayed(remaining)) => {
+            // restore/begin may have rebased this wait after reboot or clock rollback.
+            // Native must durably publish the new clock before reporting the delay;
+            // otherwise every retry restores the old boot and restarts the wait.
+            return Ok(response(
+                DELAYED,
+                remaining,
+                EMPTY_TOKEN,
+                &budget.seal(&root)?,
+                &[],
+                &[],
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    let operation = match f[7] {
+        [1] => {
+            Operation::Open(selection::begin_setup().map_err(|_| MultiWalletError::StaleSelection)?)
+        }
+        [6] | [6, 1] => {
+            let ticket = if document.occupied() == 0 {
+                selection::begin_setup()
+            } else {
+                selection::take_addition_setup()
+            }
+            .map_err(|_| MultiWalletError::StaleSelection)?;
+            let lifetime = if f[7] == [6, 1] {
+                AdditionLifetime::RecoveryOwner
+            } else {
+                AdditionLifetime::Immediate
+            };
+            Operation::Add(ticket, lifetime)
+        }
+        [3] => {
+            let action = selection::begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::BeginChange(action)
+        }
+        [4] => {
+            let (handle, auth) = gate
+                .change
+                .as_ref()
+                .ok_or(MultiWalletError::StaleSelection)?;
+            if f[6] != handle || !selection::document_is_current(&auth.action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            let (_, auth) = gate.change.take().ok_or(MultiWalletError::StaleSelection)?;
+            Operation::Change(auth)
+        }
+        [5] => {
+            let action = selection::begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::Remove(action)
+        }
+        [7] => {
+            let action = selection::begin_read_authorization(f[6])?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::Reauthorize(action, read_intent.ok_or(MultiWalletError::InvalidInput)?)
+        }
+        _ => return Err(MultiWalletError::InvalidDocument),
+    };
+    let handle = token()?;
+    let result = response(OK, 0, handle, reservation.checkpoint(), &[], &[]);
+    gate.entry_deadline = Some(Instant::now() + SESSION_TIMEOUT);
+    gate.entry = Some((
+        handle,
+        Entry::Reserved(Reserved {
+            snapshot: f[1].to_vec(),
+            budget,
+            reservation,
+            operation,
+        }),
+    ));
+    Ok(result)
+}
+
+fn claim(handle: &[u8]) -> Result<(Worker, u64, [u8; 32], Entry), MultiWalletError> {
+    let mut gate = gate()?;
+    if gate.busy {
+        return Err(MultiWalletError::AttemptInProgress);
+    }
+    if !gate
+        .entry
+        .as_ref()
+        .is_some_and(|(token, _)| handle == token)
+    {
+        return Err(MultiWalletError::InvalidAttempt);
+    }
+    // Increment under the gate before detaching any secret owner. Invalidation
+    // cannot observe an empty gate and zero workers while this claim is live.
+    let worker = Worker::begin();
+    let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
+    gate.busy = true;
+    Ok((worker, gate.epoch, token, entry))
+}
+fn publish(epoch: u64, token: [u8; 32], entry: Entry) -> Result<(), MultiWalletError> {
+    let mut gate = gate()?;
+    if gate.epoch != epoch
+        || !gate.busy
+        || gate
+            .entry_deadline
+            .is_some_and(|deadline| deadline <= Instant::now())
+    {
+        drop(gate);
+        let unpublished = match &entry {
+            Entry::Prepared(prepared)
+                if matches!(
+                    &prepared.publication,
+                    Publication::Changed(..) | Publication::Removal(_)
+                ) =>
+            {
+                Some(prepared.original_document.clone())
+            }
+            _ => None,
+        };
+        retire_claim(epoch, token, entry, unpublished.as_deref())?;
+        return Err(MultiWalletError::StaleSelection);
+    }
+    if matches!(entry, Entry::Cancelling(_)) {
+        gate.entry_deadline = None;
+    }
+    gate.entry = Some((token, entry));
+    gate.busy = false;
+    Ok(())
+}
+fn clear_claim(epoch: u64) {
+    if let Ok(mut gate) = gate()
+        && gate.epoch == epoch
+    {
+        gate.busy = false;
+        gate.entry_deadline = None;
+    }
+}
+
+// Retire every detached transition, including wrong-command and failed publication
+// paths. A pending ticket contains no wallet entropy and stays exact-token owned.
+fn retire_claim(
+    epoch: u64,
+    handle: [u8; 32],
+    entry: Entry,
+    unchanged_document: Option<&[u8]>,
+) -> Result<bool, MultiWalletError> {
+    if matches!(
+        &entry,
+        Entry::Prepared(Prepared {
+            publication: Publication::Changed(..) | Publication::Removal(_),
+            ..
+        })
+    ) {
+        if let Entry::Prepared(prepared) = &entry
+            && unchanged_document.is_some_and(|document| {
+                !document.is_empty() && document == prepared.original_document
+            })
+        {
+            // Native attests exact current readback under the same single-writer
+            // and action-owner fence used for publication. A counter settlement
+            // is not refunded. Rust binds the evidence to this exact candidate.
+            drop(entry);
+            clear_claim(epoch);
+            return Ok(false);
+        }
+        // Rust cannot distinguish pre-write cancellation from a durable native
+        // write whose ACK has not arrived. Invalidate the former selected key,
+        // and require authenticated storage reconciliation instead of claiming
+        // that no mutation happened.
+        drop(entry);
+        let _ = selection::lock();
+        return Err(MultiWalletError::InvalidDocument);
+    }
+    let ticket = match entry {
+        Entry::Cancelling(ticket) => Some(ticket),
+        Entry::Prepared(Prepared {
+            publication: Publication::Opening(ticket, _, _),
+            ..
+        }) => Some(ticket),
+        Entry::Prepared(Prepared {
+            publication: Publication::RemovalDraining(removal),
+            ..
+        }) => removal.into_drain(),
+        _ => None,
+    };
+    if let Some(ticket) = ticket {
+        match selection::cancel_switch(&ticket) {
+            VaultNativeStatus::Ok => {}
+            VaultNativeStatus::Pending => {
+                let mut gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                gate.entry = Some((handle, Entry::Cancelling(ticket)));
+                gate.entry_deadline = None;
+                gate.busy = false;
+                return Ok(true);
+            }
+            _ => {
+                let _ = selection::lock();
+                return Err(MultiWalletError::StaleSelection);
+            }
+        }
+    }
+    clear_claim(epoch);
+    Ok(false)
+}
+
+// Native owns the wall-clock deadline timer. Every ABI entry additionally expires
+// forgotten authorizations and staged secret owners before admitting another call.
+fn expire_pending(now: Instant) -> Result<(), MultiWalletError> {
+    let expired = {
+        let mut gate = gate()?;
+        if gate
+            .change
+            .as_ref()
+            .is_some_and(|(_, auth)| auth.deadline <= now)
+        {
+            gate.change = None;
+        }
+        if gate
+            .addition
+            .as_ref()
+            .is_some_and(|(_, auth)| auth.deadline.is_some_and(|deadline| deadline <= now))
+        {
+            gate.addition = None;
+        }
+        if gate
+            .read
+            .as_ref()
+            .is_some_and(|(_, auth)| auth.deadline <= now)
+        {
+            gate.read = None;
+        }
+        if !gate.busy
+            && (gate.entry_deadline.is_some_and(|deadline| deadline <= now)
+                || matches!(gate.entry.as_ref(), Some((_, Entry::Cancelling(_)))))
+        {
+            gate.entry_deadline = None;
+            gate.entry.take().map(|(handle, entry)| {
+                let worker = Worker::begin();
+                gate.busy = true;
+                (worker, gate.epoch, handle, entry)
+            })
+        } else {
+            None
+        }
+    };
+    if let Some((_worker, epoch, handle, entry)) = expired {
+        if matches!(
+            &entry,
+            Entry::Prepared(Prepared {
+                publication: Publication::Changed(..)
+                    | Publication::Removal(_)
+                    | Publication::RemovalDraining(_),
+                ..
+            })
+        ) {
+            drop(entry);
+            let _ = selection::lock();
+        } else {
+            retire_claim(epoch, handle, entry, None)?;
+        }
+    }
+    Ok(())
+}
+
+fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    let (_worker, epoch, handle, entry) = claim(f[6])?;
+    let Entry::Reserved(mut reserved) = entry else {
+        if retire_claim(epoch, handle, entry, None)? {
+            return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+        }
+        return Err(MultiWalletError::InvalidAttempt);
+    };
+    let result = (|| {
+        if reserved.snapshot != f[1] {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        let root = RootRecord::from_protected_record(f[0])?;
+        let (mut document, committed) = VaultDocument::open_committed(&root, f[1])?;
+        let mut attempt = reserved
+            .budget
+            .acknowledge_reserved(reserved.reservation, f[2])?;
+        let pin = Passcode::from_digits(f[3])?;
+        let publication = match reserved.operation {
+            Operation::Open(ticket) => match document.unlock(&pin, &mut attempt) {
+                Ok(opened) => Publication::Open(
+                    ticket,
+                    opened,
+                    Proof {
+                        draft: None,
+                        pending: None,
+                        committed: Some(committed),
+                    },
+                ),
+                Err(error) => Publication::Failure(error, None),
+            },
+            Operation::Add(ticket, lifetime) => match document.prepare_add(&pin, &mut attempt) {
+                Ok(prepared) if selection::setup_is_current(&ticket) => {
+                    Publication::AdditionAuthorization(ticket, prepared, lifetime)
+                }
+                Ok(_) => Publication::Failure(MultiWalletError::StaleSelection, None),
+                Err(MultiWalletError::DuplicatePasscode) if document.occupied() != 0 => {
+                    Publication::AdditionRetry(MultiWalletError::DuplicatePasscode, ticket)
+                }
+                Err(error) => Publication::Failure(error, None),
+            },
+            Operation::BeginChange(action) => {
+                match document.begin_passcode_change(action.selection(), &pin, &mut attempt) {
+                    Ok(change) => Publication::ChangeAuthorization(Authorization {
+                        action,
+                        change,
+                        deadline: Instant::now() + SESSION_TIMEOUT,
+                    }),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
+            Operation::Change(mut auth) => match selection::finish_passcode_change(
+                &auth.action,
+                &mut document,
+                &mut auth.change,
+                &pin,
+                &mut attempt,
+            ) {
+                Ok(replacement) => Publication::Changed(
+                    auth.action,
+                    replacement,
+                    Proof {
+                        draft: None,
+                        pending: Some(document.prepare_write(&root)?),
+                        committed: None,
+                    },
+                ),
+                Err(error) => Publication::Failure(error, Some(auth)),
+            },
+            Operation::Remove(action) => {
+                match selection::prepare_remove(action, &mut document, &root, &pin, &mut attempt) {
+                    Ok(removal) => Publication::Removal(removal),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
+            Operation::Reauthorize(action, intent) => {
+                match document.verify_selected_passcode(action.selection(), &pin, &mut attempt) {
+                    Ok(()) if selection::document_is_current(&action, &document) => {
+                        Publication::ReadAuthorization(ReadAuthorization {
+                            action,
+                            intent,
+                            deadline: Instant::now() + SESSION_TIMEOUT,
+                        })
+                    }
+                    Ok(()) => Publication::Failure(MultiWalletError::StaleSelection, None),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
+        };
+        match reserved.budget.complete(attempt, clock(f[5])?) {
+            Ok(()) => {}
+            Err(MultiWalletError::InvalidAttempt) => reserved.budget.abandon()?,
+            Err(error) => return Err(error),
+        }
+        let counter = reserved.budget.seal(&root)?;
+        let original_document = reserved.snapshot.clone();
+        let staged = match &publication {
+            Publication::Open(
+                _,
+                _,
+                Proof {
+                    pending: Some(write),
+                    ..
+                },
+            )
+            | Publication::Changed(
+                _,
+                _,
+                Proof {
+                    pending: Some(write),
+                    ..
+                },
+            ) => write.bytes().to_vec(),
+            Publication::Removal(removal) => removal.bytes().to_vec(),
+            _ => reserved.snapshot,
+        };
+        let remaining_delay_ms = reserved.budget.remaining_delay_ms();
+        let result = response(PENDING, remaining_delay_ms, handle, &counter, &staged, &[]);
+        publish(
+            epoch,
+            handle,
+            Entry::Prepared(Prepared {
+                remaining_delay_ms,
+                original_document,
+                document: staged,
+                counter,
+                publication,
+            }),
+        )?;
+        Ok(result)
+    })();
+    if result.is_err() {
+        clear_claim(epoch);
+    }
+    result
+}
+
+fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    let (_worker, epoch, handle, entry) = claim(f[6])?;
+    let Entry::Prepared(mut prepared) = entry else {
+        if retire_claim(epoch, handle, entry, None)? {
+            return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+        }
+        return Err(MultiWalletError::InvalidAttempt);
+    };
+    let must_lock_on_failure = matches!(
+        &prepared.publication,
+        Publication::Changed(..) | Publication::Removal(_) | Publication::RemovalDraining(_)
+    );
+    if prepared.counter != f[2] || prepared.document != f[1] {
+        if must_lock_on_failure {
+            drop(prepared);
+            let _ = selection::lock();
+        } else {
+            retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
+        }
+        return Err(MultiWalletError::InvalidDocument);
+    }
+    let result = (|| {
+        if let Publication::Opening(ticket, _, _) = &prepared.publication {
+            let status = selection::poll_switch(ticket);
+            if status == VaultNativeStatus::Pending {
+                publish(epoch, handle, Entry::Prepared(prepared))?;
+                return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+            }
+            if status != VaultNativeStatus::Ok {
+                retire_claim(epoch, handle, Entry::Prepared(prepared), None)?;
+                return Err(MultiWalletError::StaleSelection);
+            }
+        }
+        let status = match prepared.publication {
+            Publication::Open(ticket, opened, proof) => {
+                let committed = proof.acknowledge(f[1])?;
+                let ticket = selection::commit_setup_switch(ticket)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                let status = selection::poll_switch(&ticket);
+                if status == VaultNativeStatus::Pending {
+                    prepared.publication = Publication::Opening(ticket, opened, committed);
+                    publish(epoch, handle, Entry::Prepared(prepared))?;
+                    return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+                }
+                if status != VaultNativeStatus::Ok {
+                    let _ = selection::cancel_switch(&ticket);
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let status = selection::commit_switch(ticket, opened, &committed);
+                if status != VaultNativeStatus::Ok {
+                    let _ = selection::lock();
+                }
+                status
+            }
+            Publication::Opening(ticket, opened, committed) => {
+                let status = selection::commit_switch(ticket, opened, &committed);
+                if status != VaultNativeStatus::Ok {
+                    let _ = selection::lock();
+                }
+                status
+            }
+            Publication::Changed(action, selected, proof) => {
+                selection::commit_passcode_change(action, selected, &proof.acknowledge(f[1])?)
+            }
+            Publication::AdditionAuthorization(ticket, addition, lifetime) => {
+                if !selection::setup_is_current(&ticket) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let token = token()?;
+                let mut gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                gate.addition = Some((
+                    token,
+                    AdditionAuthorization {
+                        ticket,
+                        prepared: addition,
+                        document: prepared.document,
+                        counter: prepared.counter,
+                        deadline: match lifetime {
+                            AdditionLifetime::Immediate => Some(Instant::now() + SESSION_TIMEOUT),
+                            AdditionLifetime::RecoveryOwner => None,
+                        },
+                    },
+                ));
+                gate.busy = false;
+                gate.entry_deadline = None;
+                return Ok(response(OK, 0, token, &[], &[], &[]));
+            }
+            Publication::AdditionRetry(error, ticket) => {
+                selection::return_addition_setup(ticket)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                clear_claim(epoch);
+                let (code, wait) = outcome(&error);
+                return Ok(response(
+                    code,
+                    wait.max(prepared.remaining_delay_ms),
+                    EMPTY_TOKEN,
+                    &[],
+                    &[],
+                    &[],
+                ));
+            }
+            Publication::ChangeAuthorization(auth) => {
+                if auth.deadline <= Instant::now() || !selection::action_is_current(&auth.action) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let token = token()?;
+                let mut gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                gate.change = Some((token, auth));
+                gate.busy = false;
+                gate.entry_deadline = None;
+                return Ok(response(OK, 0, token, &[], &[], &[]));
+            }
+            Publication::ReadAuthorization(auth) => {
+                if auth.deadline <= Instant::now() || !selection::action_is_current(&auth.action) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                let token = token()?;
+                let mut gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                gate.read = Some((token, auth));
+                gate.busy = false;
+                gate.entry_deadline = None;
+                return Ok(response(OK, 0, token, &[], &[], &[]));
+            }
+            Publication::Failure(error, retry) => {
+                if error == MultiWalletError::Full {
+                    crate::vault_api::reset_draft();
+                }
+                let mut token = EMPTY_TOKEN;
+                if let Some(auth) = retry
+                    && selection::action_is_current(&auth.action)
+                {
+                    token = self::token()?;
+                    let mut gate = gate()?;
+                    if gate.epoch != epoch || !gate.busy {
+                        return Err(MultiWalletError::StaleSelection);
+                    }
+                    gate.change = Some((token, auth));
+                }
+                clear_claim(epoch);
+                let (code, wait) = outcome(&error);
+                return Ok(response(
+                    code,
+                    wait.max(prepared.remaining_delay_ms),
+                    token,
+                    &[],
+                    &[],
+                    &[],
+                ));
+            }
+            Publication::Removal(removal) => {
+                let mut removal = removal.acknowledge(f[1])?;
+                let status = selection::commit_remove(&mut removal);
+                if status == VaultNativeStatus::Pending {
+                    prepared.publication = Publication::RemovalDraining(removal);
+                    publish(epoch, handle, Entry::Prepared(prepared))?;
+                    return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+                }
+                status
+            }
+            Publication::RemovalDraining(mut removal) => {
+                let status = selection::commit_remove(&mut removal);
+                if status == VaultNativeStatus::Pending {
+                    prepared.publication = Publication::RemovalDraining(removal);
+                    publish(epoch, handle, Entry::Prepared(prepared))?;
+                    return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+                }
+                status
+            }
+        };
+        if status != VaultNativeStatus::Ok {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        clear_claim(epoch);
+        Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+    })();
+    if result.is_err() {
+        if must_lock_on_failure {
+            let _ = selection::lock();
+        }
+        clear_claim(epoch);
+    }
+    result
+}
+
+fn finish_addition(
+    f: [&[u8]; 8],
+    draft: Option<crate::VaultNativeToken>,
+) -> Result<Vec<u8>, MultiWalletError> {
+    let _worker = Worker::begin();
+    let (epoch, handle, mut auth) = {
+        let mut gate = gate()?;
+        if gate.busy || gate.entry.is_some() {
+            return Err(MultiWalletError::AttemptInProgress);
+        }
+        if !gate
+            .addition
+            .as_ref()
+            .is_some_and(|(token, _)| f[6] == token)
+        {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        let (handle, auth) = gate
+            .addition
+            .take()
+            .ok_or(MultiWalletError::StaleSelection)?;
+        gate.busy = true;
+        gate.entry_deadline = Some(
+            auth.deadline
+                .unwrap_or_else(|| Instant::now() + SESSION_TIMEOUT),
+        );
+        (gate.epoch, handle, auth)
+    };
+    let result = (|| {
+        if auth.deadline.is_some_and(|deadline| deadline <= Instant::now())
+            || (auth.deadline.is_none() && draft.is_none())
+            || auth.document != f[1]
+            // An exact active addition already owns its authenticated, durably
+            // settled checkpoint. Losing auxiliary bytes does not revoke that
+            // authorization or grant another probe. A different present checkpoint
+            // still indicates a conflicting write and must fail closed.
+            || (!f[2].is_empty() && auth.counter != f[2])
+            || !selection::setup_is_current(&auth.ticket)
+        {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        let root = RootRecord::from_protected_record(f[0])?;
+        let mut document = VaultDocument::open(&root, f[1])?;
+        let material = vault_core::native_vault::VerifiedVaultCustody::from_protected_payload(f[4])
+            .map_err(|_| MultiWalletError::InvalidDocument)?
+            .derive_network_material(NetworkId::Mainnet);
+        let mut plaintext = WalletPlaintext::from_material(material, "", 0)?;
+        if !f[7].is_empty() {
+            let (origin, month, start) = setup_metadata(f[7])?;
+            plaintext.set_setup(origin, Some(month))?;
+            plaintext.set_wallet_start(start)?;
+        }
+        if let Some(token) = draft {
+            crate::vault_api::wallet_storage_is_current(token)
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+        }
+        let opened = document.finish_add(&mut auth.prepared, plaintext)?;
+        let ticket = auth.ticket;
+        let write = document.prepare_write(&root)?;
+        let bytes = write.bytes().to_vec();
+        let result = response(PENDING, 0, handle, &auth.counter, &bytes, &[]);
+        publish(
+            epoch,
+            handle,
+            Entry::Prepared(Prepared {
+                remaining_delay_ms: 0,
+                original_document: f[1].to_vec(),
+                document: bytes,
+                counter: auth.counter,
+                publication: Publication::Open(
+                    ticket,
+                    opened,
+                    Proof {
+                        draft,
+                        pending: Some(write),
+                        committed: None,
+                    },
+                ),
+            }),
+        )?;
+        Ok(result)
+    })();
+    if result.is_err() {
+        clear_claim(epoch);
+    }
+    result
+}
+
+fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWalletError> {
+    if handle.len() != 32 || handle == EMPTY_TOKEN {
+        return Err(MultiWalletError::InvalidAttempt);
+    }
+    let entry = {
+        let mut gate = gate()?;
+        if gate.busy || workers_pending() {
+            return Err(MultiWalletError::AttemptInProgress);
+        }
+        if gate
+            .change
+            .as_ref()
+            .is_some_and(|(token, _)| handle == token)
+        {
+            gate.change = None;
+        }
+        if gate.read.as_ref().is_some_and(|(token, _)| handle == token) {
+            gate.read = None;
+        }
+        if gate
+            .addition
+            .as_ref()
+            .is_some_and(|(token, _)| handle == token)
+        {
+            gate.addition = None;
+        }
+        if gate
+            .entry
+            .as_ref()
+            .is_some_and(|(token, _)| handle == token)
+        {
+            let worker = Worker::begin();
+            let (token, entry) = gate.entry.take().ok_or(MultiWalletError::InvalidAttempt)?;
+            gate.busy = true;
+            Some((worker, gate.epoch, token, entry))
+        } else {
+            None
+        }
+    };
+    if let Some((_worker, epoch, handle, entry)) = entry
+        && retire_claim(
+            epoch,
+            handle,
+            entry,
+            (!unchanged_document.is_empty()).then_some(unchanged_document),
+        )?
+    {
+        return Ok(response(PENDING, 0, handle, &[], &[], &[]));
+    }
+    Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+}
+
+fn addition_entry(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    if f.iter().any(|field| !field.is_empty()) {
+        return Err(MultiWalletError::InvalidInput);
+    }
+    let (epoch, _worker) = {
+        let mut gate = gate()?;
+        if gate.busy
+            || gate.entry.is_some()
+            || gate.change.is_some()
+            || gate.addition.is_some()
+            || gate.read.is_some()
+        {
+            return Err(MultiWalletError::StaleSelection);
+        }
+        let worker = Worker::begin();
+        gate.busy = true;
+        (gate.epoch, worker)
+    };
+    let result = if command == 17 {
+        selection::begin_addition()
+    } else {
+        selection::claim_addition().map(|()| true)
+    };
+    clear_claim(epoch);
+    match result {
+        Ok(ready) => Ok(response(
+            if ready { OK } else { PENDING },
+            0,
+            EMPTY_TOKEN,
+            &[],
+            &[],
+            &[],
+        )),
+        Err(VaultNativeStatus::Internal) => Err(MultiWalletError::InvalidDocument),
+        Err(_) => Err(MultiWalletError::StaleSelection),
+    }
+}
+
+fn setup_metadata(bytes: &[u8]) -> Result<(SetupOrigin, &str, WalletStart), MultiWalletError> {
+    if bytes.len() != 13 {
+        return Err(MultiWalletError::InvalidDocument);
+    }
+    let origin = match bytes[0] {
+        1 => SetupOrigin::Created,
+        2 => SetupOrigin::Restored,
+        _ => return Err(MultiWalletError::InvalidDocument),
+    };
+    let month = std::str::from_utf8(&bytes[1..8]).map_err(|_| MultiWalletError::InvalidDocument)?;
+    let start = WalletStart::from_parts(
+        bytes[8],
+        u32::from_be_bytes(bytes[9..13].try_into().expect("fixed setup value")),
+    )?;
+    start.validate_for(origin, Some(month))?;
+    Ok((origin, month, start))
+}
+
+fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
+    expire_pending(Instant::now())?;
+    match command {
+        17 | 18 => addition_entry(command, f),
+        21 => {
+            if f[6].len() != 8
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| i != 6 && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let summary = selection::selected_wallet_summary(f[6])?;
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &summary))
+        }
+        20 => {
+            if f[6].len() != 8 || f[7].len() != 1 || f.iter().take(6).any(|field| !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let reminder = selection::onboarding_reminder(f[6], f[7][0])?;
+            Ok(response(
+                OK,
+                0,
+                EMPTY_TOKEN,
+                &[],
+                &[],
+                &[u8::from(reminder)],
+            ))
+        }
+        19 => {
+            if f[6].len() != 8
+                || f.iter()
+                    .enumerate()
+                    .any(|(index, field)| index != 6 && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let height = selection::wallet_start_preview(f[6])?.map(u32::to_be_bytes);
+            Ok(response(
+                OK,
+                0,
+                EMPTY_TOKEN,
+                &[],
+                &[],
+                height.as_ref().map_or(&[], |bytes| bytes.as_slice()),
+            ))
+        }
+        0 => {
+            let root = RootRecord::generate()?;
+            Ok(response(
+                OK,
+                0,
+                EMPTY_TOKEN,
+                &[],
+                &[],
+                root.protected_record()?.as_slice(),
+            ))
+        }
+        1 => {
+            let root = RootRecord::from_protected_record(f[0])?;
+            let doc = VaultDocument::empty(&root)?.seal(&root)?;
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &doc, &[]))
+        }
+        2 => reserve(f),
+        3 => probe(f),
+        4 => acknowledge(f),
+        5 => {
+            let _worker = Worker::begin();
+            let root = RootRecord::from_protected_record(f[0])?;
+            let doc = VaultDocument::open(&root, f[1])?;
+            let read = if f[6].is_empty() {
+                let auth = {
+                    let mut gate = gate()?;
+                    let (token, auth) =
+                        gate.read.as_ref().ok_or(MultiWalletError::StaleSelection)?;
+                    if f[7] != token || f[4] != auth.intent || auth.deadline <= Instant::now() {
+                        return Err(MultiWalletError::StaleSelection);
+                    }
+                    gate.read.take().ok_or(MultiWalletError::StaleSelection)?.1
+                };
+                selection::read_selected_authorized(&doc, &auth.action)?
+            } else {
+                if !f[4].is_empty() || !f[7].is_empty() {
+                    return Err(MultiWalletError::InvalidInput);
+                }
+                selection::read_selected_for_protected_intent(&doc, network_read_token(f[6])?)?
+            };
+            let payload = read.canonical_payload()?;
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], payload.as_slice()))
+        }
+        6 => {
+            let status = selection::lock();
+            Ok(response(
+                if status == VaultNativeStatus::Ok {
+                    OK
+                } else if status == VaultNativeStatus::Pending {
+                    PENDING
+                } else {
+                    STORAGE
+                },
+                0,
+                EMPTY_TOKEN,
+                &[],
+                &[],
+                &[],
+            ))
+        }
+        7 => {
+            let hint = VaultDocument::startup_hint(f[1])?;
+            let occupied =
+                u8::from(hint.screen() == vault_core::multi_wallet::StartupScreen::Passcode);
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[occupied]))
+        }
+        16 => {
+            let full = u8::from(VaultDocument::capacity_reached_hint(f[1])?);
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[full]))
+        }
+        #[cfg(test)]
+        9 => finish_addition(f, None),
+        #[cfg(not(test))]
+        9 => Err(MultiWalletError::InvalidInput),
+        14 => {
+            // The original draft snapshot and its account derivation are secret work
+            // too. Keep Lock/drain blocked until this entire operation-local copy drops.
+            let _worker = Worker::begin();
+            let bytes: [u8; 32] = f[4]
+                .try_into()
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let token = crate::VaultNativeToken { bytes };
+            let (origin, _, _) = setup_metadata(f[7])?;
+            let restored = origin == SetupOrigin::Restored;
+            let payload = crate::vault_api::prepare_wallet_storage(token, restored, f[3])
+                .map_err(|_| MultiWalletError::InvalidDocument)?;
+            let mut fields = f;
+            fields[3] = &[];
+            fields[4] = payload.as_slice();
+            finish_addition(fields, Some(token))
+        }
+        10 => cancel(f[6], f[1]),
+        13 => Ok(response(
+            OK,
+            0,
+            EMPTY_TOKEN,
+            &[],
+            &[],
+            &selection::binding(network_read_token(f[6])?)?,
+        )),
+        15 => Ok(response(
+            OK,
+            0,
+            EMPTY_TOKEN,
+            &[],
+            &[],
+            &selection::session()?,
+        )),
+        11 => {
+            let value = selection::presentation()?;
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], value.as_slice()))
+        }
+        12 => {
+            let _worker = Worker::begin();
+            let mut gate = gate()?;
+            if gate.busy
+                || gate.entry.is_some()
+                || gate.change.is_some()
+                || gate.addition.is_some()
+                || gate.read.is_some()
+            {
+                return Err(MultiWalletError::AttemptInProgress);
+            }
+            let epoch = gate.epoch;
+            gate.busy = true;
+            gate.entry_deadline = Some(Instant::now() + SESSION_TIMEOUT);
+            drop(gate);
+            let result = (|| {
+                let action = selection::begin_presentation_action(f[6])?;
+                let root = RootRecord::from_protected_record(f[0])?;
+                let mut document = VaultDocument::open(&root, f[1])?;
+                let name = std::str::from_utf8(f[4]).map_err(|_| MultiWalletError::InvalidInput)?;
+                let [avatar] = f[7] else {
+                    return Err(MultiWalletError::InvalidInput);
+                };
+                if name.len() > 128 || name.chars().any(char::is_control) || *avatar > 15 {
+                    return Err(MultiWalletError::InvalidInput);
+                }
+                let replacement =
+                    selection::rewrite_presentation(&action, &mut document, name, *avatar)?;
+                let write = document.prepare_write(&root)?;
+                let bytes = write.bytes().to_vec();
+                let counter = if f[2].is_empty() {
+                    // The auxiliary checkpoint is not custody. Rebuild only the
+                    // conservative maximum wait; never grant a fresh probe.
+                    AttemptBudget::restore(&root, None, document.occupied() != 0, clock(f[5])?)?
+                        .seal(&root)?
+                } else {
+                    f[2].to_vec()
+                };
+                let handle = token()?;
+                publish(
+                    epoch,
+                    handle,
+                    Entry::Prepared(Prepared {
+                        remaining_delay_ms: 0,
+                        original_document: f[1].to_vec(),
+                        document: bytes.clone(),
+                        counter: counter.clone(),
+                        publication: Publication::Changed(
+                            action,
+                            replacement,
+                            Proof {
+                                draft: None,
+                                pending: Some(write),
+                                committed: None,
+                            },
+                        ),
+                    }),
+                )?;
+                Ok(response(PENDING, 0, handle, &counter, &bytes, &[]))
+            })();
+            if result.is_err() {
+                clear_claim(epoch);
+            }
+            result
+        }
+        8 => {
+            let root = RootRecord::from_protected_record(f[0])?;
+            let occupied = if f[1].is_empty() {
+                false
+            } else {
+                VaultDocument::open(&root, f[1])?.occupied() != 0
+            };
+            if !f[2].is_empty() {
+                // Validation never publishes the locally advanced budget. The actual
+                // reserve still returns the checkpoint that native must durably store.
+                AttemptBudget::restore(&root, Some(f[2]), occupied, clock(f[5])?)?;
+            }
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[]))
+        }
+        _ => Err(MultiWalletError::InvalidInput),
+    }
+}
+
+/// Native-only bounded binary request, never a MethodChannel or JSON command.
+/// Free the returned allocation exactly once with vault_mobile_free.
+/// # Safety
+/// `input` is readable and unchanged for `len <= 4096` bytes until return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vault_wallet_call(
+    command: u32,
+    input: *const u8,
+    len: usize,
+) -> VaultNativeFinishResult {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if input.is_null() || !(32..=MAX_PACKET).contains(&len) {
+            return Err(MultiWalletError::InvalidInput);
+        }
+        // SAFETY: The caller promises this bounded request remains valid and immutable.
+        let input = unsafe { std::slice::from_raw_parts(input, len) };
+        execute(command, fields(input)?)
+    }));
+    let result = match result {
+        Ok(result) => result,
+        Err(_) => {
+            invalidate_pending();
+            let _ = selection::lock();
+            Err(MultiWalletError::InvalidDocument)
+        }
+    };
+    VaultNativeFinishResult {
+        status: VaultNativeStatus::Ok,
+        response: into_buffer(result.unwrap_or_else(refused)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Reply {
+        code: u32,
+        wait: u64,
+        token: Vec<u8>,
+        counter: Vec<u8>,
+        doc: Vec<u8>,
+        extra: Zeroizing<Vec<u8>>,
+    }
+    fn call(command: u32, f: [&[u8]; 8]) -> Reply {
+        let mut input = Zeroizing::new(Vec::new());
+        for field in f {
+            input.extend_from_slice(&(field.len() as u32).to_be_bytes());
+            input.extend_from_slice(field);
+        }
+        // SAFETY: This owned, immutable bounded input remains live until the C ABI returns.
+        let result = unsafe { vault_wallet_call(command, input.as_ptr(), input.len()) };
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        // SAFETY: A successful ABI result owns this allocation until its paired free below.
+        let bytes = Zeroizing::new(unsafe {
+            std::slice::from_raw_parts(result.response.data, result.response.len).to_vec()
+        });
+        // SAFETY: This exact allocation came from the successful C ABI call and is freed once.
+        unsafe { crate::vault_mobile_free(result.response) };
+        let code = u32::from_be_bytes(bytes[..4].try_into().unwrap());
+        let token = bytes[12..44].to_vec();
+        let mut cursor = 44;
+        let mut next = || {
+            let n = u32::from_be_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
+            cursor += 4;
+            let value = bytes[cursor..cursor + n].to_vec();
+            cursor += n;
+            value
+        };
+        Reply {
+            code,
+            wait: u64::from_be_bytes(bytes[4..12].try_into().unwrap()),
+            token,
+            counter: next(),
+            doc: next(),
+            extra: Zeroizing::new(next()),
+        }
+    }
+    fn clock() -> [u8; 24] {
+        let mut b = [0; 24];
+        b[..16].fill(1);
+        b
+    }
+    fn material() -> Zeroizing<[u8; 80]> {
+        let mut words = [0; 24];
+        words[23] = 102;
+        vault_core::native_vault::VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
+            .unwrap()
+            .complete_restore()
+            .unwrap()
+            .protected_payload()
+            .unwrap()
+    }
+
+    fn copied_native(result: VaultNativeFinishResult) -> Zeroizing<Vec<u8>> {
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        assert!(!result.response.data.is_null());
+        // SAFETY: The Rust-owned result remains live until the paired free below.
+        let bytes = Zeroizing::new(unsafe {
+            std::slice::from_raw_parts(result.response.data, result.response.len).to_vec()
+        });
+        // SAFETY: This exact successful allocation is returned once.
+        unsafe { crate::vault_mobile_free(result.response) };
+        bytes
+    }
+
+    #[test]
+    fn wallet_start_addition_metadata_has_no_old_length_fallback() {
+        for bytes in [
+            &[][..],
+            &[2],
+            b"\x022026-11",
+            b"\x022026-11\x00\x00\x00\x00",
+            b"\x022026-11\x00\x00\x00\x00\x00\x00",
+            b"\x022026-11\x01\x00\x03\x17\x74", // Month202612 exceeds setup202611.
+            b"\x012026-11\x02\x00\x06\x65\x80", // Created cannot set an explicit start.
+        ] {
+            assert!(setup_metadata(bytes).is_err());
+        }
+        let (origin, month, start) = setup_metadata(b"\x022026-11\x02\xff\xff\xff\xff").unwrap();
+        assert!(origin == SetupOrigin::Restored);
+        assert_eq!(month, "2026-11");
+        assert!(start == WalletStart::Height(u32::MAX));
+    }
+
+    #[test]
+    fn created_draft_command_14_accepts_exact_13_byte_metadata() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        crate::vault_api::reset_draft();
+        let root = call(0, [&[]; 8]).extra;
+        let doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let created = crate::vault_custody_create();
+        assert_eq!(created.status, VaultNativeStatus::Ok);
+        let words = copied_native(crate::vault_custody_words(created.lease));
+        assert_eq!(
+            crate::vault_api::prepare_wallet_storage(created.lease, false, &[]).err(),
+            Some(VaultNativeStatus::BindingMismatch)
+        );
+        let mut quiz = copied_native(crate::vault_custody_quiz_begin(created.lease));
+        for (index, word) in words.chunks_exact(2).enumerate() {
+            assert_eq!(usize::from(quiz[2]), index);
+            let generation = u64::from_be_bytes(quiz[4..12].try_into().unwrap());
+            let option = quiz[12..]
+                .chunks_exact(2)
+                .position(|option| option == word)
+                .unwrap();
+            quiz = copied_native(crate::vault_custody_quiz_choose(
+                created.lease,
+                generation,
+                option as u8,
+            ));
+        }
+        assert_eq!(&quiz[..4], &[1, 4, 23, 3]);
+        assert_eq!(
+            crate::vault_api::prepare_wallet_storage(created.lease, false, &[0; 6]).err(),
+            Some(VaultNativeStatus::BindingMismatch)
+        );
+
+        let reserved = call(2, [&root, &doc, &[], &[], &[], &clock(), &[], &[6]]);
+        assert_eq!(reserved.code, OK);
+        let checked = call(
+            3,
+            [
+                &root,
+                &doc,
+                &reserved.counter,
+                b"012345",
+                &[],
+                &clock(),
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(checked.code, PENDING);
+        let authorized = call(
+            4,
+            [
+                &[],
+                &checked.doc,
+                &checked.counter,
+                &[],
+                &[],
+                &[],
+                &checked.token,
+                &[],
+            ],
+        );
+        assert_eq!(authorized.code, OK);
+        let metadata = b"\x012026-11\x00\x00\x00\x00\x00";
+        assert_eq!(metadata.len(), 13);
+        let staged = call(
+            14,
+            [
+                &root,
+                &doc,
+                &checked.counter,
+                &[],
+                &created.lease.bytes,
+                &[],
+                &authorized.token,
+                metadata,
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        let done = call(
+            4,
+            [
+                &[],
+                &staged.doc,
+                &staged.counter,
+                &[],
+                &[],
+                &[],
+                &staged.token,
+                &[],
+            ],
+        );
+        assert_eq!(done.code, OK);
+        let presentation = call(11, [&[]; 8]).extra;
+        assert_eq!(presentation.len(), 154);
+        assert_eq!(presentation[132], SetupOrigin::Created as u8);
+        assert_eq!(&presentation[133..141], b"\x012026-11");
+        assert_eq!(&presentation[141..146], &[0; 5]);
+        let preview = call(
+            19,
+            [&[], &[], &[], &[], &[], &[], &presentation[146..154], &[]],
+        );
+        assert_eq!(preview.code, OK);
+        assert_eq!(preview.extra.as_slice(), 3493200u32.to_be_bytes());
+        call(6, [&[]; 8]);
+    }
+    fn round(
+        root: &[u8],
+        doc: &[u8],
+        counter: &[u8],
+        pin: &[u8],
+        material: &[u8],
+        kind: u8,
+        auth: &[u8],
+    ) -> (Reply, Reply) {
+        let clock = clock();
+        let reserved = call(2, [root, doc, counter, &[], &[], &clock, auth, &[kind]]);
+        assert_eq!(reserved.code, OK);
+        let prepared = call(
+            3,
+            [
+                root,
+                doc,
+                &reserved.counter,
+                pin,
+                material,
+                &clock,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        let committed = call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        );
+        if kind == 6 && committed.code == OK {
+            let staged = call(
+                9,
+                [
+                    root,
+                    &prepared.doc,
+                    &prepared.counter,
+                    &[],
+                    material,
+                    &[],
+                    &committed.token,
+                    &[],
+                ],
+            );
+            assert_eq!(staged.code, PENDING);
+            let done = call(
+                4,
+                [
+                    &[],
+                    &staged.doc,
+                    &staged.counter,
+                    &[],
+                    &[],
+                    &[],
+                    &staged.token,
+                    &[],
+                ],
+            );
+            (staged, done)
+        } else {
+            (prepared, committed)
+        }
+    }
+    fn admit_next_addition() {
+        // Fixture preparation uses the same exact open-selection transfer as native UI.
+        assert_eq!(call(17, [&[]; 8]).code, OK);
+        assert_eq!(call(18, [&[]; 8]).code, OK);
+    }
+    #[test]
+    fn ordinary_selected_payload_requires_fresh_passcode_authorization() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let unsigned = call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(
+            unsigned.code, STALE,
+            "selected secret material must not be returned without fresh passcode approval"
+        );
+        assert!(unsigned.extra.is_empty());
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    fn reauthorize(
+        root: &[u8],
+        doc: &[u8],
+        counter: &[u8],
+        pin: &[u8],
+        intent: &[u8],
+        session: &[u8],
+    ) -> (Reply, Reply) {
+        let now = clock();
+        let reserved = call(2, [root, doc, counter, &[], intent, &now, session, &[7]]);
+        assert_eq!(reserved.code, OK);
+        let prepared = call(
+            3,
+            [
+                root,
+                doc,
+                &reserved.counter,
+                pin,
+                &[],
+                &now,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        let committed = call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        );
+        (prepared, committed)
+    }
+
+    fn assert_selected_payload_readable(root: &[u8], doc: &[u8], counter: &mut Vec<u8>) {
+        let mut intent = [0x35; 33];
+        intent[0] = 1;
+        let session = call(15, [&[]; 8]).extra;
+        let (prepared, grant) = reauthorize(root, doc, counter, b"012345", &intent, &session);
+        assert_eq!(grant.code, OK);
+        *counter = prepared.counter;
+        let read = call(5, [root, doc, &[], &[], &intent, &[], &[], &grant.token]);
+        assert_eq!(
+            read.code, OK,
+            "the selected wallet must still permit a fresh authorized read"
+        );
+        assert_eq!(read.extra.as_slice(), material().as_slice());
+        assert_eq!(
+            call(5, [root, doc, &[], &[], &intent, &[], &[], &grant.token]).code,
+            STALE
+        );
+    }
+
+    #[test]
+    fn selected_secret_read_grant_requires_durable_ack_and_is_exact_and_one_use() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (mut current, done) =
+            round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        for purpose in 1..=4 {
+            let mut intent = [42; 33];
+            intent[0] = purpose;
+            let session = call(15, [&[]; 8]).extra;
+            let now = clock();
+            let reservation = call(
+                2,
+                [
+                    &root,
+                    &current.doc,
+                    &current.counter,
+                    &[],
+                    &intent,
+                    &now,
+                    &session,
+                    &[7],
+                ],
+            );
+            assert_eq!(reservation.code, OK);
+            let unacknowledged = call(
+                3,
+                [
+                    &root,
+                    &current.doc,
+                    &current.counter,
+                    b"012345",
+                    &[],
+                    &now,
+                    &reservation.token,
+                    &[],
+                ],
+            );
+            assert_eq!(
+                unacknowledged.code, STALE,
+                "PIN cannot be probed without the persisted reservation"
+            );
+            // Wrong readback consumes the exact reservation; it never grants a payload.
+            assert_eq!(
+                call(
+                    5,
+                    [
+                        &root,
+                        &current.doc,
+                        &[],
+                        &[],
+                        &intent,
+                        &[],
+                        &[],
+                        &reservation.token
+                    ]
+                )
+                .code,
+                STALE
+            );
+            let (next, granted) = reauthorize(
+                &root,
+                &current.doc,
+                &reservation.counter,
+                b"012345",
+                &intent,
+                &session,
+            );
+            assert_eq!(granted.code, OK);
+            assert!(granted.extra.is_empty());
+            let mut other = intent;
+            other[32] ^= 1;
+            assert_eq!(
+                call(
+                    5,
+                    [&root, &next.doc, &[], &[], &other, &[], &[], &granted.token]
+                )
+                .code,
+                STALE
+            );
+            let read = call(
+                5,
+                [
+                    &root,
+                    &next.doc,
+                    &[],
+                    &[],
+                    &intent,
+                    &[],
+                    &[],
+                    &granted.token,
+                ],
+            );
+            assert_eq!(read.code, OK);
+            assert_eq!(read.extra.len(), 80);
+            assert_eq!(
+                call(
+                    5,
+                    [
+                        &root,
+                        &next.doc,
+                        &[],
+                        &[],
+                        &intent,
+                        &[],
+                        &[],
+                        &granted.token
+                    ]
+                )
+                .code,
+                STALE
+            );
+            current = next;
+        }
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn selected_reauthorization_charges_another_wallet_pin_and_rejects_cancel_lock_and_stale_session()
+     {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (first, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        admit_next_addition();
+        let (second, done) = round(
+            &root,
+            &first.doc,
+            &first.counter,
+            b"123456",
+            material().as_slice(),
+            6,
+            &[],
+        );
+        assert_eq!(done.code, OK);
+        let session = call(15, [&[]; 8]).extra;
+        let binding = call(13, [&[]; 8]).extra;
+        let mut intent = [17; 33];
+        intent[0] = 3;
+        let (mut current, wrong) = reauthorize(
+            &root,
+            &second.doc,
+            &second.counter,
+            b"012345",
+            &intent,
+            &session,
+        );
+        assert_eq!(wrong.code, MISMATCH);
+        assert_ne!(
+            current.counter, second.counter,
+            "wrong selected-wallet PIN must consume the shared budget"
+        );
+        assert!(
+            call(13, [&[]; 8]).extra.as_slice() == binding.as_slice(),
+            "a valid PIN for another wallet must not switch wallets"
+        );
+        let root_record = RootRecord::from_protected_record(&root).unwrap();
+        let failures = |counter: &[u8]| {
+            AttemptBudget::restore(
+                &root_record,
+                Some(counter),
+                true,
+                Clock {
+                    boot: [1; 16],
+                    milliseconds: 0,
+                },
+            )
+            .unwrap()
+            .failures()
+        };
+        assert_eq!(failures(&current.counter), failures(&second.counter) + 1);
+        while failures(&current.counter) < 6 {
+            let (next, wrong) = reauthorize(
+                &root,
+                &current.doc,
+                &current.counter,
+                b"012345",
+                &intent,
+                &session,
+            );
+            assert_eq!(wrong.code, MISMATCH);
+            current = next;
+            if failures(&current.counter) == 6 {
+                assert_eq!(wrong.wait, 60_000);
+            }
+        }
+        // A different native intent still sees the same durable delay.
+        intent[32] ^= 1;
+        assert_eq!(
+            call(
+                2,
+                [
+                    &root,
+                    &current.doc,
+                    &current.counter,
+                    &[],
+                    &intent,
+                    &clock(),
+                    &session,
+                    &[7]
+                ]
+            )
+            .code,
+            DELAYED
+        );
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn selected_read_authorization_cancel_or_lock_never_returns_payload() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (mut current, done) =
+            round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let mut intent = [31; 33];
+        intent[0] = 4;
+        let session = call(15, [&[]; 8]).extra;
+        let (next, granted) = reauthorize(
+            &root,
+            &current.doc,
+            &current.counter,
+            b"012345",
+            &intent,
+            &session,
+        );
+        assert_eq!(granted.code, OK);
+        current = next;
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &granted.token, &[]]).code,
+            OK
+        );
+        assert_eq!(
+            call(
+                5,
+                [
+                    &root,
+                    &current.doc,
+                    &[],
+                    &[],
+                    &intent,
+                    &[],
+                    &[],
+                    &granted.token
+                ]
+            )
+            .code,
+            STALE
+        );
+        let (next, granted) = reauthorize(
+            &root,
+            &current.doc,
+            &current.counter,
+            b"012345",
+            &intent,
+            &session,
+        );
+        assert_eq!(granted.code, OK);
+        current = next;
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        assert_eq!(
+            call(
+                5,
+                [
+                    &root,
+                    &current.doc,
+                    &[],
+                    &[],
+                    &intent,
+                    &[],
+                    &[],
+                    &granted.token
+                ]
+            )
+            .code,
+            STALE
+        );
+        let (opened, done) = round(
+            &root,
+            &current.doc,
+            &current.counter,
+            b"012345",
+            &[],
+            1,
+            &[],
+        );
+        assert_eq!(done.code, OK);
+        assert_eq!(
+            call(
+                2,
+                [
+                    &root,
+                    &opened.doc,
+                    &opened.counter,
+                    &[],
+                    &intent,
+                    &clock(),
+                    &session,
+                    &[7]
+                ]
+            )
+            .code,
+            STALE
+        );
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn passphrase_payload_read_requires_the_exact_submitted_native_intent() {
+        let _serial = crate::global_c_abi_test_guard();
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let parsed_root = RootRecord::from_protected_record(&root).unwrap();
+        let parsed_document = VaultDocument::open(&parsed_root, &added.doc).unwrap();
+        let ordinary = selection::read_selected(&parsed_document).unwrap();
+        assert!(ordinary.canonical_payload().is_ok());
+        drop(ordinary);
+        let begun = crate::vault_passphrase_context_begin();
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        let token = begun.context.bytes;
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]).code,
+            STALE
+        );
+        // SAFETY: These public fixture bytes remain unchanged during each bounded call.
+        assert_eq!(
+            unsafe {
+                crate::vault_passphrase_context_submit(
+                    begun.context,
+                    b"hidden".as_ptr(),
+                    6,
+                    b"hidden".as_ptr(),
+                    6,
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        assert!(
+            selection::read_selected(&parsed_document).is_err(),
+            "ordinary scope, which read successfully before this intent, must be refused while it is pending"
+        );
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 32], &[]]).code,
+            STALE
+        );
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 31], &[]]).code,
+            INVALID
+        );
+        // A protected read token is not authority for presentation or a network binding.
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
+            STALE
+        );
+        assert_eq!(call(11, [&[]; 8]).code, STALE);
+        let selected = call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]);
+        assert_eq!(
+            selected.code, OK,
+            "the exact submitted passphrase owner must read its wallet"
+        );
+        assert_eq!(selected.extra.len(), 80);
+        // SAFETY: The selected native packet is retained through this bounded prepare call.
+        assert_eq!(
+            unsafe {
+                crate::vault_custody_passphrase_context_prepare(
+                    begun.context,
+                    selected.extra.as_ptr(),
+                    selected.extra.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_passphrase_context_commit(begun.context),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]).code,
+            STALE
+        );
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+    #[test]
+    fn cancelled_or_locked_passphrase_read_cannot_keep_payload_authority() {
+        let _serial = crate::global_c_abi_test_guard();
+        for lock in [false, true] {
+            let root_bytes = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root_bytes, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(
+                &root_bytes,
+                &empty,
+                &[],
+                b"012345",
+                material().as_slice(),
+                6,
+                &[],
+            );
+            assert_eq!(done.code, OK);
+            let begun = crate::vault_passphrase_context_begin();
+            assert_eq!(begun.status, VaultNativeStatus::Ok);
+            // SAFETY: These public fixture bytes remain immutable for the call.
+            assert_eq!(
+                unsafe {
+                    crate::vault_passphrase_context_submit(
+                        begun.context,
+                        b"hidden".as_ptr(),
+                        6,
+                        b"hidden".as_ptr(),
+                        6,
+                    )
+                },
+                VaultNativeStatus::Ok
+            );
+            let root = RootRecord::from_protected_record(&root_bytes).unwrap();
+            let doc = VaultDocument::open(&root, &added.doc).unwrap();
+            let read =
+                selection::read_selected_for_protected_intent(&doc, Some(begun.context)).unwrap();
+            assert!(read.canonical_payload().is_ok());
+            if lock {
+                assert_eq!(call(6, [&[]; 8]).code, PENDING);
+            } else {
+                assert_eq!(
+                    crate::vault_passphrase_context_cancel(begun.context),
+                    VaultNativeStatus::Ok
+                );
+            }
+            assert!(!read.is_current());
+            assert!(read.canonical_payload().is_err());
+            drop(read);
+            assert_eq!(
+                call(
+                    5,
+                    [
+                        &root_bytes,
+                        &added.doc,
+                        &[],
+                        &[],
+                        &[],
+                        &[],
+                        &begun.context.bytes,
+                        &[]
+                    ]
+                )
+                .code,
+                STALE
+            );
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+        }
+    }
+    #[test]
+    fn network_switch_reads_and_binding_require_the_exact_pending_token() {
+        let _serial = crate::global_c_abi_test_guard();
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let parsed_root = RootRecord::from_protected_record(&root).unwrap();
+        let parsed_document = VaultDocument::open(&parsed_root, &added.doc).unwrap();
+        let ordinary = selection::read_selected(&parsed_document).unwrap();
+        assert!(ordinary.canonical_payload().is_ok());
+        drop(ordinary);
+        let binding = call(13, [&[]; 8]).extra;
+        // SAFETY: Public native fixture metadata remains immutable for each bounded call.
+        assert_eq!(
+            unsafe { crate::vault_network_bind_current(binding.as_ptr(), binding.len()) },
+            VaultNativeStatus::Ok
+        );
+        let pending =
+            unsafe { crate::vault_network_switch_begin(2, binding.as_ptr(), binding.len()) };
+        assert_eq!(pending.status, VaultNativeStatus::Ok);
+        assert_eq!(pending.requires_read, 1);
+        let token = pending.token.bytes;
+        assert!(
+            selection::read_selected(&parsed_document).is_err(),
+            "ordinary scope, which read successfully before this intent, must be refused while it is pending"
+        );
+        assert_eq!(call(13, [&[]; 8]).code, STALE);
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 32], &[]]).code,
+            STALE
+        );
+        let selected = call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]);
+        assert_eq!(
+            selected.code, OK,
+            "the exact network intent must be able to read its selected wallet"
+        );
+        assert_eq!(selected.extra.len(), 80);
+        let bound = call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]);
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &[7; 32], &[]]).code,
+            STALE
+        );
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &[7; 31], &[]]).code,
+            INVALID
+        );
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &[7; 31], &[]]).code,
+            INVALID
+        );
+        assert_eq!(call(11, [&[]; 8]).code, STALE);
+        assert_eq!(bound.code, OK);
+        assert_eq!(bound.extra.as_slice(), binding.as_slice());
+        assert_eq!(
+            unsafe {
+                crate::vault_network_switch_prepare(
+                    pending.token,
+                    selected.extra.as_ptr(),
+                    selected.extra.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
+            OK
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(pending.token),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(crate::selected_network(), NetworkId::Testnet);
+        assert_eq!(
+            call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]).code,
+            STALE
+        );
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &token, &[]]).code,
+            STALE
+        );
+        assert_eq!(call(13, [&[]; 8]).code, OK);
+        // Returning to the already authorized network needs no fresh payload read,
+        // but still proves the same selected wallet under its exact pending intent.
+        // SAFETY: The fixture binding remains immutable throughout this bounded call.
+        let cached =
+            unsafe { crate::vault_network_switch_begin(1, binding.as_ptr(), binding.len()) };
+        assert_eq!(cached.status, VaultNativeStatus::Ok);
+        assert_eq!(cached.requires_read, 0);
+        assert_eq!(
+            call(
+                5,
+                [
+                    &root,
+                    &added.doc,
+                    &[],
+                    &[],
+                    &[],
+                    &[],
+                    &cached.token.bytes,
+                    &[]
+                ]
+            )
+            .code,
+            STALE
+        );
+        assert_eq!(
+            call(13, [&[], &[], &[], &[], &[], &[], &cached.token.bytes, &[]]).code,
+            OK
+        );
+        assert_eq!(
+            crate::vault_network_switch_commit(cached.token),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(crate::selected_network(), NetworkId::Mainnet);
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+    #[test]
+    fn cancelled_network_read_claim_and_lock_never_preserve_payload_authority() {
+        let _serial = crate::global_c_abi_test_guard();
+        for lock in [false, true] {
+            let root_bytes = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root_bytes, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(
+                &root_bytes,
+                &empty,
+                &[],
+                b"012345",
+                material().as_slice(),
+                6,
+                &[],
+            );
+            assert_eq!(done.code, OK);
+            let binding = call(13, [&[]; 8]).extra;
+            // SAFETY: The public fixture binding remains valid and unchanged for each call.
+            assert_eq!(
+                unsafe { crate::vault_network_bind_current(binding.as_ptr(), binding.len()) },
+                VaultNativeStatus::Ok
+            );
+            let target = if crate::selected_network() == NetworkId::Mainnet {
+                2
+            } else {
+                1
+            };
+            // SAFETY: The fixture metadata remains immutable for the bounded call.
+            let pending = unsafe {
+                crate::vault_network_switch_begin(target, binding.as_ptr(), binding.len())
+            };
+            assert_eq!(pending.status, VaultNativeStatus::Ok);
+            let root = RootRecord::from_protected_record(&root_bytes).unwrap();
+            let doc = VaultDocument::open(&root, &added.doc).unwrap();
+            let read = selection::read_selected_for_network(&doc, Some(pending.token)).unwrap();
+            assert!(read.canonical_payload().is_ok());
+            if lock {
+                // An in-flight plaintext owner holds the drain, but loses authority immediately.
+                assert_eq!(call(6, [&[]; 8]).code, PENDING);
+            } else {
+                assert_eq!(
+                    crate::vault_network_switch_cancel(pending.token),
+                    VaultNativeStatus::Ok
+                );
+            }
+            assert!(!read.is_current());
+            assert!(read.canonical_payload().is_err());
+            drop(read);
+            assert_eq!(
+                call(
+                    13,
+                    [&[], &[], &[], &[], &[], &[], &pending.token.bytes, &[]]
+                )
+                .code,
+                STALE
+            );
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+        }
+    }
+    #[test]
+    fn corrupt_counter_is_repaired_by_the_actual_abi_before_waiting() {
+        let _serial = crate::global_c_abi_test_guard();
+        for malformed_length in [false, true] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            call(6, [&[]; 8]);
+            let mut corrupted = added.counter.clone();
+            if malformed_length {
+                corrupted.truncate(17);
+            } else {
+                corrupted[20] ^= 1;
+            }
+            let now = clock();
+            assert_eq!(
+                call(8, [&root, &added.doc, &corrupted, &[], &[], &now, &[], &[]]).code,
+                OK
+            );
+            let delayed = call(
+                2,
+                [&root, &added.doc, &corrupted, &[], &[], &now, &[], &[1]],
+            );
+            assert_eq!(delayed.code, DELAYED);
+            assert_eq!(delayed.counter.len(), 128);
+            assert_eq!(delayed.token, EMPTY_TOKEN);
+            // The adapter persists this returned checkpoint before showing the delay.
+            let mut later = clock();
+            later[16..].copy_from_slice(&vault_core::multi_wallet::FAILURE_DECAY_MS.to_be_bytes());
+            let admitted = call(
+                2,
+                [
+                    &root,
+                    &added.doc,
+                    &delayed.counter,
+                    &[],
+                    &[],
+                    &later,
+                    &[],
+                    &[1],
+                ],
+            );
+            assert_eq!(admitted.code, OK);
+            let checked = call(
+                3,
+                [
+                    &root,
+                    &added.doc,
+                    &admitted.counter,
+                    b"012345",
+                    &[],
+                    &later,
+                    &admitted.token,
+                    &[],
+                ],
+            );
+            assert_eq!(checked.code, PENDING);
+            assert_eq!(
+                call(
+                    4,
+                    [
+                        &[],
+                        &checked.doc,
+                        &checked.counter,
+                        &[],
+                        &[],
+                        &[],
+                        &checked.token,
+                        &[]
+                    ]
+                )
+                .code,
+                OK
+            );
+            // The relaxation is only for auxiliary state, never a damaged custody document.
+            let mut corrupt_doc = added.doc.clone();
+            corrupt_doc[200] ^= 1;
+            assert_eq!(
+                call(
+                    8,
+                    [&root, &corrupt_doc, &corrupted, &[], &[], &now, &[], &[]]
+                )
+                .code,
+                STORAGE
+            );
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn ambiguous_public_slots_are_refused_by_the_actual_abi_without_selection() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/multi-wallet-ambiguous-public.json"
+        ))
+        .unwrap();
+        assert_eq!(fixture["public_fixture_only"], true);
+        let root = Zeroizing::new(hex::decode(fixture["root64_hex"].as_str().unwrap()).unwrap());
+        let doc = hex::decode(fixture["document_hex"].as_str().unwrap()).unwrap();
+        let pin = Zeroizing::new(
+            fixture["public_pin"]["value"]
+                .as_str()
+                .unwrap()
+                .as_bytes()
+                .to_vec(),
+        );
+        let now = clock();
+        let waiting = call(2, [&root, &doc, &[], &[], &[], &now, &[], &[1]]);
+        assert_eq!(waiting.code, DELAYED);
+        assert_eq!(waiting.counter.len(), 128);
+        let mut later = clock();
+        later[16..].copy_from_slice(&vault_core::multi_wallet::FAILURE_DECAY_MS.to_be_bytes());
+        let reserved = call(
+            2,
+            [&root, &doc, &waiting.counter, &[], &[], &later, &[], &[1]],
+        );
+        assert_eq!(reserved.code, OK);
+        let refused = call(
+            3,
+            [
+                &root,
+                &doc,
+                &reserved.counter,
+                &pin,
+                &[],
+                &later,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(refused.code, PENDING);
+        assert!(refused.extra.is_empty());
+        assert_eq!(refused.doc, doc);
+        // Even a refused probe durably settles its reserved attempt before its outcome.
+        let settled = call(
+            4,
+            [
+                &[],
+                &refused.doc,
+                &refused.counter,
+                &[],
+                &[],
+                &[],
+                &refused.token,
+                &[],
+            ],
+        );
+        assert_eq!(settled.code, STORAGE);
+        assert!(settled.extra.is_empty());
+        assert!(selection::begin_action().is_err());
+        assert_ne!(
+            call(5, [&root, &doc, &[], &[], &[], &[], &[], &[]]).code,
+            OK
+        );
+        assert_ne!(call(13, [&[]; 8]).code, OK);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn abi_persists_restarted_delay_before_reporting_reboot_or_clock_rollback() {
+        use std::io::Write;
+        let _serial = crate::global_c_abi_test_guard();
+        fn at(boot: u8, milliseconds: u64) -> [u8; 24] {
+            let mut bytes = [boot; 24];
+            bytes[16..].copy_from_slice(&milliseconds.to_be_bytes());
+            bytes
+        }
+        fn persist(path: &std::path::Path, bytes: &[u8]) -> Vec<u8> {
+            let temporary = path.with_extension("tmp");
+            let mut file = std::fs::File::create(&temporary).unwrap();
+            file.write_all(bytes).unwrap();
+            file.sync_all().unwrap();
+            drop(file);
+            std::fs::rename(&temporary, path).unwrap();
+            std::fs::File::open(path.parent().unwrap())
+                .unwrap()
+                .sync_all()
+                .unwrap();
+            std::fs::read(path).unwrap()
+        }
+        for (case, boot, start) in [("reboot", 2, 10), ("rollback", 1, 4)] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            call(6, [&[]; 8]);
+            let directory =
+                std::env::temp_dir().join(format!("vault-delay-{}-{case}", std::process::id()));
+            std::fs::create_dir_all(&directory).unwrap();
+            let path = directory.join("attempts.bin");
+            let mut disk = persist(&path, &added.counter);
+            for offset in 0..5 {
+                let now = at(1, 1_000 + offset);
+                let reserved = call(2, [&root, &added.doc, &disk, &[], &[], &now, &[], &[1]]);
+                assert_eq!(reserved.code, OK);
+                disk = persist(&path, &reserved.counter);
+                let checked = call(
+                    3,
+                    [
+                        &root,
+                        &added.doc,
+                        &disk,
+                        b"999999",
+                        &[],
+                        &now,
+                        &reserved.token,
+                        &[],
+                    ],
+                );
+                assert_eq!(checked.code, PENDING);
+                disk = persist(&path, &checked.counter);
+                let done = call(
+                    4,
+                    [&[], &checked.doc, &disk, &[], &[], &[], &checked.token, &[]],
+                );
+                assert_eq!(done.code, MISMATCH);
+                assert_eq!(
+                    done.wait,
+                    if offset == 4 { 60_000 } else { 0 },
+                    "the triggering wrong PIN carries its committed remaining wait"
+                );
+            }
+            let now = at(boot, start);
+            let delayed = call(2, [&root, &added.doc, &disk, &[], &[], &now, &[], &[1]]);
+            assert_eq!(delayed.code, DELAYED);
+            assert_eq!(
+                delayed.counter.len(),
+                128,
+                "{case}: changed clock checkpoint must be durably published"
+            );
+            disk = persist(&path, &delayed.counter);
+            let now = at(boot, start + 60_000);
+            let reserved = call(2, [&root, &added.doc, &disk, &[], &[], &now, &[], &[1]]);
+            assert_eq!(
+                reserved.code, OK,
+                "{case}: waiting once must admit a new attempt"
+            );
+            disk = persist(&path, &reserved.counter);
+            let checked = call(
+                3,
+                [
+                    &root,
+                    &added.doc,
+                    &disk,
+                    b"012345",
+                    &[],
+                    &now,
+                    &reserved.token,
+                    &[],
+                ],
+            );
+            assert_eq!(checked.code, PENDING);
+            disk = persist(&path, &checked.counter);
+            let done = call(
+                4,
+                [&[], &checked.doc, &disk, &[], &[], &[], &checked.token, &[]],
+            );
+            assert_eq!(done.code, OK);
+            call(6, [&[]; 8]);
+            std::fs::remove_dir_all(directory).unwrap();
+        }
+    }
+
+    #[test]
+    fn draft_addition_keeps_original_until_exact_durable_ack() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        crate::vault_api::reset_draft();
+        let root = call(0, [&[]; 8]).extra;
+        let doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let mut indices = [0; 48];
+        indices[47] = 102;
+        // SAFETY: This immutable public-fixture word packet has exactly 24 u16 indices.
+        let draft = unsafe { crate::vault_custody_restore(indices.as_ptr(), indices.len()) };
+        assert_eq!(draft.status, VaultNativeStatus::Ok);
+        let now = clock();
+        let mut counter = Vec::new();
+        for disposition in ["cancel", "invalid-readback", "commit"] {
+            let reserved = call(2, [&root, &doc, &counter, &[], &[], &now, &[], &[6]]);
+            assert_eq!(reserved.code, OK);
+            counter = reserved.counter;
+            let checked = call(
+                3,
+                [
+                    &root,
+                    &doc,
+                    &counter,
+                    b"012345",
+                    &[],
+                    &now,
+                    &reserved.token,
+                    &[],
+                ],
+            );
+            assert_eq!(checked.code, PENDING);
+            counter = checked.counter;
+            let authorized = call(
+                4,
+                [
+                    &[],
+                    &checked.doc,
+                    &counter,
+                    &[],
+                    &[],
+                    &[],
+                    &checked.token,
+                    &[],
+                ],
+            );
+            assert_eq!(authorized.code, OK);
+            let staged = call(
+                14,
+                [
+                    &root,
+                    &doc,
+                    &counter,
+                    &[],
+                    &draft.lease.bytes,
+                    &[],
+                    &authorized.token,
+                    b"\x022026-11\x02\x00\x06\x65\x80",
+                ],
+            );
+            assert_eq!(staged.code, PENDING);
+            let words = crate::vault_custody_words(draft.lease);
+            assert_eq!(
+                words.status,
+                VaultNativeStatus::Ok,
+                "staging is not consumption"
+            );
+            // SAFETY: Free the exact allocation returned by the native words primitive once.
+            unsafe { crate::vault_mobile_free(words.response) };
+            if disposition == "cancel" {
+                assert_eq!(
+                    call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]).code,
+                    OK
+                );
+            } else if disposition == "invalid-readback" {
+                let mut invalid = staged.doc.clone();
+                invalid[30] ^= 1;
+                let refused = call(
+                    4,
+                    [
+                        &[],
+                        &invalid,
+                        &staged.counter,
+                        &[],
+                        &[],
+                        &[],
+                        &staged.token,
+                        &[],
+                    ],
+                );
+                assert_ne!(refused.code, OK);
+                let words = crate::vault_custody_words(draft.lease);
+                assert_eq!(
+                    words.status,
+                    VaultNativeStatus::Ok,
+                    "invalid readback cannot consume draft"
+                );
+                // SAFETY: Free this exact successful native words result once.
+                unsafe { crate::vault_mobile_free(words.response) };
+            } else {
+                let done = call(
+                    4,
+                    [
+                        &[],
+                        &staged.doc,
+                        &staged.counter,
+                        &[],
+                        &[],
+                        &[],
+                        &staged.token,
+                        &[],
+                    ],
+                );
+                assert_eq!(done.code, OK);
+                let presentation = call(11, [&[]; 8]);
+                assert_eq!(presentation.code, OK);
+                assert_eq!(presentation.extra.len(), 154);
+                assert_eq!(&presentation.extra[141..146], b"\x02\x00\x06\x65\x80");
+                assert_eq!(
+                    &presentation.extra[146..154],
+                    call(15, [&[]; 8]).extra.as_slice()
+                );
+                let session = call(15, [&[]; 8]).extra;
+                let preview = call(19, [&[], &[], &[], &[], &[], &[], &session, &[]]);
+                assert_eq!(preview.code, OK);
+                assert_eq!(preview.extra.as_slice(), 419200u32.to_be_bytes());
+                assert!(preview.doc.is_empty() && preview.counter.is_empty());
+                let mut stale = session.clone();
+                stale[0] ^= 1;
+                assert_eq!(
+                    call(19, [&[], &[], &[], &[], &[], &[], &stale, &[]]).code,
+                    STALE
+                );
+                assert_eq!(
+                    call(19, [&[1], &[], &[], &[], &[], &[], &session, &[]]).code,
+                    INVALID
+                );
+                let words = crate::vault_custody_words(draft.lease);
+                assert_ne!(
+                    words.status,
+                    VaultNativeStatus::Ok,
+                    "exact ACK consumes the original draft"
+                );
+                // SAFETY: Native failure buffers are also owned by this one result.
+                unsafe { crate::vault_mobile_free(words.response) };
+            }
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn lock_waits_for_claimed_ack_material_outside_gate() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let now = clock();
+        let reserved = call(
+            2,
+            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[1]],
+        );
+        let prepared = call(
+            3,
+            [
+                &root,
+                &added.doc,
+                &reserved.counter,
+                b"012345",
+                &[],
+                &now,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        // Freeze at the actual claim boundary, before ACK begins deriving/publishing.
+        let (worker, _, _, claimed) = claim(&prepared.token).unwrap();
+        assert_eq!(
+            call(6, [&[]; 8]).code,
+            PENDING,
+            "Lock must drain the detached ACK entropy owner"
+        );
+        drop(claimed);
+        drop(worker);
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn addition_entry_occupied_store_cannot_reserve_without_a_claimed_permission() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let now = clock();
+        let refused = call(
+            2,
+            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[6]],
+        );
+        assert_eq!(refused.code, STALE);
+        assert!(refused.counter.is_empty());
+        assert!(refused.extra.is_empty());
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn addition_entry_pending_permission_requires_claim_before_reservation() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        assert_eq!(call(17, [&[]; 8]).code, OK);
+        let now = clock();
+        let unclaimed = call(
+            2,
+            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[6]],
+        );
+        assert_eq!(unclaimed.code, STALE);
+        assert!(unclaimed.counter.is_empty());
+        assert!(unclaimed.token.iter().all(|byte| *byte == 0));
+        assert_eq!(call(18, [&[]; 8]).code, OK);
+        let claimed = call(
+            2,
+            [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[6]],
+        );
+        assert_eq!(claimed.code, OK);
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+        call(6, [&[]; 8]);
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+    }
+
+    #[test]
+    fn addition_entry_transfers_once_and_preserves_the_admitted_duplicate_retry() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        assert_eq!(call(17, [&[]; 8]).code, OK);
+        assert_eq!(call(13, [&[]; 8]).code, STALE);
+        assert_eq!(call(17, [&[]; 8]).code, STALE);
+        assert_eq!(call(18, [&[]; 8]).code, OK);
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+        let (charged, duplicate) = round(&root, &added.doc, &added.counter, b"012345", &[], 6, &[]);
+        assert_eq!(duplicate.code, DUPLICATE);
+        assert_eq!(charged.doc, added.doc);
+        assert_ne!(charged.counter, added.counter);
+        let (_, done) = round(
+            &root,
+            &charged.doc,
+            &charged.counter,
+            b"123456",
+            material().as_slice(),
+            6,
+            &[],
+        );
+        assert_eq!(done.code, OK);
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+        assert_eq!(call(13, [&[]; 8]).code, OK);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn recovery_pin_check_charges_once_without_a_draft_and_retires_with_its_owner() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        admit_next_addition();
+        let now = clock();
+        let check = |counter: &[u8], pin: &[u8]| {
+            let reserved = call(
+                2,
+                [&root, &added.doc, counter, &[], &[], &now, &[], &[6, 1]],
+            );
+            assert_eq!(reserved.code, OK);
+            let settled = call(
+                3,
+                [
+                    &root,
+                    &added.doc,
+                    &reserved.counter,
+                    pin,
+                    &[],
+                    &now,
+                    &reserved.token,
+                    &[],
+                ],
+            );
+            assert_eq!(settled.code, PENDING);
+            assert_eq!(settled.doc, added.doc);
+            assert_ne!(settled.counter, counter);
+            let grant = call(
+                4,
+                [
+                    &[],
+                    &settled.doc,
+                    &settled.counter,
+                    &[],
+                    &[],
+                    &[],
+                    &settled.token,
+                    &[],
+                ],
+            );
+            (settled, grant)
+        };
+        let (charged, duplicate) = check(&added.counter, b"012345");
+        assert_eq!(duplicate.code, DUPLICATE);
+        assert_eq!(duplicate.token, EMPTY_TOKEN);
+        let (_, grant) = check(&charged.counter, b"123456");
+        assert_eq!(grant.code, OK);
+        assert_ne!(grant.token, EMPTY_TOKEN);
+        expire_pending(Instant::now() + Duration::from_secs(10_000)).unwrap();
+        {
+            let gate = gate().unwrap();
+            assert_eq!(
+                &gate.addition.as_ref().unwrap().0[..],
+                grant.token.as_slice()
+            );
+            assert!(gate.entry.is_none());
+        }
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        assert!(gate().unwrap().addition.is_none());
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+    }
+
+    #[test]
+    fn addition_entry_is_untimed_but_lock_revokes_pending_and_claimed_permission() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let mut counter = added.counter;
+        for claim in [false, true] {
+            assert_eq!(call(17, [&[]; 8]).code, OK);
+            expire_pending(Instant::now() + Duration::from_secs(10_000)).unwrap();
+            if claim {
+                assert_eq!(call(18, [&[]; 8]).code, OK);
+            }
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+            assert_eq!(call(18, [&[]; 8]).code, STALE);
+            let (opened, reopened) = round(&root, &added.doc, &counter, b"012345", &[], 1, &[]);
+            assert_eq!(reopened.code, OK);
+            counter = opened.counter;
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn addition_entry_waits_for_the_exact_old_read_and_lock_revokes_its_drain() {
+        let _serial = crate::global_c_abi_test_guard();
+        for cancel in [false, true] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            let document = VaultDocument::open(
+                &RootRecord::from_protected_record(&root).unwrap(),
+                &added.doc,
+            )
+            .unwrap();
+            let read = selection::read_selected(&document).unwrap();
+            assert_eq!(call(17, [&[]; 8]).code, PENDING);
+            assert_eq!(call(18, [&[]; 8]).code, STALE);
+            assert_eq!(call(13, [&[]; 8]).code, STALE);
+            if cancel {
+                assert_eq!(call(6, [&[]; 8]).code, PENDING);
+            }
+            drop(read);
+            if cancel {
+                assert_eq!(call(6, [&[]; 8]).code, OK);
+                assert_eq!(call(17, [&[]; 8]).code, STALE);
+                assert_eq!(call(18, [&[]; 8]).code, STALE);
+            } else {
+                assert_eq!(call(17, [&[]; 8]).code, OK);
+                assert_eq!(call(18, [&[]; 8]).code, OK);
+            }
+            call(6, [&[]; 8]);
+        }
+    }
+
+    #[test]
+    fn addition_entry_refuses_nonempty_fields_and_new_selection_revokes_permission() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        for command in [17, 18] {
+            for index in 0..8 {
+                let mut fields: [&[u8]; 8] = [&[]; 8];
+                fields[index] = &[1];
+                assert_eq!(call(command, fields).code, INVALID);
+                assert_eq!(call(13, [&[]; 8]).code, OK);
+            }
+        }
+        assert_eq!(call(17, [&[]; 8]).code, OK);
+        let (_, reopened) = round(&root, &added.doc, &added.counter, b"012345", &[], 1, &[]);
+        assert_eq!(reopened.code, OK);
+        assert_eq!(call(18, [&[]; 8]).code, STALE);
+        assert_eq!(call(13, [&[]; 8]).code, OK);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn addition_entry_preserves_active_hidden_support_but_refuses_pending_hidden() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let begun = crate::vault_passphrase_context_begin();
+        assert_eq!(begun.status, VaultNativeStatus::Ok);
+        // SAFETY: Only these fixed public fixture bytes are supplied for this bounded call.
+        assert_eq!(
+            unsafe {
+                crate::vault_passphrase_context_submit(
+                    begun.context,
+                    b"hidden".as_ptr(),
+                    6,
+                    b"hidden".as_ptr(),
+                    6,
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(call(17, [&[]; 8]).code, STALE);
+        let selected = call(
+            5,
+            [
+                &root,
+                &added.doc,
+                &[],
+                &[],
+                &[],
+                &[],
+                &begun.context.bytes,
+                &[],
+            ],
+        );
+        assert_eq!(selected.code, OK);
+        // SAFETY: The native owned public-fixture packet remains live throughout preparation.
+        assert_eq!(
+            unsafe {
+                crate::vault_custody_passphrase_context_prepare(
+                    begun.context,
+                    selected.extra.as_ptr(),
+                    selected.extra.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        drop(selected);
+        assert_eq!(
+            crate::vault_passphrase_context_commit(begun.context),
+            VaultNativeStatus::Ok
+        );
+        admit_next_addition();
+        assert_eq!(call(13, [&[]; 8]).code, STALE);
+        let (_, done) = round(
+            &root,
+            &added.doc,
+            &added.counter,
+            b"123456",
+            material().as_slice(),
+            6,
+            &[],
+        );
+        assert_eq!(done.code, OK);
+        assert_eq!(call(13, [&[]; 8]).code, OK);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn native_add_change_delete_use_durable_acks_and_fresh_root_reads() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        assert_eq!(root.len(), 64);
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (mut added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let now = clock();
+        assert_eq!(
+            call(
+                8,
+                [&root, &added.doc, &added.counter, &[], &[], &now, &[], &[]]
+            )
+            .code,
+            OK
+        );
+        let mut corrupt_counter = added.counter.clone();
+        corrupt_counter[20] ^= 1;
+        assert_eq!(
+            call(
+                8,
+                [
+                    &root,
+                    &added.doc,
+                    &corrupt_counter,
+                    &[],
+                    &[],
+                    &now,
+                    &[],
+                    &[]
+                ]
+            )
+            .code,
+            OK
+        );
+        let mut intent = [23; 33];
+        intent[0] = 1;
+        let session = call(15, [&[]; 8]).extra;
+        let (authorized, grant) = reauthorize(
+            &root,
+            &added.doc,
+            &added.counter,
+            b"012345",
+            &intent,
+            &session,
+        );
+        assert_eq!(grant.code, OK);
+        added.counter = authorized.counter;
+        let read = call(
+            5,
+            [&root, &added.doc, &[], &[], &intent, &[], &[], &grant.token],
+        );
+        assert_eq!(read.code, OK);
+        assert!(read.extra.as_slice() == material().as_slice());
+        let (old, auth) = round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[]);
+        assert_eq!(auth.code, OK);
+        let (changed, done) = round(
+            &root,
+            &old.doc,
+            &old.counter,
+            b"123456",
+            &[],
+            4,
+            &auth.token,
+        );
+        assert_eq!(done.code, OK);
+        let (wrong, refused) = round(
+            &root,
+            &changed.doc,
+            &changed.counter,
+            b"012345",
+            &[],
+            5,
+            &[],
+        );
+        assert_eq!(refused.code, MISMATCH);
+        assert_eq!(wrong.doc, changed.doc);
+        let (removed, done) = round(&root, &wrong.doc, &wrong.counter, b"123456", &[], 5, &[]);
+        assert_eq!(done.code, OK);
+        let doc = VaultDocument::open(
+            &RootRecord::from_protected_record(&root).unwrap(),
+            &removed.doc,
+        )
+        .unwrap();
+        assert_eq!(doc.occupied(), 0);
+        assert!(selection::begin_action().is_err());
+        call(6, [&[]; 8]);
+    }
+    fn staged_action(
+        root: &[u8],
+        doc: &[u8],
+        counter: &[u8],
+        pin: &[u8],
+        kind: u8,
+        auth: &[u8],
+    ) -> Reply {
+        let now = clock();
+        let reserved = call(2, [root, doc, counter, &[], &[], &now, auth, &[kind]]);
+        assert_eq!(reserved.code, OK);
+        let prepared = call(
+            3,
+            [
+                root,
+                doc,
+                &reserved.counter,
+                pin,
+                &[],
+                &now,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        prepared
+    }
+
+    #[test]
+    fn draining_removal_cancel_or_wrong_command_cleans_exact_transition() {
+        let _serial = crate::global_c_abi_test_guard();
+        for command in [10, 3, 4] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            let document = VaultDocument::open(
+                &RootRecord::from_protected_record(&root).unwrap(),
+                &added.doc,
+            )
+            .unwrap();
+            let read = selection::read_selected(&document).unwrap();
+            let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
+            let pending = call(
+                4,
+                [
+                    &[],
+                    &staged.doc,
+                    &staged.counter,
+                    &[],
+                    &[],
+                    &[],
+                    &staged.token,
+                    &[],
+                ],
+            );
+            assert_eq!(pending.code, PENDING);
+            let stopped = call(command, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+            if command == 4 {
+                assert_eq!(
+                    stopped.code, STORAGE,
+                    "bad readback of a possible committed removal must fail closed"
+                );
+            } else {
+                assert_eq!(stopped.code, PENDING);
+            }
+            drop(read);
+            let cleaned = call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+            assert_eq!(cleaned.code, OK);
+            assert!(
+                selection::begin_setup().is_ok(),
+                "discarded removal must not leave transition set"
+            );
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn next_abi_access_finishes_a_cancelled_keyless_drain_after_worker_release() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let document = VaultDocument::open(
+            &RootRecord::from_protected_record(&root).unwrap(),
+            &added.doc,
+        )
+        .unwrap();
+        let read = selection::read_selected(&document).unwrap();
+        let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
+        assert_eq!(
+            call(
+                4,
+                [
+                    &[],
+                    &staged.doc,
+                    &staged.counter,
+                    &[],
+                    &[],
+                    &[],
+                    &staged.token,
+                    &[]
+                ]
+            )
+            .code,
+            PENDING
+        );
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]).code,
+            PENDING
+        );
+        assert!(matches!(
+            gate().unwrap().entry,
+            Some((_, Entry::Cancelling(_)))
+        ));
+        assert_eq!(
+            call(7, [&[], &added.doc, &[], &[], &[], &[], &[], &[]]).code,
+            OK
+        );
+        assert!(matches!(
+            gate().unwrap().entry,
+            Some((_, Entry::Cancelling(_)))
+        ));
+        drop(read);
+        // The original cancel callback can be gone; ordinary admission polls its exact ticket.
+        assert_eq!(
+            call(7, [&[], &added.doc, &[], &[], &[], &[], &[], &[]]).code,
+            OK
+        );
+        assert!(gate().unwrap().entry.is_none());
+        assert!(selection::begin_setup().is_ok());
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn capacity_command_returns_only_a_full_boolean() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let mut document = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let mut counter = Vec::new();
+        for (index, passcode) in [b"100000", b"200000", b"300000", b"400000", b"500000"]
+            .into_iter()
+            .enumerate()
+        {
+            if index != 0 {
+                admit_next_addition();
+            }
+            let (prepared, done) = round(
+                &root,
+                &document,
+                &counter,
+                passcode,
+                material().as_slice(),
+                6,
+                &[],
+            );
+            assert_eq!(done.code, OK);
+            document = prepared.doc;
+            counter = prepared.counter;
+            let hint = call(16, [&[], &document, &[], &[], &[], &[], &[], &[]]);
+            assert_eq!(hint.code, OK);
+            assert_eq!(hint.extra.as_slice(), &[u8::from(index == 4)]);
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn exact_unchanged_document_abort_preserves_selection_without_refunding_counter() {
+        let _serial = crate::global_c_abi_test_guard();
+        for removal in [false, true] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            let staged = if removal {
+                staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[])
+            } else {
+                call(
+                    12,
+                    [
+                        &root,
+                        &added.doc,
+                        &added.counter,
+                        &[],
+                        b"Public fixture",
+                        &clock(),
+                        &call(15, [&[]; 8]).extra,
+                        &[2],
+                    ],
+                )
+            };
+            assert_eq!(staged.code, PENDING);
+            let mut settled_counter = staged.counter.clone();
+            // Native provides this only while its writer owns exact unchanged disk readback.
+            let closed = call(
+                10,
+                [&[], &added.doc, &[], &[], &[], &[], &staged.token, &[]],
+            );
+            assert_eq!(closed.code, OK);
+            assert!(selection::begin_action().is_ok());
+            assert_selected_payload_readable(&root, &added.doc, &mut settled_counter);
+            assert_eq!(call(13, [&[]; 8]).code, OK);
+            let (removed, done) =
+                round(&root, &added.doc, &settled_counter, b"012345", &[], 5, &[]);
+            assert_eq!(done.code, OK);
+            assert_eq!(
+                call(7, [&[], &removed.doc, &[], &[], &[], &[], &[], &[]])
+                    .extra
+                    .as_slice(),
+                &[0]
+            );
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn mismatched_unwritten_abort_proof_locks_and_reports_storage() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[]);
+        let closed = call(
+            10,
+            [&[], &staged.doc, &[], &[], &[], &[], &staged.token, &[]],
+        );
+        assert_eq!(closed.code, STORAGE);
+        assert!(selection::begin_action().is_err());
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn pre_ack_mutation_cancel_and_wrong_stage_lock_the_old_selection() {
+        let _serial = crate::global_c_abi_test_guard();
+        for command in [10, 3] {
+            for removal in [false, true] {
+                call(6, [&[]; 8]);
+                let root = call(0, [&[]; 8]).extra;
+                let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+                let (added, done) =
+                    round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+                assert_eq!(done.code, OK);
+                let staged = if removal {
+                    staged_action(&root, &added.doc, &added.counter, b"012345", 5, &[])
+                } else {
+                    call(
+                        12,
+                        [
+                            &root,
+                            &added.doc,
+                            &added.counter,
+                            &[],
+                            b"Public fixture",
+                            &clock(),
+                            &call(15, [&[]; 8]).extra,
+                            &[2],
+                        ],
+                    )
+                };
+                assert_eq!(staged.code, PENDING);
+                assert!(staged.doc != added.doc);
+                // Native may already have published these bytes before cancel reaches Rust.
+                let failed = call(command, [&[], &[], &[], &[], &[], &[], &staged.token, &[]]);
+                assert_eq!(
+                    failed.code, STORAGE,
+                    "post-write status cannot be harmless cancellation"
+                );
+                assert!(
+                    selection::begin_action().is_err(),
+                    "a former selected key must be invalidated"
+                );
+                assert!(call(5, [&root, &added.doc, &[], &[], &[], &[], &[], &[]]).code != OK);
+            }
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn late_changed_publication_failure_locks_old_selected_key() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let staged = call(
+            12,
+            [
+                &root,
+                &added.doc,
+                &added.counter,
+                &[],
+                b"Public fixture",
+                &clock(),
+                &call(15, [&[]; 8]).extra,
+                &[2],
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        // Simulate a post-write owner revocation without the caller's later full Lock.
+        selection::revoke_action_epoch_for_test();
+        let failed = call(
+            4,
+            [
+                &[],
+                &staged.doc,
+                &staged.counter,
+                &[],
+                &[],
+                &[],
+                &staged.token,
+                &[],
+            ],
+        );
+        assert_eq!(failed.code, STALE);
+        assert!(
+            selection::begin_action().is_err(),
+            "old key must not survive a committed publication failure"
+        );
+        assert!(call(13, [&[]; 8]).code != OK);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn wrong_new_pin_authorization_token_does_not_consume_the_real_one() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let (old, auth) = round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[]);
+        let now = clock();
+        let wrong = call(
+            2,
+            [
+                &root,
+                &old.doc,
+                &old.counter,
+                &[],
+                &[],
+                &now,
+                &[9; 32],
+                &[4],
+            ],
+        );
+        assert_eq!(wrong.code, STALE);
+        let (_, done) = round(
+            &root,
+            &old.doc,
+            &old.counter,
+            b"123456",
+            &[],
+            4,
+            &auth.token,
+        );
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn expired_authorizations_do_not_block_a_fresh_reservation() {
+        let _serial = crate::global_c_abi_test_guard();
+        for kind in [3, 6] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            if kind == 6 {
+                admit_next_addition();
+            }
+            let (prepared, _) = if kind == 6 {
+                // Authorize only; do not stage the material or consume an original draft.
+                let staged = staged_action(&root, &added.doc, &added.counter, b"123456", 6, &[]);
+                let auth = call(
+                    4,
+                    [
+                        &[],
+                        &staged.doc,
+                        &staged.counter,
+                        &[],
+                        &[],
+                        &[],
+                        &staged.token,
+                        &[],
+                    ],
+                );
+                assert_eq!(auth.code, OK);
+                (staged, auth)
+            } else {
+                round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[])
+            };
+            {
+                let mut gate = gate().unwrap();
+                if let Some((_, auth)) = gate.change.as_mut() {
+                    auth.deadline = Instant::now();
+                }
+                if let Some((_, auth)) = gate.addition.as_mut() {
+                    auth.deadline = Some(Instant::now());
+                }
+            }
+            let now = clock();
+            let next = call(
+                2,
+                [
+                    &root,
+                    &prepared.doc,
+                    &prepared.counter,
+                    &[],
+                    &[],
+                    &now,
+                    &[],
+                    &[kind],
+                ],
+            );
+            if kind == 6 {
+                assert_eq!(
+                    next.code, STALE,
+                    "an expired native add cannot recreate setup authority"
+                );
+                let (opened, unlocked) = round(
+                    &root,
+                    &prepared.doc,
+                    &prepared.counter,
+                    b"012345",
+                    &[],
+                    1,
+                    &[],
+                );
+                assert_eq!(unlocked.code, OK, "expiry must not hold the admission gate");
+                admit_next_addition();
+                let renewed = call(
+                    2,
+                    [
+                        &root,
+                        &opened.doc,
+                        &opened.counter,
+                        &[],
+                        &[],
+                        &now,
+                        &[],
+                        &[6],
+                    ],
+                );
+                assert_eq!(renewed.code, OK);
+            } else {
+                assert_eq!(
+                    next.code, OK,
+                    "expired authorization must not hold admission"
+                );
+            }
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn presentation_input_errors_use_invalid_outcome_without_locking_wallet() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let bad = call(
+            12,
+            [
+                &root,
+                &added.doc,
+                &added.counter,
+                &[],
+                b"name\t",
+                &clock(),
+                &call(15, [&[]; 8]).extra,
+                &[2],
+            ],
+        );
+        assert_eq!(bad.code, INVALID);
+        assert_selected_payload_readable(&root, &added.doc, &mut added.counter.clone());
+        assert_eq!(call(13, [&[]; 8]).code, OK);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn native_lock_and_inexact_readback_never_publish_wallet_material() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let prepared = staged_action(&root, &added.doc, &added.counter, b"012345", 1, &[]);
+        assert!(
+            matches!(
+                gate().unwrap().entry.as_ref(),
+                Some((
+                    _,
+                    Entry::Prepared(Prepared {
+                        publication: Publication::Open(..),
+                        ..
+                    })
+                ))
+            ),
+            "the ABI reached a real opened entropy owner, not a duplicate check"
+        );
+        let wrong = call(
+            4,
+            [&[], &prepared.doc, &[], &[], &[], &[], &prepared.token, &[]],
+        );
+        assert_eq!(wrong.code, STORAGE);
+        assert!(selection::begin_action().is_err());
+        let prepared = staged_action(&root, &added.doc, &prepared.counter, b"012345", 1, &[]);
+        assert!(matches!(
+            gate().unwrap().entry.as_ref(),
+            Some((
+                _,
+                Entry::Prepared(Prepared {
+                    publication: Publication::Open(..),
+                    ..
+                })
+            ))
+        ));
+        call(6, [&[]; 8]);
+        let stale = call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        );
+        assert_eq!(stale.code, STALE);
+        assert!(selection::begin_action().is_err());
+    }
+
+    #[test]
+    fn cross_wallet_pin_cannot_remove_selected_or_become_its_new_pin() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (first, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        admit_next_addition();
+        let (second, done) = round(
+            &root,
+            &first.doc,
+            &first.counter,
+            b"123456",
+            material().as_slice(),
+            6,
+            &[],
+        );
+        assert_eq!(done.code, OK);
+        let second_binding = call(13, [&[]; 8]).extra;
+        call(6, [&[]; 8]);
+        let (opened, done) = round(&root, &second.doc, &second.counter, b"012345", &[], 1, &[]);
+        assert_eq!(done.code, OK);
+        let first_binding = call(13, [&[]; 8]).extra;
+        assert!(first_binding.as_slice() != second_binding.as_slice());
+        let now = clock();
+        for kind in [3, 5] {
+            assert_eq!(
+                call(
+                    2,
+                    [
+                        &root,
+                        &first.doc,
+                        &opened.counter,
+                        &[],
+                        &[],
+                        &now,
+                        &[],
+                        &[kind]
+                    ]
+                )
+                .code,
+                STALE,
+                "an old document cannot authorize a current selected slot"
+            );
+        }
+        assert_eq!(
+            call(5, [&root, &first.doc, &[], &[], &[], &[], &[], &[]]).code,
+            STALE
+        );
+        assert_eq!(
+            call(
+                12,
+                [
+                    &root,
+                    &first.doc,
+                    &opened.counter,
+                    &[],
+                    b"Public fixture",
+                    &clock(),
+                    &[],
+                    &[2]
+                ]
+            )
+            .code,
+            STALE
+        );
+
+        let now = clock();
+        assert_eq!(
+            call(
+                2,
+                [
+                    &root,
+                    &opened.doc,
+                    &opened.counter,
+                    &[],
+                    &[],
+                    &now,
+                    &[],
+                    &[1]
+                ]
+            )
+            .code,
+            STALE,
+            "two wallets must not be selected simultaneously"
+        );
+        let (wrong, denied) = round(&root, &opened.doc, &opened.counter, b"123456", &[], 5, &[]);
+        assert_eq!(denied.code, MISMATCH);
+        assert!(wrong.doc == opened.doc);
+        assert!(call(13, [&[]; 8]).extra.as_slice() == first_binding.as_slice());
+        let (old, auth) = round(&root, &wrong.doc, &wrong.counter, b"012345", &[], 3, &[]);
+        let (duplicate, retry) = round(
+            &root,
+            &old.doc,
+            &old.counter,
+            b"123456",
+            &[],
+            4,
+            &auth.token,
+        );
+        assert_eq!(retry.code, DUPLICATE);
+        assert!(duplicate.doc == old.doc);
+        let (_, done) = round(
+            &root,
+            &duplicate.doc,
+            &duplicate.counter,
+            b"234567",
+            &[],
+            4,
+            &retry.token,
+        );
+        assert_eq!(done.code, OK);
+        assert!(call(13, [&[]; 8]).extra.as_slice() == first_binding.as_slice());
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn full_capacity_is_terminal_for_the_unused_native_draft() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let mut doc = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let mut counter = Vec::new();
+        for (index, pin) in [b"012345", b"123456", b"234567", b"345678", b"456789"]
+            .into_iter()
+            .enumerate()
+        {
+            if index != 0 {
+                admit_next_addition();
+            }
+            let (added, done) = round(&root, &doc, &counter, pin, material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            doc = added.doc;
+            counter = added.counter;
+        }
+        admit_next_addition();
+        let mut words = [0; 48];
+        words[47] = 102;
+        // SAFETY: Public BIP39 fixture indices, exactly 48 immutable bytes.
+        let draft = unsafe { crate::vault_custody_restore(words.as_ptr(), words.len()) };
+        assert_eq!(draft.status, VaultNativeStatus::Ok);
+        assert!(crate::vault_api::has_draft(Instant::now()));
+        let (_, full) = round(&root, &doc, &counter, b"567890", &[], 6, &[]);
+        assert_eq!(full.code, FULL);
+        assert!(
+            !crate::vault_api::has_draft(Instant::now()),
+            "full capacity must discard only the unused setup draft"
+        );
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn staged_unlock_entropy_expires_before_the_next_abi_call() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let staged = staged_action(&root, &added.doc, &added.counter, b"012345", 1, &[]);
+        assert!(gate().unwrap().entry.is_some());
+        gate().unwrap().entry_deadline = Some(Instant::now());
+        assert_eq!(
+            call(
+                4,
+                [
+                    &[],
+                    &staged.doc,
+                    &staged.counter,
+                    &[],
+                    &[],
+                    &[],
+                    &staged.token,
+                    &[]
+                ]
+            )
+            .code,
+            STALE
+        );
+        assert!(gate().unwrap().entry.is_none());
+        assert!(selection::begin_action().is_err());
+        let (_, opened) = round(&root, &staged.doc, &staged.counter, b"012345", &[], 1, &[]);
+        assert_eq!(opened.code, OK);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn duplicate_check_preserves_the_real_native_restore_draft() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        admit_next_addition();
+        let mut words = [0u8; 48];
+        words[47] = 102;
+        let draft = unsafe { crate::vault_api::vault_custody_restore(words.as_ptr(), words.len()) };
+        assert_eq!(draft.status, VaultNativeStatus::Ok);
+        assert!(crate::vault_api::has_draft(Instant::now()));
+        let (refused, duplicate) = round(&root, &added.doc, &added.counter, b"012345", &[], 6, &[]);
+        assert_eq!(duplicate.code, DUPLICATE);
+        assert!(crate::vault_api::has_draft(Instant::now()));
+        let clock = clock();
+        let reserve = call(
+            2,
+            [
+                &root,
+                &refused.doc,
+                &refused.counter,
+                &[],
+                &[],
+                &clock,
+                &call(15, [&[]; 8]).extra,
+                &[6],
+            ],
+        );
+        let prepared = call(
+            3,
+            [
+                &root,
+                &refused.doc,
+                &reserve.counter,
+                b"123456",
+                &[],
+                &clock,
+                &reserve.token,
+                &[],
+            ],
+        );
+        let checked = call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        );
+        assert_eq!(checked.code, OK);
+        assert!(crate::vault_api::has_draft(Instant::now()));
+        let completed = crate::vault_api::vault_custody_complete_restore(draft.lease);
+        assert_eq!(completed.status, VaultNativeStatus::Ok);
+        let material = completed.response;
+        // No secret buffer or error Debug is printed by this assertion.
+        let bytes = unsafe { std::slice::from_raw_parts(material.data, material.len) };
+        let staged = call(
+            9,
+            [
+                &root,
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                bytes,
+                &[],
+                &checked.token,
+                b"\x022026-11\x00\x00\x00\x00\x00",
+            ],
+        );
+        unsafe {
+            vault_mobile_free(material);
+        }
+        assert_eq!(staged.code, PENDING);
+        let done = call(
+            4,
+            [
+                &[],
+                &staged.doc,
+                &staged.counter,
+                &[],
+                &[],
+                &[],
+                &staged.token,
+                &[],
+            ],
+        );
+        assert_eq!(done.code, OK);
+        let shown = call(11, [&[]; 8]);
+        assert_eq!(shown.code, OK);
+        assert_eq!(&shown.extra[132..141], b"\x02\x012026-11");
+        assert!(!crate::vault_api::has_draft(Instant::now()));
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn presentation_write_recovers_missing_attempts_with_maximum_delay() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let session = call(15, [&[]; 8]).extra;
+        let prepared = call(
+            12,
+            [
+                &root,
+                &added.doc,
+                &[],
+                &[],
+                b"Public",
+                &clock(),
+                &session,
+                &[2],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        assert_eq!(prepared.counter.len(), 128);
+        let done = call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        );
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let probe = call(
+            2,
+            [
+                &root,
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &clock(),
+                &[],
+                &[1],
+            ],
+        );
+        assert_eq!(probe.code, DELAYED);
+        assert_eq!(probe.wait, vault_core::multi_wallet::FAILURE_DECAY_MS);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn addition_continuation_recovers_only_an_absent_auxiliary_checkpoint() {
+        let _serial = crate::global_c_abi_test_guard();
+        for absent in [true, false] {
+            call(6, [&[]; 8]);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let prepared = staged_action(&root, &empty, &[], b"012345", 6, &[]);
+            let authorized = call(
+                4,
+                [
+                    &[],
+                    &prepared.doc,
+                    &prepared.counter,
+                    &[],
+                    &[],
+                    &[],
+                    &prepared.token,
+                    &[],
+                ],
+            );
+            assert_eq!(authorized.code, OK);
+            let other = [9; 128];
+            let supplied: &[u8] = if absent { &[] } else { &other };
+            let staged = call(
+                9,
+                [
+                    &root,
+                    &prepared.doc,
+                    supplied,
+                    &[],
+                    material().as_slice(),
+                    &[],
+                    &authorized.token,
+                    &[],
+                ],
+            );
+            if absent {
+                assert_eq!(staged.code, PENDING);
+                assert_eq!(staged.counter, prepared.counter);
+                let done = call(
+                    4,
+                    [
+                        &[],
+                        &staged.doc,
+                        &staged.counter,
+                        &[],
+                        &[],
+                        &[],
+                        &staged.token,
+                        &[],
+                    ],
+                );
+                assert_eq!(done.code, OK);
+                assert_eq!(call(11, [&[]; 8]).code, OK);
+            } else {
+                assert_eq!(staged.code, STALE);
+            }
+        }
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn stale_editor_session_cannot_mutate_even_the_same_reopened_slot() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let old = call(15, [&[]; 8]).extra;
+        assert_eq!(old.len(), 8);
+        assert_eq!(&call(11, [&[]; 8]).extra[146..], old.as_slice());
+        call(6, [&[]; 8]);
+        let (_, done) = round(&root, &added.doc, &added.counter, b"012345", &[], 1, &[]);
+        assert_eq!(done.code, OK);
+        assert_ne!(call(15, [&[]; 8]).extra, old);
+        let stale = call(
+            12,
+            [
+                &root,
+                &added.doc,
+                &added.counter,
+                &[],
+                b"Old",
+                &clock(),
+                &old,
+                &[1],
+            ],
+        );
+        assert_eq!(stale.code, STALE);
+        assert_eq!(call(11, [&[]; 8]).extra[0], 0);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn exact_cancellation_and_presentation_ack_preserve_the_selected_wallet() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (mut added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let binding = call(13, [&[]; 8]).extra;
+        let (_, old) = round(&root, &added.doc, &added.counter, b"012345", &[], 3, &[]);
+        assert_eq!(old.code, OK);
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &old.token, &[]]).code,
+            OK
+        );
+        assert_selected_payload_readable(&root, &added.doc, &mut added.counter);
+        assert_eq!(call(13, [&[]; 8]).code, OK);
+        let staged = call(
+            12,
+            [
+                &root,
+                &added.doc,
+                &[],
+                &[],
+                b"Public fixture",
+                &clock(),
+                &call(15, [&[]; 8]).extra,
+                &[3],
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        let before = call(11, [&[]; 8]);
+        assert_eq!(&before.extra[..2], &[0, 0]);
+        let done = call(
+            4,
+            [
+                &[],
+                &staged.doc,
+                &staged.counter,
+                &[],
+                &[],
+                &[],
+                &staged.token,
+                &[],
+            ],
+        );
+        assert_eq!(done.code, OK);
+        let shown = call(11, [&[]; 8]);
+        assert_eq!(&shown.extra[2..16], b"Public fixture");
+        assert_eq!(shown.extra[130], 3);
+        assert!(binding.as_slice() == call(13, [&[]; 8]).extra.as_slice());
+        call(6, [&[]; 8]);
+        assert_eq!(call(11, [&[]; 8]).code, STALE);
+        let (opened, unlocked) = round(&root, &staged.doc, &added.counter, b"012345", &[], 1, &[]);
+        assert_eq!(unlocked.code, OK);
+        added.counter = opened.counter;
+        admit_next_addition();
+        let clock = clock();
+        let reserve = call(
+            2,
+            [
+                &root,
+                &staged.doc,
+                &added.counter,
+                &[],
+                &[],
+                &clock,
+                &[],
+                &[6],
+            ],
+        );
+        assert_eq!(reserve.code, OK);
+        let foreign = [1u8; 32];
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &foreign, &[]]).code,
+            OK
+        );
+        assert_eq!(
+            call(
+                2,
+                [
+                    &root,
+                    &staged.doc,
+                    &added.counter,
+                    &[],
+                    &[],
+                    &clock,
+                    &[],
+                    &[6]
+                ]
+            )
+            .code,
+            PENDING
+        );
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &reserve.token, &[]]).code,
+            OK
+        );
+        let next = call(
+            2,
+            [
+                &root,
+                &staged.doc,
+                &reserve.counter,
+                &[],
+                &[],
+                &clock,
+                &[],
+                &[6],
+            ],
+        );
+        assert_eq!(next.code, STALE, "exact cancel consumes this add entry");
+        let (_, unlocked) = round(&root, &staged.doc, &reserve.counter, b"012345", &[], 1, &[]);
+        assert_eq!(
+            unlocked.code, OK,
+            "cancel must release admission for a fresh unlock"
+        );
+        call(6, [&[]; 8]);
+    }
+    #[test]
+    fn failed_or_cancelled_unlock_can_retry_without_another_global_lock() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+        let (wrong, refused) = round(&root, &added.doc, &added.counter, b"999999", &[], 1, &[]);
+        assert_eq!(refused.code, MISMATCH);
+        let (opened, done) = round(&root, &wrong.doc, &wrong.counter, b"012345", &[], 1, &[]);
+        assert_eq!(done.code, OK);
+        // Keep one real, already-revoked worker alive through a replacement's ACK.
+        let document = VaultDocument::open(
+            &RootRecord::from_protected_record(&root).unwrap(),
+            &opened.doc,
+        )
+        .unwrap();
+        let read = selection::read_selected(&document).unwrap();
+        assert_eq!(call(6, [&[]; 8]).code, PENDING);
+        let now = clock();
+        let reserved = call(
+            2,
+            [
+                &root,
+                &opened.doc,
+                &opened.counter,
+                &[],
+                &[],
+                &now,
+                &[],
+                &[1],
+            ],
+        );
+        assert_eq!(reserved.code, OK);
+        let prepared = call(
+            3,
+            [
+                &root,
+                &opened.doc,
+                &reserved.counter,
+                b"012345",
+                &[],
+                &now,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        let pending = call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        );
+        assert_eq!(pending.code, PENDING);
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
+            PENDING
+        );
+        drop(read);
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
+            OK
+        );
+        let (_, done) = round(
+            &root,
+            &prepared.doc,
+            &prepared.counter,
+            b"012345",
+            &[],
+            1,
+            &[],
+        );
+        assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+    }
+}

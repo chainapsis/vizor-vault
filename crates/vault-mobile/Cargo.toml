@@ -1,0 +1,47 @@
+[package]
+name = "vault-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+# OS randomness for one-use handles, tokens and receive-address diversifier indices. rust-random; MIT OR Apache-2.0.
+getrandom = "0.4"
+# Lowercase hex for review JSON and signing round display digests. MIT OR Apache-2.0.
+hex = "0.4"
+# QR module matrices for account, receive-address and signing round response frames; no image backend. MIT OR Apache-2.0.
+qrcode = { version = "=0.14.1", default-features = false }
+# Native custody, multi-wallet storage, review and signing; native-vault enables the direct native surface. This workspace.
+vault-core = { path = "../vault-core", default-features = false, features = ["native-vault"] }
+# QR wire messages, UR transport and signing round codecs. This workspace.
+vault-protocol = { path = "../vault-protocol" }
+# Derives the bounded native review and display JSON contracts. serde-rs; MIT OR Apache-2.0.
+serde = { version = "1", features = ["derive"] }
+# Writes and strictly re-validates review and display JSON. serde-rs; MIT OR Apache-2.0.
+serde_json = "1"
+# Clears owned secret and private buffers on drop. RustCrypto; Apache-2.0 OR MIT.
+zeroize = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# JNI bindings for the Android native bridge entry points. jni-rs; MIT OR Apache-2.0.
+jni = { version = "0.21", default-features = false }
+# openat, renameat2 and unlinkat for the fixed-name Android vault files. rust-lang; MIT OR Apache-2.0.
+libc = "=0.2.189"
+
+[dev-dependencies]
+# Parses and updates synthetic PCZT fixtures in tests. zakura-core/wallet-libraries; MIT OR Apache-2.0.
+pczt = { package = "zakura-pczt", version = "=0.1.0-rc9.1", default-features = false, features = ["signer"] }
+# File descriptor and FIFO setup for the vault file removal tests. rust-lang; MIT OR Apache-2.0.
+libc = "=0.2.189"
+# SHA-256 of fixture bytes in tests. RustCrypto; MIT OR Apache-2.0.
+sha2 = "=0.10.9"
+# Synthetic seed and PCZT fixture builders; also enables vault-core test-authorization for test builds only. This workspace.
+vault-test-host = { path = "../vault-test-host" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
