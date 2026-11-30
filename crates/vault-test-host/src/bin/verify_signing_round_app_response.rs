@@ -1,12 +1,16 @@
 //! Verifies decoded application response QR frames against accepted originals.
 
-use std::{env, fs, process::ExitCode, time::Duration};
+use std::{env, fs::File, io::Read, path::Path, process::ExitCode, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
-use vault_protocol::signing_round::{
-    SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
+use vault_protocol::{
+    MAX_CUMULATIVE_UR_BYTES, MAX_FRAGMENT_COUNT, MAX_INGEST_ATTEMPTS, MAX_UR_FRAGMENT_BYTES,
+    signing_round::{SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus},
 };
 use vault_test_host::signing_round_verification_fixture::verify_captured_signing_round_response;
+
+/// The frames JSON may hold at most the cumulative UR bytes plus quoting and separators.
+const MAX_FRAMES_JSON_BYTES: usize = MAX_CUMULATIVE_UR_BYTES + MAX_INGEST_ATTEMPTS * 4 + 2;
 
 fn main() -> ExitCode {
     match run() {
@@ -39,9 +43,44 @@ fn run() -> Result<()> {
         arguments.next().is_none(),
         "usage: verify_signing_round_app_response <case> <round> <decoded-frames.json>"
     );
-    let frames: Vec<String> = serde_json::from_slice(&fs::read(frames_path)?)?;
+    let frames = read_frames(Path::new(&frames_path))?;
     let receipt = verify_frames(&case, round, &frames)?;
     println!("{}", serde_json::to_string(&receipt)?);
+    Ok(())
+}
+
+fn read_frames(path: &Path) -> Result<Vec<String>> {
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(u64::try_from(MAX_FRAMES_JSON_BYTES)?.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= MAX_FRAMES_JSON_BYTES,
+        "decoded frames JSON is too large"
+    );
+    serde_json::from_slice(&bytes).context("parse decoded frames JSON")
+}
+
+/// Applies the app intake bounds before any frame reaches the reassembler.
+fn check_frame_bounds(frames: &[String]) -> Result<()> {
+    ensure!(
+        frames.len() <= MAX_FRAGMENT_COUNT as usize,
+        "decoded response has too many frames"
+    );
+    let mut cumulative = 0usize;
+    for frame in frames {
+        ensure!(
+            frame.len() <= MAX_UR_FRAGMENT_BYTES,
+            "decoded frame is too large"
+        );
+        cumulative = cumulative
+            .checked_add(frame.len())
+            .context("decoded frame byte count overflow")?;
+        ensure!(
+            cumulative <= MAX_CUMULATIVE_UR_BYTES,
+            "decoded frame bytes exceed the cumulative limit"
+        );
+    }
     Ok(())
 }
 
@@ -51,6 +90,7 @@ fn verify_frames(
     frames: &[String],
 ) -> Result<vault_test_host::signing_round_verification_fixture::CapturedSigningRoundVerification> {
     ensure!(!frames.is_empty(), "decoded response frames are empty");
+    check_frame_bounds(frames)?;
     let mut reassembler = SigningRoundResponseReassembler::new();
     let mut response = None;
     for (index, frame) in frames.iter().enumerate() {
@@ -101,7 +141,7 @@ fn verify_frames(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::{fs, path::PathBuf};
 
     use vault_protocol::{UrFragmentEncoder, signing_round::SigningRoundResponse};
 
@@ -125,5 +165,24 @@ mod tests {
         let mut duplicate = frames.clone();
         duplicate.insert(1, duplicate[0].clone());
         assert!(verify_frames("base-ordinary-ironwood", 0, &duplicate).is_err());
+    }
+
+    #[test]
+    fn oversized_input_is_rejected_before_parsing_or_reassembly() {
+        let temp = tempfile::tempdir().unwrap();
+        let oversized = temp.path().join("frames.json");
+        fs::write(&oversized, vec![b' '; MAX_FRAMES_JSON_BYTES + 1]).unwrap();
+        assert!(
+            read_frames(&oversized)
+                .unwrap_err()
+                .to_string()
+                .contains("too large")
+        );
+
+        let too_many =
+            vec![String::from("ur:vv-round-response/x"); MAX_FRAGMENT_COUNT as usize + 1];
+        assert!(check_frame_bounds(&too_many).is_err());
+        let too_long = vec!["x".repeat(MAX_UR_FRAGMENT_BYTES + 1)];
+        assert!(check_frame_bounds(&too_long).is_err());
     }
 }
