@@ -182,10 +182,10 @@ fn response_rejects_duplicate_actions_and_checks_all_bindings() {
 
     let response = response(request);
     response
-        .verify_binding(&request, ReviewHash([0x77; 32]))
+        .verify_binding(request, ReviewHash([0x77; 32]))
         .unwrap();
     assert_eq!(
-        response.verify_binding(&request, ReviewHash([0x78; 32])),
+        response.verify_binding(request, ReviewHash([0x78; 32])),
         Err(Error::ReviewBindingMismatch),
     );
 }
