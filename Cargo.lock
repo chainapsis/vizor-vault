@@ -1946,7 +1946,6 @@ name = "vault-test-host"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "blake2b_simd",
  "hex",
  "incrementalmerkletree",
  "keystone-ur",
@@ -1979,7 +1978,6 @@ dependencies = [
  "zakura-protocol",
  "zakura-sapling-crypto",
  "zakura-transparent",
- "zakura-zip321",
  "zip32",
 ]
 
