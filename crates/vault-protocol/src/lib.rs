@@ -176,6 +176,15 @@ pub struct AccountExport {
     pub wallet_start_height: Option<u32>,
 }
 
+/// Zeroizes a rejected or replaced wallet display name before it is dropped.
+fn clear_display_name(name: &mut Option<String>) {
+    if let Some(name) = name {
+        name.zeroize();
+        #[cfg(test)]
+        record_display_name_cleanup(name.is_empty());
+    }
+}
+
 // Every owner of an export, including clones and exports rejected by a later
 // builder step, clears its UFVK and display name.
 impl Drop for AccountExport {
@@ -248,10 +257,12 @@ impl AccountExport {
             wallet_start_height: None,
         })
     }
-    pub fn with_display_name(mut self, name: Option<String>) -> Result<Self, Error> {
+    pub fn with_display_name(mut self, mut name: Option<String>) -> Result<Self, Error> {
         if name.as_ref().is_some_and(|name| name.len() > 64) {
+            clear_display_name(&mut name);
             return Err(Error::ResourceLimit);
         }
+        clear_display_name(&mut self.display_name);
         self.display_name = name;
         Ok(self)
     }
@@ -336,6 +347,18 @@ std::thread_local! {
     pub(crate) static ACCOUNT_EXPORT_DROPS: std::cell::Cell<SensitiveCleanupStats> = const {
         std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
     };
+    pub(crate) static DISPLAY_NAME_CLEANUPS: std::cell::Cell<SensitiveCleanupStats> = const {
+        std::cell::Cell::new(SensitiveCleanupStats { observed: 0, cleared: 0 })
+    };
+}
+
+#[cfg(test)]
+pub(crate) fn record_display_name_cleanup(cleared: bool) {
+    DISPLAY_NAME_CLEANUPS.with(|stats| {
+        let mut value = stats.get();
+        value.record(cleared);
+        stats.set(value);
+    });
 }
 
 #[cfg(test)]

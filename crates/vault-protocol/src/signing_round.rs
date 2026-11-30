@@ -400,6 +400,13 @@ impl SigningRoundRequest {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        let mut bytes = self.encode_sensitive()?;
+        Ok(std::mem::take(&mut *bytes))
+    }
+
+    /// Encodes the request into a zeroizing owner, so callers that only need
+    /// validation never leave the child PCZTs in an ordinary allocation.
+    pub fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         validate_request_shape(
             self.network,
             self.account_commitment,
@@ -413,7 +420,9 @@ impl SigningRoundRequest {
         if compute_round_digest(parts)? != self.round_digest {
             return Err(invalid("round digest"));
         }
-        check_envelope(encode_request(parts)?)
+        let bytes = encode_request_sensitive(parts)?;
+        check_input_envelope(&bytes)?;
+        Ok(bytes)
     }
 
     /// Validates public round metadata against the complete native-owned manifest.
@@ -476,7 +485,7 @@ impl SigningRoundRequest {
     }
 
     fn ensure_envelope_bound(&self) -> Result<(), Error> {
-        self.encode().map(|bytes| drop(Zeroizing::new(bytes)))
+        self.encode_sensitive().map(drop)
     }
 
     pub const fn operation_id(&self) -> LogicalOperationId {
@@ -525,7 +534,7 @@ impl SigningRoundRequest {
             return Err(invalid("round zero manifest"));
         }
         self.validate_against_embedded_manifest()?;
-        self.encode()?;
+        self.encode_sensitive()?;
         self.manifest.take().ok_or(invalid("round zero manifest"))
     }
 }
@@ -895,7 +904,7 @@ fn encode_request_prefix<W: minicbor::encode::Write>(
     Ok(())
 }
 
-fn encode_request(parts: RequestParts<'_>) -> Result<Vec<u8>, Error> {
+fn encode_request_sensitive(parts: RequestParts<'_>) -> Result<Zeroizing<Vec<u8>>, Error> {
     let mut counter = Encoder::new(CountingWriter::default());
     encode_request_body(&mut counter, parts)?;
     let measured = counter.into_writer().len();
@@ -904,11 +913,10 @@ fn encode_request(parts: RequestParts<'_>) -> Result<Vec<u8>, Error> {
     }
     let mut encoder = Encoder::new(SensitiveWriter::with_capacity(measured));
     encode_request_body(&mut encoder, parts)?;
-    let mut bytes = encoder
+    encoder
         .into_writer()
         .finish()
-        .map_err(|_| Error::CborEncode)?;
-    Ok(std::mem::take(&mut *bytes))
+        .map_err(|_| Error::CborEncode)
 }
 fn encode_request_body<W: minicbor::encode::Write>(
     e: &mut Encoder<W>,
@@ -1054,11 +1062,6 @@ fn check_input_envelope(bytes: &[u8]) -> Result<(), Error> {
         return Err(Error::EnvelopeTooLarge(bytes.len()));
     }
     Ok(())
-}
-
-fn check_envelope(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
-    check_input_envelope(&bytes)?;
-    Ok(bytes)
 }
 
 fn invalid(reason: &'static str) -> Error {
@@ -1272,6 +1275,7 @@ mod tests {
         let zero =
             SigningRoundRequest::round_zero(manifest.clone(), children(&requests, 0, 1)).unwrap();
         let zero_bytes = zero.encode().unwrap();
+        assert_eq!(*zero.encode_sensitive().unwrap(), zero_bytes);
         assert_eq!(SigningRoundRequest::decode(&zero_bytes).unwrap(), zero);
         assert_eq!(
             Message::decode_for_ur_type(crate::UrMessageType::RoundRequest.as_str(), &zero_bytes)
@@ -1291,6 +1295,7 @@ mod tests {
         .unwrap();
         later.validate_against_manifest(&manifest).unwrap();
         let later_bytes = later.encode().unwrap();
+        assert_eq!(*later.encode_sensitive().unwrap(), later_bytes);
         assert_eq!(SigningRoundRequest::decode(&later_bytes).unwrap(), later);
         assert_eq!(
             Message::decode_for_ur_type(crate::UrMessageType::RoundRequest.as_str(), &later_bytes)

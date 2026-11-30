@@ -522,3 +522,32 @@ fn account_export_clears_ufvk_and_name_for_every_owner() {
         }
     );
 }
+
+#[test]
+fn account_export_clears_rejected_and_replaced_display_names() {
+    let account = AccountExport::new(
+        NetworkId::Testnet,
+        0,
+        SeedFingerprint([0x54; 32]),
+        "owned-sensitive-ufvk".to_owned(),
+    )
+    .unwrap()
+    .with_display_name(Some("Wallet 1".to_owned()))
+    .unwrap();
+    reset(&DISPLAY_NAME_CLEANUPS);
+    let account = account
+        .with_display_name(Some("Wallet 2".to_owned()))
+        .unwrap();
+    assert_eq!(account.display_name.as_deref(), Some("Wallet 2"));
+    assert!(matches!(
+        account.with_display_name(Some("x".repeat(65))),
+        Err(Error::ResourceLimit)
+    ));
+    assert_eq!(
+        stats(&DISPLAY_NAME_CLEANUPS),
+        SensitiveCleanupStats {
+            observed: 2,
+            cleared: 2,
+        }
+    );
+}
