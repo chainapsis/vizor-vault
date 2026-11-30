@@ -2,8 +2,8 @@
   "account_ur_type": "vv-account",
   "files": {
     "account.cbor": {
-      "bytes": 381,
-      "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
+      "bytes": 589,
+      "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
     },
     "base.pczt": {
       "bytes": 4981,
@@ -19,19 +19,19 @@
     },
     "request-frames.json": {
       "bytes": 3800,
-      "sha256": "3bee4bd9aa1bc55f4a9bc255dd4e3e6d07e2b99707ca0c5a5d6ffb0db15a99db"
+      "sha256": "434a75f0ce753f671c003c12a1efcb42a781c912869b3abd1db8b87279de4e0f"
     },
     "request.cbor": {
       "bytes": 1800,
-      "sha256": "88c135004f0e45f6fd0f6d45a6edddef0e30f88203c31204b974ed9236755609"
+      "sha256": "e79fee17b7177039b72b92f6e73c590202438219114a7d4e66487e28552a389d"
     },
     "response.cbor": {
       "bytes": 287,
-      "sha256": "4de2e7fb7453802e44511b394eed2e8d2adda5d5e80df1423d7f93227a0d00b3"
+      "sha256": "2ddef67af285afa55b0afeb159c2916ddee33c402f6798d38eb2fb52a727f572"
     },
     "review.json": {
-      "bytes": 834,
-      "sha256": "364daf0cef96220774558723b4b0ed543757dea65c8238eaa1feb5f20c10c3de"
+      "bytes": 836,
+      "sha256": "13f57454678deeede1f76fc17387cb78f17f5f819a51dc89e1c5c91970afb004"
     },
     "signed.pczt": {
       "bytes": 5141,
@@ -45,7 +45,7 @@
   "producer_manifest": {
     "account_index": 0,
     "bytes": 4981,
-    "canonical_ufvk": "uview1fqtjm5ajjlk35cmc2tclzd66wxtq8j4gzx0c8gn5xv2qfazgv0fju8gsdrrx6ss2nsypvs2kfqeew6shs69uvx5m6wkrkq6gf49ydk8lj5zzkryrytll5tr2wwrxfa9rf783r7e5w9d0zn76k5phqvgef7xvtqg5r2acs0pzuhx2f6ykh8wp4syth79c87yhv06r4dtyc0a4zfve8edsntmkljxa9kytwgyrjj8zk73puh5kye5v2y7nwjm44zjxpgd5jyka37wqt5kuy0qfpwj8s9mp3rjcsvdygmaf",
+    "canonical_ufvk": "uview1wj07tp4y3rwzjplg68c3lum2avq4v3j0w0mf0urdlxzthnfr26q8ssz9hvylspj638tuh2r233gaxm2qh27gj6m9q25prk7gt8xwqzmwxm580tg0f5llvr7d6h4y6jc2t7zl7lz9ge60ta6226jyysgk8xpu2wqxesrw4q2mydrhj5dea5l9scl0p3l4ayqgfej54wex5aa2ylq89nyqg94l4lh6dawuc2e3s8v7737zn7p5fl96hhpjqg4jucnp2r2jjqxev3z7lp3k9ulfpl2gw0lng8vfe8hj8afggqzdwxgfaq6dy82guvh34kv4q5ay7gq6n0ujg7exu0mgznpr4wf0agjdhnd4k6af5md3f3msqedw364vx3lyd3hwekvrulywa4c0ja4ze2fxtcm0vrz0278g9n37y0jg6dx847g3peyq9lwmm04ac3tt4sldnrcfc5ew3k0aqgycnryfvv44zxzng485ks27wky2ulfy9q8hu97l",
     "fixture": "shield-internal-mainnet",
     "ironwood_actions": 2,
     "mnemonic_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
@@ -61,7 +61,7 @@
   },
   "proof_and_final_transaction_verified": true,
   "protocol_v1_transition": {
-    "account": "current semantic Orchard-plus-P2PKH account export",
+    "account": "current semantic Orchard-plus-Sapling-plus-P2PKH account export",
     "request": "current one-round logical signing request over exact retained PCZT leaves",
     "response": "retained valid signatures rebound to current validator review and round hashes",
     "source": "removed unreleased kind-15 wrapper"
