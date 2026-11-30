@@ -1,5 +1,5 @@
 {
-  "accountCommitment": "cb511050305b1cb9ba3d007b9d93ef67e248f086aa476412a4d8fcf3a4dace80",
+  "accountCommitment": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
   "cases": [
     {
       "appAdmission": "review",
@@ -7,7 +7,7 @@
       "firstFrameRejects": false,
       "fragmentDataBytes": 385,
       "frames": "at-source-limit/frames.json",
-      "framesSha256": "734d1be90ebf6135b1fd9fa36b10a8ff4baa14618dca9ac174cf647d97bfeee7",
+      "framesSha256": "45d49086ccee02e42bd9e789d20644404d9e8b00120add7aec02dea0b8a3de2f",
       "primarySourceParts": 180
     },
     {
@@ -16,7 +16,7 @@
       "firstFrameRejects": true,
       "fragmentDataBytes": 382,
       "frames": "over-source-limit/frames.json",
-      "framesSha256": "f84ac67de64214ae1762992cd2cc7c06a58631544ccee1a6bd4980631dbcd5f9",
+      "framesSha256": "b46ba6086cfc918d1e90e5f1e3c3416f56e7b32cd777f87422f4e07ee60851b6",
       "primarySourceParts": 181
     },
     {
@@ -25,7 +25,7 @@
       "firstFrameRejects": false,
       "fragmentDataBytes": 800,
       "frames": "recovery-request/frames.json",
-      "framesSha256": "19d9ceba997ef8ae028a8e9cbab7aab1cad0e0b6faccb369b9764c8b8ec07c18",
+      "framesSha256": "acdae26d84dcaa094f5450c3d38335894de23b81a3fbee028b8d8d0c45fe494c",
       "primarySourceParts": 87
     }
   ],
@@ -37,13 +37,13 @@
   ],
   "referenceWallet": "testnet-bip39-zero256-empty-passphrase-account-0",
   "requestBytes": 68925,
-  "requestSha256": "3bf1b46bdfe737a097e43cc1593c134713dbe1af3622a58dc6567779f68f142e",
+  "requestSha256": "c0c5a7838da25bf1ab53e0678d430b41b2a5ed1b463a33350b7b8c796600339d",
   "requiredSignatures": 94,
-  "reviewOracleSha256": "346f0f5ae641bc4af98ad465981286e6c1d0464fe764ba570f740afc9ca3c7c7",
+  "reviewOracleSha256": "c9acc830c96ccef1f0c33d54e984edf77e83778a4a04bf8f73804556252a681f",
   "sameCanonicalRequestForEveryCarrier": true,
   "schema": "seal.source-part-boundary-fixtures.v2",
   "scope": "canonical signing-round request at source-part limit, one over, and normal-cycle recovery",
-  "sourceAccountExportSha256": "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7",
+  "sourceAccountExportSha256": "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c",
   "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
   "sourcePartLimit": 180,
   "syntheticOnly": true,

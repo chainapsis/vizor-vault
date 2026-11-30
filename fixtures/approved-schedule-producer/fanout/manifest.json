@@ -1,19 +1,19 @@
 {
   "account_export": {
-    "bytes": 385,
+    "bytes": 593,
     "path": "account-export.cbor",
-    "sha256": "aff1ecbc96534b07598737c53bb94372b2cd854ecfceecef7319a2a5df15bb39"
+    "sha256": "c3ccb5d6e58c14a28bd159a4572e2cb65bf76407733ffc1d12df11c0dc7869e4"
   },
   "account_export_derivation": {
-    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+    "account_export": "derived by the current Vault canonical Orchard-plus-Sapling-plus-P2PKH account export",
     "authority": "public raw 32-byte zero seed",
     "producer_artifacts": "retained from the original producer source"
   },
   "account_index": 0,
   "account_ur_type": "vv-account",
   "admission": "test-only producer projection; no whole-operation approval, signer or wire profile",
-  "base_account_commitment": "efda40b15a84df0d2413061199907382e75a5b2388a0b211144cbe6540718b3e",
-  "base_account_ufvk": "uviewtest1ejlk52efsrqywsrp3trpd7xddqdm6gcfzu3rfn94qu5gmh0rzyarlpx20cvvfawm3ksklj840xrx8zdz906fxp0t57nd7jr4dj9g63xnks5ev5xyr5uayyaskpyzchr0ym3x2laj92zw2eh57g3q8ljp0ad74jazalwja3qt5ltqv38tx097msj850gwjw7gtp6wprtkl725pvrl0jwsghg2qnknkyez9myma3uh3htendnrg3gga35qwhf7dfu9wjssxxdnsm8d2ll5d7k3e3klwrlchxc4dcc5g6cy",
+  "base_account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+  "base_account_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
   "canonical_watch_ufvk": "uviewtest1m6ttk6khq8gy0s5v5e5c9snavnwzyv9hl9d5g7kc9lczlv36mjj4tpkmqqd5jep4cg0ea79ahqjpz3huv28kp2frtr3vc9wgerseynuntyu92ky6nwd746w8waz7jv34ax32h4uffcj7ky8qphxesmqqzvt7ykdle5lg2vv69we9nz2q89m8pudjzngxk82mh2s3p3uqedjucnca95tzdqqsg7pn5htvulp8hcyhqa8t4qhlxnpqw7elupkeyvzwky4lta26yy4tvgqz5pjx6ew9e3hm4wmu5t4jt7ku450atn83fezs6r5mc6jkxjc4xcptzss3c3e8ldrnj0uru9tnjteelxzzx7mzrwetu965t2z8luz24h9cj37g9q5nclyczp4gnx2g5z4twlkl9mtvdxwdwxza7chztzcgw6e4eye36auh6p5ltzclppxykhmalghf0fk8087jhknjyzxfzkukj4fmt3umm0k27mh44lfxmc8m0kvh",
   "child_mapping": "bounded local PCZT index only; protected Core must derive and remap immutable node identity before approval",
   "fixture": "fanout",
@@ -50,9 +50,9 @@
       },
       "role": "preparation",
       "single_request": {
-        "bytes": 10287,
+        "bytes": 10549,
         "path": "nodes/000/single-request.cbor",
-        "sha256": "f3edca5a61474804f67e0f240281edc6d2d070edc143d015020352f28db423f8"
+        "sha256": "ca46e907e84ddfd2f26c68957c56ea3e7a72f4791ad99c576f75b0caef980fe3"
       },
       "single_review_diagnostic": {
         "effect_hash": "a3cfe481a590036c2f8c220288b494195c994cf64567273bf352327ffe76f373",
@@ -154,9 +154,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/001/single-request.cbor",
-        "sha256": "c97c2edb1c2094f7cee0aaf22711b8b1ec1b67b6812dddd448398887a4a9c2fc"
+        "sha256": "692f75abdca02e8d44d1b7269d516323dbc790c98ca235117d0da39f88299a66"
       },
       "single_review_diagnostic": {
         "effect_hash": "82214cdd93d543892b683042f269cfa601d8211b8d408cd4a18f98d9c62f3771",
@@ -198,9 +198,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/002/single-request.cbor",
-        "sha256": "5dbe2528421c4e4eb326bdc1d56893a4ce42c411bc643244f02b45c15df6347a"
+        "sha256": "45b6586db5addee6757d88f030ab6dc62deef84993cd6b7b07910b6fdac21774"
       },
       "single_review_diagnostic": {
         "effect_hash": "1ea3e2c7ba14dd5b5d3b64828b650d73facae88bee5485d5bae1fe9ecccf7cb8",
@@ -242,9 +242,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/003/single-request.cbor",
-        "sha256": "10c0bc698e1c9f41f4aa36c2a017b82e038a7cd98986d0b8da04c55cfd1e59dd"
+        "sha256": "695748a9695fb1710cf812a64fa4813987cac30a8602dad1ee42400360c6d169"
       },
       "single_review_diagnostic": {
         "effect_hash": "f9cc405ffbac907583b3b56e97b17a79dac842d8005d90b019baba4c1976603c",
@@ -286,9 +286,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/004/single-request.cbor",
-        "sha256": "4e8627480fe1d8e18fc38ee0f3d413df736a8ba310709b99e23c5b45e8d4fed3"
+        "sha256": "d960fbfe3481daa68ece72c12053896d8bd912cfa74e3a489d3c595d73ea3064"
       },
       "single_review_diagnostic": {
         "effect_hash": "ab3f17e5a2fc4282cd3ec5b807b8ee429731a6262560be07c453a176fc2c0ebf",
@@ -330,9 +330,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/005/single-request.cbor",
-        "sha256": "d3b14cf655f9878684ffc2dee9d80d8026f9c61775b05485c9952fd458dcb906"
+        "sha256": "d6badceb06972ca4ccf17a964d116c88648960d0a15ab860febd0e801328349d"
       },
       "single_review_diagnostic": {
         "effect_hash": "27b490a8160f76f6426b1279814adf98b27416404abad0bd541346994b29034e",
@@ -374,9 +374,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/006/single-request.cbor",
-        "sha256": "4f5fe9515d20c2eaebea52151b863bb7c3b4e958f5e06b76fd146b0c92a67559"
+        "sha256": "a54c31bc117030eccdd36ea1630d60e66e032506733bbae3a96ed39a70be3472"
       },
       "single_review_diagnostic": {
         "effect_hash": "c45375d4593a027e5d286287416c6ca7ccfed4826ce7dbe6fcb7a84f3106fc6c",
@@ -418,9 +418,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/007/single-request.cbor",
-        "sha256": "1d4a608820898f9a3de8f0b39e3b8b84252d911349de73771c9da0d035705f13"
+        "sha256": "e8a74f0e3cf391dffc9b0648d3449524133868f51a687d653ee85b64a1757588"
       },
       "single_review_diagnostic": {
         "effect_hash": "6f26f588a3fe2a9d1671adc61b9af041d0d2aba2e94edd6ec1c10279074e91c8",
@@ -462,9 +462,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/008/single-request.cbor",
-        "sha256": "649b20c74221113dbe6309f7e3e939a1139d92c94f1229c0d18ae09f19b08a53"
+        "sha256": "dc1832331c097e39aaf9abd4ee645e5fbe840e437ecdda7188be521c93b7ee80"
       },
       "single_review_diagnostic": {
         "effect_hash": "28adba237cb9524962f5d9cd4e039dce45c0239d1886ff9037ad631f1c28ead8",
@@ -506,9 +506,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/009/single-request.cbor",
-        "sha256": "f95cd66be12e796af46502b2b52971c71409c04ef179d6b7e45803fedbdb03dd"
+        "sha256": "a5bea97ff7b19084ca5907195a2ab222ba27c9f605751971a139563e99c29032"
       },
       "single_review_diagnostic": {
         "effect_hash": "c7cf6acb4dc526a5ebb8950c2bc3086fdbb08cdf317c39707c97f64a2b2c304b",
@@ -550,9 +550,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/010/single-request.cbor",
-        "sha256": "0f50ccc56b78feaa1e338cc6fec5b45ea5c4e9e8018b4c2839baadd02ceb91c3"
+        "sha256": "60191ca08d9ebc70745101f56059dfb5c30568879cb08902e1647dbcc074773d"
       },
       "single_review_diagnostic": {
         "effect_hash": "3963c277892d6ca6a1b389bf546d7110dd1521f95d57c5f5442ba232b35d1dc5",
@@ -594,9 +594,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/011/single-request.cbor",
-        "sha256": "57823090477961d9eef410619196a9092c1fac0bc3c3d52c243de414137606e2"
+        "sha256": "657295aea0b56f35578263a76436c7d4a8ae46f6c6c9036bbf238b790b98c327"
       },
       "single_review_diagnostic": {
         "effect_hash": "5b8786036e757e64e9cb83bb2df37f67003abd8eae1bad105f5a19ffbc6dd504",
@@ -638,9 +638,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/012/single-request.cbor",
-        "sha256": "0d7c293671d7904879a52a8ffa03ffb0234164100cf3387faa31a23ab15ce4d8"
+        "sha256": "6d354981084ca096afeea07885137b25bb535d75fcff1d887ebe074815e2869d"
       },
       "single_review_diagnostic": {
         "effect_hash": "845826a4efd12381af7d67c77b623a4f829e903d0c5d92d9f459dbe1ec47344b",
@@ -682,9 +682,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/013/single-request.cbor",
-        "sha256": "092386f30053695eaae809202fd85a9709efaecc41fe143c302f7dbdafa83406"
+        "sha256": "7769e8fbd4971d47d523ea9dbc68b245d8c7ab74c952bd9d31d1147af34336ed"
       },
       "single_review_diagnostic": {
         "effect_hash": "5a781753c444058972c2764c5cd9bc8e17fa060a3d7c76e95fb2ab329c8ebf2f",
@@ -726,9 +726,9 @@
       },
       "role": "migration",
       "single_request": {
-        "bytes": 1983,
+        "bytes": 2245,
         "path": "nodes/014/single-request.cbor",
-        "sha256": "83089a1c5b287d649c7bc5193b3e5d99cad8f10fba3026549bd8bbf3d2105eca"
+        "sha256": "463761133c0fcd89fa807318371624a2d947cdb032fc3030042d98b651eff596"
       },
       "single_review_diagnostic": {
         "effect_hash": "8c8c6259b47c2b91de437433becd25f46093d358470f2a93f66348bb33ae360b",
@@ -747,7 +747,7 @@
   "preparation_count": 1,
   "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "raw SDK test seed, not BIP39 entropy",
-  "request_ur_type": "vv-sign-request",
+  "request_ur_type": "vv-round-request",
   "schedule": {
     "entries": [
       {

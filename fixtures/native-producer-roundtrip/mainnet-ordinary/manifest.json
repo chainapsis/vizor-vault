@@ -7,13 +7,13 @@
   "account_index": 0,
   "account_ur_type": "vv-account",
   "admission": "public O/T producer/response/optional proof evidence only; durable funding/RPC, paired-device and named-chain gates remain separate",
-  "base_account_commitment": "2d76d597363efbeff47247e7d3f408fc0036147f031e65cc01f151270b1d4297",
+  "base_account_commitment": "c549028edae2820e0591f92cac47038df5abfb0f82528dff5b51dc314f00fbd6",
   "compact_source": "exact native signing request payload, with private owner marker absent; wallet-held original owner retained",
   "files": {
     "account": {
-      "bytes": 381,
+      "bytes": 589,
       "path": "account-export.cbor",
-      "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
+      "sha256": "1b1dc05601fbd99528de5b8a779968ee8e36ed2ae033678ef8558179a609e2b9"
     },
     "compact": {
       "bytes": 3155,
@@ -36,14 +36,14 @@
       "sha256": "d01d78896ef09a720c93e4ef7f7a8c9f8d6ba563e6056a1b28de328add34aa8a"
     },
     "request": {
-      "bytes": 3267,
+      "bytes": 3529,
       "path": "request.cbor",
-      "sha256": "b923427bd8f255c43fa743d44ff72f6d7db1b389ea84454b15081353b6eec723"
+      "sha256": "a8f62bdd9e0223dbd66b6ca0a0ce3b0201f47180700fe548c4716ac81bb25052"
     },
     "response": {
-      "bytes": 281,
+      "bytes": 356,
       "path": "response.cbor",
-      "sha256": "0debd342e5ad36faaf8f8ba92858988c8f246bee5a80771db5058955795e7434"
+      "sha256": "72e472ef0461bf3d10014dd6c1674e78e84990deaa598c32c1d1cb8999ef61e4"
     },
     "signed": {
       "bytes": 9757,
@@ -96,8 +96,8 @@
   },
   "public_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "BIP39 zero256 entropy,24 words,empty passphrase,64-byte derived seed; actual native network key derivation",
-  "request_ur_type": "vv-sign-request",
-  "response_ur_type": "vv-sign-response",
+  "request_ur_type": "vv-round-request",
+  "response_ur_type": "vv-round-response",
   "review": {
     "action_counts": [
       {

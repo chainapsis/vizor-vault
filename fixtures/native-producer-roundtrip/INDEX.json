@@ -8,54 +8,54 @@
     {
       "fixture": "testnet-ordinary",
       "manifest": {
-        "bytes": 9337,
+        "bytes": 9340,
         "path": "manifest.json",
-        "sha256": "c412d9deadfa39d5326ef8d9fe8f9b920ad175cbf1573e8929dc8388536ccabf"
+        "sha256": "66bd4d273a2efeb82a4d199428d8312ca90c4e569106d75b848a673749fc61e0"
       },
       "network": "testnet"
     },
     {
       "fixture": "testnet-self-payment",
       "manifest": {
-        "bytes": 9346,
+        "bytes": 9349,
         "path": "manifest.json",
-        "sha256": "65c589a8307b856ad1b23d06fb8186858dc1066495d3b4c17f8235958608880d"
+        "sha256": "0f436c2f9b47f69041abf877ee07a50e6d9109e4f1202cb03b81767346fb4966"
       },
       "network": "testnet"
     },
     {
       "fixture": "testnet-maximum-no-change",
       "manifest": {
-        "bytes": 9083,
+        "bytes": 9086,
         "path": "manifest.json",
-        "sha256": "0160f66df87edafab070bca223aef3e978ea210064a98f886b9627326386b79c"
+        "sha256": "e5ba5895d263f57595135df6b42bb93270249f3a5d59fcf0c2bb39cfec68a8e4"
       },
       "network": "testnet"
     },
     {
       "fixture": "mainnet-ordinary",
       "manifest": {
-        "bytes": 9329,
+        "bytes": 9332,
         "path": "manifest.json",
-        "sha256": "ed26d5c527448849973edff74f2a6d2b5aac9cdf4d254df53d96405526fb3e70"
+        "sha256": "fa7d771b02f240507df6efc8ce65c1c55644740b9029435e3290a5ee0d2bb26d"
       },
       "network": "mainnet"
     },
     {
       "fixture": "mainnet-self-payment",
       "manifest": {
-        "bytes": 9338,
+        "bytes": 9341,
         "path": "manifest.json",
-        "sha256": "fe2cf6a63346ecefdd7a35e1a6ebd0cc20b660e0b905be9724e1a6b4c6c5cc1e"
+        "sha256": "85656aca4b00273d07096960f7f51efcef9149065a27ecc5efbe2aa7b56c914f"
       },
       "network": "mainnet"
     },
     {
       "fixture": "mainnet-maximum-no-change",
       "manifest": {
-        "bytes": 9079,
+        "bytes": 9082,
         "path": "manifest.json",
-        "sha256": "f953aca72bd3d4eced22e73d039b11f8113113112b8efae5e274b2c5fcae4df9"
+        "sha256": "c7a4b7eb5ef3103f55bac07f43b5fa3fb32b41ab0f1a679f1ada3559494d0ed1"
       },
       "network": "mainnet"
     }

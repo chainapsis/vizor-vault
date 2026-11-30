@@ -66,7 +66,7 @@ impl Index {
         ensure!(
             self.account_export_derivation
                 == json!({
-                    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+                    "account_export": "derived by the current Vault canonical Orchard-plus-Sapling-plus-P2PKH account export",
                     "authority": "public raw 32-byte zero seed",
                     "producer_artifacts": "retained from the original producer source"
                 }),
