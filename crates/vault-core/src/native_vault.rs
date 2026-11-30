@@ -521,11 +521,19 @@ pub(crate) fn process_viewing_identity_from_raw_seed_for_test(
 }
 
 impl VaultDraft {
+    /// Creates new custody. Setup always uses the canonical Mainnet record;
+    /// Testnet material comes only from `VerifiedVaultCustody::derive_network_material`.
     pub fn generate() -> Result<Self, VaultError> {
-        Self::generate_for_network(NetworkId::Testnet)
+        Self::generate_in(NetworkId::Mainnet)
     }
 
+    /// Synthetic fixtures only: product setup cannot choose another network.
+    #[cfg(any(test, feature = "test-authorization"))]
     pub fn generate_for_network(network: NetworkId) -> Result<Self, VaultError> {
+        Self::generate_in(network)
+    }
+
+    fn generate_in(network: NetworkId) -> Result<Self, VaultError> {
         let mut entropy = Box::new(Zeroizing::new([0; 32]));
         getrandom::fill(entropy.as_mut().as_mut()).map_err(|_| VaultError::EntropyUnavailable)?;
         Self::new(
@@ -534,12 +542,19 @@ impl VaultDraft {
         )
     }
 
-    /// Word indices avoid building an immutable full-phrase string in an IME.
+    /// Restores custody into the canonical Mainnet record. Word indices avoid
+    /// building an immutable full-phrase string in an IME.
     pub fn restore(words: &[u16]) -> Result<Self, VaultError> {
-        Self::restore_for_network(words, NetworkId::Testnet)
+        Self::restore_in(words, NetworkId::Mainnet)
     }
 
+    /// Synthetic fixtures only: product restoration cannot choose another network.
+    #[cfg(any(test, feature = "test-authorization"))]
     pub fn restore_for_network(words: &[u16], network: NetworkId) -> Result<Self, VaultError> {
+        Self::restore_in(words, network)
+    }
+
+    fn restore_in(words: &[u16], network: NetworkId) -> Result<Self, VaultError> {
         if words.len() != WORD_COUNT || words.iter().any(|word| *word >= 2048) {
             return Err(VaultError::InvalidWords);
         }
@@ -2305,14 +2320,18 @@ mod tests {
             Ok(BackupConfirmation::Matched { .. })
         ));
         let created = draft.confirm(answers.as_slice()).unwrap();
-        let recovered = confirmed(words.as_slice());
+        let recovered = VaultDraft::restore(words.as_slice())
+            .unwrap()
+            .complete_restore()
+            .unwrap();
         assert_eq!(
             created.account_export().unwrap(),
             recovered.account_export().unwrap()
         );
         assert_ne!(**created.entropy, [0; 32]);
         let export = created.account_export().unwrap();
-        assert_eq!(export.network, NetworkId::Testnet);
+        // New custody is always created in the canonical Mainnet record.
+        assert_eq!(export.network, NetworkId::Mainnet);
         assert_eq!(export.account_index, 0);
     }
 

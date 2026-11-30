@@ -11,12 +11,12 @@ use sha2::{Digest, Sha256};
 use vault_core::{
     governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
     native_operation::{NativeSigningRoundLimits, SigningRoundFinishError},
-    native_vault::{VaultDraft, VaultMaterial, VaultSigningRoundFinishError},
+    native_vault::{VaultDraft, VaultMaterial, VaultSigningRoundFinishError, VerifiedVaultCustody},
     signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningPurpose},
     spend_v2::SpendPolicyV2,
 };
-use vault_protocol::{Message, UrMessageType};
+use vault_protocol::{Message, NetworkId, UrMessageType};
 
 #[path = "support/governance_fixture.rs"]
 mod fixtures;
@@ -29,13 +29,23 @@ fn limits() -> NativeSigningRoundLimits {
     NativeSigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
 }
 
-fn restore(f: &fixtures::Fixture) -> VaultMaterial {
-    let mut words = [0; 24];
-    words[23] = 102; // The public zero-entropy vector ends with "art".
-    VaultDraft::restore_for_network(&words, fixtures::account(f).account_export().network)
+/// Restores the canonical Mainnet record and derives `network` from it, as the app does.
+fn restored_material(words: &[u16], network: NetworkId) -> VaultMaterial {
+    let payload = VaultDraft::restore(words)
         .unwrap()
         .complete_restore()
         .unwrap()
+        .protected_payload()
+        .unwrap();
+    VerifiedVaultCustody::from_protected_payload(payload.as_slice())
+        .unwrap()
+        .derive_network_material(network)
+}
+
+fn restore(f: &fixtures::Fixture) -> VaultMaterial {
+    let mut words = [0; 24];
+    words[23] = 102; // The public zero-entropy vector ends with "art".
+    restored_material(&words, fixtures::account(f).account_export().network)
 }
 
 #[test]
@@ -167,10 +177,7 @@ fn restored_voting_rejects_another_custody_identity_or_lease_without_a_response(
                     .word_indices()
                     .map(|index| index as u16)
                     .collect();
-                let other = VaultDraft::restore_for_network(&words, request.network())
-                    .unwrap()
-                    .complete_restore()
-                    .unwrap();
+                let other = restored_material(&words, request.network());
                 other.finish_signing_round(operation, &lease)
             } else {
                 lease[0] ^= 1;
