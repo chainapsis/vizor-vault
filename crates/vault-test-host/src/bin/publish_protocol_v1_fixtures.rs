@@ -34,6 +34,25 @@ const RETIRED_FILES: [&str; 8] = [
     "fixtures/wire-binding-vectors/independent-batch-response.bin",
     "fixtures/wire-binding-vectors/ordinary-review-hash.bin",
 ];
+/// Families whose every file the generator publishes. When the manifest
+/// writes into one, publication replaces it as a unit: a file the current
+/// corpus no longer lists is removed, so no earlier capture stays beside it.
+/// `fixtures/native-vault` and `fixtures/native-vault-v2` also hold files
+/// the generator does not write, so they are not listed.
+const OWNED_FAMILIES: [&str; 12] = [
+    "crates/vault-core/tests/fixtures/governance-bip39-v1",
+    "crates/vault-core/tests/fixtures/governance-v3",
+    "crates/vault-core/tests/fixtures/signing-round-v1",
+    "fixtures/approved-schedule-producer",
+    "fixtures/companion-account",
+    "fixtures/native-immediate-producer",
+    "fixtures/native-producer-roundtrip",
+    "fixtures/pczt-validation",
+    "fixtures/source-part-boundary",
+    "fixtures/transparent-operations",
+    "fixtures/transparent-tex-operations",
+    "fixtures/wire-binding-vectors",
+];
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let source = PathBuf::from(args.next().context("generated fixture root")?).canonicalize()?;
@@ -176,6 +195,17 @@ fn install(source: &Path, workspace: &Path) -> Result<usize> {
         );
         retired_files.push(path);
     }
+    let mut unlisted = Vec::new();
+    for relative in OWNED_FAMILIES {
+        if !names.iter().any(|p| p.starts_with(&format!("{relative}/"))) {
+            continue;
+        }
+        let root = checked_path(workspace, Path::new(relative))?;
+        if root.exists() {
+            ensure!(root.is_dir(), "owned family must be a directory");
+            collect_unlisted(workspace, &root, &names, &mut unlisted)?;
+        }
+    }
     // Targets and temporary files share one namespace, including ancestors.
     // Comparison also closes aliases on the case-insensitive macOS volume.
     let mut paths = std::collections::BTreeSet::new();
@@ -230,7 +260,48 @@ fn install(source: &Path, workspace: &Path) -> Result<usize> {
             fs::remove_file(path)?;
         }
     }
+    for path in unlisted {
+        fs::remove_file(path)?;
+    }
     Ok(verified.len())
+}
+/// Collects the files under `directory` that the manifest does not list.
+/// Retired vectors are left to their own removal.
+fn collect_unlisted(
+    workspace: &Path,
+    directory: &Path,
+    names: &std::collections::BTreeSet<String>,
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let mut entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let kind = fs::symlink_metadata(&path)?.file_type();
+        ensure!(
+            !kind.is_symlink(),
+            "no symlink in fixture path: {}",
+            path.display()
+        );
+        if kind.is_dir() {
+            collect_unlisted(workspace, &path, names, out)?;
+            continue;
+        }
+        ensure!(
+            kind.is_file(),
+            "unsupported entry in an owned family: {}",
+            path.display()
+        );
+        let relative = path
+            .strip_prefix(workspace)?
+            .to_str()
+            .context("UTF-8 fixture path required")?
+            .to_ascii_lowercase();
+        if !names.contains(&relative) && !RETIRED_FILES.contains(&relative.as_str()) {
+            out.push(path);
+        }
+    }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -372,6 +443,56 @@ mod tests {
             assert!(install(source.path(), target.path()).is_err());
             assert!(!target.path().join("fixtures").exists());
         }
+    }
+    #[test]
+    fn replaces_a_published_owned_family_as_a_unit() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let current = "crates/vault-core/tests/fixtures/governance-v3/current.json";
+        packet(source.path(), &[(current, b"current")]);
+        let family = target
+            .path()
+            .join("crates/vault-core/tests/fixtures/governance-v3");
+        fs::create_dir_all(family.join("nested")).unwrap();
+        fs::write(family.join("mainnet.pairing.cbor"), b"old").unwrap();
+        fs::write(family.join("nested/bundle-0-keystone.pczt"), b"old").unwrap();
+        let kept = [
+            // Not owned: the family also holds files the generator does not write.
+            "fixtures/native-vault/README.md",
+            // Owned, but this manifest publishes nothing into it.
+            "fixtures/pczt-validation/input.pczt",
+        ];
+        for path in kept {
+            let path = target.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"kept").unwrap();
+        }
+        assert_eq!(install(source.path(), target.path()).unwrap(), 1);
+        assert_eq!(fs::read(target.path().join(current)).unwrap(), b"current");
+        assert!(!family.join("mainnet.pairing.cbor").exists());
+        assert!(!family.join("nested/bundle-0-keystone.pczt").exists());
+        for path in kept {
+            assert_eq!(fs::read(target.path().join(path)).unwrap(), b"kept");
+        }
+    }
+    #[test]
+    fn refuses_a_symlink_in_an_owned_family_before_writing() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let vectors = target.path().join("fixtures/wire-binding-vectors");
+        packet(
+            source.path(),
+            &[
+                ("fixtures/a", b"new"),
+                ("fixtures/wire-binding-vectors/current.bin", b"x"),
+            ],
+        );
+        fs::create_dir_all(&vectors).unwrap();
+        fs::write(target.path().join("fixtures/a"), b"old").unwrap();
+        std::os::unix::fs::symlink("/nonexistent", vectors.join("link.bin")).unwrap();
+        assert!(install(source.path(), target.path()).is_err());
+        assert_eq!(fs::read(target.path().join("fixtures/a")).unwrap(), b"old");
+        assert!(!vectors.join("current.bin").exists());
     }
     #[test]
     fn refuses_retired_file_ancestors_and_descendants_before_writing() {
