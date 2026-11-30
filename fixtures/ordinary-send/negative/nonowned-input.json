@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "invalid PCZT: Custom(\"action 1: invalid nullifier/ownership: Provided full viewing key doesn't match the `fvk` field\")",
+  "expected_core_error": "InvalidPczt(\"Custom(\\\"action 1: invalid nullifier/ownership: Provided full viewing key doesn't match the `fvk` field\\\")\")",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "rebuild the input note, nullifier, randomized key, and commitments consistently for a different synthetic account",
+  "name": "nonowned-input",
+  "pczt_artifact": "negative/nonowned-input.pczt",
+  "request_artifact": "negative/nonowned-input-request.cbor",
+  "request_digest": "abe67fcf8c5ea4ece24ffe265e2af12f16211000fc4b6886c1b973cef66e7fbd"
+}

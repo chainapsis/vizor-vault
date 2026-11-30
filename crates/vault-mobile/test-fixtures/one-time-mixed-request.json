@@ -1,0 +1,25 @@
+{
+  "files": [
+    {
+      "bytes": 2110,
+      "path": "one-time-mixed-request.cbor",
+      "sha256": "752ab89fa3e417845160e0331e56a337603e9e94b29dff6e3b976abe202c8b7e"
+    },
+    {
+      "bytes": 2136,
+      "path": "one-time-mixed-request.receive.cbor",
+      "sha256": "0c708317baa7cfc770fc5a262dcde438e3672b06e00ad81ddb1f8b1db57ca3a8"
+    },
+    {
+      "bytes": 2136,
+      "path": "one-time-mixed-request.refund.cbor",
+      "sha256": "1095e2027887571ca60d88d47e0a981554072b2a22fa434a18a6d815bbc0d64f"
+    }
+  ],
+  "funded": false,
+  "identity": "public BIP39 256-bit entropy-zero vector; Testnet canonical O+T account 0; empty passphrase",
+  "metadata_key": "vv:one_time_ivk",
+  "proven": false,
+  "schema": "vizor.protocol-v1-one-time-fixtures.v1",
+  "synthetic_only": true
+}

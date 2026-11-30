@@ -1,0 +1,99 @@
+{
+  "schema": "vault.public-sapling-self-only.v1",
+  "network": "testnet",
+  "publicMaterial": "entropy-zero BIP39 fixture, empty passphrase, account zero; no real funds",
+  "producer": "zakura-primitives 5.4.0 Builder + PCZT rc9.1 IoFinalizer",
+  "proofs": "real verified canonical public Sapling parameters and PostNu6_3 Orchard circuits; TransactionExtractor verifies proofs, signatures and binding",
+  "files": [
+    {
+      "path": "sapling/original.pczt",
+      "bytes": 4409,
+      "sha256": "74d9890b5251985195f83d415209f6c618ee245eabaf917b41425ef8940691be"
+    },
+    {
+      "path": "sapling/signer.pczt",
+      "bytes": 4345,
+      "sha256": "3d0e77cbe3492a39f9629f9cce5e8b673589efcea31e3cea44f3b585394cbbe0"
+    },
+    {
+      "path": "sapling/round-request.cbor",
+      "bytes": 4719,
+      "sha256": "c53b1d0466974e6a80168cf6fde6ac85831f2e48ce56fce81782be62311a2dd6"
+    },
+    {
+      "path": "sapling/public-response.cbor",
+      "bytes": 494,
+      "sha256": "23148c9c03290701d0ae1bf6f69df5b161b7cbec87ebd44068667509c51e7a3a"
+    },
+    {
+      "path": "sapling/sanitized-checkpoint.pczt",
+      "bytes": 5305,
+      "sha256": "dbfcc2efa4bce77dca402d0d0fd9ca350ccaf98fe9e2ead17a6e4af90cee396f"
+    },
+    {
+      "path": "sapling/facts.json",
+      "bytes": 928,
+      "sha256": "8a94c3dd16deca3dbe509879e136e8453c93aa12ec6ec46d536e1a097580af81"
+    },
+    {
+      "path": "orchard/original.pczt",
+      "bytes": 8924,
+      "sha256": "82b95ee224eeabe11d912f370b7f77d7a21c14dc1563ba29e674c30ef55fc9b9"
+    },
+    {
+      "path": "orchard/signer.pczt",
+      "bytes": 5450,
+      "sha256": "ba092fe5fe472559cfb64fd074c06537ce139a116627c3838370dd0c2691e68b"
+    },
+    {
+      "path": "orchard/round-request.cbor",
+      "bytes": 5824,
+      "sha256": "dfa3c34e094bb411f1e8945a7f74b931d6aae915fbb4b361a0ed67c325ede63b"
+    },
+    {
+      "path": "orchard/public-response.cbor",
+      "bytes": 632,
+      "sha256": "df9498827b461e3d82673673509f20d280cb79ebcc85afbfc7769830439940af"
+    },
+    {
+      "path": "orchard/sanitized-checkpoint.pczt",
+      "bytes": 17214,
+      "sha256": "e78774e7b21749ce1b84478782e05d3ae993a64016c6b129fbb48242b9b5ca49"
+    },
+    {
+      "path": "orchard/facts.json",
+      "bytes": 929,
+      "sha256": "d0951f18542c7492a616fbe2e00ef27ebcc574679a542413d92858bdec8c2a7b"
+    },
+    {
+      "path": "ironwood/original.pczt",
+      "bytes": 9052,
+      "sha256": "3396c61e43054aa4e84390837552a8572453dd66958e3a378c38ab5a39f82fb4"
+    },
+    {
+      "path": "ironwood/signer.pczt",
+      "bytes": 5578,
+      "sha256": "95a812233adcb1d8843ecb197118bf59906fb1cf0ee475066d8d50cf1105468d"
+    },
+    {
+      "path": "ironwood/round-request.cbor",
+      "bytes": 5952,
+      "sha256": "b8148dad0fe63031cd18823935cde4cb55fda69bf73867323b370413f9585c21"
+    },
+    {
+      "path": "ironwood/public-response.cbor",
+      "bytes": 494,
+      "sha256": "e2b09cb4cf6281fc6c0e0dfbb62d1f58f0bd20dcca96ef15b06a3bdf52ed3631"
+    },
+    {
+      "path": "ironwood/sanitized-checkpoint.pczt",
+      "bytes": 17214,
+      "sha256": "3af94e8185851661a603b3bdb7d7d71ae5dcf1387ce3fcd3b68081cb8ebdd6a6"
+    },
+    {
+      "path": "ironwood/facts.json",
+      "bytes": 930,
+      "sha256": "ed0a27bfd9de1f51a0902abb1af83cba192624e40a90a6d7a004edd5519f7741"
+    }
+  ]
+}

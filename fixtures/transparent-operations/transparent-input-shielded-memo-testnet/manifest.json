@@ -1,0 +1,76 @@
+{
+  "account_ur_type": "vv-account",
+  "files": {
+    "account.cbor": {
+      "bytes": 385,
+      "sha256": "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7"
+    },
+    "base.pczt": {
+      "bytes": 5236,
+      "sha256": "58e11df0594c46eebc0e134dc1d7f72142931ce9439f0eea6b60ef1ad8529986"
+    },
+    "final.tx": {
+      "bytes": 9314,
+      "sha256": "60abd0eca798dab055f9422d690b4d01785a3e2e67a7316732ef537a12337206"
+    },
+    "proven.pczt": {
+      "bytes": 12502,
+      "sha256": "867733afa3b46454e8611f720e48b4db4e539211779de7a48b3a162395558cb7"
+    },
+    "request-frames.json": {
+      "bytes": 4298,
+      "sha256": "719a9205a79edc1b8f42a242f89d05aa5c3be1e80c3491af6691052d911762be"
+    },
+    "request.cbor": {
+      "bytes": 2049,
+      "sha256": "63b2972f712392a58b91e51ddf6f7445cdd82d411451b040a09d96fb3f362af9"
+    },
+    "response.cbor": {
+      "bytes": 287,
+      "sha256": "497992d9723e4f4a91b918d61ab5345791777d07d659fab8891916be481492d8"
+    },
+    "review.json": {
+      "bytes": 5806,
+      "sha256": "c7071e4a5b09d5c2950f8e1d8d64ebda3dccbcbe011aa6bcf5ed392df0ad8f35"
+    },
+    "signed.pczt": {
+      "bytes": 5396,
+      "sha256": "fea3e2037f3bb3b6f9646354410839f512ab8662aad2c06a51b5dc3f6e8ff590"
+    }
+  },
+  "fixture": "transparent-input-shielded-memo-testnet",
+  "native_vault_signing": true,
+  "network": "testnet",
+  "original_pczt_signatures_verified": true,
+  "producer_manifest": {
+    "account_index": 0,
+    "bytes": 5236,
+    "canonical_ufvk": "uviewtest1evc67pl0t5aqx5zlvyv872dl76sh0nmyujryec2n2n5j78uzaxx4mzq2ppztaq03q68sd28cgkl8aqen8ygccynrwlcy3v9rsr35n6wa94wxz0fy705ddddhusr2j3jdh7jsxjh4x4d7s3lsn2yyj32qtegprlx5z5q85jdqcnzs3crwk78my5ujz08kvf30cex4f0532sp4u8tdapprwt6q4e7hdezn335udwc9v6mwcsqj7f23q46gl9tp6vkwvmspy4lyrzrdncapr9grlvdwuv0kyar7a55vc6ah",
+    "fixture": "transparent-input-shielded-memo-testnet",
+    "ironwood_actions": 2,
+    "memo_kind": "text",
+    "memo_text": "Synthetic offline signer memo",
+    "mnemonic_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+    "network": "testnet",
+    "orchard_actions": 0,
+    "producer": "vizor wallet proposal + create_pczt_from_proposal",
+    "recipient_policy": "shielded unified address",
+    "seed_fingerprint_hex": "e62855dc1419972e2d8fd349b740de6a67d8cf6feaafe90cf2f37a2344566ccc",
+    "synthetic_only": true,
+    "transparent_account_pubkey_hex": "12ed17c3e72223beb38ea98ec1317581f02458f02b0ecf4abe02c6490eca170a03b9385a6fbee0caa6e79407f83b0053e2d864b6c7a8f32ce61c3f495b5dd5d027",
+    "transparent_input_scope": "external",
+    "transparent_inputs": 1,
+    "transparent_outputs": 0
+  },
+  "proof_and_final_transaction_verified": true,
+  "protocol_v1_transition": {
+    "account": "current semantic Orchard-plus-P2PKH account export",
+    "request": "current one-round logical signing request over exact retained PCZT leaves",
+    "response": "retained valid signatures rebound to current validator review and round hashes",
+    "source": "removed unreleased kind-15 wrapper"
+  },
+  "request_ur_type": "vv-round-request",
+  "response_ur_type": "vv-round-response",
+  "synthetic_only": true,
+  "tex_source_restriction": false
+}

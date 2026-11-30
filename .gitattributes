@@ -2,3 +2,12 @@
 *.pczt binary
 *.cbor binary
 *.tx binary
+
+# Test vectors are generated data. GitHub collapses their diffs in pull
+# requests and leaves them out of language statistics.
+fixtures/** linguist-generated=true
+crates/*/tests/fixtures/** linguist-generated=true
+crates/*/test-fixtures/** linguist-generated=true
+app/test/fixtures/** linguist-generated=true
+app/android/app/src/nativeE2eTest/fixtures/** linguist-generated=true
+scripts/fixtures/** linguist-generated=true

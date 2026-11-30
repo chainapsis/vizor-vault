@@ -1,0 +1,46 @@
+{
+  "admitted": true,
+  "case": {
+    "destination": "Ironwood",
+    "ironwoodActions": 2,
+    "limitProfile": "mobile-closed-40-96",
+    "limits": {
+      "facts": 5120,
+      "members": 40,
+      "prefixBytes": 71680,
+      "responseItems": 40,
+      "reviewBytes": 2787347,
+      "signatures": 96
+    },
+    "network": "Testnet",
+    "orchardActions": 0,
+    "originalBytes": 9052,
+    "saplingOutputs": 2,
+    "signerBytes": 5578,
+    "spends": 2
+  },
+  "checkpointSha256": "3af94e8185851661a603b3bdb7d7d71ae5dcf1387ce3fcd3b68081cb8ebdd6a6",
+  "pgkPersisted": false,
+  "projections": [
+    {
+      "bytes": 494,
+      "fragments": 2,
+      "piece": 400
+    },
+    {
+      "bytes": 494,
+      "fragments": 3,
+      "piece": 200
+    },
+    {
+      "bytes": 494,
+      "fragments": 5,
+      "piece": 100
+    }
+  ],
+  "proofGenerated": true,
+  "responseBytes": 494,
+  "scopes": 2,
+  "signatures": 2,
+  "transactionBytes": 11870
+}

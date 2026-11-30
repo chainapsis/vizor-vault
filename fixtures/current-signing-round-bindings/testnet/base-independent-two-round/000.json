@@ -1,0 +1,11 @@
+{
+  "aggregateReviewBinding": "18c1ab88471035fd313f297ae5be63a4bcb8053ebeb01166f07c1ce97e40bc1f",
+  "memberReviewHashes": [
+    {
+      "ordinal": 0,
+      "reviewHash": "623ed2f66defc92203fb5b400b46832793b85ecce254b63d5c98897241fe8629"
+    }
+  ],
+  "projectedPrefixDigest": "1e29254afd04ea3e5c93af15abf3390060ad9940d3cf55c9415fcc3848d86600",
+  "roundDigest": "3ecc012505fa2192e1475bbe8609203dd286309d07efdd84b3c90f1dd17c68d7"
+}

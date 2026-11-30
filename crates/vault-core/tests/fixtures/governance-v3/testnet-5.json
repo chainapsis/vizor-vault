@@ -1,0 +1,83 @@
+{
+  "bundles": [
+    {
+      "delegated_weight_zatoshi": 62500000,
+      "pczt_sighash_hex": "cd1aea1d027366c3284cd1b2f90e85d33d38b1583987bc8992918ea39c58942a",
+      "producer_binding": {
+        "cmx_new_hex": "11f48e2098f0f19ec6a20b94322bdb563b50d44ba0586923f65e10b9dce33d24",
+        "nf_signed_hex": "3824a88bcd1f14b633faa05e5f856a502c5418047b86d9305211afe7568b1615",
+        "padded_commitments_hex": [],
+        "padding_openings": [],
+        "padding_reconstruction": "zcash_voting::VotingDb::build_governance_pczt -> action::build_governance_pczt -> voting_circuits::delegation::synthetic_padding_note_parts; captured persisted openings, same FVK and slots; isolated verification DB only",
+        "padding_slot_index_base": 0,
+        "real_notes": [
+          {
+            "commitment_hex": "49f6a273ee212bb553790d6a3b8d3b97172f9b568b0e30306a9ead205b099a1b",
+            "diversifier_hex": "ee9f8174f92a3f035570ec",
+            "nullifier_hex": "c97d45bf7b0c3dc0bf226a6f49c44a8185b4d40530fa44d4410b8bb10a0e9811",
+            "position": 7,
+            "rho_hex": "34ea5ed355e40045f11ab54b28bcf31c2f2bdbd45a96ad674d1c0fc671e71211",
+            "rseed_hex": "08938d9be6e0f1be62afbd04c1beee04bb204734d461eacc8d1e2be5a960feb7",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          },
+          {
+            "commitment_hex": "6a4e85db577ab78d5504841ee6342ef857160807179153b9a973fad217a62b2c",
+            "diversifier_hex": "ee9f8174f92a3f035570ec",
+            "nullifier_hex": "95fdf2c4a984f2a4438bdd924199f4b27b0bdf0a33c52d9a42e3dcb601ae1324",
+            "position": 8,
+            "rho_hex": "d76919afe2cedc5939463f371ae543624b82323ff61eb3d6b4a460576ee34537",
+            "rseed_hex": "62c49f731f917038b1d39967fb95600926cfdf0db2416b2b56a0f8a7e274d544",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          },
+          {
+            "commitment_hex": "a6fbb9286f7e88ccdca30602f4707153b61635392a4858801dbb4383ec8d5d09",
+            "diversifier_hex": "ee9f8174f92a3f035570ec",
+            "nullifier_hex": "2f8746043d9c7def37cf8ba271c20b2f044a5064b7756fe2ee6c6f1d121fa213",
+            "position": 9,
+            "rho_hex": "a57073303daec153b9ae6ba3eba59a71c3aee77d1f23f822a7acc203b1052e10",
+            "rseed_hex": "8e93b440a9408da8a502cc4de8c3cbccff7ac98939249d05cfb2cd99480d0bcf",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          },
+          {
+            "commitment_hex": "bbd514e45a975f64b63c60c4560702a95853dee969475331a542682252aa4a11",
+            "diversifier_hex": "ee9f8174f92a3f035570ec",
+            "nullifier_hex": "2e21056dbdbc79b9352b26da7b35323fd7fa1a5786c30adf672ccaafa99b6e1e",
+            "position": 10,
+            "rho_hex": "2c96ead9349bae84cb123b1f25b7e4316af21c386c2000029dbfe07cff04c800",
+            "rseed_hex": "7af156d95966ece7600c76e7a9c367be03861dae3d614e9c9ee827ea516ba883",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          },
+          {
+            "commitment_hex": "645ddddbd6920ce1bfa131729baef70a4a5a60402e13ad07c2a931c9c26df522",
+            "diversifier_hex": "ee9f8174f92a3f035570ec",
+            "nullifier_hex": "58013b764c886e0ee91af50ced6d693dafb68021f326242c65f21f066e5afa2e",
+            "position": 11,
+            "rho_hex": "751ba5eb8ce143491c10a8cd0387d4306b0e9e7e91f0e9b751939d125a68cb38",
+            "rseed_hex": "ed5e83674a22479e279cc0cac363c2515d7a9d76ad09d56130d0e9f38806971e",
+            "scope": 0,
+            "value_zatoshi": 13000000
+          }
+        ],
+        "rho_signed_hex": "762228e1d082ce337eafd51dcaf759c1121b66cc7a23e4830df6e52b5f4bc20f",
+        "van_blinding_hex": "295b70c69d11279ec472f60d08e648700bcd3535edffb2569c357ae57ef26f3d",
+        "van_commitment_hex": "1ccb37f46d910434f9d24b2cc08f02441aae5435baf9909764f619638006bf1c"
+      },
+      "raw_bundle_weight_zatoshi": 65000000,
+      "rk_hex": "9e860839a3d1a76b83886306a91c5e7a469757959f781a5c804b7f37536f4b30"
+    }
+  ],
+  "canonical_ufvk": "uviewtest16p54jz7sqrr04twslw0xevu7pzajf2xw937mkj3g7gy4nhrwkdqdcw8vun8e006p7e2mweheraqr8t7v2vtfn64jr8axu9pv7l9ssm0u3gak93kel8ev6pp6r2kgdmwqgc87j7ynd8cn4ljvep5fu60lk4zny4zcqpmu7e2e8v0f8ncvwhhk7469d5khu8a770waqg9eu77ql342krrf6rjy7mzvy06ne6d27jlaf9j290rd2xhjqzddc0exgs2grye9p4dg39rak4xch9d7sgwf2axl8kh90q2d8xpf",
+  "hotkey_raw_address_hex": "b85c621fb5137dd0acfc1bc5c8a88cc1a9b801761585d47f8bbfdda189beb0251e4904bbb0fd15db52ec39",
+  "network": "testnet",
+  "public_synthetic_seed_hex": "42424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242",
+  "round_id": "0101010101010101010101010101010101010101010101010101010101010101",
+  "round_name": "Vault governance producer fixture",
+  "schema": "vizor.vault-governance-producer-fixture.v2",
+  "snapshot_height": 4134100,
+  "source_manifest_sha256": "ece8561167773a5259480895568ac40553c9c19f47ec403d7e30aa23f07d3231",
+  "synthetic_only": true
+}

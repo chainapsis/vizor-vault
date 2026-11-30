@@ -1,0 +1,71 @@
+{
+  "fixtures": [
+    {
+      "fixture": "maximum-no-change",
+      "manifest": {
+        "bytes": 3997,
+        "path": "manifest.json",
+        "sha256": "387a958c201579b1d3bcca4fc0df863642fece2b46e6dea58ffbe5e4ca7ac2eb"
+      }
+    },
+    {
+      "fixture": "v5-external-sapling",
+      "manifest": {
+        "bytes": 4162,
+        "path": "manifest.json",
+        "sha256": "78164aee103f30ca54b00e8ab6aec2fbf9eea0e5d4557c7a05dc03edfa845d5d"
+      }
+    },
+    {
+      "fixture": "v5-owned-internal-sapling",
+      "manifest": {
+        "bytes": 4209,
+        "path": "manifest.json",
+        "sha256": "d8f240ba927e82147518e6ece5b23f6aca864447188ab9f4871cc05b26931435"
+      }
+    }
+  ],
+  "schema": "vizor.native-vault-matching-producer.index.v1",
+  "source": {
+    "commit": "16dabe97bcc34e258eb73ce39f6c38efc631463e",
+    "files": [
+      {
+        "bytes": 11887,
+        "path": "rust/Cargo.toml",
+        "sha256": "b396d4733bf64ea2e02ac8c50eea8f11a2ad97c549d440fa3f8e54b10e5e9c0a"
+      },
+      {
+        "bytes": 227662,
+        "path": "rust/Cargo.lock",
+        "sha256": "80ce2e9f93fbc0cf96a5e3b99def92007fa3528abab68b1ebd5e16c840f563ff"
+      },
+      {
+        "bytes": 309940,
+        "path": "rust/vendor/seal/PROVENANCE.json",
+        "sha256": "9ba26b73dd21244cba36ce2b16f1e137bdaf1c89866985f47c06d6065510e878"
+      },
+      {
+        "bytes": 20932,
+        "path": "rust/src/wallet/sync/offline_app_fixture.rs",
+        "sha256": "d93968123490d956bdc6c070030ff8657fb40c1a1a495e3b840710627140de45"
+      },
+      {
+        "bytes": 289607,
+        "path": "rust/src/wallet/sync/send.rs",
+        "sha256": "076bbce6afd7d64a6711b5a462808087b364de0316bc5de886df9fb4ceac324d"
+      },
+      {
+        "bytes": 8959,
+        "path": "rust/src/wallet/sync/send/producer_vectors.rs",
+        "sha256": "4cfc194a9c2f3944129b756d8588143bd349f470c141ca064868211a261c8ebb"
+      },
+      {
+        "bytes": 22821,
+        "path": "rust/src/wallet/sync/send/producer_vectors/paired_vault.rs",
+        "sha256": "f599d2f45ea8d7055ef09525c6a51200802b2dc7779d2baeefc477715abababf"
+      }
+    ],
+    "repository": "chainapsis/vizor-wallet-offline-companion",
+    "working_tree_clean": true
+  }
+}

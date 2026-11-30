@@ -1,0 +1,9 @@
+{
+  "base_artifact": "response.cbor",
+  "expected_host_display": "response contains a duplicate signature location",
+  "expected_host_error": "DuplicateSignature",
+  "name": "duplicate-signature",
+  "protocol_encode_display": "DuplicateActionSignature { pool: Ironwood, action_index: 1 }",
+  "protocol_encode_error": "DuplicateActionSignature { pool: Ironwood, action_index: 1 }",
+  "transformation": "duplicate the sole action-signature tuple without modification"
+}

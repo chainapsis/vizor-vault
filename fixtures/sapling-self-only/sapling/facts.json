@@ -1,0 +1,46 @@
+{
+  "admitted": true,
+  "case": {
+    "destination": "Sapling",
+    "ironwoodActions": 0,
+    "limitProfile": "mobile-closed-40-96",
+    "limits": {
+      "facts": 5120,
+      "members": 40,
+      "prefixBytes": 71680,
+      "responseItems": 40,
+      "reviewBytes": 2787347,
+      "signatures": 96
+    },
+    "network": "Testnet",
+    "orchardActions": 0,
+    "originalBytes": 4409,
+    "saplingOutputs": 2,
+    "signerBytes": 4345,
+    "spends": 2
+  },
+  "checkpointSha256": "dbfcc2efa4bce77dca402d0d0fd9ca350ccaf98fe9e2ead17a6e4af90cee396f",
+  "pgkPersisted": false,
+  "projections": [
+    {
+      "bytes": 494,
+      "fragments": 2,
+      "piece": 400
+    },
+    {
+      "bytes": 494,
+      "fragments": 3,
+      "piece": 200
+    },
+    {
+      "bytes": 494,
+      "fragments": 5,
+      "piece": 100
+    }
+  ],
+  "proofGenerated": true,
+  "responseBytes": 494,
+  "scopes": 2,
+  "signatures": 2,
+  "transactionBytes": 2730
+}

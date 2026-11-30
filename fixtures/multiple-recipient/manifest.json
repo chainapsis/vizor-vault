@@ -1,0 +1,101 @@
+{
+  "account_export_derivation": {
+    "account_export": "derived by the current Vault canonical Orchard-plus-P2PKH account export",
+    "authority": "public raw 32-byte 0x53 seed, account 0",
+    "producer_artifacts": "retained from the original producer source"
+  },
+  "account_ur_type": "vv-account",
+  "activation": {
+    "companion_mobile": "closed",
+    "signer_mobile": "closed"
+  },
+  "artifacts": {
+    "account-export.cbor": {
+      "bytes": 385,
+      "sha256": "1364cb650e9426a431c1789fac7de7f70c59f418577eabf735a333f0c0c320a6"
+    },
+    "addresses.json": {
+      "bytes": 622,
+      "sha256": "13bd4458bdd11d5aad541b02ca38d73100e0bedab588e45bbaca30622eafc67b"
+    },
+    "base.pczt": {
+      "bytes": 11951,
+      "sha256": "bcd86acb04984fda58d496f6e624f2ae9e59b53f4d31b7101452dd519d63313e"
+    },
+    "final.tx": {
+      "bytes": 18634,
+      "sha256": "9000e66291be7e8ca46c2de58795e13e4f0abaf644cc5ecd57357277d35c028c"
+    },
+    "proven.pczt": {
+      "bytes": 26033,
+      "sha256": "819cae3c919f525f08dffc6dc17cbfc90a767d1cab23dabed2e218e077cf3578"
+    },
+    "request.cbor": {
+      "bytes": 3648,
+      "sha256": "7e9b342ad54a72bec8ea47c532053033f393f093daaaf4989a2499c228ce80f8"
+    },
+    "response.cbor": {
+      "bytes": 212,
+      "sha256": "8a0876b57bcf1bf3755ac82408ed271a594c9f161fab6df728e9d12126be0a34"
+    },
+    "review.json": {
+      "bytes": 32729,
+      "sha256": "f7f855543cd5af61b226ed032064c6cfaf9897ab93322a55c43cb36ba84221e4"
+    },
+    "signer-view.pczt": {
+      "bytes": 3536,
+      "sha256": "887353ecfcd589267a04f556c47b2a06582903a9ec2ae9e5e07c163873b02fde"
+    }
+  },
+  "bindings": {
+    "account_commitment": "89491aeb2f6e3b65c4a58fc87ed60c8e13ce045f5494d592a76c4763609db9a9",
+    "effect_hash": "36c8768a19f7eb3d91986079fe00173f8c294fbfc537e2ae09dfd3bbc7f3e821",
+    "final_txid": "36c8768a19f7eb3d91986079fe00173f8c294fbfc537e2ae09dfd3bbc7f3e821",
+    "request_digest": "3faaabb1152970e4315d87e010a7d3e28c7147ce0f0a199f7735c913e53102e0",
+    "review_hash": "b7aeedeb6855d1914bb6128426c80d07f5c75e03f580048eaa279b22cfda201a"
+  },
+  "fixture": {
+    "action_count": 5,
+    "change_value_zat": 515000,
+    "expiry_height": 4134060,
+    "fee_zat": 25000,
+    "recipient_total_zat": 460000,
+    "recipient_values_zat": [
+      100000,
+      110000,
+      120000,
+      130000
+    ],
+    "required_signatures": 1,
+    "total_debit_zat": 485000
+  },
+  "profile": {
+    "account_index": 0,
+    "cap_basis": "maximum-capacity public software fixture within the existing 64 KiB PCZT serialization bound",
+    "consensus_branch_id": 933566043,
+    "maximum_actions": 5,
+    "maximum_pczt_bytes": 65536,
+    "maximum_recipients": 4,
+    "minimum_recipients": 2,
+    "network": "testnet",
+    "physical_qr_measurement": "pending",
+    "pool": "ironwood",
+    "software_cap_evidence": {
+      "fixture_actions": 5,
+      "fixture_recipients": 4,
+      "serialization_headroom_bytes": 62000,
+      "signer_pczt_bytes": 3536
+    },
+    "transaction_version": 6
+  },
+  "request_ur_type": "vv-sign-request",
+  "response_ur_type": "vv-sign-response",
+  "schema": "seal-multiple-recipient-host-vector-v1",
+  "synthetic_only": true,
+  "synthetic_seed_public": true,
+  "synthetic_sender_seed_hex": "5353535353535353535353535353535353535353535353535353535353535353",
+  "verification": {
+    "host": "applies the detached response only after exact binding and signature-set checks against proven.pczt",
+    "signer": "reparses and revalidates the exact immutable signer-view PCZT after authorization"
+  }
+}

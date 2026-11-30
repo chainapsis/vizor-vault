@@ -1,0 +1,130 @@
+{
+  "cases": [
+    {
+      "case": "main-immediate-3",
+      "fee_zat": 20000,
+      "files": [
+        {
+          "bytes": 9360,
+          "path": "original.pczt",
+          "sha256": "f716f5f5c46f4e1e36bfa92b0415727e7414579c3fddca9fcbd5707222e39ff5"
+        },
+        {
+          "bytes": 4309,
+          "path": "request.cbor",
+          "sha256": "7f85a99be23704ca3e9863200ec12b9c21e45fb01a14c07dc700b2d2b49845de"
+        },
+        {
+          "bytes": 350,
+          "path": "response.cbor",
+          "sha256": "664c0eeaebcb5a8df7fa43736e4813055d87d2999b094add9e1a519748bec710"
+        },
+        {
+          "bytes": 18306,
+          "path": "transaction.bin",
+          "sha256": "dfaf7dabb067d64a5a3ca13e9ed324d621e193c3d35fbaa2f4e3a74cf54332f3"
+        }
+      ],
+      "input_count": 3,
+      "migrated_zat": 280000,
+      "total_input_zat": 300000,
+      "txid": "b5ea4387b9e2e9d5181b3230e68a4275dc921e5a7b6e579da9627b7427ca7465"
+    },
+    {
+      "case": "main-immediate-17",
+      "fee_zat": 90000,
+      "files": [
+        {
+          "bytes": 41084,
+          "path": "original.pczt",
+          "sha256": "29d6eafbf63e3d302f20b90c0bb656d5436b359e0d414c07adfc5c007867935e"
+        },
+        {
+          "bytes": 20787,
+          "path": "request.cbor",
+          "sha256": "b5ba9f2a53ea98795ea0a3825703c7988827296557c09e895875f954996ce8e2"
+        },
+        {
+          "bytes": 1316,
+          "path": "response.cbor",
+          "sha256": "061c876bde63d0ed1ae0eba0dde2ff8eb319eb8c7d143a65864a2c3bf95af5f4"
+        },
+        {
+          "bytes": 62490,
+          "path": "transaction.bin",
+          "sha256": "9b7012db414efd2239171b45a52a14d4abc9cabed1963ba8f7d0ecb17dec6f16"
+        }
+      ],
+      "input_count": 17,
+      "migrated_zat": 1610000,
+      "total_input_zat": 1700000,
+      "txid": "0e7fcaee902932eb3c5b247f42b3fb66e2d8dd9709185ba3e1f74cbbc6957255"
+    },
+    {
+      "case": "test-immediate-3",
+      "fee_zat": 20000,
+      "files": [
+        {
+          "bytes": 9358,
+          "path": "original.pczt",
+          "sha256": "195c9c30d034c100164a3e94a2ea604d573ca6616e06730716d82a4348e184dc"
+        },
+        {
+          "bytes": 4308,
+          "path": "request.cbor",
+          "sha256": "d37a9fa3fd70f21dad5cd1dd63e2054a590f7cdd7bb9266fba23e346db850861"
+        },
+        {
+          "bytes": 350,
+          "path": "response.cbor",
+          "sha256": "df8d3d8edc1a55735367204e35c0df7cc1943091eda97c4128f35eda37eeff44"
+        },
+        {
+          "bytes": 18306,
+          "path": "transaction.bin",
+          "sha256": "ebc76afb0b772bfc769797f331d3b8c705087722e6afb41178be22f055a58009"
+        }
+      ],
+      "input_count": 3,
+      "migrated_zat": 280000,
+      "total_input_zat": 300000,
+      "txid": "0e8233feba263c3a731cb7c5e0c30b12e56c65f98c18da642215568232aa67a3"
+    },
+    {
+      "case": "test-immediate-17",
+      "fee_zat": 90000,
+      "files": [
+        {
+          "bytes": 41083,
+          "path": "original.pczt",
+          "sha256": "e515371ca789b65a4a7233547126a8e4c0e3cffd52d444b5c822af570f4be50d"
+        },
+        {
+          "bytes": 20786,
+          "path": "request.cbor",
+          "sha256": "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
+        },
+        {
+          "bytes": 1316,
+          "path": "response.cbor",
+          "sha256": "a79bf63327ca7cf301ce06357f7230620ab0dcb72065daf98392f09239e9365d"
+        },
+        {
+          "bytes": 62490,
+          "path": "transaction.bin",
+          "sha256": "a67200d0a5f207d4c2b9cfae73969b93d10ff9b48462a850fd63c2af932768d9"
+        }
+      ],
+      "input_count": 17,
+      "migrated_zat": 1610000,
+      "total_input_zat": 1700000,
+      "txid": "f44c1c857faa9cf2189d9da43dc6b947697ce89a6a039f4873d0026358b57619"
+    }
+  ],
+  "networks": [
+    "main",
+    "test"
+  ],
+  "proofs": "native proof generation and final extraction",
+  "source": "actual native Immediate builder; public BIP39 pairing; synthetic compact-block funding"
+}

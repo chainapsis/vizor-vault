@@ -1,0 +1,7 @@
+{
+  "authority_result": "host/native batch authority must derive and reject the shared nullifier",
+  "expected_host_error": "ConflictingSpend",
+  "name": "conflicting-input",
+  "schema": "seal-independent-batch-negative-v1",
+  "transport_result": "canonical request; protocol metadata cannot inspect nullifiers"
+}

@@ -1,0 +1,10 @@
+{
+  "expected_core_display": "account commitment mismatch",
+  "expected_core_error": "AccountCommitmentMismatch",
+  "expected_stage": "seal_core::validate_signing_request",
+  "mutation": "bind the PCZT to an account commitment different from the paired export",
+  "name": "wrong-account",
+  "pczt_artifact": "negative/wrong-account.pczt",
+  "request_artifact": "negative/wrong-account-request.cbor",
+  "request_digest": "e425e07ed74122b591f5fe9b8a1f894a37ed35ed1184b3fea6ffb88f30e94077"
+}

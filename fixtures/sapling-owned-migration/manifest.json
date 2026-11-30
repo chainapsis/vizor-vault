@@ -1,0 +1,47 @@
+{
+  "publicMaterial": "Published entropy-zero BIP39 test vector; synthetic notes and witnesses, not chain funds",
+  "producer": "vault-test-host/tests/sapling_owned_padding.rs build -> Creator -> IoFinalizer -> signer_view_bytes",
+  "captureCommit": "08d06694d06390f6bfa5923ca968d0257f5dfc4b",
+  "files": [
+    {
+      "path": "mainnet-external/original.pczt",
+      "bytes": 7775,
+      "sha256": "913526297fe20b2b68110cbc68494198ffa3bb209fe7d8c45a2932e19534b84e"
+    },
+    {
+      "path": "mainnet-external/signer.pczt",
+      "bytes": 4302,
+      "sha256": "266a33f929b418995cbe6740a652ad64586c36e75eebf9482a5a8fdb4e48d48a"
+    },
+    {
+      "path": "mainnet-internal/original.pczt",
+      "bytes": 7775,
+      "sha256": "c8b7918731cbba8e432c76fb48256697aefd8d34760c0c4a9a4df48336245591"
+    },
+    {
+      "path": "mainnet-internal/signer.pczt",
+      "bytes": 4302,
+      "sha256": "c71c851f0ca9cf722ec187d662295af199860e355de5d5da59073e866ab5a03d"
+    },
+    {
+      "path": "testnet-external/original.pczt",
+      "bytes": 7774,
+      "sha256": "c04d3444cf913fff0e27cd1134a8948ae3e778f4852137d50188bf6751a812eb"
+    },
+    {
+      "path": "testnet-external/signer.pczt",
+      "bytes": 4301,
+      "sha256": "7f16658a3556235804bdd4d25ac4bb1cdd486cbbe1fb52669af24d50b32cc707"
+    },
+    {
+      "path": "testnet-internal/original.pczt",
+      "bytes": 7774,
+      "sha256": "4446e8152c9de05f48e56db08ce392e6a19869a64c4896788b37b0d3093286c8"
+    },
+    {
+      "path": "testnet-internal/signer.pczt",
+      "bytes": 4301,
+      "sha256": "308a8755fc0f520bb93c31b2c18543f50ede64ee31f03893a4347bbb561b30d5"
+    }
+  ]
+}

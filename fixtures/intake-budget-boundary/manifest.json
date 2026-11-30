@@ -1,0 +1,100 @@
+{
+  "canonicalRequestRoundTrip": true,
+  "expectedReviewSha256": "e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549",
+  "failureCases": [
+    {
+      "acceptedAttempts": 512,
+      "acceptedCumulativeBytes": 236032,
+      "deliveredAttempts": 513,
+      "expectedError": "IngestAttemptLimit",
+      "fragmentDataBytes": 200,
+      "frames": "ingest-attempt-limit/frames.json",
+      "framesSha256": "263a20819056b18012e32044f31fd9f74b4cc94be4174c215436a09ce258c6f8",
+      "id": "ingest-attempt-limit",
+      "producerDerived": true,
+      "qrMRenderable": true,
+      "rejectedFrameBytes": 461,
+      "sourceParts": 104,
+      "uniqueBeforeRejection": 2
+    },
+    {
+      "acceptedAttempts": 257,
+      "acceptedCumulativeBytes": 524280,
+      "deliveredAttempts": 258,
+      "expectedError": "CumulativeByteLimit",
+      "fragmentDataBytes": 1024,
+      "frames": "cumulative-byte-limit/frames.json",
+      "framesSha256": "7064245f52581be49997111179d3f788cfc1499166ce4b3d3b77baac6c01e6fa",
+      "id": "cumulative-byte-limit",
+      "producerDerived": true,
+      "qrMRenderable": true,
+      "rejectedFrameBytes": 2040,
+      "sourceParts": 21,
+      "uniqueBeforeRejection": 2
+    },
+    {
+      "acceptedAttempts": 256,
+      "acceptedCumulativeBytes": 118964,
+      "deliveredAttempts": 257,
+      "expectedError": "UniqueFragmentLimit",
+      "fragmentDataBytes": 200,
+      "frames": "unique-fragment-limit/frames.json",
+      "framesSha256": "1c40f1b1e7e37183f3910217466b336b3faf8d9a477855257518fa2b961465ad",
+      "id": "unique-fragment-limit",
+      "producerDerived": true,
+      "qrMRenderable": true,
+      "rejectedFrameBytes": 467,
+      "sourceParts": 104,
+      "uniqueBeforeRejection": 256
+    },
+    {
+      "acceptedAttempts": 0,
+      "acceptedCumulativeBytes": 0,
+      "deliveredAttempts": 1,
+      "expectedError": "UrFragmentTooLarge(4097)",
+      "fragmentDataBytes": null,
+      "frames": "decoded-ascii-limit/frames.json",
+      "framesSha256": "2d9a93c213a2bac7f62cde54b5f6f747e3fcb09558a6579f92e77d67c1e5cd7e",
+      "id": "decoded-ascii-limit",
+      "producerDerived": false,
+      "qrMRenderable": false,
+      "rejectedFrameBytes": 4097,
+      "sourceParts": null,
+      "uniqueBeforeRejection": 0
+    }
+  ],
+  "limits": {
+    "cumulativeUrBytes": 524288,
+    "decodedAsciiBytes": 4096,
+    "ingestAttempts": 512,
+    "uniqueFragments": 256
+  },
+  "notEstablished": [
+    "maximum-byte PCZT or envelope acceptance",
+    "camera decode or throughput",
+    "physical device or secure hardware support"
+  ],
+  "recovery": {
+    "exactProducerRequest": true,
+    "fragmentDataBytes": 200,
+    "frames": "recovery-request/frames.json",
+    "framesSha256": "07c531a73e43877848433100dfc1a424c870c4ed1899e0a1aba9dc671b203d9b",
+    "freshReassembler": true,
+    "id": "recovery-request",
+    "producerDerived": true,
+    "qrMRenderable": true,
+    "sourceParts": 104
+  },
+  "requestBytes": 20786,
+  "requestSha256": "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500",
+  "requiredSignatures": 17,
+  "sameCanonicalRequestForEveryUrCarrier": true,
+  "schema": "seal.intake-budget-fixtures.v1",
+  "scope": "host-only causal admission fixtures for decoded text, unique fragments, ingest attempts, cumulative UR bytes, and fresh recovery",
+  "sourceCase": "test-immediate-17",
+  "sourceIndexSha256": "5c0a3fe3d2af14f9b071b495b3032b5b5ae94cf51dfc5e6c624a163e046a9b26",
+  "sourceProducerCommit": "cee14604d3e6ef7855f44a277ce63f9303a1183e",
+  "syntheticOnly": true,
+  "upstreamUrPayloadMatchesProducerRequest": true,
+  "urBytesPayloadSha256": "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
+}
