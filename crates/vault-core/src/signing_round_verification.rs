@@ -30,9 +30,7 @@ use crate::{
     governance::prefix::{ComputedVotingPrefix, compute_voting_prefix},
     signing_account::SigningAccountContext,
     signing_member::{MemberError, SigningMemberRef, ValidatedSigningMember},
-    spend_v2::{
-        OutputRoleV2, ReviewPoolV2, SpendError, SpendPolicyV2, transparent_change_index_unusual,
-    },
+    spend::{OutputRole, ReviewPool, SpendError, SpendPolicy, transparent_change_index_unusual},
     transparent_inputs::TransparentOutputClassification,
     verified_graph::prefix::{ComputedNativePrefix, PrefixError, compute_prefix_round},
     verified_graph::{GraphCheckError, OrderedValidatedMember, RetainedGraphFacts},
@@ -408,7 +406,7 @@ impl VerifiedCustodyFreeRound {
 
 pub fn prepare_round_zero(
     context: &SigningAccountContext,
-    policy: SpendPolicyV2,
+    policy: SpendPolicy,
     request: SigningRoundRequest,
     limits: SigningRoundLimits,
 ) -> Result<PreparedCustodyFreeRound, SigningRoundPrepareError> {
@@ -418,7 +416,7 @@ pub fn prepare_round_zero(
 
 pub fn prepare_round_continuation(
     context: &SigningAccountContext,
-    policy: SpendPolicyV2,
+    policy: SpendPolicy,
     request: SigningRoundRequest,
     prior: Arc<CustodyFreeVerifiedPrefix>,
     limits: SigningRoundLimits,
@@ -435,7 +433,7 @@ pub fn prepare_round_continuation(
 
 pub(crate) fn prepare_round(
     context: &SigningAccountContext,
-    policy: SpendPolicyV2,
+    policy: SpendPolicy,
     request: SigningRoundRequest,
     prior: Option<Arc<RoundPrefixState>>,
     limits: SigningRoundLimits,
@@ -751,7 +749,7 @@ pub(crate) fn spend_error_is_resource(error: &SpendError) -> bool {
 }
 
 pub(crate) fn map_member_prepare_error(error: MemberError) -> SigningRoundPrepareError {
-    use crate::spend_v2::SpendError;
+    use crate::spend::SpendError;
     match error {
         MemberError::Spend(SpendError::ConsensusBranchExpiry) => {
             SigningRoundPrepareError::ConsensusBranchExpiry
@@ -825,7 +823,7 @@ pub(crate) fn reject_unproven_future_transparent_parents(
                 || output.receiver.is_none()
                 || !matches!(
                     output.role,
-                    Some(OutputRoleV2::OwnedExternalPayment | OutputRoleV2::OwnedInternal)
+                    Some(OutputRole::OwnedExternalPayment | OutputRole::OwnedInternal)
                 )
             {
                 return Err(SigningRoundPrepareError::Graph);
@@ -1007,12 +1005,12 @@ pub(crate) fn aggregate_review(
         for output in facts.shielded_outputs() {
             let index = pool_index(pool_from_review(output.pool())?)?;
             match output.role() {
-                Some(OutputRoleV2::ExternalPayment) => {
+                Some(OutputRole::ExternalPayment) => {
                     external[index] = external[index]
                         .checked_add(output.value_zat())
                         .ok_or(SigningRoundPrepareError::Arithmetic)?
                 }
-                Some(OutputRoleV2::OwnedExternalPayment | OutputRoleV2::OwnedInternal) => {
+                Some(OutputRole::OwnedExternalPayment | OutputRole::OwnedInternal) => {
                     owned[index] = owned[index]
                         .checked_add(output.value_zat())
                         .ok_or(SigningRoundPrepareError::Arithmetic)?
@@ -1067,7 +1065,7 @@ pub(crate) fn aggregate_review(
             .review()
             .inputs
             .iter()
-            .any(|input| input.pool == ReviewPoolV2::Sapling)
+            .any(|input| input.pool == ReviewPool::Sapling)
     }) {
         pools_ids.insert(1, PoolId::Sapling);
     }
@@ -1198,7 +1196,7 @@ pub(crate) fn aggregate_review(
             .review()
             .outputs
             .iter()
-            .filter(|output| output.pool == ReviewPoolV2::Transparent || output.amount_zat != 0)
+            .filter(|output| output.pool == ReviewPool::Transparent || output.amount_zat != 0)
         {
             hash.update(output.address.as_bytes());
             if let Some(memo) = &output.memo {
@@ -1226,13 +1224,13 @@ fn terminal_transparent_change_index_unusual(
 }
 
 pub(crate) fn pool_from_review(
-    pool: crate::spend_v2::ReviewPoolV2,
+    pool: crate::spend::ReviewPool,
 ) -> Result<PoolId, SigningRoundPrepareError> {
     match pool {
-        crate::spend_v2::ReviewPoolV2::Transparent => Ok(PoolId::Transparent),
-        crate::spend_v2::ReviewPoolV2::Orchard => Ok(PoolId::Orchard),
-        crate::spend_v2::ReviewPoolV2::Ironwood => Ok(PoolId::Ironwood),
-        crate::spend_v2::ReviewPoolV2::Sapling => Ok(PoolId::Sapling),
+        crate::spend::ReviewPool::Transparent => Ok(PoolId::Transparent),
+        crate::spend::ReviewPool::Orchard => Ok(PoolId::Orchard),
+        crate::spend::ReviewPool::Ironwood => Ok(PoolId::Ironwood),
+        crate::spend::ReviewPool::Sapling => Ok(PoolId::Sapling),
     }
 }
 

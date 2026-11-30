@@ -5,7 +5,7 @@ use crate::{
     native_vault::{VaultDraft, VaultMaterial, process_viewing_identity_from_raw_seed_for_test},
     signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningPurpose},
-    spend_v2::{bundle_sign_observer, reset_bundle_sign_observer},
+    spend::{bundle_sign_observer, reset_bundle_sign_observer},
 };
 use vault_protocol::logical_manifest::{
     LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
@@ -103,7 +103,7 @@ fn voting_round_prepares_original_raw_sdk_pczt_mapping() {
     for f in &fixtures::FIXTURES {
         let identity = identity(f);
         let request = request(f);
-        let policy = SpendPolicyV2::provisional(request.network());
+        let policy = SpendPolicy::provisional(request.network());
         let prepared = identity
             .prepare_signing_round_zero(policy, request.clone(), limits())
             .unwrap();
@@ -142,7 +142,7 @@ fn voting_round_rejects_an_unobserved_review_binding() {
     let f = &fixtures::FIXTURES[3];
     let identity = identity(f);
     let request = request(f);
-    let policy = SpendPolicyV2::provisional(request.network());
+    let policy = SpendPolicy::provisional(request.network());
     let prepared = identity
         .prepare_signing_round_zero(policy, request, limits())
         .unwrap();
@@ -158,7 +158,7 @@ fn voting_round_rejects_an_unobserved_review_binding() {
 fn voting_round_revalidates_every_member_before_the_first_signature() {
     let f = &recoverable::FIXTURES[3];
     let request = request(f);
-    let policy = SpendPolicyV2::provisional(request.network());
+    let policy = SpendPolicy::provisional(request.network());
     assert!(request.children().len() > 1);
 
     for changed in 0..request.children().len() {
@@ -188,7 +188,7 @@ fn voting_round_prefix_byte_limit_accepts_exact_and_rejects_one_less() {
     let f = &fixtures::FIXTURES[3];
     let identity = identity(f);
     let request = request(f);
-    let policy = SpendPolicyV2::provisional(request.network());
+    let policy = SpendPolicy::provisional(request.network());
     let prepared = identity
         .prepare_signing_round_zero(policy, request.clone(), limits())
         .unwrap();

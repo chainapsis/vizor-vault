@@ -6,16 +6,16 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 #[cfg(test)]
-use vault_core::spend_v2::SpendPolicyV2;
+use vault_core::spend::SpendPolicy;
 use vault_core::{
     native_operation::{
         SigningRoundMemberChangeIndexReview, SigningRoundPoolReview,
         SigningRoundVerifiedIntermediate,
     },
-    spend_v2::{
-        ActionCountV2, AddressKindV2, InputAuthorizationV2, OpaqueZeroOutputCountV2, OutputRoleV2,
-        PoolBalanceV2, ReceiverKindV2, ReviewPoolV2, SignatureLocationV2, SpendMemoKindV2,
-        SpendReviewV2, SpendScopeV2,
+    spend::{
+        ActionCount, AddressKind, InputAuthorization, OpaqueZeroOutputCount, OutputRole,
+        PoolBalance, ReceiverKind, ReviewPool, SignatureLocation, SpendMemoKind, SpendReview,
+        SpendScope,
     },
     transparent_inputs::{ReviewedTransparentInput, TransparentInputScope},
 };
@@ -39,53 +39,53 @@ pub(super) fn fail_next_round_projection(fault: RoundProjectionTestFault) {
     ROUND_PROJECTION_TEST_FAULT.set(Some(fault));
 }
 
-fn pool(value: ReviewPoolV2) -> &'static str {
+fn pool(value: ReviewPool) -> &'static str {
     match value {
-        ReviewPoolV2::Transparent => "transparent",
-        ReviewPoolV2::Sapling => "sapling",
-        ReviewPoolV2::Orchard => "orchard",
-        ReviewPoolV2::Ironwood => "ironwood",
+        ReviewPool::Transparent => "transparent",
+        ReviewPool::Sapling => "sapling",
+        ReviewPool::Orchard => "orchard",
+        ReviewPool::Ironwood => "ironwood",
     }
 }
 
-fn authorization(value: InputAuthorizationV2) -> &'static str {
+fn authorization(value: InputAuthorization) -> &'static str {
     match value {
-        InputAuthorizationV2::Required => "required",
-        InputAuthorizationV2::PreauthorizedDummy => "preauthorized_dummy",
+        InputAuthorization::Required => "required",
+        InputAuthorization::PreauthorizedDummy => "preauthorized_dummy",
     }
 }
 
-fn output_role(value: OutputRoleV2) -> &'static str {
+fn output_role(value: OutputRole) -> &'static str {
     match value {
-        OutputRoleV2::ExternalPayment => "external_payment",
-        OutputRoleV2::OwnedExternalPayment => "owned_external_payment",
-        OutputRoleV2::OwnedInternal => "owned_internal",
+        OutputRole::ExternalPayment => "external_payment",
+        OutputRole::OwnedExternalPayment => "owned_external_payment",
+        OutputRole::OwnedInternal => "owned_internal",
     }
 }
 
-fn address_kind(value: AddressKindV2) -> &'static str {
+fn address_kind(value: AddressKind) -> &'static str {
     match value {
-        AddressKindV2::Unified => "unified",
-        AddressKindV2::Sapling => "sapling",
-        AddressKindV2::Transparent => "transparent",
-        AddressKindV2::Tex => "tex",
+        AddressKind::Unified => "unified",
+        AddressKind::Sapling => "sapling",
+        AddressKind::Transparent => "transparent",
+        AddressKind::Tex => "tex",
     }
 }
 
-fn receiver_kind(value: ReceiverKindV2) -> &'static str {
+fn receiver_kind(value: ReceiverKind) -> &'static str {
     match value {
-        ReceiverKindV2::Transparent => "transparent",
-        ReceiverKindV2::Sapling => "sapling",
-        ReceiverKindV2::Orchard => "orchard",
+        ReceiverKind::Transparent => "transparent",
+        ReceiverKind::Sapling => "sapling",
+        ReceiverKind::Orchard => "orchard",
     }
 }
 
-fn memo_kind(value: SpendMemoKindV2) -> &'static str {
+fn memo_kind(value: SpendMemoKind) -> &'static str {
     match value {
-        SpendMemoKindV2::None => "none",
-        SpendMemoKindV2::Empty => "empty",
-        SpendMemoKindV2::Text => "text",
-        SpendMemoKindV2::Arbitrary => "arbitrary",
+        SpendMemoKind::None => "none",
+        SpendMemoKind::Empty => "empty",
+        SpendMemoKind::Text => "text",
+        SpendMemoKind::Arbitrary => "arbitrary",
     }
 }
 
@@ -231,7 +231,7 @@ struct JsonInput {
     nullifier: String,
     randomized_key: String,
     authorization: JsonAuthorization,
-    address_source: vault_core::spend_v2::AddressSourceV2,
+    address_source: vault_core::spend::AddressSource,
 }
 
 #[derive(Deserialize)]
@@ -337,7 +337,7 @@ struct RoundInputJson<'a> {
     address_source: &'static str,
 }
 
-struct RoundInputs<'a>(&'a [vault_core::spend_v2::SpendInputV2]);
+struct RoundInputs<'a>(&'a [vault_core::spend::SpendInput]);
 
 impl Serialize for RoundInputs<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -420,7 +420,7 @@ struct RoundOutputJson<'a> {
     memo_kind: &'static str,
 }
 
-struct RoundOutputs<'a>(&'a [vault_core::spend_v2::SpendOutputV2]);
+struct RoundOutputs<'a>(&'a [vault_core::spend::SpendOutput]);
 
 impl Serialize for RoundOutputs<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -454,7 +454,7 @@ struct RoundPoolBalanceJson {
     net_zat: i128,
 }
 
-struct RoundPoolBalances<'a>(&'a [PoolBalanceV2]);
+struct RoundPoolBalances<'a>(&'a [PoolBalance]);
 
 impl Serialize for RoundPoolBalances<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -480,7 +480,7 @@ struct RoundOpaqueZeroOutputCountJson {
     count: u32,
 }
 
-struct RoundOpaqueZeroOutputCounts<'a>(&'a [OpaqueZeroOutputCountV2]);
+struct RoundOpaqueZeroOutputCounts<'a>(&'a [OpaqueZeroOutputCount]);
 
 impl Serialize for RoundOpaqueZeroOutputCounts<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -504,7 +504,7 @@ struct RoundSignatureJson {
     action_index: u32,
 }
 
-struct RoundSignatures<'a>(&'a [SignatureLocationV2]);
+struct RoundSignatures<'a>(&'a [SignatureLocation]);
 
 impl Serialize for RoundSignatures<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -528,7 +528,7 @@ struct RoundActionCountJson {
     actions: u32,
 }
 
-struct RoundActionCounts<'a>(&'a [ActionCountV2]);
+struct RoundActionCounts<'a>(&'a [ActionCount]);
 
 impl Serialize for RoundActionCounts<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -557,7 +557,7 @@ struct RoundResourceUsageJson {
 #[derive(Serialize)]
 struct RoundMemberJson<'a> {
     #[serde(skip)]
-    source: &'a SpendReviewV2,
+    source: &'a SpendReview,
     schema_version: u8,
     request_id: HexBytes<'a>,
     request_digest: HexBytes<'a>,
@@ -588,7 +588,7 @@ struct RoundMemberJson<'a> {
 }
 
 impl<'a> RoundMemberJson<'a> {
-    fn new(review: &'a SpendReviewV2, review_hash: [u8; 32]) -> Self {
+    fn new(review: &'a SpendReview, review_hash: [u8; 32]) -> Self {
         Self {
             source: review,
             schema_version: review.schema_version,
@@ -841,8 +841,8 @@ impl Write for CappedReviewWriter<'_> {
     }
 }
 
-fn round_projection_preflight(review: &SpendReviewV2) -> Result<(), VaultNativeStatus> {
-    if review.schema_version != 3 || !matches!(review.scope, SpendScopeV2::Single) {
+fn round_projection_preflight(review: &SpendReview) -> Result<(), VaultNativeStatus> {
+    if review.schema_version != 3 || !matches!(review.scope, SpendScope::Single) {
         return Err(VaultNativeStatus::BindingMismatch);
     }
     for fixed in [32usize; 7] {
@@ -1318,10 +1318,10 @@ fn strict_round_review_json(
                 .all(|(actual, expected)| {
                     actual.pool
                         == match expected.pool {
-                            ReviewPoolV2::Transparent => JsonPool::Transparent,
-                            ReviewPoolV2::Sapling => JsonPool::Sapling,
-                            ReviewPoolV2::Orchard => JsonPool::Orchard,
-                            ReviewPoolV2::Ironwood => JsonPool::Ironwood,
+                            ReviewPool::Transparent => JsonPool::Transparent,
+                            ReviewPool::Sapling => JsonPool::Sapling,
+                            ReviewPool::Orchard => JsonPool::Orchard,
+                            ReviewPool::Ironwood => JsonPool::Ironwood,
                         }
                         && actual.count == expected.count
                 });
@@ -1384,7 +1384,7 @@ fn strict_round_review_json(
             || member.inputs.iter().any(|input| {
                 !is_lower_hex(&input.nullifier, Some(32))
                     || !is_lower_hex(&input.randomized_key, Some(32))
-                    || (input.address_source != vault_core::spend_v2::AddressSourceV2::Standard
+                    || (input.address_source != vault_core::spend::AddressSource::Standard
                         && (!matches!(input.pool, JsonPool::Ironwood)
                             || !matches!(input.authorization, JsonAuthorization::Required)))
             })
@@ -1514,7 +1514,7 @@ mod tests {
         round.children()[0].request().clone()
     }
 
-    fn schema3_review() -> (SpendReviewV2, ReviewHash) {
+    fn schema3_review() -> (SpendReview, ReviewHash) {
         // Other ABI tests switch the process network. Keep the fixture,
         // policy and viewing context on the same selection.
         let _serial = crate::global_c_abi_test_guard();
@@ -1526,9 +1526,9 @@ mod tests {
         let request = request();
         let validated = context
             .validate_member(
-                SpendPolicyV2::provisional(selected_network()),
+                SpendPolicy::provisional(selected_network()),
                 &request,
-                vault_core::spend_v2::SpendScopeV2::Single,
+                vault_core::spend::SpendScope::Single,
             )
             .unwrap();
         let review = validated.review().clone();
@@ -1728,7 +1728,7 @@ mod tests {
             VaultNativeStatus::BindingMismatch
         );
 
-        let member_len = |review: &SpendReviewV2, ordinal, hash: ReviewHash| {
+        let member_len = |review: &SpendReview, ordinal, hash: ReviewHash| {
             serde_json::to_vec(&RoundMemberEnvelope {
                 global_ordinal: ordinal,
                 change_index_unusual: false,

@@ -24,11 +24,8 @@ fn review() -> GovernanceReview {
 
 #[test]
 fn canonical_review_encoder_returns_a_zeroizing_internal_owner() {
-    let encoded: Zeroizing<Vec<u8>> = encode_review(
-        &review(),
-        crate::spend_v2::PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
-    )
-    .unwrap();
+    let encoded: Zeroizing<Vec<u8>> =
+        encode_review(&review(), crate::spend::PROVISIONAL_MAX_REVIEW_CBOR_BYTES).unwrap();
     let mut prior_bytes = Vec::new();
     encode_review_into(&mut Encoder::new(&mut prior_bytes), &review()).unwrap();
     assert!(!encoded.is_empty());

@@ -9,7 +9,7 @@ use std::{
 use vault_core::{
     native_vault::{VaultDraft, VaultMaterial},
     signing_account::SigningAccountContext,
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 use vault_protocol::{
     AccountExport, Message, NetworkId, UrMessageType, signing_round::SigningRoundRequest,
@@ -73,9 +73,9 @@ fn main() -> Result<()> {
                 "node account differs"
             );
             context.validate_member(
-                SpendPolicyV2::provisional(account.network),
+                SpendPolicy::provisional(account.network),
                 request.children()[0].request(),
-                vault_core::spend_v2::SpendScopeV2::Single,
+                vault_core::spend::SpendScope::Single,
             )?;
         }
     }

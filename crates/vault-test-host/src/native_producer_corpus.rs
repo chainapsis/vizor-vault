@@ -22,7 +22,7 @@ use pczt::{
 };
 use vault_core::{
     native_vault::{VaultDraft, VaultMaterial},
-    spend_v2::{OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendReviewV2, ValidatedSpendV2},
+    spend::{OutputRole, ReviewPool, SpendPolicy, SpendReview, ValidatedSpend},
 };
 use vault_protocol::{AccountExport, ActionSignature, Message, NetworkId, PoolId, SigningRequest};
 
@@ -240,7 +240,7 @@ pub struct ValidatedNativeCorpusCase {
     pub case: NativeCorpusCase,
     pub request: SigningRequest,
     pub round: vault_protocol::signing_round::SigningRoundRequest,
-    pub validated: ValidatedSpendV2,
+    pub validated: ValidatedSpend,
     pub signatures: Vec<ActionSignature>,
 }
 
@@ -274,7 +274,7 @@ fn verify_response_signatures(
     );
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(case.network()),
+        SpendPolicy::provisional(case.network()),
         fixture.round.clone(),
         crate::round_fixture::limits(),
     )
@@ -327,9 +327,9 @@ fn validate_case_with_policy(
         "current request account differs"
     );
     let validated = context.validate_member(
-        SpendPolicyV2::provisional(policy_network),
+        SpendPolicy::provisional(policy_network),
         &request,
-        vault_core::spend_v2::SpendScopeV2::Single,
+        vault_core::spend::SpendScope::Single,
     )?;
     validate_expected_review(case, validated.review())?;
     let mut result = ValidatedNativeCorpusCase {
@@ -489,7 +489,7 @@ fn request_pczt(case: NativeCorpusCase) -> Result<Vec<u8>> {
 
 fn verify_original_authorization(
     case: NativeCorpusCase,
-    validated: &ValidatedSpendV2,
+    validated: &ValidatedSpend,
     signatures: &[ActionSignature],
     expected_signed: Option<&[u8]>,
 ) -> Result<()> {
@@ -504,8 +504,8 @@ fn verify_original_authorization(
         .iter()
         .map(|location| {
             let pool = match location.pool {
-                ReviewPoolV2::Orchard => PoolId::Orchard,
-                ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                ReviewPool::Orchard => PoolId::Orchard,
+                ReviewPool::Ironwood => PoolId::Ironwood,
                 _ => anyhow::bail!("unsupported required signature pool"),
             };
             Ok((pool as u8, usize::try_from(location.action_index)?))
@@ -632,18 +632,14 @@ fn response_signature_map(signatures: &[ActionSignature]) -> Result<SignatureMap
     Ok(result)
 }
 
-fn validate_expected_review(case: NativeCorpusCase, review: &SpendReviewV2) -> Result<()> {
+fn validate_expected_review(case: NativeCorpusCase, review: &SpendReview) -> Result<()> {
     let (version, payment, fee, debit, outputs, signatures) = match case {
         NativeCorpusCase::TestnetMaximumNoChange | NativeCorpusCase::MainnetMaximumNoChange => (
             6,
             105_000,
             15_000,
             120_000,
-            vec![(
-                ReviewPoolV2::Ironwood,
-                OutputRoleV2::ExternalPayment,
-                105_000,
-            )],
+            vec![(ReviewPool::Ironwood, OutputRole::ExternalPayment, 105_000)],
             3,
         ),
         NativeCorpusCase::TestnetOrdinary | NativeCorpusCase::MainnetOrdinary => (
@@ -652,12 +648,8 @@ fn validate_expected_review(case: NativeCorpusCase, review: &SpendReviewV2) -> R
             20_000,
             30_000,
             vec![
-                (ReviewPoolV2::Orchard, OutputRoleV2::OwnedInternal, 70_000),
-                (
-                    ReviewPoolV2::Ironwood,
-                    OutputRoleV2::ExternalPayment,
-                    10_000,
-                ),
+                (ReviewPool::Orchard, OutputRole::OwnedInternal, 70_000),
+                (ReviewPool::Ironwood, OutputRole::ExternalPayment, 10_000),
             ],
             2,
         ),
@@ -667,10 +659,10 @@ fn validate_expected_review(case: NativeCorpusCase, review: &SpendReviewV2) -> R
             20_000,
             20_000,
             vec![
-                (ReviewPoolV2::Orchard, OutputRoleV2::OwnedInternal, 70_000),
+                (ReviewPool::Orchard, OutputRole::OwnedInternal, 70_000),
                 (
-                    ReviewPoolV2::Ironwood,
-                    OutputRoleV2::OwnedExternalPayment,
+                    ReviewPool::Ironwood,
+                    OutputRole::OwnedExternalPayment,
                     10_000,
                 ),
             ],

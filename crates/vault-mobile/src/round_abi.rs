@@ -10,7 +10,7 @@ use std::cell::Cell;
 
 use vault_core::{
     native_operation::NativeSigningRoundLimits,
-    spend_v2::{PROVISIONAL_MAX_REVIEW_CBOR_BYTES, PROVISIONAL_MAX_REVIEW_ITEMS},
+    spend::{PROVISIONAL_MAX_REVIEW_CBOR_BYTES, PROVISIONAL_MAX_REVIEW_ITEMS},
 };
 use vault_protocol::{
     MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,

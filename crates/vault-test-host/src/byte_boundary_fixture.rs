@@ -13,7 +13,7 @@ use pczt::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use vault_core::spend_v2::{SpendPolicyV2, SpendReviewV2, SpendScopeV2};
+use vault_core::spend::{SpendPolicy, SpendReview, SpendScope};
 use vault_protocol::{
     Error, MAX_ENVELOPE_BYTES,
     MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES as MAX_CUMULATIVE_UR_BYTES,
@@ -23,7 +23,7 @@ use vault_protocol::{
 
 use crate::{
     native_immediate_corpus::{self, NativeImmediateCase},
-    schema2_review,
+    spend_review,
 };
 
 const PCZT_LIMIT: usize = 64 * 1024;
@@ -97,9 +97,9 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
     let account =
         vault_core::signing_account::SigningAccountContext::from_account_export(&pairing)?;
     let boundary_validated = account.validate_member(
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         &boundary_request,
-        SpendScopeV2::Single,
+        SpendScope::Single,
     )?;
     ensure_economic_invariance(&source_validated.review, boundary_validated.review())?;
     ensure!(
@@ -110,11 +110,11 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         source_validated.review_hash != *boundary_validated.review_hash(),
         "boundary review hash unexpectedly equals the producer review hash"
     );
-    let boundary_review = schema2_review::encode(
+    let boundary_review = spend_review::encode(
         boundary_validated.review(),
         boundary_validated.review_hash().as_bytes(),
     )?;
-    let recovery_review = schema2_review::encode(
+    let recovery_review = spend_review::encode(
         &source_validated.review,
         source_validated.review_hash.as_bytes(),
     )?;
@@ -288,7 +288,7 @@ fn padded_pczt(
         .map_err(|error| anyhow::anyhow!("serialize boundary PCZT: {error:?}"))
 }
 
-fn ensure_economic_invariance(source: &SpendReviewV2, boundary: &SpendReviewV2) -> Result<()> {
+fn ensure_economic_invariance(source: &SpendReview, boundary: &SpendReview) -> Result<()> {
     ensure!(
         source.network == boundary.network
             && source.account_commitment == boundary.account_commitment

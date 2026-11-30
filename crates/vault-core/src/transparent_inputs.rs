@@ -1028,9 +1028,7 @@ mod tests {
         .unwrap();
         let outputs = classify_transparent_outputs(network, &pczt, &context, 1).unwrap();
         assert_eq!(outputs.len(), 1);
-        assert!(crate::spend_v2::transparent_change_index_unusual(
-            &outputs[0]
-        ));
+        assert!(crate::spend::transparent_change_index_unusual(&outputs[0]));
 
         let reviewed = validate_transparent_inputs(network, &pczt, &context, 1).unwrap();
         let seed = bip39::Mnemonic::from_entropy(&[0_u8; 32])

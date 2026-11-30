@@ -121,10 +121,11 @@ fn stage_generated_families(source_root: &Path, stage: &Path) -> Result<()> {
         vault_protocol::NetworkId::Mainnet,
     )
     .context("generate native Mainnet Vault fixture")?;
-    let validation=stage.join("fixtures/pczt-validation");fs::create_dir_all(&validation)?;
-    let fixture=vault_test_host::fixture::build_fixture()?;
-    fs::write(validation.join("signer.pczt"),fixture.signer_pczt)?;
-    fs::write(validation.join("proven.pczt"),fixture.proven_pczt)?;
+    let validation = stage.join("fixtures/pczt-validation");
+    fs::create_dir_all(&validation)?;
+    let fixture = vault_test_host::fixture::build_fixture()?;
+    fs::write(validation.join("signer.pczt"), fixture.signer_pczt)?;
+    fs::write(validation.join("proven.pczt"), fixture.proven_pczt)?;
     generate_to_absent_destination(
         &stage.join(FIXTURE_RELATIVE_DESTINATION),
         InjectedFailure::None,
@@ -202,7 +203,7 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
         (
             "vault-core",
             "lib",
-            "spend_v2::tests::schema_three_review_hash_has_a_golden_value",
+            "spend::tests::schema_three_review_hash_has_a_golden_value",
         ),
         (
             "vault-core",

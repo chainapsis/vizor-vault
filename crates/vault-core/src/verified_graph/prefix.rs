@@ -18,7 +18,7 @@ use vault_protocol::{
 };
 
 use crate::{
-    spend_v2::{OutputRoleV2, SignatureLocationV2},
+    spend::{OutputRole, SignatureLocation},
     transparent_inputs::{TransparentInputScope, TransparentOutputClassification},
 };
 
@@ -254,7 +254,7 @@ fn retain_member(
 }
 
 fn retain_signature(
-    location: &SignatureLocationV2,
+    location: &SignatureLocation,
 ) -> Result<RetainedSignatureLocation, PrefixError> {
     Ok(RetainedSignatureLocation {
         pool: pool_id(location.pool),
@@ -645,11 +645,11 @@ fn scope_tag(scope: TransparentInputScope) -> u8 {
     }
 }
 
-fn output_role_tag(role: OutputRoleV2) -> u8 {
+fn output_role_tag(role: OutputRole) -> u8 {
     match role {
-        OutputRoleV2::ExternalPayment => 0,
-        OutputRoleV2::OwnedExternalPayment => 1,
-        OutputRoleV2::OwnedInternal => 2,
+        OutputRole::ExternalPayment => 0,
+        OutputRole::OwnedExternalPayment => 1,
+        OutputRole::OwnedInternal => 2,
     }
 }
 
@@ -909,7 +909,7 @@ mod tests {
         },
     };
 
-    use crate::spend_v2::{SpendPolicyV2, SpendScopeV2, validate_fixture_member};
+    use crate::spend::{SpendPolicy, SpendScope, validate_fixture_member};
 
     use super::*;
     use crate::verified_graph::tests::{
@@ -1011,7 +1011,7 @@ mod tests {
 
     fn compute_all(
         manifest: &LogicalSigningManifest,
-        validated: &[&crate::spend_v2::ValidatedSpendV2],
+        validated: &[&crate::spend::ValidatedSpend],
     ) -> ComputedNativePrefix {
         let mut prefix = None;
         for round in manifest.rounds() {
@@ -1172,7 +1172,7 @@ mod tests {
         candidate.graph.shielded_outputs[0].note_commitment[0] ^= 1;
         candidate.graph.shielded_outputs[0].role = match candidate.graph.shielded_outputs[0].role {
             Some(_) => None,
-            None => Some(OutputRoleV2::OwnedInternal),
+            None => Some(OutputRole::OwnedInternal),
         };
         assert_ne!(reencode_digest(&candidate), original, "output role");
     }
@@ -1355,10 +1355,10 @@ mod tests {
         )
         .unwrap();
         let repeated = validate_fixture_member(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
+            SpendPolicy::provisional(NetworkId::Testnet),
             &repeated_request,
             &fixture.account,
-            SpendScopeV2::Single,
+            SpendScope::Single,
         )
         .unwrap();
         assert_ne!(original.request_id(), repeated.request_id());

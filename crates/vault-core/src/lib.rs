@@ -20,7 +20,7 @@ mod sapling_key_slot;
 pub use consensus_branch::SupportedConsensusBranch;
 pub mod governance;
 pub mod signing_account;
-pub mod spend_v2;
+pub mod spend;
 pub mod transparent_inputs;
 pub mod verified_facts;
 

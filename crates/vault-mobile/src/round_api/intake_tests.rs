@@ -69,7 +69,7 @@ fn begin_base() -> (
     let selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -126,7 +126,7 @@ pub(crate) fn abi_begin_app_fragments_and_record() -> (RoundScanBegin, Vec<Strin
     let selection = install_base_selection();
     let request = app_fixture_request("base-ordinary-ironwood", 0);
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -143,7 +143,7 @@ pub(crate) fn abi_begin_app_owned_transparent_rounds_and_record()
     let first = app_fixture_request("base-owned-transparent-two-round", 0);
     let second = app_fixture_request("base-owned-transparent-two-round", 1);
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -161,7 +161,7 @@ pub(crate) fn abi_begin_nonfinal_fragments_and_record() -> (RoundScanBegin, Vec<
     let selection = install_base_selection();
     let request = independent_rounds().first;
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -441,7 +441,7 @@ fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
         .join("base-ordinary-ironwood/rounds/000-request.cbor");
     let request =
         current_public_round(&SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap());
-    let begun = scan_begin(SpendPolicyV2::provisional(selected), limits()).unwrap();
+    let begun = scan_begin(SpendPolicy::provisional(selected), limits()).unwrap();
     let frames = fragments_with_size(&request, 200);
     for frame in &frames[..frames.len() - 1] {
         scan_frame(begun.scan, frame).unwrap();
@@ -460,7 +460,7 @@ fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
         assert!(viewing.closing_round.is_none());
         assert!(viewing.accepted_round.is_none());
     }
-    let fresh = scan_begin(SpendPolicyV2::provisional(selected), limits()).unwrap();
+    let fresh = scan_begin(SpendPolicy::provisional(selected), limits()).unwrap();
     let request = app_fixture_request("base-ordinary-ironwood", 0);
     for frame in fragments_with_size(&request, 200) {
         scan_frame(fresh.scan, &frame).unwrap();
@@ -476,7 +476,7 @@ fn wrong_network_replacement_preserves_the_exact_previous_response() {
     let selection = install_base_selection();
     let selected = crate::selected_network();
     let original = app_fixture_request("base-ordinary-ironwood", 0);
-    let first = scan_begin(SpendPolicyV2::provisional(selected), limits()).unwrap();
+    let first = scan_begin(SpendPolicy::provisional(selected), limits()).unwrap();
     let first = complete_intake(first.scan, &original);
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
@@ -490,7 +490,7 @@ fn wrong_network_replacement_preserves_the_exact_previous_response() {
         .join("base-ordinary-ironwood/rounds/000-request.cbor");
     let request =
         current_public_round(&SigningRoundRequest::decode(&std::fs::read(path).unwrap()).unwrap());
-    let staged = scan_begin(SpendPolicyV2::provisional(selected), limits()).unwrap();
+    let staged = scan_begin(SpendPolicy::provisional(selected), limits()).unwrap();
     let frames = fragments(&request);
     for frame in &frames[..frames.len() - 1] {
         scan_frame(staged.scan, frame).unwrap();
@@ -666,7 +666,7 @@ fn request_profile_180_source_progress_and_duplicate_stay_native_owned() {
         hex::encode(sha2::Sha256::digest(FRAMES))
     );
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -831,7 +831,7 @@ fn hidden_selection_uses_the_selected_identity_only_after_ack() {
     let selection = install_nfkd_hidden_selection();
     let request = final_one_child_round(nfkd_hidden_request(&selection));
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -848,7 +848,7 @@ fn nfkd_hidden_continuation_keeps_exact_origin_identity_and_prefix() {
     let selection = install_nfkd_hidden_selection();
     let rounds = nfkd_hidden_rounds(&selection);
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -878,7 +878,7 @@ fn nfkd_hidden_continuation_keeps_exact_origin_identity_and_prefix() {
     )
     .unwrap();
     let second_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -903,7 +903,7 @@ fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -929,7 +929,7 @@ fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
     )
     .unwrap();
     let second_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -962,7 +962,7 @@ fn typed_resource_failure_retires_only_the_linked_intake() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let constrained = NativeSigningRoundLimits::new(1, 1, 1, 1, 1, 1).unwrap();
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         constrained,
     )
     .unwrap();
@@ -1057,7 +1057,7 @@ fn frame_entry_expiry_retires_partial_transport_and_allows_a_fresh_scan() {
         Err(VaultNativeStatus::InvalidHandle)
     ));
     let replacement = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1088,7 +1088,7 @@ fn expiry_retires_decoded_and_counted_preparing_boundaries() {
         Err(VaultNativeStatus::Expired)
     ));
     let next = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1130,7 +1130,7 @@ fn expiry_retires_decoded_and_counted_preparing_boundaries() {
     ));
     assert_eq!(cancel_intake(preparing.scan), Ok(()));
     let replacement = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1173,7 +1173,7 @@ fn expiry_retires_receiving_and_hidden_acknowledgement_boundaries() {
     assert_eq!(violations, 0);
     assert_eq!(cancel_intake(scan), Ok(()));
     let replacement = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1201,7 +1201,7 @@ fn expiry_retires_receiving_and_hidden_acknowledgement_boundaries() {
         Err(VaultNativeStatus::Expired)
     ));
     let replacement = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1256,7 +1256,7 @@ fn actual_same_round_transparent_graph_reaches_native_review() {
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::LinkedTransparentParent);
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1275,7 +1275,7 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1302,7 +1302,7 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
     )
     .unwrap();
     let next = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1331,7 +1331,7 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
 fn scan_reservation_keeps_explicit_policy_and_all_six_limits() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
-    let mut policy = SpendPolicyV2::provisional(crate::selected_network());
+    let mut policy = SpendPolicy::provisional(crate::selected_network());
     policy.max_review_cbor_bytes -= 1;
     let explicit_limits = NativeSigningRoundLimits::new(7, 701, 31, 900_001, 700_003, 29).unwrap();
     let begun = scan_begin(policy, explicit_limits).unwrap();
@@ -1359,7 +1359,7 @@ fn nondefault_policy_reaches_core_preparation_as_a_typed_failure() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let mut policy = SpendPolicyV2::provisional(crate::selected_network());
+    let mut policy = SpendPolicy::provisional(crate::selected_network());
     policy.max_review_cbor_bytes = 1;
     let begun = scan_begin(policy, limits()).unwrap();
     feed(begun.scan, &request);
@@ -1400,7 +1400,7 @@ fn direct_preparation_has_no_scan_capability_link() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let round = prepare_round_zero(
         request,
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1423,7 +1423,7 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1448,7 +1448,7 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
         VaultNativeStatus::Ok
     );
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1488,7 +1488,7 @@ fn next_request_exact_replay_returns_same_pair_without_resigning() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1501,7 +1501,7 @@ fn next_request_exact_replay_returns_same_pair_without_resigning() {
         VaultNativeStatus::Ok
     );
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1546,7 +1546,7 @@ fn next_request_replay_expiry_retires_the_composite_before_detach() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1554,7 +1554,7 @@ fn next_request_replay_expiry_retires_the_composite_before_detach() {
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1603,7 +1603,7 @@ fn next_request_replay_budget_fence_retires_after_the_outer_expiry_check() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1611,7 +1611,7 @@ fn next_request_replay_budget_fence_retires_after_the_outer_expiry_check() {
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1666,7 +1666,7 @@ fn next_request_replay_budget_fence_restores_predecessor_after_stage_only_expiry
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1684,7 +1684,7 @@ fn next_request_replay_budget_fence_restores_predecessor_after_stage_only_expiry
         responded.value.deadline
     };
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1740,7 +1740,7 @@ fn next_request_cancel_restores_exact_predecessor() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1768,13 +1768,13 @@ fn next_request_cancel_restores_exact_predecessor() {
     };
 
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     assert!(matches!(
         scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits()
         ),
         Err(VaultNativeStatus::Pending)
@@ -1815,7 +1815,7 @@ fn next_request_receiving_cancel_revokes_publication_until_payload_drain() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1823,7 +1823,7 @@ fn next_request_receiving_cancel_revokes_publication_until_payload_drain() {
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1850,7 +1850,7 @@ fn next_request_receiving_cancel_revokes_publication_until_payload_drain() {
     }
     assert!(matches!(
         scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits()
         ),
         Err(VaultNativeStatus::Pending)
@@ -1870,7 +1870,7 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1878,7 +1878,7 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1891,7 +1891,7 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     assert_eq!(terminal_cancel(terminal), Err(VaultNativeStatus::Pending));
     assert!(matches!(
         scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits()
         ),
         Err(VaultNativeStatus::Pending)
@@ -1903,7 +1903,7 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 0);
     assert_eq!(terminal_cancel(terminal), Ok(()));
     let fresh = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1923,14 +1923,14 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let response = sign_response(first, &selection);
     let _staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1961,7 +1961,7 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
     );
     assert!(matches!(
         scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits()
         ),
         Err(VaultNativeStatus::Pending)
@@ -1976,7 +1976,7 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
     assert_eq!(conceal.join().unwrap(), Err(VaultNativeStatus::Pending));
     assert!(matches!(
         scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits()
         ),
         Err(VaultNativeStatus::ViewingUnavailable)
@@ -1990,7 +1990,7 @@ fn next_request_preparing_conceal_revokes_publication_and_restores_live_prior() 
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -1998,7 +1998,7 @@ fn next_request_preparing_conceal_revokes_publication_and_restores_live_prior() 
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2026,7 +2026,7 @@ fn next_request_preparing_conceal_revokes_publication_and_restores_live_prior() 
     wait_for_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     assert!(matches!(
         scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits()
         ),
         Err(VaultNativeStatus::Pending)
@@ -2046,7 +2046,7 @@ fn next_request_cancel_after_frame_publication_finalizes_closing_on_normal_worke
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2054,7 +2054,7 @@ fn next_request_cancel_after_frame_publication_finalizes_closing_on_normal_worke
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2071,7 +2071,7 @@ fn next_request_cancel_after_frame_publication_finalizes_closing_on_normal_worke
         Err(VaultNativeStatus::ViewingStale)
     ));
     let fresh = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2090,14 +2090,14 @@ fn next_request_frame_reply_fence_retires_predecessor_expiry_without_positive_bu
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     let first = complete_intake(first_scan.scan, &rounds.first);
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2134,7 +2134,7 @@ fn next_request_frame_reply_fence_retires_predecessor_expiry_without_positive_bu
     ));
     assert!(redisplay(response).is_err());
     let fresh = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2147,7 +2147,7 @@ fn next_request_frame_reply_stage_expiry_restores_the_exact_live_predecessor() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2165,7 +2165,7 @@ fn next_request_frame_reply_stage_expiry_restores_the_exact_live_predecessor() {
         responded.value.deadline
     };
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2221,7 +2221,7 @@ fn next_request_stale_frame_reply_cannot_retire_a_later_stage() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2229,7 +2229,7 @@ fn next_request_stale_frame_reply_cannot_retire_a_later_stage() {
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2265,7 +2265,7 @@ fn next_request_stale_frame_reply_cannot_retire_a_later_stage() {
     release_pause(&INTAKE_FRAME_REPLY_PAUSE);
     wait_for_pause(&INTAKE_FRAME_FINAL_FENCE_PAUSE);
     let later = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2290,7 +2290,7 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2298,7 +2298,7 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2328,7 +2328,7 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
     ));
     assert!(matches!(
         scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits()
         ),
         Err(VaultNativeStatus::Pending)
@@ -2339,7 +2339,7 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
     assert!(redisplay(response).is_err());
     assert_eq!(terminal_cancel(terminal), Ok(()));
     let fresh = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2352,7 +2352,7 @@ fn next_request_stage_expiry_restores_live_predecessor_with_original_deadline() 
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2370,7 +2370,7 @@ fn next_request_stage_expiry_restores_live_predecessor_with_original_deadline() 
         value.value.deadline
     };
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2414,7 +2414,7 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2438,7 +2438,7 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
         )
     };
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2502,7 +2502,7 @@ fn next_request_predecessor_expiry_drains_stage_and_response_once() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2510,7 +2510,7 @@ fn next_request_predecessor_expiry_drains_stage_and_response_once() {
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2552,7 +2552,7 @@ fn next_request_precommit_fences_prefer_predecessor_expiry() {
         let selection = install_base_selection();
         let rounds = independent_rounds();
         let first_scan = scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -2560,7 +2560,7 @@ fn next_request_precommit_fences_prefer_predecessor_expiry() {
         let terminal = first.terminal_cancel();
         let response = sign_response(first, &selection);
         let staged = scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -2602,7 +2602,7 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2612,7 +2612,7 @@ fn next_request_final_distinct_round_zero_replaces_only_after_full_preparation()
     let old_response = sign_response(first, &selection);
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2645,7 +2645,7 @@ fn next_request_nonfinal_promotion_counts_predecessor_until_off_lock_drop() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2664,7 +2664,7 @@ fn next_request_nonfinal_promotion_counts_predecessor_until_off_lock_drop() {
     };
     let next = later_request(&rounds);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2692,7 +2692,7 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2716,7 +2716,7 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
     };
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2755,7 +2755,7 @@ fn final_replacement_promotes_untimed_policy_captured_at_scan_admission() {
     );
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2768,7 +2768,7 @@ fn final_replacement_promotes_untimed_policy_captured_at_scan_admission() {
         VaultNativeStatus::Ok
     );
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2804,7 +2804,7 @@ fn final_replacement_promotes_timed_policy_captured_at_scan_admission() {
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2817,7 +2817,7 @@ fn final_replacement_promotes_timed_policy_captured_at_scan_admission() {
         VaultNativeStatus::Ok
     );
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2854,14 +2854,14 @@ fn final_candidate_both_timed_uses_the_later_admission_and_fresh_replacement() {
     );
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     let first = complete_intake(first_scan.scan, &first_request);
     let _response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2899,7 +2899,7 @@ fn final_candidate_replay_survives_expired_fresh_timed_policy() {
     let selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2911,7 +2911,7 @@ fn final_candidate_replay_survives_expired_fresh_timed_policy() {
         VaultNativeStatus::Ok
     );
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2948,7 +2948,7 @@ fn final_candidate_replay_reports_the_predecessor_lifetime_after_classification(
     );
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2961,7 +2961,7 @@ fn final_candidate_replay_reports_the_predecessor_lifetime_after_classification(
         VaultNativeStatus::Ok
     );
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -2989,7 +2989,7 @@ fn expired_fresh_replacement_rolls_back_to_the_eligible_predecessor() {
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3001,7 +3001,7 @@ fn expired_fresh_replacement_rolls_back_to_the_eligible_predecessor() {
         VaultNativeStatus::Ok
     );
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3035,7 +3035,7 @@ fn final_replacement_can_handoff_after_predecessor_expires_during_preparation() 
     );
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3047,7 +3047,7 @@ fn final_replacement_can_handoff_after_predecessor_expires_during_preparation() 
         VaultNativeStatus::Ok
     );
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3106,7 +3106,7 @@ fn final_replacement_scan_survives_expired_timed_predecessor_with_untimed_admiss
     );
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3118,7 +3118,7 @@ fn final_replacement_scan_survives_expired_timed_predecessor_with_untimed_admiss
         VaultNativeStatus::Ok
     );
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3163,7 +3163,7 @@ fn next_request_predecessor_expiry_at_promotion_fence_publishes_nothing() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3172,7 +3172,7 @@ fn next_request_predecessor_expiry_at_promotion_fence_publishes_nothing() {
     let response = sign_response(first, &selection);
     let next = later_request(&rounds);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3212,7 +3212,7 @@ fn next_request_full_identity_classification_rejects_every_partial_match() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3297,7 +3297,7 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
     let selection = install_base_selection();
     let original = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3331,7 +3331,7 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
     )
     .unwrap();
     let rejected = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3363,7 +3363,7 @@ fn next_request_effect_equivalent_replacement_is_reviewed_instead_of_replayed() 
     )
     .unwrap();
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3384,7 +3384,7 @@ fn next_request_delivery_loss_is_pending_while_staged_and_exact_after_rollback()
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3396,7 +3396,7 @@ fn next_request_delivery_loss_is_pending_while_staged_and_exact_after_rollback()
         acknowledgement: response.handle,
     };
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3423,7 +3423,7 @@ fn next_request_promotion_makes_old_and_wrong_delivery_pairs_stale() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3435,7 +3435,7 @@ fn next_request_promotion_makes_old_and_wrong_delivery_pairs_stale() {
         acknowledgement: old.handle,
     };
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3461,7 +3461,7 @@ fn next_request_lifecycle_invalidation_drains_staged_predecessor_and_payload() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3483,7 +3483,7 @@ fn next_request_lifecycle_invalidation_drains_staged_predecessor_and_payload() {
         )
     };
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3512,7 +3512,7 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3539,7 +3539,7 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
         )
     };
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3588,7 +3588,7 @@ pub(crate) fn abi_next_request_successor() -> (
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3597,7 +3597,7 @@ pub(crate) fn abi_next_request_successor() -> (
     let response = sign_response(first, &selection);
     let next = later_request(&rounds);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3613,7 +3613,7 @@ pub(crate) fn abi_next_request_replay() -> (
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3621,7 +3621,7 @@ pub(crate) fn abi_next_request_replay() -> (
     let terminal = first.terminal_cancel();
     let response = sign_response(first, &selection);
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3637,7 +3637,7 @@ pub(crate) fn abi_next_request_replacement() -> (
     let selection = install_base_selection();
     let first_request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3646,7 +3646,7 @@ pub(crate) fn abi_next_request_replacement() -> (
     let response = sign_response(first, &selection);
     let replacement = retained_round_fixture(RetainedRoundCase::SelfPayment).request;
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3658,13 +3658,13 @@ fn malformed_transport_and_concurrent_begin_retire_only_the_exact_scan() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
     assert!(matches!(
         scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits()
         ),
         Err(VaultNativeStatus::Pending)
@@ -3690,7 +3690,7 @@ fn unknown_round_request_family_is_distinct_from_malformed_known_family() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3759,7 +3759,7 @@ fn closed_round_stream_refusal_checks_identity_before_continuation() {
         )
         .unwrap();
         let scan = scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -3812,7 +3812,7 @@ fn removed_version_key_is_invalid_and_unknown_protocol_kind_keeps_status_23() {
         ),
     ] {
         let begun = scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -3862,7 +3862,7 @@ fn hidden_context_close_terminally_retires_active_intake() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_nfkd_hidden_selection();
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3891,7 +3891,7 @@ fn exact_cancel_covers_both_hidden_presentation_boundaries() {
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
 
     let before_stop = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3899,7 +3899,7 @@ fn exact_cancel_covers_both_hidden_presentation_boundaries() {
     assert_eq!(cancel_intake(before_stop.scan), Ok(()));
 
     let before_hidden_ack = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3915,7 +3915,7 @@ fn mixed_request_fragments_fail_closed_without_review_publication() {
     let ordinary = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let transparent = retained_round_fixture(RetainedRoundCase::LinkedTransparentParent).request;
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -3984,7 +3984,7 @@ fn projection_schema3_owned_transparent_member_contains_all_validated_fields() {
     let selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::OrdinaryTransparentInput).request;
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -4057,7 +4057,7 @@ fn projection_failures_publish_no_review_and_drain_before_fresh_intake() {
         ),
     ] {
         let begun = scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -4071,7 +4071,7 @@ fn projection_failures_publish_no_review_and_drain_before_fresh_intake() {
         ));
 
         let replacement = scan_begin(
-            SpendPolicyV2::provisional(crate::selected_network()),
+            SpendPolicy::provisional(crate::selected_network()),
             limits(),
         )
         .unwrap();
@@ -4085,7 +4085,7 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
     let selection = install_base_selection();
     let rounds = independent_rounds();
     let first_scan = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -4112,7 +4112,7 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
         )
     };
     let staged = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -4160,7 +4160,7 @@ fn projection_worker_cannot_publish_after_exact_cancel() {
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -4179,7 +4179,7 @@ fn projection_worker_cannot_publish_after_exact_cancel() {
     assert_eq!(cancel_intake(begun.scan), Ok(()));
 
     let replacement = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -4192,7 +4192,7 @@ fn projection_worker_cannot_publish_after_deadline_retirement() {
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
     let begun = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();
@@ -4228,7 +4228,7 @@ fn projection_worker_cannot_publish_after_deadline_retirement() {
     assert_eq!(cancel_intake(begun.scan), Ok(()));
 
     let replacement = scan_begin(
-        SpendPolicyV2::provisional(crate::selected_network()),
+        SpendPolicy::provisional(crate::selected_network()),
         limits(),
     )
     .unwrap();

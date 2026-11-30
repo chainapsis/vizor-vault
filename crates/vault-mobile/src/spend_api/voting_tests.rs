@@ -54,7 +54,7 @@ fn prepared(f: &fixtures::Fixture) -> rounds::PreparedCustodyFreeRound {
     .unwrap();
     rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(account.network()),
+        SpendPolicy::provisional(account.network()),
         request,
         SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap(),
     )

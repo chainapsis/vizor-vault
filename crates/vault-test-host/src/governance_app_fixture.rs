@@ -14,7 +14,7 @@ use vault_core::{
     native_vault::{VaultDraft, VaultMaterial},
     signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningPurpose},
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 use vault_protocol::{
     Message, UrFragmentEncoder, UrMessageType,
@@ -181,7 +181,7 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
         let request = recoverable::request(f);
         let material = material(f)?;
         let identity = material.process_viewing_identity().map_err(debug_error)?;
-        let policy = SpendPolicyV2::provisional(request.network());
+        let policy = SpendPolicy::provisional(request.network());
         let prepared = identity
             .prepare_signing_round_zero(policy, request.clone(), limits())
             .map_err(debug_error)?;
@@ -292,7 +292,7 @@ pub fn verify_response(case: &str, response: &[u8]) -> Result<CapturedSigningRou
     let context = fixtures::account(f);
     let prepared = rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(request.network()),
+        SpendPolicy::provisional(request.network()),
         request,
         limits(),
     )

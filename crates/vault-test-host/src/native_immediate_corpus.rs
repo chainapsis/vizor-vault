@@ -21,7 +21,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use vault_core::{
     native_vault::VaultDraft,
-    spend_v2::{InputAuthorizationV2, OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendReviewV2},
+    spend::{InputAuthorization, OutputRole, ReviewPool, SpendPolicy, SpendReview},
 };
 use vault_protocol::{ActionSignature, Message, NetworkId, PoolId, ReviewHash, SigningRequest};
 
@@ -260,7 +260,7 @@ pub(crate) struct ValidatedNativeImmediateCase {
     pub(crate) request: SigningRequest,
     pub(crate) review_hash: ReviewHash,
     pub(crate) effect_hash: [u8; 32],
-    pub(crate) review: SpendReviewV2,
+    pub(crate) review: SpendReview,
     pub(crate) signatures: Vec<ActionSignature>,
 }
 
@@ -357,9 +357,9 @@ fn validate_case_bytes(
         "current Immediate account differs"
     );
     let validated = account.validate_member(
-        SpendPolicyV2::provisional(policy_network),
+        SpendPolicy::provisional(policy_network),
         &request,
-        vault_core::spend_v2::SpendScopeV2::Single,
+        vault_core::spend::SpendScope::Single,
     )?;
     ensure_original_continuity(original_bytes, request.pczt())?;
     let response = SigningRoundResponse::decode(response_bytes)?;
@@ -369,7 +369,7 @@ fn validate_case_bytes(
     );
     let prepared = vault_core::signing_round_verification::prepare_round_zero(
         &account,
-        SpendPolicyV2::provisional(policy_network),
+        SpendPolicy::provisional(policy_network),
         round,
         crate::round_fixture::limits(),
     )
@@ -438,7 +438,7 @@ fn ensure_original_continuity(original_bytes: &[u8], compact_bytes: &[u8]) -> Re
 
 fn ensure_immediate_shape(
     case: NativeImmediateCase,
-    review: &vault_core::spend_v2::SpendReviewV2,
+    review: &vault_core::spend::SpendReview,
     captured_json: &[u8],
 ) -> Result<()> {
     let captured: CapturedReview = serde_json::from_slice(captured_json)?;
@@ -461,17 +461,17 @@ fn ensure_immediate_shape(
     );
     ensure!(
         review.inputs.iter().all(|input| match input.authorization {
-            InputAuthorizationV2::Required => {
-                input.pool == ReviewPoolV2::Orchard && input.value_zat == 100_000
+            InputAuthorization::Required => {
+                input.pool == ReviewPool::Orchard && input.value_zat == 100_000
             }
-            InputAuthorizationV2::PreauthorizedDummy => {
-                matches!(input.pool, ReviewPoolV2::Orchard | ReviewPoolV2::Ironwood)
+            InputAuthorization::PreauthorizedDummy => {
+                matches!(input.pool, ReviewPool::Orchard | ReviewPool::Ironwood)
                     && input.value_zat == 0
             }
         }) && review
             .inputs
             .iter()
-            .filter(|input| input.authorization == InputAuthorizationV2::Required)
+            .filter(|input| input.authorization == InputAuthorization::Required)
             .count()
             == case.input_count(),
         "Immediate input set differs"
@@ -480,31 +480,31 @@ fn ensure_immediate_shape(
         review
             .inputs
             .iter()
-            .filter(|input| input.authorization == InputAuthorizationV2::PreauthorizedDummy)
+            .filter(|input| input.authorization == InputAuthorization::PreauthorizedDummy)
             .map(|input| (input.pool, input.value_zat))
             .collect::<Vec<_>>()
-            == vec![(ReviewPoolV2::Ironwood, 0)],
+            == vec![(ReviewPool::Ironwood, 0)],
         "Immediate dummy input differs"
     );
     ensure!(
         review.outputs.len() == 1
-            && review.outputs[0].pool == ReviewPoolV2::Ironwood
-            && review.outputs[0].role == OutputRoleV2::OwnedInternal
+            && review.outputs[0].pool == ReviewPool::Ironwood
+            && review.outputs[0].role == OutputRole::OwnedInternal
             && review.outputs[0].amount_zat == case.migrated_zat(),
         "Immediate output shape differs"
     );
     let orchard_balance = review
         .pool_balances
         .iter()
-        .find(|balance| balance.pool == ReviewPoolV2::Orchard)
+        .find(|balance| balance.pool == ReviewPool::Orchard)
         .context("Immediate Orchard balance is missing")?;
     let ironwood_balance = review
         .pool_balances
         .iter()
-        .find(|balance| balance.pool == ReviewPoolV2::Ironwood)
+        .find(|balance| balance.pool == ReviewPool::Ironwood)
         .context("Immediate Ironwood balance is missing")?;
     let zero_balances = review.pool_balances.iter().filter(|balance| {
-        balance.pool == ReviewPoolV2::Transparent
+        balance.pool == ReviewPool::Transparent
             && balance.input_zat == 0
             && balance.output_zat == 0
             && balance.net_zat == 0
@@ -529,7 +529,7 @@ fn ensure_immediate_shape(
         "captured Immediate output differs"
     );
     let expected_signatures = (0..case.input_count() as u32)
-        .map(|action_index| (ReviewPoolV2::Orchard, action_index))
+        .map(|action_index| (ReviewPool::Orchard, action_index))
         .collect::<Vec<_>>();
     ensure!(
         review
@@ -557,7 +557,7 @@ fn ensure_immediate_shape(
 fn verify_original_signatures(
     original_bytes: &[u8],
     signatures: &[ActionSignature],
-    validated: &vault_core::spend_v2::ValidatedSpendV2,
+    validated: &vault_core::spend::ValidatedSpend,
 ) -> Result<Pczt> {
     let original = Pczt::parse(original_bytes)
         .map_err(|error| anyhow::anyhow!("parse retained original: {error:?}"))?;
@@ -576,7 +576,7 @@ fn verify_original_signatures(
         .iter()
         .enumerate()
         .filter(|(_, action)| action.spend().spend_auth_sig().is_none())
-        .map(|(index, _)| (ReviewPoolV2::Orchard as u8, index as u32))
+        .map(|(index, _)| (ReviewPool::Orchard as u8, index as u32))
         .chain(
             original
                 .ironwood()
@@ -584,7 +584,7 @@ fn verify_original_signatures(
                 .iter()
                 .enumerate()
                 .filter(|(_, action)| action.spend().spend_auth_sig().is_none())
-                .map(|(index, _)| (ReviewPoolV2::Ironwood as u8, index as u32)),
+                .map(|(index, _)| (ReviewPool::Ironwood as u8, index as u32)),
         )
         .collect::<BTreeSet<_>>();
     ensure!(
@@ -595,8 +595,8 @@ fn verify_original_signatures(
         .iter()
         .map(|signature| {
             let pool = match signature.pool {
-                PoolId::Orchard => ReviewPoolV2::Orchard,
-                PoolId::Ironwood => ReviewPoolV2::Ironwood,
+                PoolId::Orchard => ReviewPool::Orchard,
+                PoolId::Ironwood => ReviewPool::Ironwood,
                 _ => anyhow::bail!("unsupported response signature pool"),
             };
             Ok((pool as u8, signature.action_index))
@@ -661,9 +661,9 @@ pub fn verify_and_finalize_case_response(
         let context =
             vault_core::signing_account::SigningAccountContext::from_account_export(&export)?;
         context.validate_member(
-            SpendPolicyV2::provisional(case.network()),
+            SpendPolicy::provisional(case.network()),
             &validated.request,
-            vault_core::spend_v2::SpendScopeV2::Single,
+            vault_core::spend::SpendScope::Single,
         )?
     };
     let signed = verify_original_signatures(

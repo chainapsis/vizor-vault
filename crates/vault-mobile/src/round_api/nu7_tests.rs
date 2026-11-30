@@ -87,7 +87,7 @@ fn sign_and_verify(
     let identity = selection.material.process_viewing_identity().unwrap();
     let prepared = vault_core::signing_round_verification::prepare_round_zero(
         identity.signing_account(),
-        SpendPolicyV2::provisional_exact(crate::selected_network(), branch),
+        SpendPolicy::provisional_exact(crate::selected_network(), branch),
         request,
         vault_core::signing_round_verification::SigningRoundLimits::new(
             64,
@@ -239,7 +239,7 @@ fn native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_author
     assert!(
         vault_core::signing_round_verification::prepare_round_zero(
             identity.signing_account(),
-            SpendPolicyV2::provisional_exact(
+            SpendPolicy::provisional_exact(
                 crate::selected_network(),
                 SupportedConsensusBranch::Nu7
             ),

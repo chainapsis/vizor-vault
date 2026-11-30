@@ -165,7 +165,7 @@ pub fn write_native_producer_request_fixture(
     profile: crate::native_producer_spend_fixture::NativeProducerProfile,
 ) -> Result<()> {
     let fixture = crate::native_producer_spend_fixture::validate_fixture(profile)?;
-    let review = crate::schema2_review::encode(
+    let review = crate::spend_review::encode(
         fixture.validated.review(),
         fixture.validated.review_hash().as_bytes(),
     )?;
@@ -213,7 +213,7 @@ pub fn write_native_corpus_request_fixture(
     case: crate::native_producer_corpus::NativeCorpusCase,
 ) -> Result<()> {
     let fixture = crate::native_producer_corpus::validate_case(case)?;
-    let review = crate::schema2_review::encode(
+    let review = crate::spend_review::encode(
         fixture.validated.review(),
         fixture.validated.review_hash().as_bytes(),
     )?;
@@ -332,7 +332,7 @@ pub fn write_native_immediate_request_fixture(
     case: crate::native_immediate_corpus::NativeImmediateCase,
 ) -> Result<()> {
     let fixture = crate::native_immediate_corpus::validate_case(case)?;
-    let review = crate::schema2_review::encode(&fixture.review, fixture.review_hash.as_bytes())?;
+    let review = crate::spend_review::encode(&fixture.review, fixture.review_hash.as_bytes())?;
     let account_export = case.account_export_bytes()?;
     let request = case.request_bytes();
     create_fresh_directory(destination)?;
@@ -372,7 +372,7 @@ pub fn write_native_immediate_request_fixture(
         .review
         .outputs
         .iter()
-        .find(|output| output.role == vault_core::spend_v2::OutputRoleV2::OwnedInternal)
+        .find(|output| output.role == vault_core::spend::OutputRole::OwnedInternal)
         .context("Immediate owned-internal output is missing")?;
     ensure!(
         fixture.review.outputs.len() == 1

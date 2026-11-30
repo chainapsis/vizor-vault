@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use vault_core::{
     native_vault::VaultDraft,
-    spend_v2::{SpendPolicyV2, SpendReviewV2},
+    spend::{SpendPolicy, SpendReview},
 };
 use vault_protocol::{
     AccountExport, Message, NetworkId, RequestId, SigningRequest, SigningResponse,
@@ -17,7 +17,7 @@ use vault_protocol::{
 pub struct SignedFixture {
     pub account_export: AccountExport,
     pub request: SigningRequest,
-    pub review: SpendReviewV2,
+    pub review: SpendReview,
     pub response: SigningResponse,
     pub finalized: FinalizedTransaction,
     pub account_wire: Vec<u8>,
@@ -58,7 +58,7 @@ pub fn sign_vault_fixture_for_network(
         .process_viewing_identity()
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let prepared = identity
-        .prepare_signing_round_zero(SpendPolicyV2::provisional(network), round.clone(), limits())
+        .prepare_signing_round_zero(SpendPolicy::provisional(network), round.clone(), limits())
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let (_, review, review_hash) = prepared
         .member_reviews_with_hashes()

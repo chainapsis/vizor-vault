@@ -199,7 +199,7 @@ mod tests {
         AccountContext,
         native_vault::{VaultDraft, VaultMaterial, VaultProcessViewingIdentity},
         signing_account::SigningAccountContext,
-        spend_v2::{SpendError, SpendPolicyV2},
+        spend::{SpendError, SpendPolicy},
     };
     use vault_protocol::{NetworkId, RequestId, SigningRequest};
 
@@ -353,9 +353,9 @@ mod tests {
         assert_eq!(
             signing
                 .validate_member(
-                    SpendPolicyV2::provisional(NetworkId::Testnet),
+                    SpendPolicy::provisional(NetworkId::Testnet),
                     &request,
-                    vault_core::spend_v2::SpendScopeV2::Single
+                    vault_core::spend::SpendScope::Single
                 )
                 .err(),
             Some(SpendError::InvalidCommitment(

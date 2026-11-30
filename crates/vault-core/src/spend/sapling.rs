@@ -20,7 +20,7 @@ impl SaplingKeyScope {
     }
 }
 
-impl ValidatedSpendV2 {
+impl ValidatedSpend {
     pub(crate) fn verify_sapling_proof_keys(
         &self,
         keys: &[vault_protocol::ScopedSaplingProofKey],
@@ -42,15 +42,15 @@ impl ValidatedSpendV2 {
         self.verified_facts
             .shielded_inputs
             .iter()
-            .filter(|fact| fact.pool == ReviewPoolV2::Sapling)
+            .filter(|fact| fact.pool == ReviewPool::Sapling)
             .map(|fact| fact_scope(self, fact))
             .collect()
     }
 }
 
 fn fact_scope(
-    validated: &ValidatedSpendV2,
-    fact: &VerifiedShieldedInputFactV2,
+    validated: &ValidatedSpend,
+    fact: &VerifiedShieldedInputFact,
 ) -> Result<SaplingKeyScope, SpendError> {
     let address =
         sapling::PaymentAddress::from_bytes(&fact.recipient).ok_or(SpendError::ReviewBinding)?;
@@ -94,7 +94,7 @@ impl From<pczt::sapling::ParseError> for SpendError {
 #[cfg(feature = "native-vault")]
 pub(super) fn sign_prepared(
     pczt: Pczt,
-    validated: &ValidatedSpendV2,
+    validated: &ValidatedSpend,
     keys: &crate::native_vault::PreparedOperationSigningKeys,
 ) -> Result<(Pczt, Vec<ActionSignature>), SpendError> {
     let scopes = validated.sapling_scopes()?;
@@ -121,7 +121,7 @@ pub(super) fn sign_prepared(
                 .verified_facts
                 .shielded_inputs
                 .iter()
-                .filter(|fact| fact.pool == ReviewPoolV2::Sapling)
+                .filter(|fact| fact.pool == ReviewPool::Sapling)
             {
                 let (key, expected) = match fact_scope(validated, fact)? {
                     SaplingKeyScope::External => {
@@ -191,7 +191,7 @@ fn invalid() -> SpendError {
 }
 
 pub(super) fn analyze(
-    policy: SpendPolicyV2,
+    policy: SpendPolicy,
     pczt: Pczt,
     dfvk: &DiversifiableFullViewingKey,
     sighash: [u8; 32],
@@ -248,7 +248,7 @@ pub(super) fn analyze(
                             spend.spend_auth_sig().as_ref().ok_or_else(invalid)?,
                         )
                         .map_err(|_| invalid())?;
-                    InputAuthorizationV2::PreauthorizedDummy
+                    InputAuthorization::PreauthorizedDummy
                 } else {
                     // Do not rely on verify_nullifier's dummy exception to
                     // establish selected-account ownership, even at zero value.
@@ -262,11 +262,11 @@ pub(super) fn analyze(
                     };
                     spend.verify_nullifier(Some(fvk)).map_err(|_| invalid())?;
                     spend.verify_rk(Some(fvk)).map_err(|_| invalid())?;
-                    result.required.push(SignatureLocationV2 {
-                        pool: ReviewPoolV2::Sapling,
+                    result.required.push(SignatureLocation {
+                        pool: ReviewPool::Sapling,
                         action_index: index as u32,
                     });
-                    InputAuthorizationV2::Required
+                    InputAuthorization::Required
                 };
                 let note = Note::from_parts(
                     recipient,
@@ -287,11 +287,11 @@ pub(super) fn analyze(
                     .input_zat
                     .checked_add(value)
                     .ok_or(SpendError::Overflow)?;
-                if authorization == InputAuthorizationV2::Required {
+                if authorization == InputAuthorization::Required {
                     result
                         .required_input_dependencies
-                        .push(VerifiedShieldedInputFactV2 {
-                            pool: ReviewPoolV2::Sapling,
+                        .push(VerifiedShieldedInputFact {
+                            pool: ReviewPool::Sapling,
                             action_index: index as u32,
                             value_zat: value,
                             recipient: recipient.to_bytes(),
@@ -299,14 +299,14 @@ pub(super) fn analyze(
                             note_commitment: note.cmu().to_bytes(),
                         });
                 }
-                result.inputs.push(SpendInputV2 {
-                    pool: ReviewPoolV2::Sapling,
+                result.inputs.push(SpendInput {
+                    pool: ReviewPool::Sapling,
                     action_index: index as u32,
                     value_zat: value,
                     nullifier: spend.nullifier().0,
                     randomized_key: (*spend.rk()).into(),
                     authorization,
-                    address_source: AddressSourceV2::Standard,
+                    address_source: AddressSource::Standard,
                 });
             }
             if result.input_zat == 0 {
@@ -389,8 +389,8 @@ pub(super) fn analyze(
                     }
                 }
                 let role = match scope {
-                    zip32::Scope::External => OutputRoleV2::OwnedExternalPayment,
-                    zip32::Scope::Internal => OutputRoleV2::OwnedInternal,
+                    zip32::Scope::External => OutputRole::OwnedExternalPayment,
+                    zip32::Scope::Internal => OutputRole::OwnedInternal,
                 };
                 result.output_zat = result
                     .output_zat
@@ -398,8 +398,8 @@ pub(super) fn analyze(
                     .ok_or(SpendError::Overflow)?;
                 result
                     .verified_output_dependencies
-                    .push(VerifiedShieldedOutputFactV2 {
-                        pool: ReviewPoolV2::Sapling,
+                    .push(VerifiedShieldedOutputFact {
+                        pool: ReviewPool::Sapling,
                         action_index: index as u32,
                         value_zat: value,
                         receiver: (value != 0).then_some(recipient.to_bytes()),
@@ -407,16 +407,16 @@ pub(super) fn analyze(
                         note_commitment: output.cmu().to_bytes(),
                     });
                 let memo_kind = match classify_memo(memo).map_err(|_| invalid())? {
-                    MemoKind::Empty => SpendMemoKindV2::Empty,
-                    MemoKind::Text => SpendMemoKindV2::Text,
-                    MemoKind::Arbitrary => SpendMemoKindV2::Arbitrary,
+                    MemoKind::Empty => SpendMemoKind::Empty,
+                    MemoKind::Text => SpendMemoKind::Text,
+                    MemoKind::Arbitrary => SpendMemoKind::Arbitrary,
                 };
-                result.outputs.push(SpendOutputV2 {
-                    pool: ReviewPoolV2::Sapling,
+                result.outputs.push(SpendOutput {
+                    pool: ReviewPool::Sapling,
                     action_index: index as u32,
                     role,
-                    address_kind: AddressKindV2::Sapling,
-                    receiver_kind: ReceiverKindV2::Sapling,
+                    address_kind: AddressKind::Sapling,
+                    receiver_kind: ReceiverKind::Sapling,
                     address: display_address,
                     receiver: recipient.to_bytes().to_vec(),
                     amount_zat: value,
@@ -467,12 +467,12 @@ pub(super) fn require_payment_destinations(
     // Positive Ironwood payments are reviewed normally below. Sapling change,
     // all Orchard outputs and zero-valued shielded padding remain owned.
     for (pool, bundle) in [
-        (ReviewPoolV2::Orchard, pczt.orchard()),
-        (ReviewPoolV2::Ironwood, pczt.ironwood()),
+        (ReviewPool::Orchard, pczt.orchard()),
+        (ReviewPool::Ironwood, pczt.ironwood()),
     ] {
         for action in bundle.actions() {
             let value = action.output().value().ok_or_else(invalid)?;
-            if pool == ReviewPoolV2::Ironwood && value > 0 {
+            if pool == ReviewPool::Ironwood && value > 0 {
                 continue;
             }
             let bytes = action.output().recipient().ok_or_else(invalid)?;
@@ -584,10 +584,10 @@ mod tests {
                 )
                 .unwrap();
                 let validated = validate_fixture_member(
-                    SpendPolicyV2::provisional(network),
+                    SpendPolicy::provisional(network),
                     &request,
                     &account,
-                    SpendScopeV2::Single,
+                    SpendScope::Single,
                 )
                 .unwrap();
                 let mut fresh = FreshVaultSigningContext::from_material(material, None).unwrap();

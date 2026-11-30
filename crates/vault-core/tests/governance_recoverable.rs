@@ -11,7 +11,7 @@ use vault_core::{
     native_vault::{VaultDraft, VaultMaterial, VaultSigningRoundFinishError, VerifiedVaultCustody},
     signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningPurpose},
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 use vault_protocol::{Message, NetworkId, UrMessageType};
 
@@ -92,7 +92,7 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
         let identity = material.process_viewing_identity().unwrap();
         drop(material);
         let request = recoverable::request(f);
-        let policy = SpendPolicyV2::provisional(request.network());
+        let policy = SpendPolicy::provisional(request.network());
         let prepared = identity
             .prepare_signing_round_zero(policy, request.clone(), limits())
             .unwrap();
@@ -156,7 +156,7 @@ fn restored_voting_rejects_another_custody_identity_or_lease_without_a_response(
         let identity = material.process_viewing_identity().unwrap();
         drop(material);
         let request = recoverable::request(f);
-        let policy = SpendPolicyV2::provisional(request.network());
+        let policy = SpendPolicy::provisional(request.network());
         for wrong_material in [false, true] {
             let prepared = identity
                 .prepare_signing_round_zero(policy, request.clone(), limits())

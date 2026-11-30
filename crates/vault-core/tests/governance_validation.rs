@@ -7,7 +7,7 @@ use vault_core::{
         GovernanceContext, PaddingOpening, RealNoteOpening, context_key, validate_delegation,
     },
     signing_account::SigningAccountContext,
-    spend_v2::{SpendPolicyV2, SpendScopeV2},
+    spend::{SpendPolicy, SpendScope},
 };
 
 #[path = "support/governance.rs"]
@@ -63,7 +63,7 @@ fn governance_predicate_matches_all_sdk_pczts_and_original_reference_signatures(
     let mut count = 0;
     for fixture in &FIXTURES {
         let context = account(fixture);
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         let manifest: Value = serde_json::from_str(fixture.manifest).unwrap();
         for i in 0..fixture.pczts.len() {
             let decorated = decorate(fixture, i);
@@ -111,12 +111,12 @@ fn governance_context_free_pczts_are_rejected_as_payments_without_a_fee_floor() 
     for fixture in &FIXTURES {
         let context = account(fixture);
         let _account = context.account_context();
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         for (ordinal, pczt) in fixture.pczts.iter().enumerate() {
             let original = request(&context, pczt.to_vec());
             assert!(validate_delegation(&context, policy, &original).is_err());
             if context
-                .validate_member(policy, &original, SpendScopeV2::Single)
+                .validate_member(policy, &original, SpendScope::Single)
                 .is_ok()
             {
                 accepted.push((context.account_export().network, ordinal));
@@ -238,12 +238,12 @@ fn delegation_with_payment(fixture: &fixture_support::Fixture, dummy: bool) -> V
 
 #[test]
 fn mixed_delegation_action_is_rejected_independently_of_payment_padding_and_expiry() {
-    use vault_core::spend_v2::SpendError;
+    use vault_core::spend::SpendError;
 
     let mut accepted = Vec::new();
     for fixture in FIXTURES.iter().filter(|fixture| fixture.pczts.len() == 2) {
         let context = account(fixture);
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         for (name, raw) in [
             ("payment", delegation_with_payment(fixture, false)),
             ("dummy", delegation_with_payment(fixture, true)),
@@ -287,7 +287,7 @@ fn mixed_delegation_action_is_rejected_independently_of_payment_padding_and_expi
                 Ok(_) => accepted.push((context.account_export().network, "round")),
                 Err(error) => assert_eq!(error, SigningRoundPrepareError::Validation),
             }
-            match context.validate_member(policy, &request, SpendScopeV2::Single) {
+            match context.validate_member(policy, &request, SpendScope::Single) {
                 Ok(_) => accepted.push((context.account_export().network, name)),
                 Err(error) => assert_eq!(
                     error,
@@ -315,9 +315,9 @@ fn ordinary_payment_action_remains_admitted_when_delegation_action_is_removed() 
         let payment = request(&context, raw_pczt(wire));
         let validated = context
             .validate_member(
-                SpendPolicyV2::provisional(context.account_export().network),
+                SpendPolicy::provisional(context.account_export().network),
                 &payment,
-                SpendScopeV2::Single,
+                SpendScope::Single,
             )
             .unwrap();
         assert_eq!(validated.review().fee_zat, 0);
@@ -338,11 +338,11 @@ fn current_member_policy_rejects_context_free_delegations_at_the_exact_branch() 
             // accidental mismatch between the test policy and its fixture.
             let branch =
                 SupportedConsensusBranch::try_from(*pczt.global().consensus_branch_id()).unwrap();
-            let policy = SpendPolicyV2::provisional_exact(context.account_export().network, branch);
+            let policy = SpendPolicy::provisional_exact(context.account_export().network, branch);
             let payment = request(&context, raw.to_vec());
             assert!(
                 context
-                    .validate_member(policy, &payment, SpendScopeV2::Single)
+                    .validate_member(policy, &payment, SpendScope::Single)
                     .is_err()
             );
             count += 1;
@@ -353,11 +353,11 @@ fn current_member_policy_rejects_context_free_delegations_at_the_exact_branch() 
 
 #[test]
 fn plaintext_and_reencoded_delegations_are_not_payments() {
-    use vault_core::spend_v2::SpendError;
+    use vault_core::spend::SpendError;
 
     for fixture in &FIXTURES {
         let context = account(fixture);
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         for raw in fixture.pczts {
             let mut wire = json_pczt(raw);
             // Revealing a known memo and retaining the canonical recipient
@@ -366,7 +366,7 @@ fn plaintext_and_reencoded_delegations_are_not_payments() {
                 serde_json::json!({"MemoPlaintext": b"Public test delegation memo".as_slice()});
             let payment = request(&context, raw_pczt(wire));
             assert!(matches!(
-                context.validate_member(policy, &payment, SpendScopeV2::Single),
+                context.validate_member(policy, &payment, SpendScope::Single),
                 Err(SpendError::UnsupportedShape("delegation-shaped payment"))
             ));
         }
@@ -378,7 +378,7 @@ fn governance_context_free_payment_is_refused_before_it_can_authorize_a_signatur
     let mut checked = 0;
     for fixture in &FIXTURES {
         let context = account(fixture);
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         for (ordinal, raw) in fixture.pczts.iter().enumerate() {
             let delegation = request(&context, decorate(fixture, ordinal));
             let governance = validate_delegation(&context, policy, &delegation).unwrap();
@@ -389,8 +389,8 @@ fn governance_context_free_payment_is_refused_before_it_can_authorize_a_signatur
             );
             let payment = request(&context, raw.to_vec());
             assert!(matches!(
-                context.validate_member(policy, &payment, SpendScopeV2::Single),
-                Err(vault_core::spend_v2::SpendError::UnsupportedShape(
+                context.validate_member(policy, &payment, SpendScope::Single),
+                Err(vault_core::spend::SpendError::UnsupportedShape(
                     "delegation-shaped payment"
                 ))
             ));
@@ -404,7 +404,7 @@ fn governance_context_free_payment_is_refused_before_it_can_authorize_a_signatur
 fn governance_predicate_rejects_nominal_action_derivation_and_verification_mutations() {
     let f = &FIXTURES[0];
     let paired = account(f);
-    let policy = SpendPolicyV2::provisional(paired.account_export().network);
+    let policy = SpendPolicy::provisional(paired.account_export().network);
     let original = json_pczt(&decorate(f, 0));
     let mut cases: Vec<(&str, Value)> = Vec::new();
     for (label, pointer, value) in [
@@ -488,7 +488,7 @@ fn governance_predicate_binds_full_hotkey_receiver_not_only_its_x_coordinate() {
     use zcash_protocol::consensus::NetworkType;
     let f = &FIXTURES[0];
     let paired = account(f);
-    let policy = SpendPolicyV2::provisional(paired.account_export().network);
+    let policy = SpendPolicy::provisional(paired.account_export().network);
     let m: Value = serde_json::from_str(f.manifest).unwrap();
     let mut receiver: [u8; 43] = bytes(&m["hotkey_raw_address_hex"]);
     receiver[42] ^= 0x80;
@@ -511,7 +511,7 @@ fn governance_predicate_binds_full_hotkey_receiver_not_only_its_x_coordinate() {
 fn governance_predicate_rejects_witness_mutations_and_keeps_snapshot_request_binding_separate() {
     let f = &FIXTURES[0];
     let paired = account(f);
-    let policy = SpendPolicyV2::provisional(paired.account_export().network);
+    let policy = SpendPolicy::provisional(paired.account_export().network);
     let m: Value = serde_json::from_str(f.manifest).unwrap();
     let original = validate_delegation(&paired, policy, &request(&paired, decorate(f, 0))).unwrap();
     for changed_field in 0..4 {
@@ -570,7 +570,7 @@ fn governance_predicate_checks_review_and_input_bounds_before_buffer_allocation(
     use vault_core::governance::GovernanceValidationError;
     let f = &FIXTURES[0];
     let paired = account(f);
-    let mut policy = SpendPolicyV2::provisional(paired.account_export().network);
+    let mut policy = SpendPolicy::provisional(paired.account_export().network);
     let request = request(&paired, decorate(f, 0));
     let valid = validate_delegation(&paired, policy, &request).unwrap();
     let length = valid.canonical_review_bytes().unwrap().len();
@@ -595,7 +595,7 @@ fn governance_predicate_rejects_stale_digest_wrong_account_network_and_snapshot_
     use vault_protocol::{AccountCommitment, NetworkId as Network};
     let f = &FIXTURES[0];
     let paired = account(f);
-    let policy = SpendPolicyV2::provisional(Network::Mainnet);
+    let policy = SpendPolicy::provisional(Network::Mainnet);
     let mut stale = request(&paired, decorate(f, 0));
     stale.request_id = RequestId::new([0x52; 32]);
     assert!(matches!(
@@ -644,7 +644,7 @@ fn governance_predicate_binds_exposed_memo_to_exact_round_and_raw_amount() {
     use vault_core::governance::GovernanceValidationError as Error;
     let f = &FIXTURES[0];
     let paired = account(f);
-    let policy = SpendPolicyV2::provisional(paired.account_export().network);
+    let policy = SpendPolicy::provisional(paired.account_export().network);
     let m: Value = serde_json::from_str(f.manifest).unwrap();
     let witness = context(&m, &m["bundles"][0]);
     let raw_value = m["bundles"][0]["raw_bundle_weight_zatoshi"]
@@ -686,7 +686,7 @@ fn governance_predicate_rejects_duplicate_local_note_facts_before_action_verific
     use vault_core::governance::GovernanceValidationError as Error;
     let f = &FIXTURES[1];
     let paired = account(f);
-    let policy = SpendPolicyV2::provisional(paired.account_export().network);
+    let policy = SpendPolicy::provisional(paired.account_export().network);
     let m: Value = serde_json::from_str(f.manifest).unwrap();
     let mut witness = context(&m, &m["bundles"][0]);
     witness.real_notes[1] = witness.real_notes[0].clone();
@@ -718,12 +718,12 @@ fn governance_exact_policy_tracks_snapshot_branch_at_common4_activation_boundari
             let raw = synthetic_branch_snapshot_pczt(fixture, u32::from(BranchId::Nu6_3), height);
             let nu6_3_result = validate_delegation(
                 &account,
-                SpendPolicyV2::provisional_exact(network, SupportedConsensusBranch::Nu6_3),
+                SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu6_3),
                 &request(&account, raw.clone()),
             );
             let nu7_result = validate_delegation(
                 &account,
-                SpendPolicyV2::provisional_exact(network, SupportedConsensusBranch::Nu7),
+                SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu7),
                 &request(&account, raw),
             );
             if height < activation {
@@ -775,7 +775,7 @@ fn synthetic_not_production_voting_nu7_dispatch_requires_snapshot_pczt_policy_tr
                         synthetic_branch_snapshot_pczt(fixture, u32::from(pczt_branch), height);
                     let result = validate_delegation(
                         &account,
-                        SpendPolicyV2::provisional_exact(network, policy_branch),
+                        SpendPolicy::provisional_exact(network, policy_branch),
                         &request(&account, raw),
                     );
                     if pczt_branch == snapshot_branch && policy_branch == snapshot_branch {
@@ -794,7 +794,7 @@ fn synthetic_not_production_voting_nu7_dispatch_requires_snapshot_pczt_policy_tr
         assert!(matches!(
             validate_delegation(
                 &account,
-                SpendPolicyV2::provisional_exact(network, SupportedConsensusBranch::Nu7),
+                SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu7),
                 &request(&account, unknown),
             ),
             Err(GovernanceValidationError::Snapshot)
@@ -804,7 +804,7 @@ fn synthetic_not_production_voting_nu7_dispatch_requires_snapshot_pczt_policy_tr
             synthetic_branch_snapshot_pczt(fixture, u32::from(BranchId::Nu7), activation);
         let validated = validate_delegation(
             &account,
-            SpendPolicyV2::provisional_exact(network, SupportedConsensusBranch::Nu7),
+            SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu7),
             &request(&account, synthetic_nu7),
         )
         .unwrap();

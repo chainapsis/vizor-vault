@@ -72,7 +72,7 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
         ("proven.pczt", fixture.proven_pczt),
         (
             "review.json",
-            crate::schema2_review::encode(&signed.review, signed.response.review_hash.as_bytes())?,
+            crate::spend_review::encode(&signed.review, signed.response.review_hash.as_bytes())?,
         ),
         ("transaction.bin", signed.finalized.bytes),
     ];
@@ -115,7 +115,7 @@ pub fn write_network_fixture(destination: &Path, network: NetworkId) -> Result<(
     let fixture = build_vault_fixture_for_network(network)?;
     let signed = sign_vault_fixture_for_network(&fixture, network)?;
     let review =
-        crate::schema2_review::encode(&signed.review, signed.response.review_hash.as_bytes())?;
+        crate::spend_review::encode(&signed.review, signed.response.review_hash.as_bytes())?;
     let frames = request_frames(&signed.request_wire)?;
     let receive =
         crate::receive_fixture::fixture_for_network(network, &signed.account_wire, &review)?;

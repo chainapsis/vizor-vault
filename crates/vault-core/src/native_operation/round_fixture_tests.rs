@@ -14,7 +14,7 @@ use vault_protocol::{
 
 use crate::{
     native_vault::{VaultDraft, VaultMaterial, process_viewing_identity_from_raw_seed_for_test},
-    spend_v2::{ReviewPoolV2, SpendPolicyV2, bundle_sign_observer, reset_bundle_sign_observer},
+    spend::{ReviewPool, SpendPolicy, bundle_sign_observer, reset_bundle_sign_observer},
 };
 
 #[test]
@@ -34,7 +34,7 @@ fn shielded_complete_zero_display_fact_preserves_legacy_round_binding() {
     .unwrap();
     let prepared = identity
         .prepare_signing_round_zero(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
+            SpendPolicy::provisional(NetworkId::Testnet),
             one_member_round(request),
             limits(),
         )
@@ -47,7 +47,7 @@ fn shielded_complete_zero_display_fact_preserves_legacy_round_binding() {
             .unwrap()
             .outputs
             .iter()
-            .any(|output| { output.pool != ReviewPoolV2::Transparent && output.amount_zat == 0 })
+            .any(|output| { output.pool != ReviewPool::Transparent && output.amount_zat == 0 })
     );
     crate::wire_binding_vectors::assert_vector(
         "zero-output-aggregate-binding",
@@ -220,10 +220,10 @@ fn assert_complete_response(
                 .iter()
                 .map(|location| {
                     let pool = match location.pool {
-                        ReviewPoolV2::Transparent => PoolId::Transparent,
-                        ReviewPoolV2::Orchard => PoolId::Orchard,
-                        ReviewPoolV2::Ironwood => PoolId::Ironwood,
-                        ReviewPoolV2::Sapling => panic!("Sapling is not admitted"),
+                        ReviewPool::Transparent => PoolId::Transparent,
+                        ReviewPool::Orchard => PoolId::Orchard,
+                        ReviewPool::Ironwood => PoolId::Ironwood,
+                        ReviewPool::Sapling => panic!("Sapling is not admitted"),
                     };
                     (pool, location.action_index)
                 })
@@ -383,7 +383,7 @@ fn public_bip39_vault_completes_all_retained_native_producer_rounds() {
 
         let prepared = identity
             .prepare_signing_round_zero(
-                SpendPolicyV2::provisional(case.network),
+                SpendPolicy::provisional(case.network),
                 one_member_round(request),
                 limits(),
             )
@@ -407,7 +407,7 @@ fn public_bip39_vault_preserves_finish_resource_classification() {
     let identity = material.process_viewing_identity().unwrap();
     let prepared = identity
         .prepare_signing_round_zero(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
+            SpendPolicy::provisional(NetworkId::Testnet),
             one_member_round(request),
             limits(),
         )
@@ -478,7 +478,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     let edge = request.manifest().unwrap().edges()[0].clone();
     let prepared = identity
         .prepare_signing_round_zero(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
+            SpendPolicy::provisional(NetworkId::Testnet),
             request.clone(),
             limits(),
         )
@@ -510,7 +510,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
     for failing in 0..2 {
         let mut prepared = identity
             .prepare_signing_round_zero(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
+                SpendPolicy::provisional(NetworkId::Testnet),
                 request.clone(),
                 limits(),
             )
@@ -605,13 +605,13 @@ fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() 
     let material = public_vault(NetworkId::Testnet);
     let identity = material.process_viewing_identity().unwrap();
     let result = identity.signing_account().validate_member(
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         request.children()[0].request(),
-        crate::spend_v2::SpendScopeV2::Single,
+        crate::spend::SpendScope::Single,
     );
     assert!(matches!(
         result,
-        Err(crate::spend_v2::SpendError::UnsupportedShape(
+        Err(crate::spend::SpendError::UnsupportedShape(
             "TEX transparent-only source"
         ))
     ));
@@ -619,7 +619,7 @@ fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() 
     assert!(
         identity
             .prepare_signing_round_zero(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
+                SpendPolicy::provisional(NetworkId::Testnet),
                 request,
                 limits(),
             )
@@ -691,7 +691,7 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
         let material = public_vault(linked.network());
         let identity = material.process_viewing_identity().unwrap();
         let result = identity.prepare_signing_round_zero(
-            SpendPolicyV2::provisional(linked.network()),
+            SpendPolicy::provisional(linked.network()),
             round_zero,
             limits(),
         );
@@ -736,7 +736,7 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
             skip_next_prepare_future_parent_guard_for_test();
             let prepared = identity
                 .prepare_signing_round_zero(
-                    SpendPolicyV2::provisional(linked.network()),
+                    SpendPolicy::provisional(linked.network()),
                     round_zero,
                     limits(),
                 )

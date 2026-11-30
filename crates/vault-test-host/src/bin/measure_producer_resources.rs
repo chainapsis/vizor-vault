@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::{
     AccountContext,
-    spend_v2::{OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2},
+    spend::{OutputRole, ReviewPool, SpendPolicy, SpendScope, ValidatedSpend},
 };
 use vault_protocol::{
     ActionSignature, DEFAULT_FRAGMENT_DATA_BYTES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, Message,
@@ -280,7 +280,7 @@ fn request_kind(message: &Message) -> Option<&'static str> {
 
 struct UnifiedNode {
     request: vault_protocol::SigningRequest,
-    validated: ValidatedSpendV2,
+    validated: ValidatedSpend,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -498,9 +498,9 @@ fn inspect_unified_fixture(
             &current_account_export,
         )?
         .validate_member(
-            SpendPolicyV2::provisional(current_request.network),
+            SpendPolicy::provisional(current_request.network),
             &current_request,
-            SpendScopeV2::Single,
+            SpendScope::Single,
         )
         .with_context(|| format!("validate retained node {}", node.local_pczt_index))?;
         ensure!(
@@ -656,7 +656,7 @@ fn derive_edges(nodes: &[UnifiedNode]) -> Result<Vec<MeasuredEdge>> {
             let Some(role) = output.role() else {
                 continue;
             };
-            if role == OutputRoleV2::ExternalPayment {
+            if role == OutputRole::ExternalPayment {
                 continue;
             }
             let pool = review_pool_id(output.pool())?;
@@ -853,7 +853,7 @@ fn measure_round(
     let response_bytes = response.encode()?;
     let response_transport = round_response_transport(&response)?;
 
-    let policy = SpendPolicyV2::provisional(manifest.network());
+    let policy = SpendPolicy::provisional(manifest.network());
     let pczt_bytes = nodes[start..end]
         .iter()
         .map(|node| node.request.pczt().len())
@@ -1008,21 +1008,21 @@ fn measurement_operation_id(manifest: &FileDescriptor, fixture: &str) -> Logical
     LogicalOperationId::new(hash.finalize().into())
 }
 
-fn review_pool_id(pool: ReviewPoolV2) -> Result<PoolId> {
+fn review_pool_id(pool: ReviewPool) -> Result<PoolId> {
     match pool {
-        ReviewPoolV2::Transparent => Ok(PoolId::Transparent),
-        ReviewPoolV2::Orchard => Ok(PoolId::Orchard),
-        ReviewPoolV2::Ironwood => Ok(PoolId::Ironwood),
-        ReviewPoolV2::Sapling => anyhow::bail!("Sapling is unsupported"),
+        ReviewPool::Transparent => Ok(PoolId::Transparent),
+        ReviewPool::Orchard => Ok(PoolId::Orchard),
+        ReviewPool::Ironwood => Ok(PoolId::Ironwood),
+        ReviewPool::Sapling => anyhow::bail!("Sapling is unsupported"),
     }
 }
 
-fn review_pool_name(pool: ReviewPoolV2) -> &'static str {
+fn review_pool_name(pool: ReviewPool) -> &'static str {
     match pool {
-        ReviewPoolV2::Transparent => "Transparent",
-        ReviewPoolV2::Sapling => "Sapling",
-        ReviewPoolV2::Orchard => "Orchard",
-        ReviewPoolV2::Ironwood => "Ironwood",
+        ReviewPool::Transparent => "Transparent",
+        ReviewPool::Sapling => "Sapling",
+        ReviewPool::Orchard => "Orchard",
+        ReviewPool::Ironwood => "Ironwood",
     }
 }
 

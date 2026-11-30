@@ -24,7 +24,7 @@ use pczt::{
 use sha2::{Digest, Sha256};
 use vault_core::{
     AccountContext,
-    spend_v2::{OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2},
+    spend::{OutputRole, ReviewPool, SpendPolicy, SpendScope, ValidatedSpend},
 };
 use vault_protocol::{
     ActionSignature, Message, NetworkId, PoolId, SigningRequest, SigningResponse,
@@ -56,7 +56,7 @@ const FROZEN_EFFECT: [u8; 32] = [
 struct LoadedNode {
     original: Vec<u8>,
     request: SigningRequest,
-    validated: ValidatedSpendV2,
+    validated: ValidatedSpend,
 }
 
 #[derive(Clone)]
@@ -164,9 +164,9 @@ fn load_node(
     )
     .unwrap()
     .validate_member(
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         &request,
-        SpendScopeV2::Single,
+        SpendScope::Single,
     )
     .unwrap();
     LoadedNode {
@@ -185,15 +185,12 @@ fn cmx_leaf(bytes: &[u8; 32]) -> MerkleHashOrchard {
     MerkleHashOrchard::from_cmx(&decoded_cmx(bytes))
 }
 
-fn synthetic_checkpoints(
-    parent: &ValidatedSpendV2,
-    child: &ValidatedSpendV2,
-) -> SyntheticCheckpoints {
+fn synthetic_checkpoints(parent: &ValidatedSpend, child: &ValidatedSpend) -> SyntheticCheckpoints {
     let positive_inputs = child
         .verified_facts()
         .shielded_inputs()
         .iter()
-        .filter(|input| input.pool() == ReviewPoolV2::Orchard && input.value_zat() > 0)
+        .filter(|input| input.pool() == ReviewPool::Orchard && input.value_zat() > 0)
         .collect::<Vec<_>>();
     assert_eq!(positive_inputs.len(), 1);
     let input = positive_inputs[0];
@@ -201,7 +198,7 @@ fn synthetic_checkpoints(
         .verified_facts()
         .shielded_outputs()
         .iter()
-        .filter(|output| output.pool() == ReviewPoolV2::Orchard)
+        .filter(|output| output.pool() == ReviewPool::Orchard)
         .collect::<Vec<_>>();
     outputs.sort_by_key(|output| output.action_index());
     assert!(!outputs.is_empty());
@@ -219,7 +216,7 @@ fn synthetic_checkpoints(
                 && output.receiver() == Some(input.recipient())
                 && matches!(
                     output.role(),
-                    Some(OutputRoleV2::OwnedExternalPayment | OutputRoleV2::OwnedInternal)
+                    Some(OutputRole::OwnedExternalPayment | OutputRole::OwnedInternal)
                 )
         })
         .collect::<Vec<_>>();
@@ -344,7 +341,7 @@ fn sign_child(child: LoadedNode) -> SigningResponse {
     assert_eq!(child.validated.review().fee_zat, 15_000);
     assert!(
         child.validated.review().outputs.iter().any(|output| {
-            output.pool == ReviewPoolV2::Ironwood && output.amount_zat == 1_000_000
+            output.pool == ReviewPool::Ironwood && output.amount_zat == 1_000_000
         })
     );
     let review_hash = *child.validated.review_hash();
@@ -358,10 +355,10 @@ fn sign_child(child: LoadedNode) -> SigningResponse {
         pczt::roles::signer::Signer::new(Pczt::parse(child.request.pczt()).unwrap()).unwrap();
     for location in child.validated.required_signatures() {
         match location.pool {
-            ReviewPoolV2::Orchard => signer
+            ReviewPool::Orchard => signer
                 .sign_orchard(location.action_index as usize, &ask)
                 .unwrap(),
-            ReviewPoolV2::Ironwood => signer
+            ReviewPool::Ironwood => signer
                 .sign_ironwood(location.action_index as usize, &ask)
                 .unwrap(),
             _ => panic!("shielded synthetic child"),
@@ -374,14 +371,14 @@ fn sign_child(child: LoadedNode) -> SigningResponse {
         .iter()
         .map(|location| {
             let actions = match location.pool {
-                ReviewPoolV2::Orchard => signed.orchard().actions(),
-                ReviewPoolV2::Ironwood => signed.ironwood().actions(),
+                ReviewPool::Orchard => signed.orchard().actions(),
+                ReviewPool::Ironwood => signed.ironwood().actions(),
                 _ => unreachable!(),
             };
             ActionSignature {
                 pool: match location.pool {
-                    ReviewPoolV2::Orchard => PoolId::Orchard,
-                    ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                    ReviewPool::Orchard => PoolId::Orchard,
+                    ReviewPool::Ironwood => PoolId::Ironwood,
                     _ => unreachable!(),
                 },
                 action_index: location.action_index,
@@ -599,12 +596,12 @@ fn actual_request_shape_and_nullifier_assignment_substitutions_fail_closed() {
         response
             .signatures
             .iter()
-            .map(|signature| vault_core::spend_v2::SignatureLocationV2 {
+            .map(|signature| vault_core::spend::SignatureLocation {
                 pool: match signature.pool {
-                    PoolId::Orchard => ReviewPoolV2::Orchard,
-                    PoolId::Ironwood => ReviewPoolV2::Ironwood,
-                    PoolId::Transparent => ReviewPoolV2::Transparent,
-                    PoolId::Sapling => ReviewPoolV2::Sapling,
+                    PoolId::Orchard => ReviewPool::Orchard,
+                    PoolId::Ironwood => ReviewPool::Ironwood,
+                    PoolId::Transparent => ReviewPool::Transparent,
+                    PoolId::Sapling => ReviewPool::Sapling,
                 },
                 action_index: signature.action_index,
             })

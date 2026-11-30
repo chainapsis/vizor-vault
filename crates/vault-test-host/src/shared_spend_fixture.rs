@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path};
 use vault_core::{
     signing_account::SigningAccountContext, signing_round_verification::prepare_round_zero,
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 use vault_protocol::signing_round::{SigningRoundRequest, SigningRoundResponse};
 use vault_protocol::{Message, NetworkId, SigningResponse};
@@ -42,7 +42,7 @@ pub fn verify_response_for_network(
     ensure!(round.children().len() == 1, "single member fixture");
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(network),
+        SpendPolicy::provisional(network),
         round.clone(),
         crate::round_fixture::limits(),
     )

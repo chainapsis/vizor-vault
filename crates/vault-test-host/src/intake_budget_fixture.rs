@@ -233,7 +233,7 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
     let source = NativeImmediateCase::TestnetSeventeen;
     let validated = native_immediate_corpus::validate_case(source)?;
     let expected_review =
-        crate::schema2_review::encode(&validated.review, validated.review_hash.as_bytes())?;
+        crate::spend_review::encode(&validated.review, validated.review_hash.as_bytes())?;
 
     fs::create_dir(destination).context("intake-budget fixture destination must be fresh")?;
     fs::write(destination.join("request.cbor"), source.request_bytes())?;

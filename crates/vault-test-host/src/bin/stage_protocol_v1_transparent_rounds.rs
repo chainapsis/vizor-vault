@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use vault_core::{
     native_operation::NativeSigningRoundLimits,
     native_vault::{VaultDraft, VaultMaterial},
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 use vault_protocol::{
     Message, NetworkId, ReviewHash, SigningResponse, UrMessageType, encode_ur_fragments,
@@ -171,7 +171,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         .map_err(|_| anyhow::anyhow!("{label}: derive process viewing identity"))?;
     let prepared = identity
         .prepare_signing_round_zero(
-            SpendPolicyV2::provisional(network),
+            SpendPolicy::provisional(network),
             request.clone(),
             round_limits()?,
         )

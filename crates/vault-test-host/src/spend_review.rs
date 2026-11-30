@@ -4,18 +4,18 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use vault_core::{
     ReviewNetwork,
-    spend_v2::{
-        ActionCountV2, AddressKindV2, InputAuthorizationV2, OpaqueZeroOutputCountV2, OutputRoleV2,
-        PoolBalanceV2, ReceiverKindV2, ReviewPoolV2, SignatureLocationV2, SpendMemoKindV2,
-        SpendReviewV2, SpendScopeV2,
+    spend::{
+        ActionCount, AddressKind, InputAuthorization, OpaqueZeroOutputCount, OutputRole,
+        PoolBalance, ReceiverKind, ReviewPool, SignatureLocation, SpendMemoKind, SpendReview,
+        SpendScope,
     },
 };
 
 const MAX_REVIEW_JSON_BYTES: usize = 128 * 1024;
 
-pub(crate) fn encode(review: &SpendReviewV2, review_hash: &[u8; 32]) -> Result<Vec<u8>> {
+pub(crate) fn encode(review: &SpendReview, review_hash: &[u8; 32]) -> Result<Vec<u8>> {
     ensure!(
-        matches!(review.scope, SpendScopeV2::Single),
+        matches!(review.scope, SpendScope::Single),
         "native corpus UI fixture only accepts single spends"
     );
     let inputs = review
@@ -92,61 +92,61 @@ pub(crate) fn encode(review: &SpendReviewV2, review_hash: &[u8; 32]) -> Result<V
     Ok(bytes)
 }
 
-fn pool(value: ReviewPoolV2) -> &'static str {
+fn pool(value: ReviewPool) -> &'static str {
     match value {
-        ReviewPoolV2::Transparent => "transparent",
-        ReviewPoolV2::Sapling => "sapling",
-        ReviewPoolV2::Orchard => "orchard",
-        ReviewPoolV2::Ironwood => "ironwood",
+        ReviewPool::Transparent => "transparent",
+        ReviewPool::Sapling => "sapling",
+        ReviewPool::Orchard => "orchard",
+        ReviewPool::Ironwood => "ironwood",
     }
 }
 
-fn authorization(value: InputAuthorizationV2) -> &'static str {
+fn authorization(value: InputAuthorization) -> &'static str {
     match value {
-        InputAuthorizationV2::Required => "required",
-        InputAuthorizationV2::PreauthorizedDummy => "preauthorized_dummy",
+        InputAuthorization::Required => "required",
+        InputAuthorization::PreauthorizedDummy => "preauthorized_dummy",
     }
 }
 
-fn output_role(value: OutputRoleV2) -> &'static str {
+fn output_role(value: OutputRole) -> &'static str {
     match value {
-        OutputRoleV2::ExternalPayment => "external_payment",
-        OutputRoleV2::OwnedExternalPayment => "owned_external_payment",
-        OutputRoleV2::OwnedInternal => "owned_internal",
+        OutputRole::ExternalPayment => "external_payment",
+        OutputRole::OwnedExternalPayment => "owned_external_payment",
+        OutputRole::OwnedInternal => "owned_internal",
     }
 }
 
-fn address_kind(value: AddressKindV2) -> &'static str {
+fn address_kind(value: AddressKind) -> &'static str {
     match value {
-        AddressKindV2::Unified => "unified",
-        AddressKindV2::Sapling => "sapling",
-        AddressKindV2::Transparent => "transparent",
-        AddressKindV2::Tex => "tex",
+        AddressKind::Unified => "unified",
+        AddressKind::Sapling => "sapling",
+        AddressKind::Transparent => "transparent",
+        AddressKind::Tex => "tex",
     }
 }
 
-fn receiver_kind(value: ReceiverKindV2) -> &'static str {
+fn receiver_kind(value: ReceiverKind) -> &'static str {
     match value {
-        ReceiverKindV2::Transparent => "transparent",
-        ReceiverKindV2::Sapling => "sapling",
-        ReceiverKindV2::Orchard => "orchard",
+        ReceiverKind::Transparent => "transparent",
+        ReceiverKind::Sapling => "sapling",
+        ReceiverKind::Orchard => "orchard",
     }
 }
 
-fn memo_kind(value: SpendMemoKindV2) -> &'static str {
+fn memo_kind(value: SpendMemoKind) -> &'static str {
     match value {
-        SpendMemoKindV2::None => "none",
-        SpendMemoKindV2::Empty => "empty",
-        SpendMemoKindV2::Text => "text",
-        SpendMemoKindV2::Arbitrary => "arbitrary",
+        SpendMemoKind::None => "none",
+        SpendMemoKind::Empty => "empty",
+        SpendMemoKind::Text => "text",
+        SpendMemoKind::Arbitrary => "arbitrary",
     }
 }
 
-fn signature_json(value: &SignatureLocationV2) -> Value {
+fn signature_json(value: &SignatureLocation) -> Value {
     json!({"pool": pool(value.pool), "action_index": value.action_index})
 }
 
-fn balance_json(value: &PoolBalanceV2) -> Value {
+fn balance_json(value: &PoolBalance) -> Value {
     json!({
         "pool": pool(value.pool),
         "input_zat": value.input_zat,
@@ -155,10 +155,10 @@ fn balance_json(value: &PoolBalanceV2) -> Value {
     })
 }
 
-fn action_json(value: &ActionCountV2) -> Value {
+fn action_json(value: &ActionCount) -> Value {
     json!({"pool": pool(value.pool), "actions": value.actions})
 }
 
-fn opaque_zero_output_json(value: &OpaqueZeroOutputCountV2) -> Value {
+fn opaque_zero_output_json(value: &OpaqueZeroOutputCount) -> Value {
     json!({"pool": pool(value.pool), "count": value.count})
 }

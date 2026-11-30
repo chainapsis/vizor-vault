@@ -5,13 +5,13 @@
 //! PCZT so a later native graph validator does not need to reparse or correlate
 //! review arrays supplied by a host.
 
-use crate::spend_v2::{OutputRoleV2, ReviewPoolV2};
+use crate::spend::{OutputRole, ReviewPool};
 use crate::transparent_inputs::{ReviewedTransparentInput, ReviewedTransparentOutput};
 
 /// One owned shielded input that requires this signer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VerifiedShieldedInputFactV2 {
-    pub(crate) pool: ReviewPoolV2,
+pub struct VerifiedShieldedInputFact {
+    pub(crate) pool: ReviewPool,
     pub(crate) action_index: u32,
     pub(crate) value_zat: u64,
     pub(crate) recipient: [u8; 43],
@@ -19,8 +19,8 @@ pub struct VerifiedShieldedInputFactV2 {
     pub(crate) note_commitment: [u8; 32],
 }
 
-impl VerifiedShieldedInputFactV2 {
-    pub fn pool(&self) -> ReviewPoolV2 {
+impl VerifiedShieldedInputFact {
+    pub fn pool(&self) -> ReviewPool {
         self.pool
     }
 
@@ -51,17 +51,17 @@ impl VerifiedShieldedInputFactV2 {
 /// the validator. A verified zero-value padding output remains a dependency
 /// candidate but has no value-bearing receiver or role association.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VerifiedShieldedOutputFactV2 {
-    pub(crate) pool: ReviewPoolV2,
+pub struct VerifiedShieldedOutputFact {
+    pub(crate) pool: ReviewPool,
     pub(crate) action_index: u32,
     pub(crate) value_zat: u64,
     pub(crate) receiver: Option<[u8; 43]>,
-    pub(crate) role: Option<OutputRoleV2>,
+    pub(crate) role: Option<OutputRole>,
     pub(crate) note_commitment: [u8; 32],
 }
 
-impl VerifiedShieldedOutputFactV2 {
-    pub fn pool(&self) -> ReviewPoolV2 {
+impl VerifiedShieldedOutputFact {
+    pub fn pool(&self) -> ReviewPool {
         self.pool
     }
 
@@ -77,7 +77,7 @@ impl VerifiedShieldedOutputFactV2 {
         self.receiver.as_ref()
     }
 
-    pub fn role(&self) -> Option<OutputRoleV2> {
+    pub fn role(&self) -> Option<OutputRole> {
         self.role
     }
 
@@ -88,16 +88,16 @@ impl VerifiedShieldedOutputFactV2 {
 
 /// Immutable transaction facts emitted by the existing complete validator.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VerifiedSpendFactsV2 {
+pub struct VerifiedSpendFacts {
     pub(crate) effect_hash: [u8; 32],
     pub(crate) shielded_sighash: [u8; 32],
-    pub(crate) shielded_inputs: Vec<VerifiedShieldedInputFactV2>,
-    pub(crate) shielded_outputs: Vec<VerifiedShieldedOutputFactV2>,
+    pub(crate) shielded_inputs: Vec<VerifiedShieldedInputFact>,
+    pub(crate) shielded_outputs: Vec<VerifiedShieldedOutputFact>,
     pub(crate) transparent_inputs: Vec<ReviewedTransparentInput>,
     pub(crate) transparent_outputs: Vec<ReviewedTransparentOutput>,
 }
 
-impl VerifiedSpendFactsV2 {
+impl VerifiedSpendFacts {
     pub fn effect_hash(&self) -> &[u8; 32] {
         &self.effect_hash
     }
@@ -106,11 +106,11 @@ impl VerifiedSpendFactsV2 {
         &self.shielded_sighash
     }
 
-    pub fn shielded_inputs(&self) -> &[VerifiedShieldedInputFactV2] {
+    pub fn shielded_inputs(&self) -> &[VerifiedShieldedInputFact] {
         &self.shielded_inputs
     }
 
-    pub fn shielded_outputs(&self) -> &[VerifiedShieldedOutputFactV2] {
+    pub fn shielded_outputs(&self) -> &[VerifiedShieldedOutputFact] {
         &self.shielded_outputs
     }
 
