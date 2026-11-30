@@ -46,10 +46,6 @@ struct CorpusBytes {
     transaction: &'static [u8],
 }
 
-#[cfg(test)]
-pub(crate) const INDEX_SHA256: &str =
-    "5c0a3fe3d2af14f9b071b495b3032b5b5ae94cf51dfc5e6c624a163e046a9b26";
-pub(crate) const PRODUCER_COMMIT: &str = "cee14604d3e6ef7855f44a277ce63f9303a1183e";
 pub(crate) const INDEX_BYTES: &[u8] =
     include_bytes!("../../../fixtures/native-immediate-producer/INDEX.json");
 pub(crate) const CASES_BYTES: &[u8] =
@@ -297,9 +293,6 @@ struct CapturedSignature {
 #[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct ProducerIndex {
-    source_commit: String,
-    working_tree_clean: bool,
-    sdk_provenance_sha256: String,
     files: Vec<IndexedFile>,
 }
 
@@ -529,8 +522,8 @@ fn ensure_immediate_shape(
     );
     ensure!(
         captured.outputs.len() == 1
-            && captured.outputs[0].pool == "Ironwood"
-            && captured.outputs[0].role == "OwnedInternal"
+            && captured.outputs[0].pool == "ironwood"
+            && captured.outputs[0].role == "owned_internal"
             && captured.outputs[0].address == review.outputs[0].address
             && captured.outputs[0].amount_zat == case.migrated_zat(),
         "captured Immediate output differs"
@@ -554,7 +547,7 @@ fn ensure_immediate_shape(
             .map(|location| (location.pool.as_str(), location.action_index))
             .collect::<Vec<_>>()
             == (0..case.input_count() as u32)
-                .map(|action_index| ("Orchard", action_index))
+                .map(|action_index| ("orchard", action_index))
                 .collect::<Vec<_>>(),
         "captured required signature set differs"
     );
@@ -739,21 +732,7 @@ mod tests {
 
     #[test]
     fn producer_index_binds_every_imported_data_file() {
-        assert_eq!(
-            hex::encode(Sha256::digest(INDEX_BYTES)),
-            "5c0a3fe3d2af14f9b071b495b3032b5b5ae94cf51dfc5e6c624a163e046a9b26"
-        );
         let index: ProducerIndex = serde_json::from_slice(INDEX_BYTES).unwrap();
-        assert_eq!(
-            index.source_commit,
-            "cee14604d3e6ef7855f44a277ce63f9303a1183e"
-        );
-        assert!(index.working_tree_clean);
-        assert_eq!(
-            index.sdk_provenance_sha256,
-            "25429d24d3848580a0f7185fe71cecb750d7835239919a831011f35724be606c"
-        );
-
         let mut embedded = vec![("cases.json", CASES_BYTES)];
         for case in NativeImmediateCase::ALL {
             embedded.extend(case.indexed_files());

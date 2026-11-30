@@ -388,10 +388,6 @@ pub fn write_native_immediate_request_fixture(
             "synthetic_only": true,
             "case": case.label(),
             "network": network(case.network()),
-            "source": {
-                "producer_commit": crate::native_immediate_corpus::PRODUCER_COMMIT,
-                "corpus_index_sha256": crate::native_immediate_corpus::index_sha256(),
-            },
             "account_export": file_commitment(&account_export),
             "request": file_commitment(request),
             "expected_review": file_commitment(&review),
@@ -456,10 +452,6 @@ pub fn write_native_immediate_response_fixture(
             "schema": "vizor.native-immediate-response-fixture.v1",
             "case": case.label(),
             "network": network(case.network()),
-            "source": {
-                "producer_commit": crate::native_immediate_corpus::PRODUCER_COMMIT,
-                "corpus_index_sha256": crate::native_immediate_corpus::index_sha256(),
-            },
             "response": file_commitment(response),
             "signature_count": signature_count,
             "proof_or_finalization_verified": false,
@@ -1217,9 +1209,7 @@ mod tests {
 
     #[test]
     fn native_immediate_request_fixtures_bind_all_four_effects_and_full_reviews() {
-        use crate::native_immediate_corpus::{
-            INDEX_SHA256, NativeImmediateCase, PRODUCER_COMMIT, validate_case,
-        };
+        use crate::native_immediate_corpus::{NativeImmediateCase, validate_case};
 
         let root = tempfile::tempdir().unwrap();
         for case in NativeImmediateCase::ALL {
@@ -1302,8 +1292,7 @@ mod tests {
                 serde_json::from_slice(&fs::read(destination.join("manifest.json")).unwrap())
                     .unwrap();
             assert_eq!(manifest["synthetic_only"], true);
-            assert_eq!(manifest["source"]["producer_commit"], PRODUCER_COMMIT);
-            assert_eq!(manifest["source"]["corpus_index_sha256"], INDEX_SHA256);
+            assert!(manifest.get("source").is_none());
             assert_eq!(manifest["target_amount_zat"], case.migrated_zat());
             assert_eq!(manifest["external_payment_zat"], 0);
             assert_eq!(

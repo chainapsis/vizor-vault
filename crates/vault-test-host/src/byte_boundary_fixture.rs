@@ -15,8 +15,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::spend_v2::{SpendPolicyV2, SpendReviewV2, SpendScopeV2};
 use vault_protocol::{
-    Error, MAX_CUMULATIVE_UR_BYTES, MAX_ENVELOPE_BYTES, MAX_FRAGMENT_COUNT, MAX_UR_FRAGMENT_BYTES,
-    Message, NetworkId, ReceiveStatus, SigningRequest, UrMessageType, UrReassembler,
+    Error, MAX_ENVELOPE_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES as MAX_CUMULATIVE_UR_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as MAX_FRAGMENT_COUNT, MAX_UR_FRAGMENT_BYTES, Message,
+    NetworkId, ReceiveStatus, SigningRequest, UrMessageType, UrReassembler,
 };
 
 use crate::{
@@ -194,7 +196,6 @@ fn write_fixtures_inner(destination: &Path) -> Result<()> {
         "schema": "seal.byte-boundary-fixtures.v1",
         "syntheticOnly": true,
         "sourceCase": source.label(),
-        "sourceProducerCommit": native_immediate_corpus::PRODUCER_COMMIT,
         "sourceIndexSha256": native_immediate_corpus::index_sha256(),
         "sourceRequestSha256": digest_hex(source.request_bytes()),
         "sourceRequestBytes": source.request_bytes().len(),

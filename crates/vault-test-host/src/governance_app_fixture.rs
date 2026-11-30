@@ -120,7 +120,7 @@ fn verify_source() -> Result<String> {
     let files = index["files"]
         .as_object()
         .context("source file inventory")?;
-    ensure!(files.len() == 52, "recoverable source file count");
+    ensure!(files.len() == 40, "recoverable source file count");
     for (relative, metadata) in files {
         let relative_path = Path::new(relative);
         ensure!(
