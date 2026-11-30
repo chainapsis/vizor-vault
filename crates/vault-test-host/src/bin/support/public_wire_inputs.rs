@@ -297,19 +297,6 @@ fn files(root: &Path) -> Result<Vec<PathBuf>> {
     result.sort();
     Ok(result)
 }
-fn copy_tree(source: &Path, target: &Path) -> Result<()> {
-    fs::create_dir_all(target)?;
-    for entry in fs::read_dir(source)? {
-        let e = entry?;
-        if e.file_type()?.is_dir() {
-            copy_tree(&e.path(), &target.join(e.file_name()))?
-        } else {
-            ensure!(e.file_type()?.is_file(), "regular public input");
-            fs::copy(e.path(), target.join(e.file_name()))?;
-        }
-    }
-    Ok(())
-}
 fn fixed<const N: usize>(v: &Cbor) -> Result<[u8; N]> {
     v.bytes()?
         .try_into()
@@ -354,7 +341,10 @@ pub fn stage(source: &Path, destination: &Path) -> Result<()> {
         "crates/vault-core/tests/fixtures",
         "crates/vault-mobile/test-fixtures",
     ] {
-        copy_tree(&source.join(relative), &destination.join(relative))?;
+        vault_test_host::tracked_tree::copy_tracked_tree(
+            &source.join(relative),
+            &destination.join(relative),
+        )?;
     }
     let paths = files(destination)?;
     let mut digests = BTreeMap::<Vec<u8>, Vec<u8>>::new();
