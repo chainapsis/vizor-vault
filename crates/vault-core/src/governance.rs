@@ -1,0 +1,344 @@
+//! Bounded shared metadata codec for voting delegation.
+//!
+//! This codec does not admit a transaction or authenticate election metadata.
+//! Note openings stay inside the native boundary; they are not a UI projection.
+
+mod derivation;
+pub(crate) mod prefix;
+mod validation;
+pub use derivation::{BALLOT_DIVISOR, GovernanceBindings};
+pub use validation::{
+    GovernanceReview, GovernanceValidationError, ValidatedVotingDelegation, validate_delegation,
+};
+
+use minicbor::{Decoder, Encoder};
+use orchard::note::{RandomSeed, Rho};
+use pasta_curves::{group::ff::PrimeField, pallas};
+use thiserror::Error;
+use zeroize::{Zeroize, Zeroizing};
+
+pub fn context_key() -> &'static str {
+    vault_protocol::governance_key()
+}
+pub const MAX_CONTEXT_BYTES: usize = 1024;
+pub const MAX_ROUND_NAME_BYTES: usize = 384;
+pub const NOTE_SLOTS: usize = 5;
+pub const MAX_MONEY: u64 = 21_000_000 * 100_000_000;
+
+/// An original V3 note opening. Values are never trusted ownership assertions.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RealNoteOpening {
+    pub scope: u8,
+    pub diversifier: [u8; 11],
+    pub value_zat: u64,
+    pub rho: [u8; 32],
+    pub rseed: [u8; 32],
+}
+
+/// An original persisted padding opening; its array position determines its slot.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PaddingOpening {
+    pub rho: [u8; 32],
+    pub rseed: [u8; 32],
+}
+
+/// Version-one witness context. Encoding always validates these public fields.
+/// Deliberately has no Debug implementation that could disclose note openings.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GovernanceContext {
+    pub round_id: [u8; 32],
+    pub round_name: String,
+    pub snapshot_height: u32,
+    pub real_notes: Vec<RealNoteOpening>,
+    pub padding: Vec<PaddingOpening>,
+    pub van_blinding: [u8; 32],
+}
+
+impl Zeroize for RealNoteOpening {
+    fn zeroize(&mut self) {
+        self.scope.zeroize();
+        self.diversifier.zeroize();
+        self.value_zat.zeroize();
+        self.rho.zeroize();
+        self.rseed.zeroize();
+    }
+}
+impl Drop for RealNoteOpening {
+    fn drop(&mut self) {
+        self.zeroize();
+        #[cfg(test)]
+        cleanup_tests::record(
+            0,
+            self.scope == 0
+                && self.diversifier == [0; 11]
+                && self.value_zat == 0
+                && self.rho == [0; 32]
+                && self.rseed == [0; 32],
+        );
+    }
+}
+impl Zeroize for PaddingOpening {
+    fn zeroize(&mut self) {
+        self.rho.zeroize();
+        self.rseed.zeroize();
+    }
+}
+impl Drop for PaddingOpening {
+    fn drop(&mut self) {
+        self.zeroize();
+        #[cfg(test)]
+        cleanup_tests::record(1, self.rho == [0; 32] && self.rseed == [0; 32]);
+    }
+}
+impl Zeroize for GovernanceContext {
+    fn zeroize(&mut self) {
+        self.round_id.zeroize();
+        self.round_name.zeroize();
+        self.snapshot_height.zeroize();
+        self.real_notes.zeroize();
+        self.padding.zeroize();
+        self.van_blinding.zeroize();
+    }
+}
+impl Drop for GovernanceContext {
+    fn drop(&mut self) {
+        self.zeroize();
+        #[cfg(test)]
+        cleanup_tests::record(
+            2,
+            self.round_id == [0; 32]
+                && self.round_name.is_empty()
+                && self.snapshot_height == 0
+                && self.real_notes.is_empty()
+                && self.padding.is_empty()
+                && self.van_blinding == [0; 32],
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "governance/cleanup_tests.rs"]
+mod cleanup_tests;
+
+struct ContextWriter(Zeroizing<Vec<u8>>);
+impl minicbor::encode::Write for ContextWriter {
+    type Error = GovernanceError;
+    fn write_all(&mut self, incoming: &[u8]) -> Result<(), Self::Error> {
+        let next = self
+            .0
+            .len()
+            .checked_add(incoming.len())
+            .ok_or(GovernanceError::TooLarge)?;
+        if next > MAX_CONTEXT_BYTES || next > self.0.capacity() {
+            return Err(GovernanceError::TooLarge);
+        }
+        self.0.extend_from_slice(incoming);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum GovernanceError {
+    #[error("governance context exceeds its byte limit")]
+    TooLarge,
+    #[error("invalid governance context encoding")]
+    Encoding,
+    #[error("noncanonical governance context")]
+    Noncanonical,
+    #[error("invalid governance round name")]
+    RoundName,
+    #[error("invalid governance note layout")]
+    NoteLayout,
+    #[error("invalid governance note value")]
+    Value,
+    #[error("invalid governance field encoding")]
+    Field,
+    #[error("invalid governance note randomness")]
+    Randomness,
+    #[error("invalid governance account or point")]
+    Point,
+    #[error("governance commitment or nullifier is undefined")]
+    Commitment,
+}
+
+impl GovernanceContext {
+    /// Reconstructs local V3 openings and protocol hashes without admitting a
+    /// signing request or proving membership, unspentness or round eligibility.
+    pub fn derive_bindings(
+        &self,
+        fvk: &orchard::keys::FullViewingKey,
+        hotkey: &[u8; 43],
+    ) -> Result<GovernanceBindings, GovernanceError> {
+        derivation::derive(self, fvk, hotkey)
+    }
+
+    pub fn validate(&self) -> Result<(), GovernanceError> {
+        if self.round_name.is_empty()
+            || self.round_name.len() > MAX_ROUND_NAME_BYTES
+            || self.round_name.chars().any(|c| {
+                matches!(c,
+                '\0' | '\r' | '\n' | '\u{000b}' | '\u{000c}' | '\u{0085}' | '\u{2028}' | '\u{2029}' |
+                '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' |
+                '\u{2066}'..='\u{2069}')
+            })
+        {
+            return Err(GovernanceError::RoundName);
+        }
+        if !(1..=NOTE_SLOTS).contains(&self.real_notes.len())
+            || self.padding.len() != NOTE_SLOTS - self.real_notes.len()
+        {
+            return Err(GovernanceError::NoteLayout);
+        }
+        field(self.round_id)?;
+        field(self.van_blinding)?;
+        let mut total = 0u64;
+        for note in &self.real_notes {
+            if note.scope > 1 {
+                return Err(GovernanceError::NoteLayout);
+            }
+            if note.value_zat == 0 || note.value_zat > MAX_MONEY {
+                return Err(GovernanceError::Value);
+            }
+            total = total
+                .checked_add(note.value_zat)
+                .filter(|v| *v <= MAX_MONEY)
+                .ok_or(GovernanceError::Value)?;
+            randomness(note.rho, note.rseed)?;
+        }
+        for note in &self.padding {
+            randomness(note.rho, note.rseed)?;
+        }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, GovernanceError> {
+        self.validate()?;
+        let mut e = Encoder::new(ContextWriter(Zeroizing::new(Vec::with_capacity(
+            MAX_CONTEXT_BYTES,
+        ))));
+        e.array(6)
+            .and_then(|e| e.bytes(&self.round_id))
+            .and_then(|e| e.str(&self.round_name))
+            .and_then(|e| e.u32(self.snapshot_height))
+            .and_then(|e| e.array(self.real_notes.len() as u64))
+            .map_err(|_| GovernanceError::Encoding)?;
+        for n in &self.real_notes {
+            e.array(5)
+                .and_then(|e| e.u8(n.scope))
+                .and_then(|e| e.bytes(&n.diversifier))
+                .and_then(|e| e.u64(n.value_zat))
+                .and_then(|e| e.bytes(&n.rho))
+                .and_then(|e| e.bytes(&n.rseed))
+                .map_err(|_| GovernanceError::Encoding)?;
+        }
+        e.array(self.padding.len() as u64)
+            .map_err(|_| GovernanceError::Encoding)?;
+        for n in &self.padding {
+            e.array(2)
+                .and_then(|e| e.bytes(&n.rho))
+                .and_then(|e| e.bytes(&n.rseed))
+                .map_err(|_| GovernanceError::Encoding)?;
+        }
+        e.bytes(&self.van_blinding)
+            .map_err(|_| GovernanceError::Encoding)?;
+        let mut bytes = e.into_writer().0;
+        if bytes.len() > MAX_CONTEXT_BYTES {
+            return Err(GovernanceError::TooLarge);
+        }
+        Ok(std::mem::take(&mut *bytes))
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, GovernanceError> {
+        if bytes.len() > MAX_CONTEXT_BYTES {
+            return Err(GovernanceError::TooLarge);
+        }
+        // Construct the clearing owner before the first potentially failing
+        // field read, including partially initialized note entries.
+        let mut result = Self {
+            round_id: [0; 32],
+            round_name: String::new(),
+            snapshot_height: 0,
+            real_notes: Vec::new(),
+            padding: Vec::new(),
+            van_blinding: [0; 32],
+        };
+        let mut d = Decoder::new(bytes);
+        array(&mut d, 6)?;
+        result.round_id = fixed(&mut d)?;
+        let round_name = d.str().map_err(|_| GovernanceError::Encoding)?;
+        if round_name.len() > MAX_ROUND_NAME_BYTES {
+            return Err(GovernanceError::RoundName);
+        }
+        result.round_name = round_name.to_owned();
+        result.snapshot_height = d.u32().map_err(|_| GovernanceError::Encoding)?;
+        let n = d
+            .array()
+            .map_err(|_| GovernanceError::Encoding)?
+            .ok_or(GovernanceError::Encoding)?;
+        if !(1..=NOTE_SLOTS as u64).contains(&n) {
+            return Err(GovernanceError::NoteLayout);
+        }
+        result.real_notes.reserve_exact(n as usize);
+        for _ in 0..n {
+            let mut note = RealNoteOpening {
+                scope: 0,
+                diversifier: [0; 11],
+                value_zat: 0,
+                rho: [0; 32],
+                rseed: [0; 32],
+            };
+            array(&mut d, 5)?;
+            note.scope = d.u8().map_err(|_| GovernanceError::Encoding)?;
+            note.diversifier = fixed(&mut d)?;
+            note.value_zat = d.u64().map_err(|_| GovernanceError::Encoding)?;
+            note.rho = fixed(&mut d)?;
+            note.rseed = fixed(&mut d)?;
+            result.real_notes.push(note);
+        }
+        let p = NOTE_SLOTS - n as usize;
+        array(&mut d, p as u64)?;
+        result.padding.reserve_exact(p);
+        for _ in 0..p {
+            let mut note = PaddingOpening {
+                rho: [0; 32],
+                rseed: [0; 32],
+            };
+            array(&mut d, 2)?;
+            note.rho = fixed(&mut d)?;
+            note.rseed = fixed(&mut d)?;
+            result.padding.push(note);
+        }
+        result.van_blinding = fixed(&mut d)?;
+        if d.position() != bytes.len() {
+            return Err(GovernanceError::Encoding);
+        }
+        let canonical = Zeroizing::new(result.encode()?);
+        if canonical.as_slice() != bytes {
+            return Err(GovernanceError::Noncanonical);
+        }
+
+        Ok(result)
+    }
+}
+
+fn array(d: &mut Decoder<'_>, len: u64) -> Result<(), GovernanceError> {
+    if d.array().map_err(|_| GovernanceError::Encoding)? != Some(len) {
+        return Err(GovernanceError::Encoding);
+    }
+    Ok(())
+}
+fn fixed<const N: usize>(d: &mut Decoder<'_>) -> Result<[u8; N], GovernanceError> {
+    d.bytes()
+        .map_err(|_| GovernanceError::Encoding)?
+        .try_into()
+        .map_err(|_| GovernanceError::Encoding)
+}
+fn field(bytes: [u8; 32]) -> Result<pallas::Base, GovernanceError> {
+    Option::from(pallas::Base::from_repr(bytes)).ok_or(GovernanceError::Field)
+}
+fn randomness(rho: [u8; 32], rseed: [u8; 32]) -> Result<(Rho, RandomSeed), GovernanceError> {
+    let rho = Option::<Rho>::from(Rho::from_bytes(&rho)).ok_or(GovernanceError::Field)?;
+    let seed =
+        Option::from(RandomSeed::from_bytes(rseed, &rho)).ok_or(GovernanceError::Randomness)?;
+    Ok((rho, seed))
+}
