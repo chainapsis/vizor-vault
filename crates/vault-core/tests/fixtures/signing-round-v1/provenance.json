@@ -1,0 +1,801 @@
+{
+  "acceptedBase": "956640a41cfa77546016b569ee3a04a9f521c3c0",
+  "actualInvocation": [
+    "target/debug/generate_protocol_v1_fixtures",
+    "/Users/rowan/keplr-workspace/.worktrees/vault-wire-v1-compaction-20261107",
+    "/Users/rowan/keplr-workspace/.worktrees/vault-wire-v1-compaction-20261107/artifacts/wire-v1-compaction/generated-with-bindings"
+  ],
+  "captureHeadAfterCasesBeforeProvenancePublication": "4f1060bc2c573c1a760d85a2fc2afeec12952bd4",
+  "captureHeadBeforeCases": "4f1060bc2c573c1a760d85a2fc2afeec12952bd4",
+  "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
+  "cargoLockSha256": "37156ba8d0b4a108c742a498dcf568d1a0d4bc5f829e4d58e6e19f08da53dd08",
+  "cases": [
+    "testnet/base-ordinary-ironwood",
+    "mainnet/base-ordinary-ironwood",
+    "testnet/base-independent-two-round",
+    "mainnet/base-independent-two-round",
+    "testnet/base-owned-transparent-two-round",
+    "mainnet/base-owned-transparent-two-round",
+    "testnet/nfkd-hidden-owned-transparent-two-round",
+    "mainnet/nfkd-hidden-owned-transparent-two-round"
+  ],
+  "comparisonRules": [
+    {
+      "artifact": "account-export.cbor",
+      "class": "exact_bytes",
+      "field": "complete canonical bytes",
+      "verifier": "canonical decode and account/network binding"
+    },
+    {
+      "artifact": "manifest.cbor",
+      "class": "exact_bytes",
+      "field": "canonical shape, operation/network/account and round partition",
+      "verifier": "fixed structural fields"
+    },
+    {
+      "artifact": "manifest.cbor",
+      "class": "randomized_bound_and_verified",
+      "field": "member request commitments and manifest digest",
+      "verifier": "exact capture-local child requests and canonical digest"
+    },
+    {
+      "artifact": "members/*-original.pczt",
+      "class": "randomized_bound_and_verified",
+      "field": "complete producer bytes",
+      "verifier": "canonical PCZT, effect and original-to-signer continuity"
+    },
+    {
+      "artifact": "members/*-signer.pczt",
+      "class": "randomized_bound_and_verified",
+      "field": "complete compact bytes",
+      "verifier": "exact Compact transform of this capture's original"
+    },
+    {
+      "artifact": "rounds/*-request.cbor",
+      "class": "randomized_bound_and_verified",
+      "field": "complete canonical bytes and dependent digests",
+      "verifier": "manifest, member order and exact capture bindings"
+    },
+    {
+      "artifact": "rounds/*-response.cbor",
+      "class": "randomized_bound_and_verified",
+      "field": "signing-RNG signatures and dependent bytes",
+      "verifier": "typed binding plus cryptographic signatures"
+    },
+    {
+      "artifact": "rounds/*-review.json",
+      "class": "randomized_bound_and_verified",
+      "field": "capture review and dependent hashes",
+      "verifier": "pre-response SRVW review hashes and native aggregate"
+    },
+    {
+      "artifact": "rounds/*-projection.json",
+      "class": "randomized_bound_and_verified",
+      "field": "projected and actual response geometry",
+      "verifier": "independent 400-byte fragment counts at most 12"
+    },
+    {
+      "artifact": "case.json",
+      "class": "exact_bytes",
+      "field": "schema, labels and inventory",
+      "verifier": "fixed schema and path contract; capture hashes remain capture-local"
+    },
+    {
+      "artifact": "case.json",
+      "class": "randomized_bound_and_verified",
+      "field": "operation, account, manifest and round capture facts",
+      "verifier": "exact bindings to this capture's canonical artifacts"
+    },
+    {
+      "artifact": "provenance.json",
+      "class": "randomized_bound_and_verified",
+      "field": "complete capture provenance",
+      "verifier": "exact source closure and 108 descriptors for this capture"
+    },
+    {
+      "artifact": "SHA256SUMS",
+      "class": "randomized_bound_and_verified",
+      "field": "complete checksum index",
+      "verifier": "sorted exact 108 case paths plus provenance; excludes itself"
+    }
+  ],
+  "externalFourPathPatch": {
+    "digestRecordedInCaptureReceipt": true,
+    "externalInspectablePatchRequired": true
+  },
+  "files": [
+    {
+      "bytes": 381,
+      "comparison": "exact_bytes",
+      "path": "mainnet/base-independent-two-round/account-export.cbor",
+      "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
+    },
+    {
+      "bytes": 2393,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/case.json",
+      "sha256": "24b393f6ae34748dbc303bc0cb90699b8a9f1eaa3cfafc53b71b274ba9f01d39"
+    },
+    {
+      "bytes": 221,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/manifest.cbor",
+      "sha256": "d7c4aab4262dc857a530707fd447e552df7e720f2501df05c3e3f18f531e4e8d"
+    },
+    {
+      "bytes": 4756,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/members/000-original.pczt",
+      "sha256": "76f0c90a14218d7221806a15825700178a2635b354655dfc33a6322f27beba1c"
+    },
+    {
+      "bytes": 1333,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/members/000-signer.pczt",
+      "sha256": "cbbd64136f3be511d00cc532c9806912e5bc8fa5d2c6c1e8d67d3ac9c45cab7b"
+    },
+    {
+      "bytes": 4756,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/members/001-original.pczt",
+      "sha256": "146b10a65ec2cd7c612cfeda6eb356dbbc140c9116f3182b5a6a53116102b142"
+    },
+    {
+      "bytes": 1333,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/members/001-signer.pczt",
+      "sha256": "9a5dd24c75d295230fe7e15fe923f1a578f40d6db447e79b25956d6dc67f0c6b"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/rounds/000-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 1781,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/rounds/000-request.cbor",
+      "sha256": "fd3bd5f2f1dfcfc0b1e58b0d51c062b8d1445acd6db8d501420df4219354886b"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/rounds/000-response.cbor",
+      "sha256": "621465ef2fe6a452f30d3b31650da6fca1a5876e36646c6c1b98a988aa548145"
+    },
+    {
+      "bytes": 1586,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/rounds/000-review.json",
+      "sha256": "eaf0f4c695d99d508c1691ab91271c90cf657345fef86bae8f118b943592724b"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/rounds/001-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 1592,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/rounds/001-request.cbor",
+      "sha256": "6290843ce3a0adcf23933eb32df908795544299fc87ba84d8f0bcd64a22323ed"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/rounds/001-response.cbor",
+      "sha256": "5f095d578c60845436c806a725e585168459446831bd2069d21170cd02630e16"
+    },
+    {
+      "bytes": 1585,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-independent-two-round/rounds/001-review.json",
+      "sha256": "d9c1bb7030fdba39db1babd3f30c6f2e7a9abddfa2bf35b01d2338a6ad9f6f50"
+    },
+    {
+      "bytes": 381,
+      "comparison": "exact_bytes",
+      "path": "mainnet/base-ordinary-ironwood/account-export.cbor",
+      "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
+    },
+    {
+      "bytes": 1606,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-ordinary-ironwood/case.json",
+      "sha256": "b2605fc4113ea5504dd7fc9d08fa276c3ff65ae92f5c51fa0af6e379f863bec2"
+    },
+    {
+      "bytes": 147,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-ordinary-ironwood/manifest.cbor",
+      "sha256": "943ed17f86c2955c2e855479f3dc438e45e5c56f2e2509d9dc37f36c18c5ba8b"
+    },
+    {
+      "bytes": 4756,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-ordinary-ironwood/members/000-original.pczt",
+      "sha256": "931e670f8ff90369792caf05cd4610f299eeb6d6cc516cf6051617eef13365d2"
+    },
+    {
+      "bytes": 1333,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-ordinary-ironwood/members/000-signer.pczt",
+      "sha256": "00d0fdfcecb348b185d853ec18b5f889a8a5ea1b46f7bd2d116ca6e9c13eec9f"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-ordinary-ironwood/rounds/000-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 1707,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-ordinary-ironwood/rounds/000-request.cbor",
+      "sha256": "66937a63bad3df2986cf3bbaf760330eb0e769b14ec83320ed84be7d33f6f673"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-ordinary-ironwood/rounds/000-response.cbor",
+      "sha256": "b44c06ec207bcb2be2d27cb6bfc4962c572d112cf0d0be652b368dca603bb9db"
+    },
+    {
+      "bytes": 1585,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-ordinary-ironwood/rounds/000-review.json",
+      "sha256": "3f7a2f7a686343e1eb7b9cd6a4cc377815bb6e627b5fd6eb5d1f56a946bdd17e"
+    },
+    {
+      "bytes": 381,
+      "comparison": "exact_bytes",
+      "path": "mainnet/base-owned-transparent-two-round/account-export.cbor",
+      "sha256": "e37864ca37a364cde6f93a31db8f7feac24960302f4f7a891793fb2b48ccc112"
+    },
+    {
+      "bytes": 2600,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/case.json",
+      "sha256": "3e7c09883e89dc3f319d291e1b28b27bc99f2a1dce4d24981c77fa7278c30c9d"
+    },
+    {
+      "bytes": 228,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/manifest.cbor",
+      "sha256": "ee6635622694129d3eb4dde8ba7cbead79b99e4564b559f48168912e358f3c0f"
+    },
+    {
+      "bytes": 4905,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/members/000-original.pczt",
+      "sha256": "ed5c0fdbdd77acb74446609da913dc14133a771578b45f13b3eb4dcd81361d1f"
+    },
+    {
+      "bytes": 1354,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/members/000-signer.pczt",
+      "sha256": "9fa5790746ec62c34135dfc7a632246b3ca6082e1e434cbeff6c1c5e951cb882"
+    },
+    {
+      "bytes": 395,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/members/001-original.pczt",
+      "sha256": "253b446d41aa5dd1a88e6eb06b1ad65e717fa5db79a9d98e781eef74dd5faa7e"
+    },
+    {
+      "bytes": 268,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/members/001-signer.pczt",
+      "sha256": "b19a2bc218215562c0d2d91ca086130e8eb76691c0d272f998e990556bb96cb8"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/rounds/000-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 1809,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/rounds/000-request.cbor",
+      "sha256": "e0f5071f460ed239121416022fe654d8111aa85b92fe198e49668a8fd9ea01e9"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/rounds/000-response.cbor",
+      "sha256": "e2a737112a571a1c8531d6c3e4807bfc60556d2c0d54526916dca1d65ef30919"
+    },
+    {
+      "bytes": 1583,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/rounds/000-review.json",
+      "sha256": "54071f9657cc0a28f2e0e6a8e77f94c0b40a9d0087dc761d84c72f9e5fe84e66"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/rounds/001-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 527,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/rounds/001-request.cbor",
+      "sha256": "76290426b93eaf6c802973a664a98eda8d6da377e706a70feb6c4f4ff419db92"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/rounds/001-response.cbor",
+      "sha256": "c1d9c498af5a5a361793b9adc3d6513d03356ebdb3985dc0cd9e95360b97c1c1"
+    },
+    {
+      "bytes": 1694,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/base-owned-transparent-two-round/rounds/001-review.json",
+      "sha256": "aaf0462c46829cd58dcce2b065e00d4eb45219f626f1bb2cc75d7c9eeaed1a1f"
+    },
+    {
+      "bytes": 381,
+      "comparison": "exact_bytes",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/account-export.cbor",
+      "sha256": "c7f004ac56bd6c675c1ed7f3969dd0730f3a417ceebec093101cc86d02912e44"
+    },
+    {
+      "bytes": 2614,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/case.json",
+      "sha256": "a24e95d7b643bdd9f9519d337fea4a060a33117c789a200fe5df7e7e7ca1c6a6"
+    },
+    {
+      "bytes": 228,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/manifest.cbor",
+      "sha256": "a3e2abd54497900074e6ca0ec2406d8f8086afe37bdc82e5025d125a80a7b44b"
+    },
+    {
+      "bytes": 4905,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/members/000-original.pczt",
+      "sha256": "4fad42d0458a214035d56e83a4e1164606e720e657b86f280a9ec7816af0cd1d"
+    },
+    {
+      "bytes": 1354,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/members/000-signer.pczt",
+      "sha256": "b9dc3b70a7354ae1274682c7530487c85131bac733ffaac3beb17b215190fc2d"
+    },
+    {
+      "bytes": 395,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/members/001-original.pczt",
+      "sha256": "8330f79df8f8aec9ec76c459c6521bcf89200d20a7b14efad917b94a222d7adf"
+    },
+    {
+      "bytes": 268,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/members/001-signer.pczt",
+      "sha256": "45a2ab37b4bac0861cadb9f2c331dafcd0fb1cb98f808a371aef27ebe2009d03"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 1809,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-request.cbor",
+      "sha256": "3ca581892e89cf516d341d2f1aa448666ec465df63fd15a2dcf0aef22c6c427f"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor",
+      "sha256": "fd1ae2eced8e36d733aa6326bc5f4f9ecb3c90b04323751179feb9b8a9ce2dbc"
+    },
+    {
+      "bytes": 1583,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/000-review.json",
+      "sha256": "c48422c01d1e13f5000565b067c5c8d98369f2850c3b91fbda7806f97241334a"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 527,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-request.cbor",
+      "sha256": "d4649fd40c2d313354729a6d8681d4ebf2145acbf306f287ec75959db384b846"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-response.cbor",
+      "sha256": "5dc7db86f2ede373eabdaf980efe0f7c3e7dd79cedfe2566482f5883698c9bef"
+    },
+    {
+      "bytes": 1694,
+      "comparison": "randomized_bound_and_verified",
+      "path": "mainnet/nfkd-hidden-owned-transparent-two-round/rounds/001-review.json",
+      "sha256": "10b96423311e64a0c5d8091ffbe484593b2c1e688c59ab0b3aa142182f2683e7"
+    },
+    {
+      "bytes": 385,
+      "comparison": "exact_bytes",
+      "path": "testnet/base-independent-two-round/account-export.cbor",
+      "sha256": "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7"
+    },
+    {
+      "bytes": 2393,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/case.json",
+      "sha256": "d092e4e923fd61247056b5e64268b9f31682264ec69a94a5d592f1f2eb244541"
+    },
+    {
+      "bytes": 221,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/manifest.cbor",
+      "sha256": "30fc05c936b04f02b7661d3acd43a91a375a0a5cc1f4165cf5cffec72380fee7"
+    },
+    {
+      "bytes": 4759,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/members/000-original.pczt",
+      "sha256": "a63c49082fa2a4907d765a8be59a097034b189e56696657a1cd310ea2c96d8c2"
+    },
+    {
+      "bytes": 1336,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/members/000-signer.pczt",
+      "sha256": "f482d4d9c92f3ce07387a93399c8e7ffc8b243ced6d1ea84c8dec41eef093729"
+    },
+    {
+      "bytes": 4759,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/members/001-original.pczt",
+      "sha256": "899d5b50dac2bf028cd78c27c52107fc4a832aa24f8d2f633982ecece8f0b31d"
+    },
+    {
+      "bytes": 1336,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/members/001-signer.pczt",
+      "sha256": "43e46cfe119b797af593cc2d853f7b58fdd9504cfb34574c6e60508165a8656b"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/rounds/000-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 1784,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/rounds/000-request.cbor",
+      "sha256": "a37a2d258529c18a62c041774ae1e31f71573afea60139383009a7b0e349a569"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/rounds/000-response.cbor",
+      "sha256": "5adcc373ed496ccfaf0fa92961239ec64f5ca8fe68a7f6388e0b89e10feee16f"
+    },
+    {
+      "bytes": 1586,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/rounds/000-review.json",
+      "sha256": "b7aee75bb0d4939faf907dcd1d012d4bcd35348af427912a58b0e61845a73e36"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/rounds/001-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 1595,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/rounds/001-request.cbor",
+      "sha256": "12e0786549fff2b555477a8099d2b0fe723c81172971796f41aa7d48d92e57ed"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/rounds/001-response.cbor",
+      "sha256": "e9c160b80532f0159e21697b4d77c80c4adf135e7cde80fc6e70cb383cf30c9e"
+    },
+    {
+      "bytes": 1585,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-independent-two-round/rounds/001-review.json",
+      "sha256": "a4de16fb7bd0b4b2c93da675f751d980e181f1d8cd15169b1739d70c72b46f75"
+    },
+    {
+      "bytes": 385,
+      "comparison": "exact_bytes",
+      "path": "testnet/base-ordinary-ironwood/account-export.cbor",
+      "sha256": "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7"
+    },
+    {
+      "bytes": 1606,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-ordinary-ironwood/case.json",
+      "sha256": "e931d1d4cf1b964b8537c7a682252b6e09f4491695324a1745814e4e4ed73e72"
+    },
+    {
+      "bytes": 147,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-ordinary-ironwood/manifest.cbor",
+      "sha256": "da8bfbda0fc022a3e2f003699f634f7728a6ad6e69a91a2f133140e5024985b0"
+    },
+    {
+      "bytes": 4759,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-ordinary-ironwood/members/000-original.pczt",
+      "sha256": "c85207f8454bcffed99c307b344a7876170bed382ed805117b57a0f12fd8845d"
+    },
+    {
+      "bytes": 1336,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-ordinary-ironwood/members/000-signer.pczt",
+      "sha256": "cb4731e80d6ce27947727ca8af93bf924c4869f557aabdd2d24555b909840b2c"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-ordinary-ironwood/rounds/000-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 1710,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-ordinary-ironwood/rounds/000-request.cbor",
+      "sha256": "5431a6d922ea680eb95b387794af0e20661d1e4b46b72c1da2df615b2c822256"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-ordinary-ironwood/rounds/000-response.cbor",
+      "sha256": "c08fe6a631d16812ce554c6381eb1bc67a128414d4d7978f9d853f6cf7043c5b"
+    },
+    {
+      "bytes": 1585,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-ordinary-ironwood/rounds/000-review.json",
+      "sha256": "a0ac3004d2699e9f53c29f7a66c3cb2ef84a86fab45df86051504aa77959584c"
+    },
+    {
+      "bytes": 385,
+      "comparison": "exact_bytes",
+      "path": "testnet/base-owned-transparent-two-round/account-export.cbor",
+      "sha256": "88865b90cba121464e44a12a854c75b1df67003e7b396ec9eebb64afec9737e7"
+    },
+    {
+      "bytes": 2600,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/case.json",
+      "sha256": "b25b6cfffa33f3b04a707c91942b405e75c5e2573b386c60ac43c4d9c1bc8f1a"
+    },
+    {
+      "bytes": 228,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/manifest.cbor",
+      "sha256": "c51d430a9ec8b9a83d684dce01f233498d71352aeef1db3f7c3e81ae5de9743e"
+    },
+    {
+      "bytes": 4904,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/members/000-original.pczt",
+      "sha256": "05a925e1a5f64740c4087cbac147529066200b54f00ccdd5a46295a3c684aae1"
+    },
+    {
+      "bytes": 1353,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/members/000-signer.pczt",
+      "sha256": "010ae1c555751dec102f58b1af445eb1aa384c19fc23084350b6c994eb581db6"
+    },
+    {
+      "bytes": 398,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/members/001-original.pczt",
+      "sha256": "7b05c14c6e96250605b7dc772c6e5341fef7a5565123cba58b57353ecf184d54"
+    },
+    {
+      "bytes": 271,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/members/001-signer.pczt",
+      "sha256": "c1909451602370d36073730dbc8a9cd698707a7bf2897a3a64d32f6f4f510b5d"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/rounds/000-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 1808,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/rounds/000-request.cbor",
+      "sha256": "cb6d827d0df5c823f82cdd624578bcea03dfb5759fa26110954a6f6d5635b5c6"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/rounds/000-response.cbor",
+      "sha256": "325f498842a2b09c0814f44d10f204ecd49b4d519ccb9079abac5e6d60280e12"
+    },
+    {
+      "bytes": 1583,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/rounds/000-review.json",
+      "sha256": "d63bf2a8fcfc3aa5d034db1ed56f2028e9e71cfe58942e8d2534e669ce6e6e1a"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/rounds/001-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 530,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/rounds/001-request.cbor",
+      "sha256": "2df10467a5a3e66ad43e2e0969de4c2f528868192a9e1f7df62956c2f68ac591"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/rounds/001-response.cbor",
+      "sha256": "73e7926374c07021ad839b7e16eb453b5e96b575e55927571a43351224199d3c"
+    },
+    {
+      "bytes": 1694,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/base-owned-transparent-two-round/rounds/001-review.json",
+      "sha256": "d862af9094a2bc3f0e9f479d23fbcef734720d3c7615a847a8f22cb78072b257"
+    },
+    {
+      "bytes": 385,
+      "comparison": "exact_bytes",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/account-export.cbor",
+      "sha256": "5b5e7d845d06a44701c3a0a6c2be4c5ab4b4495baabb36f6883dedc154914d76"
+    },
+    {
+      "bytes": 2614,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/case.json",
+      "sha256": "c4353358b6e62c037245bb3022cc52649edff4a663429af49199ebe76283d414"
+    },
+    {
+      "bytes": 228,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/manifest.cbor",
+      "sha256": "c92814df254ad51be5eb549cc3be09bfbcb3968071ecba3f779c91a07b69dd57"
+    },
+    {
+      "bytes": 4904,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/members/000-original.pczt",
+      "sha256": "2d971e14c660cbf794022b22cde952db574603979032feefcb0d49bea0d707a4"
+    },
+    {
+      "bytes": 1353,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/members/000-signer.pczt",
+      "sha256": "72e6f4c23e22464197a954abc37fe20582dbb8c7655598c1dfb4efe373abe856"
+    },
+    {
+      "bytes": 398,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/members/001-original.pczt",
+      "sha256": "0df2671533e9493fc8c55a62b1f3036814488359ced60a2b6c566bd7c9cea904"
+    },
+    {
+      "bytes": 271,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/members/001-signer.pczt",
+      "sha256": "f5afe62f8f384f25e375d2c4aeb66349d643d6fef3afd3426ac5803792755de5"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 1808,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-request.cbor",
+      "sha256": "a2e9e1753b7bc84f22ad55415818abc336cac54f1438e1892f60b006ccfe1953"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-response.cbor",
+      "sha256": "c6ddd902798df63d8e5aecdd1db1fc28370927b6a3ae6e9cf7e5780728737054"
+    },
+    {
+      "bytes": 1583,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/000-review.json",
+      "sha256": "1978032489dd1b110c8c7014af7eca5fcea490aeea6fec1a7277b84ff9bbd1ee"
+    },
+    {
+      "bytes": 201,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-projection.json",
+      "sha256": "a8b386f0ff4aa9ae21e421dec3833c8bde1d4582deab64a9996ad782b9e8e23c"
+    },
+    {
+      "bytes": 530,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-request.cbor",
+      "sha256": "cc98ff5113cd61969e8b1f13f8ef5c81a6e30dadee11e1416d71cf129bd75a1f"
+    },
+    {
+      "bytes": 287,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-response.cbor",
+      "sha256": "7d3f27db6bade25caa112a17bc1351ecf64bfa0f6896f0e60be71a56e84ed1db"
+    },
+    {
+      "bytes": 1694,
+      "comparison": "randomized_bound_and_verified",
+      "path": "testnet/nfkd-hidden-owned-transparent-two-round/rounds/001-review.json",
+      "sha256": "8b507b22b77671323c9c189445ca2d5269cf42425f7dccf5e061b094944e5ce3"
+    }
+  ],
+  "intendedReleaseCommand": "cargo run --locked --offline -p vault-test-host --bin generate_signing_round_verification_fixture",
+  "limits": {
+    "facts": 4096,
+    "members": 64,
+    "prefixBytes": 8388608,
+    "responseItems": 64,
+    "reviewBytes": 8388608,
+    "signatures": 64
+  },
+  "responseEntropy": "producer proofs, PCZT bytes, signing signatures, responses and dependent bindings are capture-randomized; the runtime lease is not retained and is not signature entropy",
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+  "schema": "vizor-signing-round-fixture-provenance-v1",
+  "sourceClosureBinding": {
+    "kind": "domain-and-length-delimited-four-source-closure-v1",
+    "sha256": "1d0b05147f66d7761a64c5c7b737a0554a56290902164374b1dc48f64f1c7b62"
+  },
+  "sourceClosureDigest": "1d0b05147f66d7761a64c5c7b737a0554a56290902164374b1dc48f64f1c7b62",
+  "sourceManifest": [
+    {
+      "bytes": 2574,
+      "mode": 420,
+      "path": "crates/vault-test-host/src/lib.rs",
+      "sha256": "5c6a346c69700ba27ad5129c836a97581ee38e0495d99fa6d8b23b966c4a0088"
+    },
+    {
+      "bytes": 87451,
+      "mode": 420,
+      "path": "crates/vault-test-host/src/signing_round_verification_fixture.rs",
+      "sha256": "87df98320bed1253d38da55763b44b5cdf7fe469e7d321c5bc033e2ea5d30cb4"
+    },
+    {
+      "bytes": 523,
+      "mode": 420,
+      "path": "crates/vault-test-host/src/bin/generate_signing_round_verification_fixture.rs",
+      "sha256": "cdf2279b6523112274208b55185b717489b285cb0cd8f4ea7a9ae34ff9dc100f"
+    },
+    {
+      "bytes": 10857,
+      "mode": 420,
+      "path": "crates/vault-test-host/tests/signing_round_verification_fixture.rs",
+      "sha256": "00fe4b8825eeb8ab5a64793ee220ae3a298d0a5334b073bc486fa61187093ad1"
+    }
+  ],
+  "statusAfterCasesBeforeProvenancePublication": " M app/android/app/build.gradle.kts\n M crates/vault-core/src/lib.rs\n M crates/vault-core/src/spend_v2.rs\n M crates/vault-protocol/tests/independent_batch.rs\n M crates/vault-test-host/src/bin/generate_protocol_v1_fixtures.rs\n M scripts/ios_native_corpus.py\n M scripts/ios_native_immediate_corpus.py\n M scripts/prepare-ios-app-e2e.py\n M scripts/signing-ui-android.py\n M scripts/signing-ui-ios.py\n M scripts/verify-ios-byte-boundaries.py\n M scripts/verify-ios-intake-budgets.py\n M scripts/verify-ios-source-parts.py\n M scripts/verify-native-vault-network-fixtures.py\n?? crates/test-support/\n",
+  "statusBeforeCases": " M app/android/app/build.gradle.kts\n M crates/vault-core/src/lib.rs\n M crates/vault-core/src/spend_v2.rs\n M crates/vault-protocol/tests/independent_batch.rs\n M crates/vault-test-host/src/bin/generate_protocol_v1_fixtures.rs\n M scripts/ios_native_corpus.py\n M scripts/ios_native_immediate_corpus.py\n M scripts/prepare-ios-app-e2e.py\n M scripts/signing-ui-android.py\n M scripts/signing-ui-ios.py\n M scripts/verify-ios-byte-boundaries.py\n M scripts/verify-ios-intake-budgets.py\n M scripts/verify-ios-source-parts.py\n M scripts/verify-native-vault-network-fixtures.py\n?? crates/test-support/\n"
+}
