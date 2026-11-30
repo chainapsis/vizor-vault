@@ -35,19 +35,19 @@ use crate::native_producer_finalization::verify_and_finalize_bound_proven_origin
 const ROOT: &str = "../../fixtures/approved-schedule-producer/consolidation";
 const PUBLIC_SDK_SEED: [u8; 32] = [0; 32];
 const VIZOR_OWNER_KEY: &str = "vizor:send-lock-owner-v1";
-const PAIRING_SHA256: &str = "aff1ecbc96534b07598737c53bb94372b2cd854ecfceecef7319a2a5df15bb39";
+const PAIRING_SHA256: &str = "c3ccb5d6e58c14a28bd159a4572e2cb65bf76407733ffc1d12df11c0dc7869e4";
 const PARENT_ORIGINAL_SHA256: &str =
     "067ca6f70ea6ed43dd8abf41362647664244d473df2cd6f21d15f45f6655eb19";
 const PARENT_COMPACT_SHA256: &str =
     "2f750b3c4397d0bc9a0889f6a227ee72196e5e001b9f2094ffbb42f43397f153";
 const PARENT_REQUEST_SHA256: &str =
-    "7c99522023033f84b36e3e1e1990a2bdef1bce7e9d57b05bbcdcd86ea638b5d6";
+    "29a8aad48ba6260c2e273bcba901d766ea78bd91a40d87781b1d1aac82747d1e";
 const CHILD_ORIGINAL_SHA256: &str =
     "7ad63d4f196fffc334ca9fe194bd2d69d77246e66ee7d16b02ecd2d3b139e03e";
 const CHILD_COMPACT_SHA256: &str =
     "638dc53e2040f91ce0e00a844903bd172dd40a3957b87d9ed4fecec4f5c1b347";
 const CHILD_REQUEST_SHA256: &str =
-    "184eb29761fd40dee9119cd7854dd004ff7116d5699ce23f1dcd72ed5ce9188a";
+    "e49a247ed4258300f463540b53c3cc3335eadd03b8b278c0b7a2dbf28fbdc5ac";
 const FROZEN_EFFECT: [u8; 32] = [
     0xba, 0x09, 0x8c, 0x30, 0x34, 0xeb, 0x1d, 0x66, 0x75, 0xb1, 0xec, 0xc7, 0x5e, 0xf4, 0xa2, 0x3b,
     0x49, 0x12, 0x0e, 0xa6, 0x88, 0x22, 0x29, 0x42, 0x7a, 0xf0, 0x19, 0xc8, 0xcf, 0xe5, 0xd1, 0xc8,
@@ -152,13 +152,8 @@ fn load_node(
     };
     let request = round.children()[0].request();
     assert_eq!(request.pczt(), compact);
-    let request = vault_protocol::SigningRequest::new(
-        request.request_id,
-        request.network,
-        account.account_commitment(),
-        compact.clone(),
-    )
-    .unwrap();
+    assert_eq!(request.account_commitment, account.account_commitment());
+    let request = request.clone();
     let validated = vault_core::signing_account::SigningAccountContext::from_account_export(
         &crate::round_fixture::account_from_seed(NetworkId::Testnet, &PUBLIC_SDK_SEED).unwrap(),
     )
