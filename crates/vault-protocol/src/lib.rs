@@ -1234,6 +1234,16 @@ pub struct UrFragmentEncoder {
     emitted: usize,
 }
 
+// A single-part UR that was never emitted, such as an account QR carrying the
+// UFVK, is cleared when the encoder drops.
+impl Drop for UrFragmentEncoder {
+    fn drop(&mut self) {
+        if let Some(single) = &mut self.single {
+            single.zeroize();
+        }
+    }
+}
+
 impl UrFragmentEncoder {
     pub fn new(message: &Message, fragment_data_bytes: usize) -> Result<Self, Error> {
         let kind = message.message_type();
@@ -1305,7 +1315,8 @@ impl UrFragmentEncoder {
         if !matches!(message, Message::AccountExport(_)) {
             return Err(Error::UnsupportedRequest);
         }
-        Self::from_account_body(&message.encode()?)
+        let body = message.encode_sensitive()?;
+        Self::from_account_body(&body)
     }
 
     /// Repartitions the same canonical account body for a coarse QR display.
@@ -1317,7 +1328,7 @@ impl UrFragmentEncoder {
         if !matches!(message, Message::AccountExport(_)) {
             return Err(Error::UnsupportedRequest);
         }
-        let body = Zeroizing::new(message.encode()?);
+        let body = message.encode_sensitive()?;
         if body.len() > 2048 {
             return Err(Error::ResourceLimit);
         }
