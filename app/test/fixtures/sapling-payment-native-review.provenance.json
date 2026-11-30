@@ -1,0 +1,27 @@
+{
+  "fixtures": [
+    {
+      "name": "sapling-payment-external-ironwood-native-review.json",
+      "reviewSha256": "36dd7d5d96ebf5d717dc99284f8b2a0a741cedad7fcf23dd7e08b169f56339c1",
+      "requestSha256": "f84e58d958a5b70a4c7f0ff8834d1721cd43eceb04625cb7271221c7cde29f7f"
+    },
+    {
+      "name": "sapling-payment-owned-transparent-native-review.json",
+      "reviewSha256": "570e84f778362e658b4c2db37fa825631c0081fe47beee60666f41c0ee47971c",
+      "requestSha256": "c96cfe6cc1604924d9a89d53912a00e4d197ef7f2ee8e96952a60b5bb4fd8bf1"
+    },
+    {
+      "name": "sapling-payment-transparent-script-hash-native-review.json",
+      "reviewSha256": "dc75db71dcf215a9c67ee6ad63b18605d0b48086aec037ba260bb0ab0254f906",
+      "requestSha256": "01bf6e31342100bd48ab6c699fea862c7a5d0256386845cc127aa19ac1aea095"
+    },
+    {
+      "name": "sapling-payment-transparent-native-review.json",
+      "reviewSha256": "76a13d34e2a9115c292479296ba6aa2ef829c4a94eb2425a65bfec26f2d94f83",
+      "requestSha256": "011cbb7f8e256f28a863bfc9e9a50e8866dabf61ddd2fa7428ddfb565423cb90"
+    }
+  ],
+  "producer": "vault-mobile sapling_payments_project_native_destination_and_debit",
+  "syntheticOnly": true,
+  "source": "core-only e1e686ff"
+}
