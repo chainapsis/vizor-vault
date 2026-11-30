@@ -9,14 +9,6 @@ use vault_core::native_vault::{
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(300);
 static DRAFT: OnceLock<Mutex<DraftOwner>> = OnceLock::new();
 
-/// Fixed native backup-check facts; never contains an answer or payload.
-#[cfg(test)]
-#[repr(C)]
-pub struct VaultBackupCheckResult {
-    pub status: VaultNativeStatus,
-    pub attempts_remaining: u32,
-}
-
 struct PendingDraft {
     token: Zeroizing<[u8; HANDLE_BYTES]>,
     draft: VaultDraft,
@@ -867,13 +859,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_check_result_layout_and_statuses_are_fixed() {
-        assert_eq!(std::mem::size_of::<VaultBackupCheckResult>(), 8);
-        assert_eq!(std::mem::align_of::<VaultBackupCheckResult>(), 4);
-        assert_eq!(
-            std::mem::offset_of!(VaultBackupCheckResult, attempts_remaining),
-            4
-        );
+    fn backup_quiz_statuses_are_fixed() {
         assert_eq!(VaultNativeStatus::BackupMismatch as u32, 24);
         assert_eq!(VaultNativeStatus::BackupExhausted as u32, 25);
     }

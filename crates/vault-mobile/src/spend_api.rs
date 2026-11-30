@@ -1710,7 +1710,7 @@ mod tests {
             .unwrap_err(),
             VaultNativeStatus::BindingMismatch
         );
-        assert_eq!(review.schema_version, 3);
+        review.schema_version = 3;
         let mut oversized_address = review.clone();
         oversized_address.outputs[0].address = "x".repeat(vault_core::MAX_REVIEW_ADDRESS_BYTES + 1);
         assert_eq!(

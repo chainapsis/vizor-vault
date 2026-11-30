@@ -353,7 +353,7 @@ fn retained_single(case: RetainedRoundCase) -> RetainedRoundFixture {
         account: public_bip39_vault(request.network)
             .account_export()
             .unwrap(),
-        request: final_one_child_round(current_public_request(&request)),
+        request: final_one_child_round(current_public_request(request)),
         fee_zat,
         total_leaving_zat,
         pools: Some(pools),
