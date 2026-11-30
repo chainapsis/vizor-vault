@@ -606,7 +606,7 @@ mod tests {
         let mut oversized = boundary;
         oversized.push(0);
         let oversized_frames = frames_for_raw_envelope(
-            &raw_round_request_envelope(&request, &oversized),
+            &raw_round_request_envelope(request, &oversized),
             BOUNDARY_FRAGMENT_BYTES,
         )
         .unwrap();

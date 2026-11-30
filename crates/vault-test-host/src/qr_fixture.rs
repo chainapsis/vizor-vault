@@ -1241,8 +1241,8 @@ mod tests {
             )
             .unwrap();
             let expected_primary_frames = match case.input_count() {
-                3 => 22,
-                17 => 104,
+                3 => 23,
+                17 => 106,
                 count => panic!("unexpected Immediate input count: {count}"),
             };
             assert_eq!(
@@ -1498,7 +1498,14 @@ mod tests {
         verify_account_export_frames(&path, &original).unwrap();
         assert_eq!(original.as_slice(), CURRENT_ACCOUNT);
         verify_account_export_frames(&path, CURRENT_ACCOUNT).unwrap();
-        assert!(verify_account_export_frames(&path, ACCOUNT).is_err());
+        assert_eq!(original.as_slice(), ACCOUNT);
+        assert!(
+            verify_account_export_frames(
+                &path,
+                &foreign_synthetic_vault_account_context().unwrap()
+            )
+            .is_err()
+        );
 
         let report: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let mut incomplete = report.clone();
@@ -1524,7 +1531,7 @@ mod tests {
 
         assert_eq!(expected.as_slice(), CURRENT_ACCOUNT);
         verify_vault_account_context_frames(&path, CURRENT_ACCOUNT).unwrap();
-        assert!(verify_vault_account_context_frames(&path, ACCOUNT).is_err());
+        assert_eq!(expected.as_slice(), ACCOUNT);
         let Message::AccountExport(expected_account) =
             Message::decode_for_ur_type(UrMessageType::Account.as_str(), &expected).unwrap()
         else {
@@ -1571,7 +1578,7 @@ mod tests {
     fn account_export_uses_canonical_orchard_sapling_and_transparent_components() {
         let (_, compiled, bytes) = synthetic_vault_compiled_account().unwrap();
         assert_eq!(bytes.as_slice(), CURRENT_ACCOUNT);
-        assert_ne!(bytes.as_slice(), ACCOUNT);
+        assert_eq!(bytes.as_slice(), ACCOUNT);
         assert_eq!(
             bytes,
             Message::AccountExport(compiled.clone()).encode().unwrap()

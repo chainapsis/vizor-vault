@@ -14,10 +14,7 @@ use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use vault_core::{
-    AccountContext,
-    spend::{OutputRole, ReviewPool, SpendPolicy, SpendScope, ValidatedSpend},
-};
+use vault_core::spend::{OutputRole, ReviewPool, SpendPolicy, SpendScope, ValidatedSpend};
 use vault_protocol::{
     ActionSignature, DEFAULT_FRAGMENT_DATA_BYTES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, Message,
     PoolId, ReviewHash, SigningResponse, UrFragmentEncoder,

@@ -1,4 +1,4 @@
-//! Separate public BIP39-vault vector; the original reference remains frozen.
+//! Current public BIP39 account and signing-round vectors.
 
 use std::{fs, path::Path};
 
@@ -12,7 +12,6 @@ use crate::{
 };
 
 const REQUEST_FRAGMENT_DATA_BYTES: usize = 250;
-const CANONICAL_BASE_COMMIT: &str = "dbdafeb5419b0bbb1dc967c52db28bff3eb4e5e8";
 
 fn network_label(network: NetworkId) -> &'static str {
     match network {
@@ -105,7 +104,7 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
 }
 
 /// Writes a complete, versioned public vault fixture for one explicit network.
-/// The historical Testnet fixture remains frozen under `fixtures/native-vault`.
+/// Testnet uses the current sibling `fixtures/native-vault` corpus.
 pub fn write_network_fixture(destination: &Path, network: NetworkId) -> Result<()> {
     ensure!(
         network == NetworkId::Mainnet,
@@ -149,7 +148,6 @@ pub fn write_network_fixture(destination: &Path, network: NetworkId) -> Result<(
         "request_digest": hex::encode(signed.request.request_digest.as_bytes()),
         "review_hash": hex::encode(signed.response.review_hash.as_bytes()),
         "effect_hash": hex::encode(fixture.effect_hash),
-        "canonical_base_commit": CANONICAL_BASE_COMMIT,
         "generator_sources": generator_sources(),
         "files": files,
     });
@@ -289,7 +287,7 @@ mod tests {
                 "../../../fixtures/native-vault-v2/mainnet/",
                 "mainnet-proven.pczt"
             )),
-            &request,
+            request,
             review_hash,
             &response,
         )

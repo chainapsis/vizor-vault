@@ -87,7 +87,7 @@ pub(crate) fn encode(review: &SpendReview, review_hash: &[u8; 32]) -> Result<Vec
     let bytes = serde_json::to_vec(&value)?;
     ensure!(
         !bytes.is_empty() && bytes.len() <= MAX_REVIEW_JSON_BYTES,
-        "schema-2 review exceeds platform bound"
+        "schema-3 payment review exceeds platform bound"
     );
     Ok(bytes)
 }

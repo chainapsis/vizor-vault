@@ -9,8 +9,10 @@ use anyhow::{Context, Result, ensure};
 use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 use vault_protocol::{
-    Error, MAX_CUMULATIVE_UR_BYTES, MAX_ENVELOPE_BYTES, MAX_FRAGMENT_DATA_BYTES,
-    MAX_INGEST_ATTEMPTS, MAX_SEQUENCE_NUMBER, MAX_UNIQUE_FRAGMENTS, Message, ReceiveStatus,
+    Error, MAX_ENVELOPE_BYTES, MAX_FRAGMENT_DATA_BYTES, MAX_SEQUENCE_NUMBER,
+    MAX_SIGNING_ROUND_REQUEST_CUMULATIVE_UR_BYTES as MAX_CUMULATIVE_UR_BYTES,
+    MAX_SIGNING_ROUND_REQUEST_INGEST_ATTEMPTS as MAX_INGEST_ATTEMPTS,
+    MAX_SIGNING_ROUND_REQUEST_UNIQUE_FRAGMENTS as MAX_UNIQUE_FRAGMENTS, Message, ReceiveStatus,
     SESSION_TIMEOUT, UrFragmentEncoder, UrReassembler,
 };
 
@@ -380,17 +382,22 @@ mod tests {
     #[test]
     fn real_codec_reproduces_repeated_capture_budget_failure_and_dedup_recovery() {
         let message = fixture();
-        let filtered = replay(&message, scenario()).unwrap();
+        let config = Scenario {
+            capture_interval_ms: 2,
+            scan_window_ms: 30_000,
+            ..scenario()
+        };
+        let filtered = replay(&message, config.clone()).unwrap();
         assert_eq!(filtered.metrics.primary_parts, 106);
         assert_eq!(filtered.outcome, "complete");
         assert_eq!(filtered.metrics.native_calls, 106);
         assert_eq!(filtered.metrics.native_duplicates, 0);
-        assert_eq!(filtered.metrics.last_capture_ms, Some(20_600));
+        assert_eq!(filtered.metrics.last_capture_ms, Some(21_000));
         let unfiltered = replay(
             &message,
             Scenario {
                 deduplicate_consecutive: false,
-                ..scenario()
+                ..config
             },
         )
         .unwrap();
@@ -418,7 +425,7 @@ mod tests {
         assert_eq!(result.outcome, "complete");
         assert!(result.metrics.native_duplicates > 0);
         assert!(result.metrics.native_calls > result.metrics.primary_parts as u64);
-        assert!(result.metrics.last_capture_ms.unwrap() >= 20_800);
+        assert!(result.metrics.last_capture_ms.unwrap() >= 21_200);
     }
 
     #[test]
@@ -432,7 +439,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.outcome, "scan_window_exhausted");
-        assert_eq!(result.metrics.unique_fragments, 52);
+        assert_eq!(result.metrics.unique_fragments, 53);
         assert!(result.metrics.native_duplicates > 0);
     }
 
@@ -483,7 +490,7 @@ mod tests {
         .unwrap();
         assert_eq!(result.outcome, "complete");
         assert_eq!(result.metrics.native_calls, 106);
-        assert_eq!(result.metrics.last_capture_ms, Some(20_600));
+        assert_eq!(result.metrics.last_capture_ms, Some(21_000));
         assert!(result.metrics.backpressure_drops > 0);
         assert!(result.metrics.consecutive_drops > 0);
     }
@@ -508,7 +515,8 @@ mod tests {
             &fixture(),
             Scenario {
                 fragment_data_bytes: 1024,
-                capture_interval_ms: 10,
+                capture_interval_ms: 1,
+                scan_window_ms: 20_000,
                 deduplicate_consecutive: false,
                 ..scenario()
             },
@@ -542,7 +550,7 @@ mod tests {
     fn capture_phase_cannot_extend_the_absolute_scan_deadline() {
         let config = Scenario {
             capture_phase_ms: 17,
-            scan_window_ms: 20_617,
+            scan_window_ms: 21_017,
             ..scenario()
         };
         let expired = replay(&fixture(), config.clone()).unwrap();
@@ -551,13 +559,13 @@ mod tests {
         let completed = replay(
             &fixture(),
             Scenario {
-                scan_window_ms: 20_618,
+                scan_window_ms: 21_018,
                 ..config
             },
         )
         .unwrap();
         assert_eq!(completed.outcome, "complete");
-        assert_eq!(completed.metrics.last_capture_ms, Some(20_617));
+        assert_eq!(completed.metrics.last_capture_ms, Some(21_017));
         assert_eq!(completed.metrics.unique_fragments, 106);
     }
 
