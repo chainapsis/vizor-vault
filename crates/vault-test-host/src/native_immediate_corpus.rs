@@ -292,6 +292,7 @@ struct CapturedSignature {
 
 #[cfg(test)]
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ProducerIndex {
     files: Vec<IndexedFile>,
 }
