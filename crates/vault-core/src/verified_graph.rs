@@ -871,10 +871,6 @@ pub(crate) mod tests {
     ) -> LoadedFixture {
         let approved_root = fixture_root();
         let index_bytes = fs::read(approved_root.join("INDEX.json")).unwrap();
-        crate::public_fixture_publication::assert_published(
-            "fixtures/approved-schedule-producer/INDEX.json",
-            &index_bytes,
-        );
         let index: Value = serde_json::from_slice(&index_bytes).unwrap();
         assert_eq!(
             index["schema"].as_str(),

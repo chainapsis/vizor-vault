@@ -20,10 +20,6 @@ mod current_account_binding_vectors;
 #[path = "../../test-support/secret_memory.rs"]
 mod secret_memory;
 
-#[cfg(test)]
-#[path = "../tests/support/public_fixture_publication.rs"]
-mod public_fixture_publication;
-
 pub mod address_check;
 mod bounded;
 mod consensus_branch;
@@ -41,12 +37,6 @@ pub mod verified_facts;
 pub mod multi_wallet;
 #[cfg(feature = "native-vault")]
 pub mod wallet_start;
-
-#[cfg(test)]
-mod operation_candidate;
-
-#[cfg(test)]
-mod operation_prototype;
 
 mod verified_graph;
 

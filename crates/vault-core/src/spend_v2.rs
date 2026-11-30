@@ -1172,8 +1172,6 @@ pub(crate) struct SignedSpendV2 {
     pub(crate) account_commitment: vault_protocol::AccountCommitment,
     pub(crate) request_digest: RequestDigest,
     pub(crate) review_hash: ReviewHash,
-    #[cfg(all(test, feature = "native-vault"))]
-    pub(crate) required: Vec<SignatureLocationV2>,
     pub(crate) signatures: Vec<ActionSignature>,
 }
 
@@ -1414,8 +1412,6 @@ fn finish_revalidated_spend(
         account_commitment: validated.account_commitment,
         request_digest: validated.request_digest,
         review_hash: validated.review_hash,
-        #[cfg(all(test, feature = "native-vault"))]
-        required: validated.review.required_signatures,
         signatures,
     })
 }
@@ -1469,36 +1465,6 @@ pub(crate) fn shielded_action_signature(
             .ok_or(SpendError::UnsupportedInputPool)?,
         action_index: location.action_index,
         signature,
-    })
-}
-
-/// Test-only bridge used by the whole-operation prototype. It deliberately
-/// returns no protocol response and grants no production signing authority.
-#[cfg(all(test, feature = "native-vault"))]
-pub(crate) struct OperationNodeSignaturesForTest {
-    pub(crate) request_digest: [u8; 32],
-    pub(crate) review_hash: [u8; 32],
-    pub(crate) effect_hash: [u8; 32],
-    pub(crate) shielded_sighash: [u8; 32],
-    pub(crate) required: Vec<SignatureLocationV2>,
-    pub(crate) signatures: Vec<ActionSignature>,
-}
-
-#[cfg(all(test, feature = "native-vault"))]
-pub(crate) fn sign_validated_operation_node_for_test(
-    validated: ValidatedSpendV2,
-    seed: &[u8],
-) -> Result<OperationNodeSignaturesForTest, SpendError> {
-    let effect_hash = *validated.effect_hash();
-    let shielded_sighash = *validated.shielded_sighash();
-    let signed = sign_validated_spend_v2(validated, seed)?;
-    Ok(OperationNodeSignaturesForTest {
-        request_digest: *signed.request_digest.as_bytes(),
-        review_hash: *signed.review_hash.as_bytes(),
-        effect_hash,
-        shielded_sighash,
-        required: signed.required,
-        signatures: signed.signatures,
     })
 }
 
