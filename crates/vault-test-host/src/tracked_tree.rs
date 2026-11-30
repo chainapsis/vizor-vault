@@ -11,9 +11,10 @@ use anyhow::{Context, Result, bail, ensure};
 
 /// Copies `source` into the absent `destination`.
 ///
-/// Every regular file under `source` must be tracked by git. An untracked or
-/// ignored file stops the copy, so generated fixtures never depend on local
-/// checkout debris and never pick up private files left beside the public ones.
+/// The files under `source` must be exactly the git-tracked ones. An untracked
+/// or ignored file, or a tracked file missing from disk, stops the copy, so
+/// generated fixtures never depend on local checkout state and never pick up
+/// private files left beside the public ones.
 pub fn copy_tracked_tree(source: &Path, destination: &Path) -> Result<()> {
     ensure!(
         source.is_dir(),
@@ -35,6 +36,14 @@ pub fn copy_tracked_tree(source: &Path, destination: &Path) -> Result<()> {
             source.join(relative).display()
         );
     }
+    ensure!(
+        found.len() == tracked.len(),
+        "tracked fixture file is missing from the source: {}",
+        tracked
+            .iter()
+            .find(|path| !found.contains(path))
+            .map_or_else(String::new, |path| source.join(path).display().to_string())
+    );
     fs::create_dir_all(destination)?;
     for relative in &found {
         let target = destination.join(relative);
@@ -131,6 +140,18 @@ mod tests {
             error.contains("untracked file in fixture source"),
             "{error}"
         );
+        assert!(!destination.exists());
+    }
+
+    #[test]
+    fn rejects_a_tracked_file_deleted_from_disk() {
+        let repository = repository_with_family();
+        fs::remove_file(repository.path().join("family/nested/b.bin")).unwrap();
+        let destination = repository.path().join("copy");
+        let error = copy_tracked_tree(&repository.path().join("family"), &destination)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("tracked fixture file is missing"), "{error}");
         assert!(!destination.exists());
     }
 
