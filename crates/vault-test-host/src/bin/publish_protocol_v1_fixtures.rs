@@ -326,10 +326,21 @@ mod tests {
             } else {
                 "fixtures/b"
             };
-            packet(
-                source.path(),
-                &[("fixtures/a", b"new"), (second, b"second")],
-            );
+            if case == 3 {
+                // A regular source file cannot also be a directory. Keep the
+                // malformed second manifest entry without inventing that tree.
+                packet(source.path(), &[("fixtures/a", b"new")]);
+                let path = source.path().join("protocol-v1-manifest.json");
+                let mut manifest: Value =
+                    serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                manifest["files"].as_array_mut().unwrap().push(serde_json::json!({"path":second,"bytes":6,"sha256":hex::encode(Sha256::digest(b"second"))}));
+                fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+            } else {
+                packet(
+                    source.path(),
+                    &[("fixtures/a", b"new"), (second, b"second")],
+                );
+            }
             fs::create_dir(target.path().join("fixtures")).unwrap();
             fs::write(target.path().join("fixtures/a"), b"old").unwrap();
             if case == 0 {
