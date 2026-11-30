@@ -583,7 +583,7 @@ mod tests {
                     bytes.clone(),
                 )
                 .unwrap();
-                let validated = validate_spend_v2(
+                let validated = validate_fixture_member(
                     SpendPolicyV2::provisional(network),
                     &request,
                     &account,

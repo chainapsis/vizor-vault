@@ -202,9 +202,13 @@ impl ValidatedVotingDelegation {
         let signature = crate::spend_v2::shielded_action_signature(&signed, &SIGNATURES[0])
             .map_err(|_| GovernanceValidationError::Verification)?;
         Ok(crate::spend_v2::SignedSpendV2 {
+            #[cfg(test)]
             request_id: self.request.request_id,
+            #[cfg(test)]
             account_commitment: self.request.account_commitment,
+            #[cfg(test)]
             request_digest: self.request.request_digest,
+            #[cfg(test)]
             review_hash: self.review_hash,
             signatures: vec![signature],
         })
