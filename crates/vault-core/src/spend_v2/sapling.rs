@@ -1,6 +1,7 @@
 //! Keyless Sapling input, change and payment facts.
 
 use super::*;
+use crate::sapling_key_slot::SaplingKeySlot;
 use sapling::{Node, Note, keys::PreparedIncomingViewingKey, zip32::DiversifiableFullViewingKey};
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ock};
 
@@ -63,7 +64,7 @@ fn fact_scope(
 fn checked_proof_key(
     expected: &sapling::keys::FullViewingKey,
     raw: &[u8; 64],
-) -> Result<sapling::ProofGenerationKey, SpendError> {
+) -> Result<SaplingKeySlot<sapling::ProofGenerationKey>, SpendError> {
     use pasta_curves::group::ff::PrimeField;
     if raw[..32] != expected.vk.ak.to_bytes() {
         return Err(SpendError::ReviewBinding);
@@ -73,12 +74,12 @@ fn checked_proof_key(
             .try_into()
             .map_err(|_| SpendError::ReviewBinding)?,
     );
-    let key = sapling::ProofGenerationKey {
+    let key = SaplingKeySlot::new(sapling::ProofGenerationKey {
         ak: expected.vk.ak.clone(),
         nsk: Option::from(<_ as PrimeField>::from_repr(*nsk_bytes))
             .ok_or(SpendError::ReviewBinding)?,
-    };
-    if key.to_viewing_key().nk != expected.vk.nk {
+    });
+    if key.as_ref().to_viewing_key().nk != expected.vk.nk {
         return Err(SpendError::ReviewBinding);
     }
     Ok(key)
@@ -128,7 +129,7 @@ pub(super) fn sign_prepared(
                     }
                     SaplingKeyScope::Internal => (internal.as_ref(), &internal_fvk),
                 };
-                let key = key.ok_or(SpendError::SeedMismatch)?;
+                let key = key.ok_or(SpendError::SeedMismatch)?.as_ref();
                 if sapling::keys::FullViewingKey::from_expanded_spending_key(key) != *expected {
                     return Err(SpendError::SeedMismatch);
                 }
@@ -513,6 +514,48 @@ mod orchard_balance_tests {
 mod tests {
     use super::*;
 
+    // Public deterministic test input, never a production randomness source.
+    struct FixtureRng;
+
+    impl getrandom::rand_core::TryRng for FixtureRng {
+        type Error = core::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Ok(u32::from_le_bytes([0x5a; 4]))
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Ok(u64::from_le_bytes([0x5a; 8]))
+        }
+
+        fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
+            bytes.fill(0x5a);
+            Ok(())
+        }
+    }
+
+    impl getrandom::rand_core::TryCryptoRng for FixtureRng {}
+
+    fn sign_fixture_with_key(
+        pczt: Pczt,
+        sighash: [u8; 32],
+        ask: &sapling::keys::SpendAuthorizingKey,
+    ) -> Pczt {
+        pczt::roles::low_level_signer::Signer::new(pczt)
+            .sign_sapling_with::<SpendError, _>(|_, bundle, _| {
+                for spend in bundle.spends_mut() {
+                    spend.sign(sighash, ask, FixtureRng).unwrap();
+                    spend
+                        .rk()
+                        .verify(&sighash, spend.spend_auth_sig().as_ref().unwrap())
+                        .unwrap();
+                }
+                Ok(())
+            })
+            .unwrap()
+            .finish()
+    }
+
     #[test]
     fn signing_changes_only_sapling_signatures_and_requires_the_prepared_scope() {
         use crate::native_vault::{FreshVaultSigningContext, VaultDraft};
@@ -558,6 +601,35 @@ mod tests {
                 let mut original = Pczt::parse(&bytes).unwrap();
                 original.resolve_fields().unwrap();
                 let exact = original.clone().serialize().unwrap();
+                let seed =
+                    Zeroizing::new(bip39::Mnemonic::from_entropy(&[0; 32]).unwrap().to_seed(""));
+                let baseline = zcash_keys::keys::sapling::spending_key(
+                    seed.as_slice(),
+                    crate::coin_type(network),
+                    zip32::AccountId::ZERO,
+                );
+                let (baseline, key_scope) = match scope {
+                    "external" => (baseline.expsk, SaplingKeyScope::External),
+                    "internal" => (baseline.derive_internal().expsk, SaplingKeyScope::Internal),
+                    _ => unreachable!(),
+                };
+                let slotted = keys.sapling_expanded_key(key_scope).unwrap();
+                assert_eq!(slotted.as_ref().to_bytes(), baseline.to_bytes());
+                let baseline_signed = sign_fixture_with_key(
+                    original.clone(),
+                    member.validated().review.shielded_sighash,
+                    &baseline.ask,
+                );
+                let slotted_signed = sign_fixture_with_key(
+                    original.clone(),
+                    member.validated().review.shielded_sighash,
+                    &slotted.as_ref().ask,
+                );
+                assert_eq!(
+                    baseline_signed.serialize().unwrap(),
+                    slotted_signed.serialize().unwrap(),
+                    "slot ownership preserves exact signatures with the same test randomness"
+                );
                 let (signed, signatures) =
                     sign_prepared(original, member.validated(), &keys).unwrap();
                 assert_eq!(signatures.len(), 1);

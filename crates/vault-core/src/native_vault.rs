@@ -331,12 +331,17 @@ impl FreshVaultSigningContext {
         };
         let mut sapling = BTreeMap::new();
         if !scopes.is_empty() {
-            let external = zcash_keys::keys::sapling::spending_key(
-                seed.as_slice(),
-                crate::coin_type(self.identity.binding.network),
-                zip32::AccountId::ZERO,
+            let external = crate::sapling_key_slot::SaplingKeySlot::new(
+                zcash_keys::keys::sapling::spending_key(
+                    seed.as_slice(),
+                    crate::coin_type(self.identity.binding.network),
+                    zip32::AccountId::ZERO,
+                ),
             );
-            if external.to_diversifiable_full_viewing_key().to_bytes()
+            if external
+                .as_ref()
+                .to_diversifiable_full_viewing_key()
+                .to_bytes()
                 != self.identity.binding.sapling_dfvk
             {
                 return Err(VaultError::DerivationFailed);
@@ -344,16 +349,17 @@ impl FreshVaultSigningContext {
             for scope in scopes {
                 let encoded = match scope {
                     SaplingKeyScope::External => {
-                        Box::new(Zeroizing::new(external.expsk.to_bytes()))
+                        Box::new(Zeroizing::new(external.as_ref().expsk.to_bytes()))
                     }
                     SaplingKeyScope::Internal => {
-                        Box::new(Zeroizing::new(external.derive_internal().expsk.to_bytes()))
+                        let internal = crate::sapling_key_slot::SaplingKeySlot::new(
+                            external.as_ref().derive_internal(),
+                        );
+                        Box::new(Zeroizing::new(internal.as_ref().expsk.to_bytes()))
                     }
                 };
                 sapling.insert(scope, encoded);
             }
-            // Dependency key objects have no zeroizing Drop. The fixed-size
-            // encoded owners above are our enforceable cleanup boundary.
         }
         let orchard_sk = self.orchard_sk.take().ok_or(VaultError::SigningFailed)?;
         self.seed = None;
@@ -393,12 +399,16 @@ impl PreparedOperationSigningKeys {
     pub(crate) fn sapling_expanded_key(
         &self,
         scope: SaplingKeyScope,
-    ) -> Result<sapling::keys::ExpandedSpendingKey, VaultError> {
+    ) -> Result<
+        crate::sapling_key_slot::SaplingKeySlot<sapling::keys::ExpandedSpendingKey>,
+        VaultError,
+    > {
         let bytes = self
             .sapling
             .get(&scope)
             .ok_or(VaultError::DerivationFailed)?;
         sapling::keys::ExpandedSpendingKey::from_bytes(bytes.as_slice())
+            .map(crate::sapling_key_slot::SaplingKeySlot::new)
             .map_err(|_| VaultError::DerivationFailed)
     }
     pub(crate) fn orchard_spending_key(&self) -> Result<orchard::keys::SpendingKey, VaultError> {

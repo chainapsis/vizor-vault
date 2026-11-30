@@ -12,11 +12,7 @@ mod wire_binding_vectors;
 #[path = "../../test-support/current_account_binding_vectors.rs"]
 mod current_account_binding_vectors;
 
-#[cfg(all(
-    test,
-    feature = "native-vault",
-    any(target_arch = "aarch64", target_arch = "x86_64")
-))]
+#[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
 #[path = "../../test-support/secret_memory.rs"]
 mod secret_memory;
 
@@ -24,6 +20,7 @@ pub mod address_check;
 mod bounded;
 mod consensus_branch;
 mod one_time_spend;
+mod sapling_key_slot;
 pub use consensus_branch::SupportedConsensusBranch;
 pub mod governance;
 pub mod independent_batch;
@@ -1141,13 +1138,12 @@ fn derive_sapling_dfvk(
     seed: &[u8],
 ) -> Result<sapling::zip32::DiversifiableFullViewingKey, Error> {
     validate_seed(seed)?;
-    // The dependency's temporary spending-key value has no zeroizing Drop.
-    // Only its viewing component survives this derivation; no Sapling spend
-    // authorizing key is retained or exported by the viewing identity.
-    Ok(
-        zcash_keys::keys::sapling::spending_key(seed, coin_type(network), AccountId::ZERO)
-            .to_diversifiable_full_viewing_key(),
-    )
+    let key = sapling_key_slot::SaplingKeySlot::new(zcash_keys::keys::sapling::spending_key(
+        seed,
+        coin_type(network),
+        AccountId::ZERO,
+    ));
+    Ok(key.as_ref().to_diversifiable_full_viewing_key())
 }
 
 fn derive_spending_key(network: NetworkId, seed: &[u8]) -> Result<SpendingKey, Error> {

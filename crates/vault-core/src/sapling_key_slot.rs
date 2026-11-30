@@ -1,0 +1,176 @@
+//! Inline ownership for the pinned, non-erasing Sapling key types.
+//!
+//! The closed set below contains only inline values, with no allocations,
+//! references or other resources requiring destruction. `MaybeUninit` permits
+//! erasing their storage without constructing a zero-valued live key. Re-audit
+//! this ownership argument whenever the dependency representation changes.
+
+use core::mem::{MaybeUninit, needs_drop};
+use zeroize::Zeroize;
+
+mod sealed {
+    pub trait InlineKey {}
+
+    // zakura-sapling-crypto 5.4.0: extended metadata/chain code/diversifier key,
+    // expanded ask/nsk/ovk, and proof ak/nsk are all inline. The signing key's
+    // nested scalar and verification point also own no indirect resources.
+    impl InlineKey for sapling::zip32::ExtendedSpendingKey {}
+    impl InlineKey for sapling::keys::ExpandedSpendingKey {}
+    impl InlineKey for sapling::ProofGenerationKey {}
+}
+
+// MaybeUninit suppresses nested destructors. A dependency adding one must fail
+// compilation instead of silently bypassing its resource or cleanup contract.
+const _: () = assert!(!needs_drop::<sapling::zip32::ExtendedSpendingKey>());
+const _: () = assert!(!needs_drop::<sapling::keys::ExpandedSpendingKey>());
+const _: () = assert!(!needs_drop::<sapling::ProofGenerationKey>());
+
+/// One initialized key, borrowed in place and erased before its storage retires.
+/// Assignment of a replacement owner drops and erases the previous owner.
+pub(crate) struct SaplingKeySlot<T: sealed::InlineKey> {
+    key: MaybeUninit<T>,
+}
+
+impl<T: sealed::InlineKey> SaplingKeySlot<T> {
+    pub(crate) fn new(key: T) -> Self {
+        Self {
+            key: MaybeUninit::new(key),
+        }
+    }
+
+    pub(crate) fn as_ref(&self) -> &T {
+        // SAFETY: new initializes the slot exactly once. There is no mutable
+        // access or move-out; this borrow prevents exclusive Drop access until
+        // it ends. Drop erases the slot only at retirement and never reads T
+        // again. The sealed inline types own no resources that skipped Drop
+        // could leak; the compile-time guards reject new nested destructors.
+        unsafe { self.key.assume_init_ref() }
+    }
+}
+
+impl<T: sealed::InlineKey> Drop for SaplingKeySlot<T> {
+    fn drop(&mut self) {
+        self.key.zeroize();
+        #[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
+        tests::observe_erasure(&self.key);
+    }
+}
+
+#[cfg(all(test, any(target_arch = "aarch64", target_arch = "x86_64")))]
+mod tests {
+    use super::*;
+    use core::{any::type_name, hint::black_box, mem::size_of};
+    use std::cell::RefCell;
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct Erasure {
+        kind: &'static str,
+        cleared: bool,
+    }
+
+    thread_local! {
+        static ERASURES: RefCell<Option<Vec<Erasure>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn observe_erasure<T>(key: &MaybeUninit<T>) {
+        ERASURES.with_borrow_mut(|observations| {
+            if let Some(observations) = observations {
+                // SAFETY: Drop still owns this live, aligned slot exclusively;
+                // its allocation remains readable and has no concurrent writer.
+                // Observe architectural bytes only, never an erased T or freed
+                // memory. The audited inline types need no skipped destructor.
+                let bytes = unsafe {
+                    crate::secret_memory::snapshot(key.as_ptr().cast::<u8>(), size_of::<T>())
+                };
+                observations.push(Erasure {
+                    kind: type_name::<T>(),
+                    cleared: bytes.iter().all(|byte| *byte == 0),
+                });
+            }
+        });
+    }
+
+    fn observe<R>(f: impl FnOnce() -> R) -> (R, Vec<Erasure>) {
+        ERASURES.with_borrow_mut(|observations| {
+            assert!(observations.is_none());
+            *observations = Some(Vec::new());
+        });
+        let result = f();
+        let observations = ERASURES.with_borrow_mut(|observations| observations.take().unwrap());
+        (result, observations)
+    }
+
+    fn expected<T>(count: usize) -> Vec<Erasure> {
+        (0..count)
+            .map(|_| Erasure {
+                kind: type_name::<T>(),
+                cleared: true,
+            })
+            .collect()
+    }
+
+    fn check_drop<T: sealed::InlineKey>(key: T) {
+        let ((), observations) = observe(|| {
+            let slot = SaplingKeySlot::new(key);
+            black_box(slot.as_ref());
+        });
+        assert_eq!(observations, expected::<T>(1));
+    }
+
+    fn check_error<T: sealed::InlineKey>(key: T) {
+        fn fail<T: sealed::InlineKey>(key: T) -> Result<(), ()> {
+            let slot = SaplingKeySlot::new(key);
+            black_box(slot.as_ref());
+            Err(())?;
+            Ok(())
+        }
+        let (result, observations) = observe(|| fail(key));
+        assert_eq!(result, Err(()));
+        assert_eq!(observations, expected::<T>(1));
+    }
+
+    fn check_replacement<T: sealed::InlineKey>(first: T, second: T) {
+        let ((), observations) = observe(|| {
+            let mut slot = SaplingKeySlot::new(first);
+            black_box(slot.as_ref());
+            slot = SaplingKeySlot::new(second);
+            ERASURES.with_borrow(|observations| {
+                assert_eq!(observations.as_ref().unwrap(), &expected::<T>(1));
+            });
+            black_box(slot.as_ref());
+        });
+        assert_eq!(observations, expected::<T>(2));
+    }
+
+    fn extended(byte: u8) -> sapling::zip32::ExtendedSpendingKey {
+        sapling::zip32::ExtendedSpendingKey::master(&[byte; 32])
+    }
+
+    fn expanded(byte: u8) -> sapling::keys::ExpandedSpendingKey {
+        sapling::keys::ExpandedSpendingKey::from_spending_key(&[byte; 32])
+    }
+
+    #[test]
+    fn drop_erases_all_three_inline_key_types() {
+        check_drop(extended(0x42));
+        check_drop(expanded(0x42));
+        check_drop(expanded(0x42).proof_generation_key());
+    }
+
+    #[test]
+    fn early_error_erases_all_three_inline_key_types() {
+        check_error(extended(0x42));
+        check_error(expanded(0x42));
+        check_error(expanded(0x42).proof_generation_key());
+    }
+
+    #[test]
+    fn replacement_erases_each_previous_slot_before_retirement() {
+        check_replacement(extended(0x42), extended(0x43));
+        check_replacement(expanded(0x42), expanded(0x43));
+        check_replacement(
+            expanded(0x42).proof_generation_key(),
+            expanded(0x43).proof_generation_key(),
+        );
+    }
+}
