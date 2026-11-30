@@ -14,10 +14,7 @@ use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use vault_core::{
-    AccountContext,
-    spend_v2::{OutputRoleV2, ReviewPoolV2, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2},
-};
+use vault_core::spend::{OutputRole, ReviewPool, SpendPolicy, SpendScope, ValidatedSpend};
 use vault_protocol::{
     ActionSignature, DEFAULT_FRAGMENT_DATA_BYTES, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, Message,
     PoolId, ReviewHash, SigningResponse, UrFragmentEncoder,
@@ -280,7 +277,7 @@ fn request_kind(message: &Message) -> Option<&'static str> {
 
 struct UnifiedNode {
     request: vault_protocol::SigningRequest,
-    validated: ValidatedSpendV2,
+    validated: ValidatedSpend,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -449,23 +446,18 @@ fn inspect_unified_fixture(
             && manifest.base_account_ufvk == account_export.canonical_ufvk,
         "retained account provenance differs from manifest"
     );
-    let current_account_export = vault_protocol::AccountExport::new(
-        account_export.network,
-        account_export.account_index,
-        account_export.seed_fingerprint,
-        manifest.canonical_watch_ufvk.clone(),
-    )
-    .context("construct current public account export")?;
-    let account = AccountContext::from_account_export(&current_account_export)
-        .context("derive current account context from retained public authority")?;
-    let derived = AccountContext::from_synthetic_seed(account_export.network, &[0; 32])
-        .context("derive independently asserted public raw-seed account")?;
+    let expected =
+        vault_test_host::round_fixture::account_from_seed(account_export.network, &[0; 32])?;
     ensure!(
-        derived.account_commitment() == current_account_export.account_commitment
-            && account.account_commitment() == derived.account_commitment(),
-        "current account export differs from the asserted public raw-zero seed"
+        account_export == expected,
+        "captured account differs from the public raw-zero seed"
     );
-
+    ensure!(
+        manifest.canonical_watch_ufvk == account_export.canonical_ufvk,
+        "manifest full UFVK differs"
+    );
+    let signing =
+        vault_core::signing_account::SigningAccountContext::from_account_export(&account_export)?;
     let mut nodes = Vec::with_capacity(manifest.nodes.len());
     for node in &manifest.nodes {
         let request_bytes = verify_relative(root, &node.single_request, "single request")?;
@@ -487,22 +479,17 @@ fn inspect_unified_fixture(
             request.pczt() == compact,
             "request PCZT differs from compact descriptor"
         );
-        let current_request = vault_protocol::SigningRequest::new(
-            request.request_id,
-            request.network,
-            current_account_export.account_commitment,
-            request.pczt().to_vec(),
-        )
-        .context("bind retained PCZT to current public account")?;
-        let validated = vault_core::signing_account::SigningAccountContext::from_account_export(
-            &current_account_export,
-        )?
-        .validate_member(
-            SpendPolicyV2::provisional(current_request.network),
-            &current_request,
-            SpendScopeV2::Single,
-        )
-        .with_context(|| format!("validate retained node {}", node.local_pczt_index))?;
+        ensure!(
+            request.account_commitment == account_export.account_commitment,
+            "node account differs"
+        );
+        let validated = signing
+            .validate_member(
+                SpendPolicy::provisional(request.network),
+                request,
+                SpendScope::Single,
+            )
+            .with_context(|| format!("validate retained node {}", node.local_pczt_index))?;
         ensure!(
             validated.verified_facts().transparent_inputs().is_empty()
                 && validated.verified_facts().transparent_outputs().is_empty(),
@@ -523,7 +510,7 @@ fn inspect_unified_fixture(
             "native signature coordinates differ from manifest"
         );
         nodes.push(UnifiedNode {
-            request: current_request,
+            request: request.clone(),
             validated,
         });
     }
@@ -656,7 +643,7 @@ fn derive_edges(nodes: &[UnifiedNode]) -> Result<Vec<MeasuredEdge>> {
             let Some(role) = output.role() else {
                 continue;
             };
-            if role == OutputRoleV2::ExternalPayment {
+            if role == OutputRole::ExternalPayment {
                 continue;
             }
             let pool = review_pool_id(output.pool())?;
@@ -853,7 +840,7 @@ fn measure_round(
     let response_bytes = response.encode()?;
     let response_transport = round_response_transport(&response)?;
 
-    let policy = SpendPolicyV2::provisional(manifest.network());
+    let policy = SpendPolicy::provisional(manifest.network());
     let pczt_bytes = nodes[start..end]
         .iter()
         .map(|node| node.request.pczt().len())
@@ -1008,21 +995,21 @@ fn measurement_operation_id(manifest: &FileDescriptor, fixture: &str) -> Logical
     LogicalOperationId::new(hash.finalize().into())
 }
 
-fn review_pool_id(pool: ReviewPoolV2) -> Result<PoolId> {
+fn review_pool_id(pool: ReviewPool) -> Result<PoolId> {
     match pool {
-        ReviewPoolV2::Transparent => Ok(PoolId::Transparent),
-        ReviewPoolV2::Orchard => Ok(PoolId::Orchard),
-        ReviewPoolV2::Ironwood => Ok(PoolId::Ironwood),
-        ReviewPoolV2::Sapling => anyhow::bail!("Sapling is unsupported"),
+        ReviewPool::Transparent => Ok(PoolId::Transparent),
+        ReviewPool::Orchard => Ok(PoolId::Orchard),
+        ReviewPool::Ironwood => Ok(PoolId::Ironwood),
+        ReviewPool::Sapling => anyhow::bail!("Sapling is unsupported"),
     }
 }
 
-fn review_pool_name(pool: ReviewPoolV2) -> &'static str {
+fn review_pool_name(pool: ReviewPool) -> &'static str {
     match pool {
-        ReviewPoolV2::Transparent => "Transparent",
-        ReviewPoolV2::Sapling => "Sapling",
-        ReviewPoolV2::Orchard => "Orchard",
-        ReviewPoolV2::Ironwood => "Ironwood",
+        ReviewPool::Transparent => "Transparent",
+        ReviewPool::Sapling => "Sapling",
+        ReviewPool::Orchard => "Orchard",
+        ReviewPool::Ironwood => "Ironwood",
     }
 }
 

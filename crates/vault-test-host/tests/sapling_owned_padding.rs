@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
     native_vault::VaultDraft,
-    spend_v2::{SpendError, SpendPolicyV2},
+    spend::{SpendError, SpendPolicy},
 };
 use vault_protocol::{NetworkId, RequestId, SigningRequest};
 use vault_test_host::fixture::{
@@ -515,15 +515,20 @@ fn self_only_sapling_facts_validate_without_any_spending_key() {
                 vault_core::signing_account::SigningAccountContext::from_account_export(&export)
                     .unwrap()
                     .validate_member(
-                        SpendPolicyV2::provisional(network),
+                        SpendPolicy::provisional(network),
                         &request,
-                        vault_core::spend_v2::SpendScopeV2::Single,
+                        vault_core::spend::SpendScope::Single,
                     )
                     .unwrap();
             assert_eq!(validated.review().fee_zat, FEE);
-            assert!(validated.review().inputs.iter().any(|input| input.pool
-                == vault_core::spend_v2::ReviewPoolV2::Sapling
-                && input.value_zat == INPUT));
+            assert!(
+                validated
+                    .review()
+                    .inputs
+                    .iter()
+                    .any(|input| input.pool == vault_core::spend::ReviewPool::Sapling
+                        && input.value_zat == INPUT)
+            );
         }
     }
 }
@@ -536,13 +541,11 @@ fn altered(pczt: Pczt, change: impl FnOnce(&mut Value)) -> Pczt {
     Pczt::parse(&wire.serialize()).unwrap()
 }
 
-fn validate_public(pczt: Pczt) -> Result<vault_core::spend_v2::ValidatedSpendV2, SpendError> {
+fn validate_public(pczt: Pczt) -> Result<vault_core::spend::ValidatedSpend, SpendError> {
     validate_public_bytes(signer_view_bytes(&pczt.serialize().unwrap()).unwrap())
 }
 
-fn validate_public_bytes(
-    bytes: Vec<u8>,
-) -> Result<vault_core::spend_v2::ValidatedSpendV2, SpendError> {
+fn validate_public_bytes(bytes: Vec<u8>) -> Result<vault_core::spend::ValidatedSpend, SpendError> {
     let mut words = [0; 24];
     words[23] = 102;
     let export = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
@@ -561,9 +564,9 @@ fn validate_public_bytes(
     vault_core::signing_account::SigningAccountContext::from_account_export(&export)
         .unwrap()
         .validate_member(
-            SpendPolicyV2::provisional(NetworkId::Testnet),
+            SpendPolicy::provisional(NetworkId::Testnet),
             &request,
-            vault_core::spend_v2::SpendScopeV2::Single,
+            vault_core::spend::SpendScope::Single,
         )
 }
 
@@ -698,7 +701,7 @@ fn payment_destinations_keep_sapling_change_and_zero_padding_owned() {
                 .outputs
                 .iter()
                 .filter(|output| {
-                    output.role == vault_core::spend_v2::OutputRoleV2::ExternalPayment
+                    output.role == vault_core::spend::OutputRole::ExternalPayment
                         && output.amount_zat > 0
                 })
                 .collect();
@@ -709,8 +712,8 @@ fn payment_destinations_keep_sapling_change_and_zero_padding_owned() {
             for output in external {
                 assert!(matches!(
                     output.pool,
-                    vault_core::spend_v2::ReviewPoolV2::Ironwood
-                        | vault_core::spend_v2::ReviewPoolV2::Transparent
+                    vault_core::spend::ReviewPool::Ironwood
+                        | vault_core::spend::ReviewPool::Transparent
                 ));
             }
         }
@@ -789,7 +792,7 @@ fn canonical_native_entry_refuses_direct_tex_and_external_sapling() {
                 .unwrap();
                 let identity = material.process_viewing_identity().unwrap();
                 let result = identity.prepare_signing_round_zero(
-                    SpendPolicyV2::provisional(network),
+                    SpendPolicy::provisional(network),
                     request,
                     NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
                 );
@@ -1034,7 +1037,7 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
                     .unwrap();
             let prepared = identity
                 .prepare_signing_round_zero(
-                    SpendPolicyV2::provisional(network),
+                    SpendPolicy::provisional(network),
                     request.clone(),
                     limits,
                 )
@@ -1076,7 +1079,7 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
             let verify = |bytes: &[u8]| {
                 prepare_round_zero(
                     &account,
-                    SpendPolicyV2::provisional(network),
+                    SpendPolicy::provisional(network),
                     request.clone(),
                     limits,
                 )

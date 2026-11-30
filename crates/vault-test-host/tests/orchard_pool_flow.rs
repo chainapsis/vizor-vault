@@ -19,7 +19,7 @@ use vault_core::{
     native_operation::NativeSigningRoundLimits,
     native_vault::VaultDraft,
     signing_round_verification::SigningRoundPrepareError,
-    spend_v2::{SpendError, SpendPolicyV2, SpendScopeV2},
+    spend::{SpendError, SpendPolicy, SpendScope},
 };
 use vault_protocol::{
     NetworkId, RequestId, SigningRequest,
@@ -477,9 +477,9 @@ fn check_inflow(funding: Funding) {
                 )
                 .unwrap()
                 .validate_member(
-                    SpendPolicyV2::provisional_exact(network, branch),
+                    SpendPolicy::provisional_exact(network, branch),
                     request.children()[0].request(),
-                    SpendScopeV2::Single,
+                    SpendScope::Single,
                 );
                 assert!(
                     matches!(core, Err(SpendError::OrchardInflow)),
@@ -487,7 +487,7 @@ fn check_inflow(funding: Funding) {
                 );
             }
             let result = identity.prepare_signing_round_zero(
-                SpendPolicyV2::provisional_exact(network, branch),
+                SpendPolicy::provisional_exact(network, branch),
                 request,
                 NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
             );
@@ -543,7 +543,7 @@ fn orchard_change_and_outflow_still_prepare() {
                 );
                 let identity = material.process_viewing_identity().unwrap();
                 let result = identity.prepare_signing_round_zero(
-                    SpendPolicyV2::provisional_exact(network, branch),
+                    SpendPolicy::provisional_exact(network, branch),
                     request,
                     NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
                 );
@@ -581,7 +581,7 @@ fn zero_orchard_balance_is_admitted_when_ironwood_pays_the_fee() {
             assert!(
                 identity
                     .prepare_signing_round_zero(
-                        SpendPolicyV2::provisional_exact(network, branch),
+                        SpendPolicy::provisional_exact(network, branch),
                         request,
                         NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap()
                     )
@@ -615,7 +615,7 @@ fn v5_orchard_inflow_is_refused_and_outflow_is_preserved() {
                 assert_eq!(*original.global().tx_version(), 5);
                 let request = round(network, export.account_commitment, &original);
                 let result = identity.prepare_signing_round_zero(
-                    SpendPolicyV2::provisional_exact(network, branch),
+                    SpendPolicy::provisional_exact(network, branch),
                     request,
                     NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
                 );
@@ -660,14 +660,14 @@ fn sapling_cannot_fund_an_external_orchard_destination_even_with_orchard_outflow
                 vault_core::signing_account::SigningAccountContext::from_account_export(&export)
                     .unwrap()
                     .validate_member(
-                        SpendPolicyV2::provisional_exact(network, branch),
+                        SpendPolicy::provisional_exact(network, branch),
                         request.children()[0].request(),
-                        SpendScopeV2::Single,
+                        SpendScope::Single,
                     );
             assert!(matches!(core, Err(SpendError::InvalidCommitment(_))));
             let identity = material.process_viewing_identity().unwrap();
             let native = identity.prepare_signing_round_zero(
-                SpendPolicyV2::provisional_exact(network, branch),
+                SpendPolicy::provisional_exact(network, branch),
                 request,
                 NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
             );

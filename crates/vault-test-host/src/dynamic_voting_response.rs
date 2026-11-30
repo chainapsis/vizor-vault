@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use vault_core::{
     signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningPurpose, SigningRoundLimits},
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 use vault_protocol::{Message, PoolId, signing_round::SigningRoundRequest};
 
@@ -67,7 +67,7 @@ pub fn verify_dynamic_voting_response(
         SigningRoundLimits::new(2, 4096, 2, 256 * 1024, 256 * 1024, 2).map_err(debug_error)?;
     let prepared = rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(request.network()),
+        SpendPolicy::provisional(request.network()),
         request,
         limits,
     )

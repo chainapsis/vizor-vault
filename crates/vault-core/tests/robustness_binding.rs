@@ -10,7 +10,7 @@ use vault_core::{
     signing_round_verification::{
         SigningRoundLimits, prepare_round_continuation, prepare_round_zero,
     },
-    spend_v2::{SpendPolicyV2, SpendScopeV2},
+    spend::{SpendPolicy, SpendScope},
 };
 use vault_protocol::{
     Message, NetworkId, RequestId, ReviewHash, SigningRequest, UrMessageType,
@@ -146,7 +146,7 @@ proptest! {
     ) {
         let path = case(mainnet, "base-independent-two-round");
         let context = context(&path);
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         let frozen_zero = SigningRoundRequest::decode(
             &std::fs::read(path.join("rounds/000-request.cbor")).unwrap(),
         )
@@ -218,10 +218,10 @@ proptest! {
     ) {
         let path = case(mainnet, "base-ordinary-ironwood");
         let context = context(&path);
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         let round = read_round(&path, 0);
         let original = round.children()[0].request().clone();
-        let validated = context.validate_member(policy,&original,SpendScopeV2::Single).unwrap();
+        let validated = context.validate_member(policy,&original,SpendScope::Single).unwrap();
         let old_review = *validated.review_hash();
         let mut request = original.clone();
         if field == 0 { request.request_digest.0[byte] ^= 1 << bit; }
@@ -252,7 +252,7 @@ proptest! {
             let raw = serde_json::from_value::<pczt::v2::Pczt>(json).unwrap().serialize();
             request = SigningRequest::new(request.request_id, request.network, request.account_commitment, raw).unwrap();
         }
-        if let Ok(changed) = context.validate_member(policy,&request,SpendScopeV2::Single) {
+        if let Ok(changed) = context.validate_member(policy,&request,SpendScope::Single) {
             prop_assert_ne!(changed.review_hash(), &old_review);
             let manifest = LogicalSigningManifest::new(round.operation_id(), round.network(), round.account_commitment(),
                 vec![LogicalManifestChild::new(0, request.request_id, request.request_digest)],
@@ -268,9 +268,9 @@ proptest! {
             let operation=native.approve(observed).unwrap(); let lease=*operation.lease_bytes();
             let completed=material.finish_signing_round(operation,&lease).unwrap();
             let response=completed.canonical_response();
-            prop_assert!(prepared.verify_response(&response).is_ok());
+            prop_assert!(prepared.verify_response(response).is_ok());
             let original = prepare_round_zero(&context, policy, round, limits()).unwrap();
-            prop_assert!(original.verify_response(&response).is_err());
+            prop_assert!(original.verify_response(response).is_err());
         }
     }
 }
@@ -283,7 +283,7 @@ proptest! {
     ) {
         let path = case(mainnet, "base-ordinary-ironwood");
         let context = context(&path);
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         let original = read_round(&path, 0);
         let baseline = prepare_round_zero(&context, policy, original.clone(), limits()).unwrap();
         let mut operation = *original.operation_id().as_bytes();

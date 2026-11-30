@@ -2,7 +2,7 @@ use pczt::Pczt;
 use vault_core::{
     SupportedConsensusBranch,
     native_vault::VaultDraft,
-    spend_v2::{SpendPolicyV2, SpendReviewV2},
+    spend::{SpendPolicy, SpendReview},
 };
 use vault_protocol::{AccountExport, NetworkId, RequestId, SeedFingerprint, SigningRequest};
 use vault_test_host::{
@@ -98,7 +98,7 @@ fn fresh_mainnet_and_testnet_nu7_multiple_recipient_builders_sign_and_finalize_o
             review
                 .outputs
                 .iter()
-                .filter(|o| o.role == vault_core::spend_v2::OutputRoleV2::ExternalPayment)
+                .filter(|o| o.role == vault_core::spend::OutputRole::ExternalPayment)
                 .count(),
             4
         );
@@ -115,7 +115,7 @@ fn fresh_mainnet_and_testnet_nu7_multiple_recipient_builders_sign_and_finalize_o
 fn sign_current(
     account: &AccountExport,
     request: &SigningRequest,
-) -> (SpendReviewV2, vault_protocol::SigningResponse) {
+) -> (SpendReview, vault_protocol::SigningResponse) {
     let mut words = [0; 24];
     words[23] = 102;
     let material = VaultDraft::restore_for_network(&words, request.network)
@@ -127,7 +127,7 @@ fn sign_current(
     let identity = material.process_viewing_identity().unwrap();
     let prepared = identity
         .prepare_signing_round_zero(
-            SpendPolicyV2::provisional_exact(request.network, SupportedConsensusBranch::Nu7),
+            SpendPolicy::provisional_exact(request.network, SupportedConsensusBranch::Nu7),
             round,
             vault_test_host::round_fixture::limits(),
         )

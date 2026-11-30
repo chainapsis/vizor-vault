@@ -20,7 +20,7 @@ use vault_core::{
         CustodyFreeVerifiedPrefix, SigningRoundLimits, SigningRoundPrepareError,
         SigningRoundVerificationError, prepare_round_continuation, prepare_round_zero,
     },
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 #[cfg(feature = "test-authorization")]
 use vault_protocol::UrFragmentEncoder;
@@ -130,14 +130,14 @@ fn load_case(case_name: &str) -> ProjectedCase {
         let prepared = match prior.take() {
             None => prepare_round_zero(
                 &context,
-                SpendPolicyV2::provisional(account.network),
+                SpendPolicy::provisional(account.network),
                 request.clone(),
                 limits(&case),
             )
             .unwrap(),
             Some(prefix) => prepare_round_continuation(
                 &context,
-                SpendPolicyV2::provisional(account.network),
+                SpendPolicy::provisional(account.network),
                 request.clone(),
                 prefix,
                 limits(&case),
@@ -191,7 +191,7 @@ fn verify_case(case_name: &str) -> CaseResult {
     let metadata: Value = serde_json::from_slice(&read(case.join("case.json"))).unwrap();
     let projected = load_case(case_name);
     let context = projected.context;
-    let policy = SpendPolicyV2::provisional(context.account_export().network);
+    let policy = SpendPolicy::provisional(context.account_export().network);
     let limits = limits(&case);
     let round_count = metadata["roundCount"].as_u64().unwrap() as usize;
     let mut prior: Option<Arc<CustodyFreeVerifiedPrefix>> = None;
@@ -296,7 +296,7 @@ fn captured_member_reviews_follow_request_order_and_verify_compact_responses() {
         let case = fixture_root().join(case_name);
         let projected = load_case(case_name);
         let context = projected.context;
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         let limits = limits(&case);
         let metadata: Value = serde_json::from_slice(&read(case.join("case.json"))).unwrap();
         let round_count = metadata["roundCount"].as_u64().unwrap() as usize;
@@ -380,7 +380,7 @@ fn captured_request_facts_are_descriptive_and_request_bound() {
         let request = projected.requests[0].clone();
         let prepared = prepare_round_zero(
             &projected.context,
-            SpendPolicyV2::provisional(pairing.network),
+            SpendPolicy::provisional(pairing.network),
             request,
             limits(&case),
         )
@@ -423,7 +423,7 @@ fn compact_response_binds_child_count_and_cryptographic_request_order() {
     let prepare = || {
         prepare_round_zero(
             &context,
-            SpendPolicyV2::provisional(context.account_export().network),
+            SpendPolicy::provisional(context.account_export().network),
             request.clone(),
             limits(&case),
         )
@@ -472,7 +472,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     let request = projected.requests[0].clone();
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
@@ -497,7 +497,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     ));
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
@@ -517,7 +517,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     ));
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
@@ -540,7 +540,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
 
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
@@ -563,7 +563,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
 
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
@@ -633,7 +633,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
 
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
@@ -654,7 +654,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
 
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
@@ -681,7 +681,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
 
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         request.clone(),
         limits(&case),
     )
@@ -710,7 +710,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
 
     let prepared = prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(NetworkId::Testnet),
+        SpendPolicy::provisional(NetworkId::Testnet),
         request,
         limits(&case),
     )
@@ -725,7 +725,7 @@ fn response_mutations_reach_the_intended_verification_layer() {
     let transparent = fixture_root().join("testnet/base-owned-transparent-two-round");
     let projected_transparent = load_case("testnet/base-owned-transparent-two-round");
     let transparent_context = projected_transparent.context;
-    let policy = SpendPolicyV2::provisional(NetworkId::Testnet);
+    let policy = SpendPolicy::provisional(NetworkId::Testnet);
     let first_request = projected_transparent.requests[0].clone();
     let first = prepare_round_zero(
         &transparent_context,
@@ -813,7 +813,7 @@ fn graph_and_limit_mutations_reach_the_intended_verification_layer() {
     let case = fixture_root().join("testnet/base-independent-two-round");
     let projected = load_case("testnet/base-independent-two-round");
     let context = projected.context;
-    let policy = SpendPolicyV2::provisional(NetworkId::Testnet);
+    let policy = SpendPolicy::provisional(NetworkId::Testnet);
     let first = projected.requests[0].clone();
     let prepared = prepare_round_zero(&context, policy, first, limits(&case)).unwrap();
     let verified = prepared.verify_response(&projected.responses[0]).unwrap();
@@ -1170,7 +1170,7 @@ fn round_limits_from(values: [usize; 6]) -> SigningRoundLimits {
 
 fn minimum_accepted_limit(
     context: &SigningAccountContext,
-    policy: SpendPolicyV2,
+    policy: SpendPolicy,
     request: &SigningRoundRequest,
     generous: [usize; 6],
     index: usize,
@@ -1231,12 +1231,12 @@ fn into_items(items: Vec<MutableResponseItem>) -> Vec<SigningRoundResponseItem> 
         .collect()
 }
 
-fn review_pool_name(pool: vault_core::spend_v2::ReviewPoolV2) -> &'static str {
+fn review_pool_name(pool: vault_core::spend::ReviewPool) -> &'static str {
     match pool {
-        vault_core::spend_v2::ReviewPoolV2::Transparent => "transparent",
-        vault_core::spend_v2::ReviewPoolV2::Orchard => "orchard",
-        vault_core::spend_v2::ReviewPoolV2::Sapling => "sapling",
-        vault_core::spend_v2::ReviewPoolV2::Ironwood => "ironwood",
+        vault_core::spend::ReviewPool::Transparent => "transparent",
+        vault_core::spend::ReviewPool::Orchard => "orchard",
+        vault_core::spend::ReviewPool::Sapling => "sapling",
+        vault_core::spend::ReviewPool::Ironwood => "ironwood",
     }
 }
 

@@ -1,6 +1,6 @@
 //! Native-only selection of one supported branch before exact policy validation.
 
-use vault_core::{NetworkId, SupportedConsensusBranch, spend_v2::SpendPolicyV2};
+use vault_core::{NetworkId, SupportedConsensusBranch, spend::SpendPolicy};
 
 use crate::VaultNativeStatus;
 
@@ -11,7 +11,7 @@ pub(crate) fn branch_for_pczts<'a>(
     for bytes in pczts {
         let branch = SupportedConsensusBranch::from_pczt(
             bytes,
-            vault_core::spend_v2::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
+            vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
         )?;
         if selected.is_some_and(|expected| expected != branch) {
             return Err(vault_core::Error::UnsupportedConsensusBranch);
@@ -33,7 +33,7 @@ pub(crate) fn failure(error: vault_core::Error) -> VaultNativeStatus {
 
 #[derive(Clone, Copy)]
 pub(crate) enum RoundAdmission {
-    Exact(SpendPolicyV2),
+    Exact(SpendPolicy),
     Supported(NetworkId),
 }
 
@@ -48,7 +48,7 @@ impl RoundAdmission {
     pub(crate) fn resolve(
         self,
         request: &vault_protocol::signing_round::SigningRoundRequest,
-    ) -> Result<SpendPolicyV2, VaultNativeStatus> {
+    ) -> Result<SpendPolicy, VaultNativeStatus> {
         if request.network() != self.network() {
             return Err(VaultNativeStatus::NetworkMismatch);
         }
@@ -62,7 +62,7 @@ impl RoundAdmission {
                         .map(|child| child.request().pczt()),
                 )
                 .map_err(failure)?;
-                Ok(SpendPolicyV2::provisional_exact(network, branch))
+                Ok(SpendPolicy::provisional_exact(network, branch))
             }
         }
     }

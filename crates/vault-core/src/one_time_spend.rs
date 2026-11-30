@@ -3,7 +3,7 @@
 use one_time_ivk::{KeyId, Purpose};
 use orchard::keys::FullViewingKey;
 
-use crate::spend_v2::{AddressSourceV2, SpendError};
+use crate::spend::{AddressSource, SpendError};
 
 pub(crate) fn key() -> &'static str {
     vault_protocol::one_time_ivk_key()
@@ -12,7 +12,7 @@ pub(crate) fn key() -> &'static str {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InputHint {
     key: KeyId,
-    source: AddressSourceV2,
+    source: AddressSource,
 }
 
 impl InputHint {
@@ -21,8 +21,8 @@ impl InputHint {
             return Err(SpendError::UnsupportedShape("one-time input metadata"));
         }
         let (purpose, source) = match bytes[0] {
-            0 => (Purpose::Refund, AddressSourceV2::Refund),
-            1 => (Purpose::Receive, AddressSourceV2::OneTime),
+            0 => (Purpose::Refund, AddressSource::Refund),
+            1 => (Purpose::Receive, AddressSource::OneTime),
             _ => return Err(SpendError::UnsupportedShape("one-time input purpose")),
         };
         let index = u64::from_le_bytes(bytes[1..].try_into().expect("exact descriptor length"));
@@ -32,7 +32,7 @@ impl InputHint {
         })
     }
 
-    pub(crate) fn source(self) -> AddressSourceV2 {
+    pub(crate) fn source(self) -> AddressSource {
         self.source
     }
 
@@ -119,9 +119,9 @@ mod tests {
                 assert_eq!(
                     hint.source(),
                     if purpose == 0 {
-                        AddressSourceV2::Refund
+                        AddressSource::Refund
                     } else {
-                        AddressSourceV2::OneTime
+                        AddressSource::OneTime
                     }
                 );
                 assert!(InputHint::decode(&bytes[..8]).is_err());
@@ -155,7 +155,19 @@ mod tests {
             &encoded,
         )
         .unwrap();
-        AccountContext::from_ufvk(vault_protocol::NetworkId::Testnet, &encoded, commitment).unwrap()
+        let export = vault_protocol::AccountExport::new(
+            vault_protocol::NetworkId::Testnet,
+            0,
+            vault_protocol::SeedFingerprint::new(
+                zip32::fingerprint::SeedFingerprint::from_seed(&[0; 32])
+                    .unwrap()
+                    .to_bytes(),
+            ),
+            encoded,
+        )
+        .unwrap();
+        assert_eq!(export.account_commitment, commitment);
+        AccountContext::from_account_export(&export).unwrap()
     }
 
     fn fixed<const N: usize>(value: &serde_json::Value) -> [u8; N] {
@@ -229,15 +241,13 @@ mod tests {
 
     #[test]
     fn mixed_inputs_are_verified_and_sign_the_exact_original_with_the_base_ask() {
-        use crate::spend_v2::{
-            SpendPolicyV2, SpendScopeV2, sign_fixture_member, validate_fixture_member,
-        };
+        use crate::spend::{SpendPolicy, SpendScope, sign_fixture_member, validate_fixture_member};
         let (request, account, _) = mixed_request();
         let validated = validate_fixture_member(
-            SpendPolicyV2::provisional(account.network),
+            SpendPolicy::provisional(account.network),
             &request,
             &account,
-            SpendScopeV2::Single,
+            SpendScope::Single,
         )
         .unwrap();
         let sources: Vec<_> = validated
@@ -249,16 +259,16 @@ mod tests {
         assert_eq!(
             sources,
             [
-                AddressSourceV2::Refund,
-                AddressSourceV2::OneTime,
-                AddressSourceV2::Standard
+                AddressSource::Refund,
+                AddressSource::OneTime,
+                AddressSource::Standard
             ]
         );
         let wrong_seed = validate_fixture_member(
-            SpendPolicyV2::provisional(account.network),
+            SpendPolicy::provisional(account.network),
             &request,
             &account,
-            SpendScopeV2::Single,
+            SpendScope::Single,
         )
         .unwrap();
         assert!(sign_fixture_member(wrong_seed, &[1; 32]).is_err());
@@ -320,12 +330,12 @@ mod tests {
     fn validate(
         value: serde_json::Value,
         account: &AccountContext,
-    ) -> Result<crate::spend_v2::ValidatedSpendV2, SpendError> {
-        crate::spend_v2::validate_fixture_member(
-            crate::spend_v2::SpendPolicyV2::provisional(account.network),
+    ) -> Result<crate::spend::ValidatedSpend, SpendError> {
+        crate::spend::validate_fixture_member(
+            crate::spend::SpendPolicy::provisional(account.network),
             &request_from_json(value, account),
             account,
-            crate::spend_v2::SpendScopeV2::Single,
+            crate::spend::SpendScope::Single,
         )
     }
 
@@ -420,35 +430,35 @@ mod tests {
         let request = request_from_json(original.clone(), &account);
         let mut foreign = account.clone();
         foreign.account_commitment.0[0] ^= 1;
-        let policy = crate::spend_v2::SpendPolicyV2::provisional(account.network);
+        let policy = crate::spend::SpendPolicy::provisional(account.network);
         assert!(
-            crate::spend_v2::validate_fixture_member(
+            crate::spend::validate_fixture_member(
                 policy,
                 &request,
                 &foreign,
-                crate::spend_v2::SpendScopeV2::Single
+                crate::spend::SpendScope::Single
             )
             .is_err()
         );
         let wrong_network =
-            crate::spend_v2::SpendPolicyV2::provisional(vault_protocol::NetworkId::Mainnet);
+            crate::spend::SpendPolicy::provisional(vault_protocol::NetworkId::Mainnet);
         assert!(
-            crate::spend_v2::validate_fixture_member(
+            crate::spend::validate_fixture_member(
                 wrong_network,
                 &request,
                 &account,
-                crate::spend_v2::SpendScopeV2::Single
+                crate::spend::SpendScope::Single
             )
             .is_err()
         );
         let mut bounded = policy;
         bounded.max_signer_pczt_bytes = 1;
         assert!(
-            crate::spend_v2::validate_fixture_member(
+            crate::spend::validate_fixture_member(
                 bounded,
                 &request,
                 &account,
-                crate::spend_v2::SpendScopeV2::Single
+                crate::spend::SpendScope::Single
             )
             .is_err()
         );
@@ -522,7 +532,7 @@ mod tests {
             validated.review().external_payment_zat + validated.review().fee_zat
         );
         assert_eq!(
-            crate::spend_v2::sign_fixture_member(validated, &[0; 32])
+            crate::spend::sign_fixture_member(validated, &[0; 32])
                 .unwrap()
                 .signatures
                 .len(),
@@ -636,14 +646,14 @@ mod tests {
         let validated = validate(value.clone(), &account).unwrap();
         assert_eq!(
             validated.review().inputs[0].authorization,
-            crate::spend_v2::InputAuthorizationV2::Required
+            crate::spend::InputAuthorization::Required
         );
         assert_eq!(
             validated.review().inputs[0].address_source,
-            AddressSourceV2::Refund
+            AddressSource::Refund
         );
         assert_eq!(
-            crate::spend_v2::sign_fixture_member(validated, &[0; 32])
+            crate::spend::sign_fixture_member(validated, &[0; 32])
                 .unwrap()
                 .signatures
                 .len(),
@@ -799,7 +809,7 @@ mod tests {
             let child = selected_request(&identity, purposes);
             let original = pczt::Pczt::parse(child.pczt()).unwrap();
             let template = pczt::Pczt::parse(include_bytes!(
-                "../../vault-mobile/test-fixtures/linked-tex-native-vault/payment-base.pczt"
+                "../../../fixtures/pczt-validation/tex-payment-original.pczt"
             ))
             .unwrap();
             // An additional public owned input pays the extra ZIP-317 action.
@@ -816,7 +826,7 @@ mod tests {
             let limits = SigningRoundLimits::new(40, 5120, 96, 70 * 1024, 2_787_347, 40).unwrap();
             identity
                 .prepare_signing_round_zero(
-                    crate::spend_v2::SpendPolicyV2::provisional(child.network),
+                    crate::spend::SpendPolicy::provisional(child.network),
                     selected_round(vec![request]),
                     limits,
                 )
@@ -828,7 +838,7 @@ mod tests {
     #[cfg(feature = "native-vault")]
     fn native_one_time_round_signs_selected_base_and_hidden_accounts() {
         use crate::signing_round_verification::{SigningRoundLimits, prepare_round_zero};
-        use crate::spend_v2::{AddressSourceV2, SpendPolicyV2};
+        use crate::spend::{AddressSource, SpendPolicy};
         for (purposes, hidden) in [
             ([Some(1); 3], false),
             ([Some(0); 3], false),
@@ -848,7 +858,7 @@ mod tests {
             .unwrap();
             let request = selected_request(&identity, purposes);
             let round = selected_round(vec![request.clone()]);
-            let policy = SpendPolicyV2::provisional(request.network);
+            let policy = SpendPolicy::provisional(request.network);
             let limits = SigningRoundLimits::new(40, 5120, 96, 70 * 1024, 2_787_347, 40).unwrap();
             let peer =
                 prepare_round_zero(identity.signing_account(), policy, round.clone(), limits)
@@ -868,9 +878,9 @@ mod tests {
                 purposes
                     .iter()
                     .map(|p| match p {
-                        Some(0) => AddressSourceV2::Refund,
-                        Some(1) => AddressSourceV2::OneTime,
-                        None => AddressSourceV2::Standard,
+                        Some(0) => AddressSource::Refund,
+                        Some(1) => AddressSource::OneTime,
+                        None => AddressSource::Standard,
                         _ => unreachable!(),
                     })
                     .collect::<Vec<_>>()
@@ -908,11 +918,11 @@ mod tests {
     #[cfg(feature = "native-vault")]
     fn native_one_time_round_rejects_changed_identity_and_invalid_later_member() {
         use crate::signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError};
-        use crate::spend_v2::{SpendPolicyV2, bundle_sign_observer, reset_bundle_sign_observer};
+        use crate::spend::{SpendPolicy, bundle_sign_observer, reset_bundle_sign_observer};
         let material = public_material();
         let identity = material.process_viewing_identity().unwrap();
         let request = selected_request(&identity, [Some(0), Some(1), None]);
-        let policy = SpendPolicyV2::provisional(request.network);
+        let policy = SpendPolicy::provisional(request.network);
         let limits = SigningRoundLimits::new(40, 5120, 96, 70 * 1024, 2_787_347, 40).unwrap();
         let prepared = identity
             .prepare_signing_round_zero(policy, selected_round(vec![request.clone()]), limits)

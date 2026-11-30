@@ -740,7 +740,7 @@ mod tests {
             );
             let address = display["address"].as_str().unwrap();
             let owner =
-                vault_core::address_check::verify_address(&account, address, |_| true).unwrap();
+                vault_core::address_check::verify_address(account, address, |_| true).unwrap();
             assert_eq!(
                 owner.verdict(),
                 vault_core::address_check::AddressVerdict::OwnedReceive
@@ -767,7 +767,7 @@ mod tests {
         }
         assert_ne!(addresses[0], addresses[1]);
         assert_eq!(
-            vault_core::address_check::verify_address(&account, &addresses[0], |_| true)
+            vault_core::address_check::verify_address(account, &addresses[0], |_| true)
                 .unwrap()
                 .verdict(),
             vault_core::address_check::AddressVerdict::OwnedReceive

@@ -54,9 +54,6 @@ pub fn account_from_seed(
 }
 
 /// Encodes the exact current native payment review for public fixture producers.
-pub fn review_json(
-    review: &vault_core::spend_v2::SpendReviewV2,
-    hash: &[u8; 32],
-) -> Result<Vec<u8>> {
-    crate::schema2_review::encode(review, hash)
+pub fn review_json(review: &vault_core::spend::SpendReview, hash: &[u8; 32]) -> Result<Vec<u8>> {
+    crate::spend_review::encode(review, hash)
 }

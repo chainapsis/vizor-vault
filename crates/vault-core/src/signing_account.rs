@@ -7,8 +7,8 @@ use vault_protocol::{AccountCommitment, AccountExport, NetworkId};
 
 use crate::{
     ACCOUNT_INDEX, AccountContext, Error,
-    spend_v2::{
-        SpendError, SpendPolicyV2, SpendScopeV2, ValidatedSpendV2,
+    spend::{
+        SpendError, SpendPolicy, SpendScope, ValidatedSpend,
         validate_spend_with_transparent_context,
     },
     transparent_inputs::TransparentAccountContext,
@@ -101,10 +101,10 @@ impl SigningAccountContext {
     /// account viewing context. This grants no approval or signing authority.
     pub fn validate_member(
         &self,
-        policy: SpendPolicyV2,
+        policy: SpendPolicy,
         request: &vault_protocol::SigningRequest,
-        scope: SpendScopeV2,
-    ) -> Result<ValidatedSpendV2, SpendError> {
+        scope: SpendScope,
+    ) -> Result<ValidatedSpend, SpendError> {
         validate_spend_with_transparent_context(
             policy,
             request,

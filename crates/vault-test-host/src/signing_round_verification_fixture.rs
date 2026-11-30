@@ -29,7 +29,7 @@ use vault_core::{
     passphrase::NativePassphrase,
     signing_account::SigningAccountContext,
     signing_round_verification::{self as custody_rounds},
-    spend_v2::{ReviewPoolV2, SpendPolicyV2, SpendReviewV2},
+    spend::{ReviewPool, SpendPolicy, SpendReview},
     transparent_inputs::validate_transparent_inputs,
 };
 use vault_protocol::{
@@ -249,7 +249,7 @@ struct BuiltMembers {
 
 struct ResponseExpectations<'a> {
     review_hashes: &'a [(u32, ReviewHash)],
-    member_reviews: &'a [(u32, SpendReviewV2)],
+    member_reviews: &'a [(u32, SpendReview)],
     pairing: &'a vault_protocol::AccountExport,
     aggregate: ReviewHash,
     prefix: [u8; 32],
@@ -611,7 +611,7 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         let prepared = if round_index == 0 {
             identity
                 .prepare_signing_round_zero(
-                    SpendPolicyV2::provisional(case.network),
+                    SpendPolicy::provisional(case.network),
                     request.clone(),
                     limits(),
                 )
@@ -619,7 +619,7 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         } else {
             identity
                 .prepare_signing_round_continuation(
-                    SpendPolicyV2::provisional(case.network),
+                    SpendPolicy::provisional(case.network),
                     request.clone(),
                     Arc::clone(prior.as_ref().context("prior prefix")?),
                     limits(),
@@ -1026,10 +1026,9 @@ fn verify_response(
     Ok(())
 }
 
-/// Rebinds one integrity-checked historical application fixture to the current
-/// public O/S/T account while retaining its exact PCZTs and signature bytes.
-/// This is host packaging evidence only and does not admit the historical O/T
-/// account to a product signing context.
+/// Loads an integrity-checked current application fixture without rewriting
+/// its account, request, review or response bindings. This is host packaging
+/// evidence, not native approval or publication authority.
 pub fn load_captured_case(root: &Path, case_name: &str) -> Result<CapturedCase> {
     verify_tree(root)?;
     let case = CASES
@@ -1147,13 +1146,13 @@ pub fn verify_captured_signing_round_response_at(
         let prepared = match prior.take() {
             None => custody_rounds::prepare_round_zero(
                 &context,
-                SpendPolicyV2::provisional(case.network),
+                SpendPolicy::provisional(case.network),
                 request.clone(),
                 limits(),
             ),
             Some(prefix) => custody_rounds::prepare_round_continuation(
                 &context,
-                SpendPolicyV2::provisional(case.network),
+                SpendPolicy::provisional(case.network),
                 request.clone(),
                 prefix,
                 limits(),
@@ -1192,7 +1191,7 @@ fn verify_transparent_signatures(
     request: &SigningRoundRequest,
     ordinal: u32,
     child: &vault_protocol::signing_round::SigningRoundResponseItem,
-    live_review: &SpendReviewV2,
+    live_review: &SpendReview,
     pairing: &vault_protocol::AccountExport,
 ) -> Result<()> {
     let req = child_request(request, ordinal)?;
@@ -1221,10 +1220,10 @@ fn verify_transparent_signatures(
         .iter()
         .map(|location| {
             let pool = match location.pool {
-                ReviewPoolV2::Transparent => PoolId::Transparent,
-                ReviewPoolV2::Orchard => PoolId::Orchard,
-                ReviewPoolV2::Ironwood => PoolId::Ironwood,
-                ReviewPoolV2::Sapling => PoolId::Sapling,
+                ReviewPool::Transparent => PoolId::Transparent,
+                ReviewPool::Orchard => PoolId::Orchard,
+                ReviewPool::Ironwood => PoolId::Ironwood,
+                ReviewPool::Sapling => PoolId::Sapling,
             };
             (pool, location.action_index)
         })
@@ -1292,7 +1291,7 @@ fn verify_shielded_signatures(
     request: &SigningRoundRequest,
     ordinal: u32,
     child: &vault_protocol::signing_round::SigningRoundResponseItem,
-    live_review: &SpendReviewV2,
+    live_review: &SpendReview,
 ) -> Result<()> {
     let req = child_request(request, ordinal)?;
     ensure!(
@@ -1311,8 +1310,8 @@ fn verify_shielded_signatures(
         .iter()
         .map(|location| {
             let pool = match location.pool {
-                ReviewPoolV2::Orchard => PoolId::Orchard,
-                ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                ReviewPool::Orchard => PoolId::Orchard,
+                ReviewPool::Ironwood => PoolId::Ironwood,
                 _ => bail!("unsupported shielded review pool"),
             };
             Ok((pool as u8, location.action_index))
@@ -1452,7 +1451,7 @@ fn review_json_from_parts(
     final_round: bool,
     hashes: &[(u32, ReviewHash)],
     members: &[MemberCapture],
-    member_reviews: &[(u32, SpendReviewV2)],
+    member_reviews: &[(u32, SpendReview)],
 ) -> Value {
     json!({
         "roundIndex": request.round_index(), "roundDigest": hex32(request.round_digest().as_bytes()), "finalRound": final_round,
@@ -1465,7 +1464,7 @@ fn review_json_from_parts(
     })
 }
 
-fn member_audit_json(ordinal: u32, member: &MemberCapture, review: &SpendReviewV2) -> Value {
+fn member_audit_json(ordinal: u32, member: &MemberCapture, review: &SpendReview) -> Value {
     json!({
         "ordinal": ordinal,
         "originalBytes": member.original.len(),
@@ -1599,7 +1598,7 @@ fn replay_cases(root: &Path) -> Result<()> {
             let prepared = if i == 0 {
                 identity
                     .prepare_signing_round_zero(
-                        SpendPolicyV2::provisional(case.network),
+                        SpendPolicy::provisional(case.network),
                         current_req.clone(),
                         limits(),
                     )
@@ -1607,7 +1606,7 @@ fn replay_cases(root: &Path) -> Result<()> {
             } else {
                 identity
                     .prepare_signing_round_continuation(
-                        SpendPolicyV2::provisional(case.network),
+                        SpendPolicy::provisional(case.network),
                         current_req.clone(),
                         Arc::clone(prior.as_ref().context("replay prior prefix")?),
                         limits(),

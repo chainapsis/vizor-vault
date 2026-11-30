@@ -6,9 +6,9 @@ use crate::{
         GovernanceReview, GovernanceValidationError, ValidatedVotingDelegation, validate_delegation,
     },
     signing_account::SigningAccountContext,
-    spend_v2::{
-        SignatureLocationV2, SpendError, SpendPolicyV2, SpendReviewV2, SpendScopeV2,
-        ValidatedSpendV2, verify_spend_v2_response,
+    spend::{
+        SignatureLocation, SpendError, SpendPolicy, SpendReview, SpendScope, ValidatedSpend,
+        verify_spend_response,
     },
 };
 use vault_protocol::{ReviewHash, SigningRequest, SigningResponse};
@@ -22,12 +22,12 @@ pub enum SigningPurpose {
 /// Public display facts only. Neither variant grants signing authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SigningMemberReview<'a> {
-    Payment(&'a SpendReviewV2),
+    Payment(&'a SpendReview),
     VotingDelegation(&'a GovernanceReview),
 }
 
 impl<'a> SigningMemberReview<'a> {
-    pub fn payment(self) -> Option<&'a SpendReviewV2> {
+    pub fn payment(self) -> Option<&'a SpendReview> {
         match self {
             Self::Payment(review) => Some(review),
             Self::VotingDelegation(_) => None,
@@ -42,7 +42,7 @@ impl<'a> SigningMemberReview<'a> {
 }
 
 pub(crate) enum ValidatedSigningMember {
-    Payment(Box<ValidatedSpendV2>),
+    Payment(Box<ValidatedSpend>),
     VotingDelegation(Box<ValidatedVotingDelegation>),
 }
 
@@ -62,7 +62,7 @@ impl MemberError {
 impl ValidatedSigningMember {
     pub(crate) fn sapling_scopes(
         &self,
-    ) -> Result<std::collections::BTreeSet<crate::spend_v2::SaplingKeyScope>, MemberError> {
+    ) -> Result<std::collections::BTreeSet<crate::spend::SaplingKeyScope>, MemberError> {
         match self {
             Self::Payment(value) => value.sapling_scopes().map_err(MemberError::Spend),
             Self::VotingDelegation(_) => Ok(std::collections::BTreeSet::new()),
@@ -84,7 +84,7 @@ impl ValidatedSigningMember {
     }
     pub(crate) fn validate(
         context: &SigningAccountContext,
-        policy: SpendPolicyV2,
+        policy: SpendPolicy,
         request: &SigningRequest,
     ) -> Result<Self, MemberError> {
         let purpose = bounded::inspect_purpose(request.pczt(), policy.max_signer_pczt_bytes)
@@ -98,7 +98,7 @@ impl ValidatedSigningMember {
             })?;
         match purpose {
             PcztPurpose::Payment => context
-                .validate_member(policy, request, SpendScopeV2::Single)
+                .validate_member(policy, request, SpendScope::Single)
                 .map(|value| Self::Payment(Box::new(value)))
                 .map_err(MemberError::Spend),
             PcztPurpose::Governance => validate_delegation(context, policy, request)
@@ -127,7 +127,7 @@ impl ValidatedSigningMember {
         }
     }
 
-    pub(crate) fn required_signatures(&self) -> &[SignatureLocationV2] {
+    pub(crate) fn required_signatures(&self) -> &[SignatureLocation] {
         match self {
             Self::Payment(value) => value.required_signatures(),
             Self::VotingDelegation(value) => value.required_signatures(),
@@ -179,7 +179,7 @@ impl ValidatedSigningMember {
     pub(crate) fn verify_response(&self, response: &SigningResponse) -> Result<(), MemberError> {
         match self {
             Self::Payment(value) => {
-                verify_spend_v2_response(value, response).map_err(MemberError::Spend)
+                verify_spend_response(value, response).map_err(MemberError::Spend)
             }
             Self::VotingDelegation(value) => {
                 value.verify_response(response).map_err(MemberError::Voting)
@@ -201,7 +201,7 @@ impl ValidatedSigningMember {
     ) -> Result<RevalidatedSigningMember, MemberError> {
         match self {
             Self::Payment(value) => {
-                crate::spend_v2::revalidate_bundle_member_with_context(*value, signing)
+                crate::spend::revalidate_bundle_member_with_context(*value, signing)
                     .map(|value| RevalidatedSigningMember::Payment(Box::new(value)))
                     .map_err(MemberError::Spend)
             }
@@ -215,7 +215,7 @@ impl ValidatedSigningMember {
 
 #[cfg(feature = "native-vault")]
 pub(crate) enum RevalidatedSigningMember {
-    Payment(Box<crate::spend_v2::RevalidatedBundleMember>),
+    Payment(Box<crate::spend::RevalidatedBundleMember>),
     VotingDelegation(Box<ValidatedVotingDelegation>),
 }
 
@@ -223,7 +223,7 @@ pub(crate) enum RevalidatedSigningMember {
 impl RevalidatedSigningMember {
     pub(crate) fn collect_sapling_scopes(
         &self,
-        scopes: &mut std::collections::BTreeSet<crate::spend_v2::SaplingKeyScope>,
+        scopes: &mut std::collections::BTreeSet<crate::spend::SaplingKeyScope>,
     ) -> Result<(), MemberError> {
         if let Self::Payment(value) = self {
             value
@@ -235,10 +235,10 @@ impl RevalidatedSigningMember {
     pub(crate) fn sign(
         self,
         keys: &crate::native_vault::PreparedOperationSigningKeys,
-    ) -> Result<crate::spend_v2::SignedSpendV2, MemberError> {
+    ) -> Result<crate::spend::SignedSpend, MemberError> {
         match self {
             Self::Payment(value) => {
-                crate::spend_v2::sign_revalidated_bundle_member_with_keys(*value, keys)
+                crate::spend::sign_revalidated_bundle_member_with_keys(*value, keys)
                     .map_err(MemberError::Spend)
             }
             Self::VotingDelegation(value) => {
@@ -265,12 +265,12 @@ impl RevalidatedSigningMember {
 
 #[derive(Clone, Copy)]
 pub(crate) enum SigningMemberRef<'a> {
-    Payment(&'a ValidatedSpendV2),
+    Payment(&'a ValidatedSpend),
     VotingDelegation(&'a ValidatedVotingDelegation),
 }
 #[cfg(feature = "native-vault")]
 impl SigningMemberRef<'_> {
-    pub(crate) fn required_signatures(&self) -> &[SignatureLocationV2] {
+    pub(crate) fn required_signatures(&self) -> &[SignatureLocation] {
         match self {
             Self::Payment(value) => value.required_signatures(),
             Self::VotingDelegation(value) => value.required_signatures(),

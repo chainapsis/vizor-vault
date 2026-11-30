@@ -24,6 +24,35 @@ const RETIRED: [&str; 9] = [
     "crates/vault-mobile/test-fixtures/independent-batch-native-vault",
     "crates/vault-mobile/test-fixtures/linked-tex-native-vault",
 ];
+const RETIRED_FILES: [&str; 8] = [
+    "fixtures/wire-binding-vectors/approved-consolidation-digest.bin",
+    "fixtures/wire-binding-vectors/approved-direct-canonical-digest.bin",
+    "fixtures/wire-binding-vectors/approved-fanout-digest.bin",
+    "fixtures/wire-binding-vectors/approved-multi-stage-digest.bin",
+    "fixtures/wire-binding-vectors/independent-batch-digest.bin",
+    "fixtures/wire-binding-vectors/independent-batch-request.bin",
+    "fixtures/wire-binding-vectors/independent-batch-response.bin",
+    "fixtures/wire-binding-vectors/ordinary-review-hash.bin",
+];
+/// Families whose every file the generator publishes. When the manifest
+/// writes into one, publication replaces it as a unit: a file the current
+/// corpus no longer lists is removed, so no earlier capture stays beside it.
+/// `fixtures/native-vault` and `fixtures/native-vault-v2` also hold files
+/// the generator does not write, so they are not listed.
+const OWNED_FAMILIES: [&str; 12] = [
+    "crates/vault-core/tests/fixtures/governance-bip39-v1",
+    "crates/vault-core/tests/fixtures/governance-v3",
+    "crates/vault-core/tests/fixtures/signing-round-v1",
+    "fixtures/approved-schedule-producer",
+    "fixtures/companion-account",
+    "fixtures/native-immediate-producer",
+    "fixtures/native-producer-roundtrip",
+    "fixtures/pczt-validation",
+    "fixtures/source-part-boundary",
+    "fixtures/transparent-operations",
+    "fixtures/transparent-tex-operations",
+    "fixtures/wire-binding-vectors",
+];
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let source = PathBuf::from(args.next().context("generated fixture root")?).canonicalize()?;
@@ -41,6 +70,10 @@ fn main() -> Result<()> {
 }
 fn plain(relative: &Path) -> Result<()> {
     ensure!(
+        relative.to_str().is_some_and(str::is_ascii),
+        "ASCII fixture paths required"
+    );
+    ensure!(
         relative
             .components()
             .all(|v| matches!(v, Component::Normal(_))),
@@ -57,9 +90,15 @@ fn checked_path(root: &Path, relative: &Path) -> Result<PathBuf> {
     let mut path = root.to_owned();
     for part in relative.components() {
         if path.is_dir() {
-            let exact=fs::read_dir(&path)?.collect::<std::io::Result<Vec<_>>>()?.iter().any(|e|e.file_name()==part.as_os_str());
-            let requested=path.join(part);
-            ensure!(!requested.exists() || exact,"fixture path spelling differs from its directory entry");
+            let exact = fs::read_dir(&path)?
+                .collect::<std::io::Result<Vec<_>>>()?
+                .iter()
+                .any(|e| e.file_name() == part.as_os_str());
+            let requested = path.join(part);
+            ensure!(
+                !requested.exists() || exact,
+                "fixture path spelling differs from its directory entry"
+            );
         }
         path.push(part);
         match fs::symlink_metadata(&path) {
@@ -81,6 +120,10 @@ fn checked_path(root: &Path, relative: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 fn install(source: &Path, workspace: &Path) -> Result<usize> {
+    let source_root = source.canonicalize()?;
+    let workspace_root = workspace.canonicalize()?;
+    let source = source_root.as_path();
+    let workspace = workspace_root.as_path();
     let manifest: Value =
         serde_json::from_slice(&fs::read(source.join("protocol-v1-manifest.json"))?)?;
     ensure!(
@@ -92,7 +135,10 @@ fn install(source: &Path, workspace: &Path) -> Result<usize> {
     for entry in manifest["files"].as_array().context("manifest files")? {
         let relative = entry["path"].as_str().context("file path")?;
         plain(Path::new(relative))?;
-        ensure!(names.insert(relative.to_ascii_lowercase()), "duplicate fixture path");
+        ensure!(
+            names.insert(relative.to_ascii_lowercase()),
+            "duplicate fixture path"
+        );
         let input = checked_path(source, Path::new(relative))?;
         ensure!(input.is_file(), "regular generated file required");
         let bytes = fs::read(input)?;
@@ -139,16 +185,57 @@ fn install(source: &Path, workspace: &Path) -> Result<usize> {
         );
         retired.push(path);
     }
+    let mut retired_files = Vec::new();
+    for relative in RETIRED_FILES {
+        ensure!(!names.contains(relative), "retired vector in manifest");
+        let path = checked_path(workspace, Path::new(relative))?;
+        ensure!(
+            !path.exists() || path.is_file(),
+            "retired vector must be a file"
+        );
+        retired_files.push(path);
+    }
+    let mut unlisted = Vec::new();
+    for relative in OWNED_FAMILIES {
+        if !names.iter().any(|p| p.starts_with(&format!("{relative}/"))) {
+            continue;
+        }
+        let root = checked_path(workspace, Path::new(relative))?;
+        if root.exists() {
+            ensure!(root.is_dir(), "owned family must be a directory");
+            collect_unlisted(workspace, &root, &names, &mut unlisted)?;
+        }
+    }
     // Targets and temporary files share one namespace, including ancestors.
     // Comparison also closes aliases on the case-insensitive macOS volume.
-    let mut paths=std::collections::BTreeSet::new();
-    for (target,temporary,_) in &verified {
-        for path in [target,temporary] {
-            ensure!(paths.insert(path.to_string_lossy().to_ascii_lowercase()),"publication path collision");
+    let mut paths = std::collections::BTreeSet::new();
+    for (target, temporary, _) in &verified {
+        for path in [target, temporary] {
+            ensure!(
+                paths.insert(path.to_string_lossy().to_ascii_lowercase()),
+                "publication path collision"
+            );
         }
     }
     for path in &paths {
-        ensure!(!Path::new(path).ancestors().skip(1).any(|p|paths.contains(p.to_string_lossy().as_ref())),"publication path ancestor conflict");
+        for removal in retired.iter().chain(&retired_files) {
+            let removal = removal.to_string_lossy().to_ascii_lowercase();
+            ensure!(
+                path != &removal
+                    && !path.starts_with(&format!("{removal}/"))
+                    && !removal.starts_with(&format!("{path}/")),
+                "publication conflicts with a retired path"
+            );
+        }
+    }
+    for path in &paths {
+        ensure!(
+            !Path::new(path)
+                .ancestors()
+                .skip(1)
+                .any(|p| paths.contains(p.to_string_lossy().as_ref())),
+            "publication path ancestor conflict"
+        );
     }
     for (target, temporary, bytes) in &verified {
         fs::create_dir_all(target.parent().context("target parent")?)?;
@@ -168,7 +255,53 @@ fn install(source: &Path, workspace: &Path) -> Result<usize> {
             fs::remove_dir_all(path)?;
         }
     }
+    for path in retired_files {
+        if path.exists() {
+            fs::remove_file(path)?;
+        }
+    }
+    for path in unlisted {
+        fs::remove_file(path)?;
+    }
     Ok(verified.len())
+}
+/// Collects the files under `directory` that the manifest does not list.
+/// Retired vectors are left to their own removal.
+fn collect_unlisted(
+    workspace: &Path,
+    directory: &Path,
+    names: &std::collections::BTreeSet<String>,
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let mut entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let kind = fs::symlink_metadata(&path)?.file_type();
+        ensure!(
+            !kind.is_symlink(),
+            "no symlink in fixture path: {}",
+            path.display()
+        );
+        if kind.is_dir() {
+            collect_unlisted(workspace, &path, names, out)?;
+            continue;
+        }
+        ensure!(
+            kind.is_file(),
+            "unsupported entry in an owned family: {}",
+            path.display()
+        );
+        let relative = path
+            .strip_prefix(workspace)?
+            .to_str()
+            .context("UTF-8 fixture path required")?
+            .to_ascii_lowercase();
+        if !names.contains(&relative) && !RETIRED_FILES.contains(&relative.as_str()) {
+            out.push(path);
+        }
+    }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -264,10 +397,21 @@ mod tests {
             } else {
                 "fixtures/b"
             };
-            packet(
-                source.path(),
-                &[("fixtures/a", b"new"), (second, b"second")],
-            );
+            if case == 3 {
+                // A regular source file cannot also be a directory. Keep the
+                // malformed second manifest entry without inventing that tree.
+                packet(source.path(), &[("fixtures/a", b"new")]);
+                let path = source.path().join("protocol-v1-manifest.json");
+                let mut manifest: Value =
+                    serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                manifest["files"].as_array_mut().unwrap().push(serde_json::json!({"path":second,"bytes":6,"sha256":hex::encode(Sha256::digest(b"second"))}));
+                fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+            } else {
+                packet(
+                    source.path(),
+                    &[("fixtures/a", b"new"), (second, b"second")],
+                );
+            }
             fs::create_dir(target.path().join("fixtures")).unwrap();
             fs::write(target.path().join("fixtures/a"), b"old").unwrap();
             if case == 0 {
@@ -280,11 +424,89 @@ mod tests {
             assert_eq!(fs::read(target.path().join("fixtures/a")).unwrap(), b"old");
         }
     }
-    #[test] fn refuses_cross_temporary_ancestors_and_case_aliases_before_any_write() {
-        for files in [vec![("fixtures/a.fixture-tmp/child",b"x".as_slice()),("fixtures/a",b"x".as_slice())],vec![("fixtures/ORDINARY-SEND/request.cbor",b"x".as_slice())],vec![("fixtures/A",b"x".as_slice()),("fixtures/a",b"x".as_slice())]] {
-            let source=tempfile::tempdir().unwrap();let target=tempfile::tempdir().unwrap();packet(source.path(),&files);
-            assert!(install(source.path(),target.path()).is_err());assert!(!target.path().join("fixtures").exists());
+    #[test]
+    fn refuses_cross_temporary_ancestors_and_case_aliases_before_any_write() {
+        for files in [
+            vec![
+                ("fixtures/a.fixture-tmp/child", b"x".as_slice()),
+                ("fixtures/a", b"x".as_slice()),
+            ],
+            vec![("fixtures/ORDINARY-SEND/request.cbor", b"x".as_slice())],
+            vec![
+                ("fixtures/A", b"x".as_slice()),
+                ("fixtures/a", b"x".as_slice()),
+            ],
+        ] {
+            let source = tempfile::tempdir().unwrap();
+            let target = tempfile::tempdir().unwrap();
+            packet(source.path(), &files);
+            assert!(install(source.path(), target.path()).is_err());
+            assert!(!target.path().join("fixtures").exists());
         }
     }
-
+    #[test]
+    fn replaces_a_published_owned_family_as_a_unit() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let current = "crates/vault-core/tests/fixtures/governance-v3/current.json";
+        packet(source.path(), &[(current, b"current")]);
+        let family = target
+            .path()
+            .join("crates/vault-core/tests/fixtures/governance-v3");
+        fs::create_dir_all(family.join("nested")).unwrap();
+        fs::write(family.join("mainnet.pairing.cbor"), b"old").unwrap();
+        fs::write(family.join("nested/bundle-0-keystone.pczt"), b"old").unwrap();
+        let kept = [
+            // Not owned: the family also holds files the generator does not write.
+            "fixtures/native-vault/README.md",
+            // Owned, but this manifest publishes nothing into it.
+            "fixtures/pczt-validation/input.pczt",
+        ];
+        for path in kept {
+            let path = target.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"kept").unwrap();
+        }
+        assert_eq!(install(source.path(), target.path()).unwrap(), 1);
+        assert_eq!(fs::read(target.path().join(current)).unwrap(), b"current");
+        assert!(!family.join("mainnet.pairing.cbor").exists());
+        assert!(!family.join("nested/bundle-0-keystone.pczt").exists());
+        for path in kept {
+            assert_eq!(fs::read(target.path().join(path)).unwrap(), b"kept");
+        }
+    }
+    #[test]
+    fn refuses_a_symlink_in_an_owned_family_before_writing() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let vectors = target.path().join("fixtures/wire-binding-vectors");
+        packet(
+            source.path(),
+            &[
+                ("fixtures/a", b"new"),
+                ("fixtures/wire-binding-vectors/current.bin", b"x"),
+            ],
+        );
+        fs::create_dir_all(&vectors).unwrap();
+        fs::write(target.path().join("fixtures/a"), b"old").unwrap();
+        std::os::unix::fs::symlink("/nonexistent", vectors.join("link.bin")).unwrap();
+        assert!(install(source.path(), target.path()).is_err());
+        assert_eq!(fs::read(target.path().join("fixtures/a")).unwrap(), b"old");
+        assert!(!vectors.join("current.bin").exists());
+    }
+    #[test]
+    fn refuses_retired_file_ancestors_and_descendants_before_writing() {
+        for second in [
+            "fixtures/wire-binding-vectors/ordinary-review-hash.bin/child",
+            "fixtures/wire-binding-vectors",
+        ] {
+            let source = tempfile::tempdir().unwrap();
+            let target = tempfile::tempdir().unwrap();
+            packet(source.path(), &[("fixtures/a", b"new"), (second, b"x")]);
+            fs::create_dir(target.path().join("fixtures")).unwrap();
+            fs::write(target.path().join("fixtures/a"), b"old").unwrap();
+            assert!(install(source.path(), target.path()).is_err());
+            assert_eq!(fs::read(target.path().join("fixtures/a")).unwrap(), b"old");
+        }
+    }
 }

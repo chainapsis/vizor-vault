@@ -31,7 +31,7 @@ use vault_core::{
     native_vault::VaultDraft,
     signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningRoundLimits},
-    spend_v2::{SpendPolicyV2, SpendScopeV2},
+    spend::{SpendPolicy, SpendScope},
 };
 use vault_protocol::{
     AccountExport, MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SEQUENCE_NUMBER,
@@ -64,7 +64,7 @@ use zcash_protocol::{
 use crate::fixture::{synthetic_nu6_3_target_height, txid_from_io_finalized_pczt};
 
 #[cfg(test)]
-use vault_core::spend_v2::ReviewPoolV2;
+use vault_core::spend::ReviewPool;
 #[cfg(test)]
 use vault_protocol::ActionSignature;
 #[cfg(test)]
@@ -204,7 +204,7 @@ fn source_part_review_oracle(
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
     let prepared = rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(pairing.network),
+        SpendPolicy::provisional(pairing.network),
         shape.request.clone(),
         limits(),
     )
@@ -248,10 +248,10 @@ fn source_part_review_oracle(
                 "shieldedSighash": hex::encode(review.shielded_sighash),
                 "requiredSignatures": review.required_signatures.iter().map(|signature| json!({
                     "pool": pool_name(match signature.pool {
-                        vault_core::spend_v2::ReviewPoolV2::Transparent => PoolId::Transparent,
-                        vault_core::spend_v2::ReviewPoolV2::Sapling => PoolId::Sapling,
-                        vault_core::spend_v2::ReviewPoolV2::Orchard => PoolId::Orchard,
-                        vault_core::spend_v2::ReviewPoolV2::Ironwood => PoolId::Ironwood,
+                        vault_core::spend::ReviewPool::Transparent => PoolId::Transparent,
+                        vault_core::spend::ReviewPool::Sapling => PoolId::Sapling,
+                        vault_core::spend::ReviewPool::Orchard => PoolId::Orchard,
+                        vault_core::spend::ReviewPool::Ironwood => PoolId::Ironwood,
                     }),
                     "actionIndex": signature.action_index,
                 })).collect::<Vec<_>>(),
@@ -518,7 +518,7 @@ fn build_shape_from_variants(
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
     let prepared = rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(pairing.network),
+        SpendPolicy::provisional(pairing.network),
         request.clone(),
         limits(),
     )
@@ -807,9 +807,9 @@ fn build_member(pairing: &AccountExport, ordinal: usize, signature_count: usize)
     )?;
     let account = SigningAccountContext::from_account_export(pairing)?;
     let validated = account.validate_member(
-        SpendPolicyV2::provisional(network),
+        SpendPolicy::provisional(network),
         &request,
-        SpendScopeV2::Single,
+        SpendScope::Single,
     )?;
     ensure!(
         validated.required_signatures().len() == signature_count,
@@ -981,7 +981,7 @@ pub fn verify_response_capture(
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
     let prepared = rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(pairing.network),
+        SpendPolicy::provisional(pairing.network),
         request.clone(),
         limits(),
     )
@@ -1121,7 +1121,7 @@ fn build_signed_test_response(
         .map_err(|error| anyhow::anyhow!("pairing context: {error:?}"))?;
     let prepared = rounds::prepare_round_zero(
         &context,
-        SpendPolicyV2::provisional(pairing.network),
+        SpendPolicy::provisional(pairing.network),
         shape.request.clone(),
         limits(),
     )
@@ -1138,7 +1138,7 @@ fn build_signed_test_response(
                 .iter()
                 .map(|location| {
                     ensure!(
-                        location.pool == ReviewPoolV2::Ironwood,
+                        location.pool == ReviewPool::Ironwood,
                         "test response requires a non-Ironwood signature"
                     );
                     Ok(location.action_index)

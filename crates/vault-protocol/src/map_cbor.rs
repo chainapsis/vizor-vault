@@ -272,12 +272,10 @@ mod information_key_tests {
 
     #[test]
     fn child_maps_reject_information_keys() {
-        for schema in [Schema::RoundChild] {
-            assert!(matches!(
-                fields(&INFORMATION_ONLY, schema),
-                Err(Error::CborShape)
-            ));
-        }
+        assert!(matches!(
+            fields(&INFORMATION_ONLY, Schema::RoundChild),
+            Err(Error::CborShape)
+        ));
     }
 
     #[test]

@@ -20,7 +20,7 @@ use crate::{
         SigningRoundPrepareError,
     },
     signing_account::SigningAccountContext,
-    spend_v2::SaplingKeyScope,
+    spend::SaplingKeyScope,
     transparent_inputs::{TransparentAccountContext, TransparentChildId},
 };
 
@@ -471,7 +471,7 @@ impl VaultProcessViewingIdentity {
     /// This grants no signing or prefix-publication authority.
     pub fn prepare_signing_round_zero(
         &self,
-        policy: crate::spend_v2::SpendPolicyV2,
+        policy: crate::spend::SpendPolicy,
         request: vault_protocol::signing_round::SigningRoundRequest,
         limits: NativeSigningRoundLimits,
     ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
@@ -485,7 +485,7 @@ impl VaultProcessViewingIdentity {
     /// recreate or import continuation authority.
     pub fn prepare_signing_round_continuation(
         &self,
-        policy: crate::spend_v2::SpendPolicyV2,
+        policy: crate::spend::SpendPolicy,
         request: vault_protocol::signing_round::SigningRoundRequest,
         prior: std::sync::Arc<ComputedSigningPrefix>,
         limits: NativeSigningRoundLimits,
@@ -1036,7 +1036,7 @@ mod tests {
 
     #[test]
     fn prepared_operation_signs_owned_sapling_without_inserting_proof_keys() {
-        use crate::spend_v2::{self, ReviewPoolV2, SpendPolicyV2, SpendScopeV2};
+        use crate::spend::{self, ReviewPool, SpendPolicy, SpendScope};
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/sapling-owned-migration");
         for (network, label) in [
@@ -1063,21 +1063,18 @@ mod tests {
                     bytes,
                 )
                 .unwrap();
-                let validated = spend_v2::validate_fixture_member(
-                    SpendPolicyV2::provisional(network),
+                let validated = spend::validate_fixture_member(
+                    SpendPolicy::provisional(network),
                     &request,
                     &account,
-                    SpendScopeV2::Single,
+                    SpendScope::Single,
                 )
                 .unwrap();
                 assert_eq!(validated.required_signatures().len(), 1);
-                assert_eq!(
-                    validated.required_signatures()[0].pool,
-                    ReviewPoolV2::Sapling
-                );
+                assert_eq!(validated.required_signatures()[0].pool, ReviewPool::Sapling);
                 let mut context = FreshVaultSigningContext::from_material(material, None).unwrap();
                 let member =
-                    spend_v2::revalidate_bundle_member_with_context(validated, &context).unwrap();
+                    spend::revalidate_bundle_member_with_context(validated, &context).unwrap();
                 let scopes = member.validated().sapling_scopes().unwrap();
                 assert_eq!(
                     scopes,
@@ -1101,14 +1098,14 @@ mod tests {
                         .is_err()
                 );
                 let signed =
-                    spend_v2::sign_revalidated_bundle_member_with_keys(member, &keys).unwrap();
+                    spend::sign_revalidated_bundle_member_with_keys(member, &keys).unwrap();
                 assert_eq!(signed.signatures.len(), 1);
                 assert_eq!(signed.signatures[0].pool, vault_protocol::PoolId::Sapling);
-                let validated = spend_v2::validate_fixture_member(
-                    SpendPolicyV2::provisional(network),
+                let validated = spend::validate_fixture_member(
+                    SpendPolicy::provisional(network),
                     &request,
                     &account,
-                    SpendScopeV2::Single,
+                    SpendScope::Single,
                 )
                 .unwrap();
                 let response = vault_protocol::SigningResponse::new(
@@ -1119,18 +1116,18 @@ mod tests {
                     signed.signatures,
                 )
                 .unwrap();
-                spend_v2::verify_spend_v2_response(&validated, &response).unwrap();
+                spend::verify_spend_response(&validated, &response).unwrap();
                 let mut wrong = response.clone();
                 wrong.signatures[0].signature[0] ^= 1;
-                assert!(spend_v2::verify_spend_v2_response(&validated, &wrong).is_err());
+                assert!(spend::verify_spend_response(&validated, &wrong).is_err());
                 // The single/flat signer stays closed even after native round
                 // members gain Sapling signatures.
                 let test_seed = confirmed_for_network(&synthetic_words(), network)
                     .seed()
                     .unwrap();
                 assert_eq!(
-                    spend_v2::sign_fixture_member(validated, test_seed.as_slice()).unwrap_err(),
-                    spend_v2::SpendError::WrongRequestProfile
+                    spend::sign_fixture_member(validated, test_seed.as_slice()).unwrap_err(),
+                    spend::SpendError::WrongRequestProfile
                 );
             }
         }

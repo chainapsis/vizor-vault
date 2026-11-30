@@ -8,7 +8,7 @@ use anyhow::Result;
 use std::path::Path;
 use vault_core::{
     native_vault::{VaultDraft, VaultMaterial},
-    spend_v2::ValidatedSpendV2,
+    spend::ValidatedSpend,
 };
 use vault_protocol::NetworkId;
 
@@ -61,7 +61,7 @@ impl NativeProducerProfile {
 pub struct ValidatedNativeProducerFixture {
     pub profile: NativeProducerProfile,
     pub request: vault_protocol::SigningRequest,
-    pub validated: ValidatedSpendV2,
+    pub validated: ValidatedSpend,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

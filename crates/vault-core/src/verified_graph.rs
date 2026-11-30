@@ -25,7 +25,7 @@ use vault_protocol::{
 use crate::transparent_inputs::TransparentOutputClassification;
 use crate::{
     ReviewNetwork,
-    spend_v2::{OutputRoleV2, ReviewPoolV2, ValidatedSpendV2},
+    spend::{OutputRole, ReviewPool, ValidatedSpend},
     transparent_inputs::{ReviewedTransparentInput, ReviewedTransparentOutput},
 };
 
@@ -54,7 +54,7 @@ pub(crate) struct RetainedShieldedOutput {
     pub(crate) action_index: u32,
     pub(crate) value_zat: u64,
     pub(crate) receiver: Option<[u8; 43]>,
-    pub(crate) role: Option<OutputRoleV2>,
+    pub(crate) role: Option<OutputRole>,
     pub(crate) note_commitment: [u8; 32],
 }
 
@@ -93,7 +93,7 @@ pub(crate) type GraphPrefixFacts = RetainedGraphFacts;
 #[derive(Clone, Copy)]
 pub(crate) struct OrderedValidatedMember<'a> {
     pub(crate) global_ordinal: u32,
-    pub(crate) validated: &'a ValidatedSpendV2,
+    pub(crate) validated: &'a ValidatedSpend,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,7 +136,7 @@ struct GraphGrowth {
 
 fn current_fact_count(
     members: &[OrderedValidatedMember<'_>],
-    count: impl Fn(&ValidatedSpendV2) -> usize,
+    count: impl Fn(&ValidatedSpend) -> usize,
 ) -> Result<usize, GraphCheckError> {
     members
         .iter()
@@ -401,19 +401,19 @@ fn review_network(network: ReviewNetwork) -> Option<NetworkId> {
     }
 }
 
-fn pool_id(pool: ReviewPoolV2) -> PoolId {
+fn pool_id(pool: ReviewPool) -> PoolId {
     match pool {
-        ReviewPoolV2::Transparent => PoolId::Transparent,
-        ReviewPoolV2::Orchard => PoolId::Orchard,
-        ReviewPoolV2::Ironwood => PoolId::Ironwood,
-        ReviewPoolV2::Sapling => PoolId::Sapling,
+        ReviewPool::Transparent => PoolId::Transparent,
+        ReviewPool::Orchard => PoolId::Orchard,
+        ReviewPool::Ironwood => PoolId::Ironwood,
+        ReviewPool::Sapling => PoolId::Sapling,
     }
 }
 
 fn append_member(
     next: &mut RetainedGraphFacts,
     ordinal: u32,
-    validated: &ValidatedSpendV2,
+    validated: &ValidatedSpend,
 ) -> Result<(), GraphCheckError> {
     let facts = validated.verified_facts();
     for input in facts.shielded_inputs() {
@@ -538,7 +538,7 @@ fn actual_edges_for_round(
                 || output.receiver != Some(input.recipient)
                 || !matches!(
                     output.role,
-                    Some(OutputRoleV2::OwnedExternalPayment | OutputRoleV2::OwnedInternal)
+                    Some(OutputRole::OwnedExternalPayment | OutputRole::OwnedInternal)
                 )
             {
                 return Err(GraphCheckError::InvalidDependencyFacts);
@@ -675,14 +675,14 @@ pub(crate) mod tests {
     use crate::{
         AccountContext,
         signing_account::SigningAccountContext,
-        spend_v2::{SpendPolicyV2, SpendScopeV2, validate_fixture_member},
+        spend::{SpendPolicy, SpendScope, validate_fixture_member},
     };
 
     use super::*;
 
     pub(crate) struct LoadedFixture {
         pub(crate) name: String,
-        pub(crate) validated: Vec<ValidatedSpendV2>,
+        pub(crate) validated: Vec<ValidatedSpend>,
         pub(crate) manifest: LogicalSigningManifest,
         pub(crate) expected_edges: usize,
         pub(crate) account: AccountContext,
@@ -691,14 +691,14 @@ pub(crate) mod tests {
 
     pub(super) struct ValidatedRoundFixture {
         account_commitment: AccountCommitment,
-        members: Vec<ValidatedSpendV2>,
+        members: Vec<ValidatedSpend>,
     }
 
     impl ValidatedRoundFixture {
         pub(super) fn account_commitment(&self) -> AccountCommitment {
             self.account_commitment
         }
-        pub(super) fn members(&self) -> &[ValidatedSpendV2] {
+        pub(super) fn members(&self) -> &[ValidatedSpend] {
             &self.members
         }
     }
@@ -726,7 +726,7 @@ pub(crate) mod tests {
         pool as u8
     }
 
-    pub(super) fn derive_edges(validated: &[&ValidatedSpendV2]) -> Vec<LogicalManifestEdge> {
+    pub(super) fn derive_edges(validated: &[&ValidatedSpend]) -> Vec<LogicalManifestEdge> {
         let mut edges = Vec::new();
         for (child_ordinal, child) in validated.iter().enumerate() {
             for input in child.verified_facts().shielded_inputs() {
@@ -845,10 +845,10 @@ pub(crate) mod tests {
             .unwrap();
             validated.push(
                 validate_fixture_member(
-                    SpendPolicyV2::provisional(NetworkId::Testnet),
+                    SpendPolicy::provisional(NetworkId::Testnet),
                     &request,
                     &account,
-                    SpendScopeV2::Single,
+                    SpendScope::Single,
                 )
                 .unwrap(),
             );
@@ -1033,7 +1033,7 @@ pub(crate) mod tests {
             action_index: action,
             value_zat: 10,
             receiver: Some([cmx; 43]),
-            role: Some(OutputRoleV2::OwnedInternal),
+            role: Some(OutputRole::OwnedInternal),
             note_commitment: [cmx; 32],
         }
     }
@@ -1255,9 +1255,9 @@ pub(crate) mod tests {
             .map(|child| {
                 context
                     .validate_member(
-                        SpendPolicyV2::provisional(NetworkId::Testnet),
+                        SpendPolicy::provisional(NetworkId::Testnet),
                         child.request(),
-                        SpendScopeV2::Single,
+                        SpendScope::Single,
                     )
                     .unwrap()
             })

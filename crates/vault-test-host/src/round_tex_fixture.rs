@@ -41,7 +41,7 @@ use zcash_protocol::{
 use transparent::keys::AccountPrivKey;
 use vault_core::{
     AccountContext,
-    spend_v2::{SignatureLocationV2, SpendPolicyV2, SpendScopeV2},
+    spend::{SignatureLocation, SpendPolicy, SpendScope},
     transparent_inputs::{
         TransparentAccountContext, TransparentOutputClassification, classify_transparent_outputs,
         validate_transparent_inputs,
@@ -185,8 +185,8 @@ pub struct OwnedLinkedFixtureBuild {
     pub ephemeral_pubkey: [u8; 33],
     pub funding_effect_hash: [u8; 32],
     pub payment_effect_hash: [u8; 32],
-    pub funding_signature_locations: Vec<SignatureLocationV2>,
-    pub payment_signature_locations: Vec<SignatureLocationV2>,
+    pub funding_signature_locations: Vec<SignatureLocation>,
+    pub payment_signature_locations: Vec<SignatureLocation>,
 }
 
 #[derive(Clone, Copy)]
@@ -804,22 +804,22 @@ pub fn build_owned_round_tex_fixture_for_seed_and_network(
         &crate::round_fixture::account_from_seed(network, seed)?,
     )?;
     let funding_validated = signing.validate_member(
-        SpendPolicyV2::provisional(network),
+        SpendPolicy::provisional(network),
         &funding_request,
-        SpendScopeV2::Single,
+        SpendScope::Single,
     )?;
     let funding_signature_locations = funding_validated.required_signatures().to_vec();
     let payment_signature_locations = payment_inputs
         .iter()
-        .map(|input| SignatureLocationV2 {
-            pool: vault_core::spend_v2::ReviewPoolV2::Transparent,
+        .map(|input| SignatureLocation {
+            pool: vault_core::spend::ReviewPool::Transparent,
             action_index: input.action_index,
         })
         .collect::<Vec<_>>();
     ensure!(
         payment_signature_locations
             .iter()
-            .all(|location| location.pool == vault_core::spend_v2::ReviewPoolV2::Transparent),
+            .all(|location| location.pool == vault_core::spend::ReviewPool::Transparent),
         "owned payment signature pool"
     );
 

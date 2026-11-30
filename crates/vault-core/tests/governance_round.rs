@@ -6,7 +6,7 @@ use vault_core::{
     signing_round_verification::{
         self as rounds, SigningPurpose, SigningRoundLimits, SigningRoundPrepareError as Error,
     },
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 use vault_protocol::{
     ActionSignature, PoolId, ReviewHash, SigningResponse,
@@ -133,7 +133,7 @@ fn context_free_delegation_is_rejected_as_a_payment_round_member() {
     let mut count = 0;
     for f in &fixtures::FIXTURES {
         let context = fixtures::account(f);
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         for raw in f.pczts {
             let requests = vec![
                 SigningRequest::new(
@@ -164,7 +164,7 @@ fn context_free_delegation_is_rejected_as_a_payment_round_member() {
 fn governance_rounds_verify_all_original_sdk_signatures_and_quantized_authority() {
     for f in &fixtures::FIXTURES {
         let context = fixtures::account(f);
-        let policy = SpendPolicyV2::provisional(context.account_export().network);
+        let policy = SpendPolicy::provisional(context.account_export().network);
         let requests = requests(f);
         let manifest = manifest(&requests, &[(0, requests.len() as u32)], vec![]);
         let request = request_for(&manifest, &requests, 0, None);
@@ -205,7 +205,7 @@ fn governance_rounds_verify_all_original_sdk_signatures_and_quantized_authority(
 fn governance_prefix_retains_prior_facts_and_rejects_duplicate_notes_in_current_or_later_round() {
     let f = &fixtures::FIXTURES[3];
     let context = fixtures::account(f);
-    let policy = SpendPolicyV2::provisional(context.account_export().network);
+    let policy = SpendPolicy::provisional(context.account_export().network);
     for duplicate in [false, true] {
         let mut requests = requests(f);
         if duplicate {
@@ -278,7 +278,7 @@ fn replace_metadata(
 fn governance_prefix_rejects_mixed_metadata_and_declared_payment_dependencies() {
     let f = &fixtures::FIXTURES[3];
     let context = fixtures::account(f);
-    let policy = SpendPolicyV2::provisional(context.account_export().network);
+    let policy = SpendPolicy::provisional(context.account_export().network);
     for height in [false, true] {
         let mut requests = requests(f);
         requests[1] = replace_metadata(&requests[1], |w| {
@@ -327,7 +327,7 @@ fn governance_prefix_rejects_mixed_metadata_and_declared_payment_dependencies() 
 fn governance_prefix_charges_cumulative_member_and_note_fact_limits() {
     let f = &fixtures::FIXTURES[3];
     let context = fixtures::account(f);
-    let policy = SpendPolicyV2::provisional(context.account_export().network);
+    let policy = SpendPolicy::provisional(context.account_export().network);
     let requests = requests(f);
     let manifest = manifest(&requests, &[(0, 1), (1, 2)], vec![]);
     let first = request_for(&manifest, &requests, 0, None);
@@ -372,7 +372,7 @@ fn governance_prefix_charges_cumulative_member_and_note_fact_limits() {
 fn governance_request_bound_response_rejects_title_or_snapshot_rebinding_with_same_sighash() {
     let f = &fixtures::FIXTURES[0];
     let context = fixtures::account(f);
-    let policy = SpendPolicyV2::provisional(context.account_export().network);
+    let policy = SpendPolicy::provisional(context.account_export().network);
     let original = requests(f);
     let old_manifest = manifest(&original, &[(0, 1)], vec![]);
     let old_request = request_for(&old_manifest, &original, 0, None);

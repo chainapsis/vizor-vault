@@ -1,7 +1,7 @@
 //! Vault's database-free transaction validation and signing boundary.
 //!
-//! Ordinary admission supports exact NU6.3 or NU7 account-zero V6 single-Ironwood transactions.
-//! Explicit closed modules add separately authorized profiles without widening that default.
+//! Account-bound validators derive immutable member and round reviews.
+//! Viewing-only contexts grant no approval or signing authority.
 //! The crate has no database, network, proving, finalization, or broadcast dependency.
 
 #[cfg(test)]
@@ -20,7 +20,7 @@ mod sapling_key_slot;
 pub use consensus_branch::SupportedConsensusBranch;
 pub mod governance;
 pub mod signing_account;
-pub mod spend_v2;
+pub mod spend;
 pub mod transparent_inputs;
 pub mod verified_facts;
 
@@ -36,8 +36,10 @@ mod signing_member;
 pub mod signing_round_capacity_fixture;
 pub mod signing_round_verification;
 
+#[cfg(any(test, feature = "native-vault"))]
+use orchard::keys::SpendingKey;
 use orchard::{
-    keys::{FullViewingKey, Scope, SpendingKey},
+    keys::{FullViewingKey, Scope},
     pczt::VerifyError,
 };
 use pczt::Pczt;
@@ -54,6 +56,7 @@ use zcash_protocol::{
     memo::{Memo, MemoBytes},
 };
 use zeroize::Zeroizing;
+#[cfg(any(test, feature = "native-vault", feature = "test-authorization"))]
 use zip32::AccountId;
 
 pub use vault_protocol::{
@@ -145,6 +148,8 @@ pub struct AccountContext {
     orchard_fvk: FullViewingKey,
     sapling_dfvk: sapling::zip32::DiversifiableFullViewingKey,
     transparent_account_pubkey: [u8; 65],
+    #[cfg(test)]
+    fixture_seed_fingerprint: Option<[u8; 32]>,
 }
 
 impl AccountContext {
@@ -217,6 +222,8 @@ impl AccountContext {
             orchard_fvk,
             sapling_dfvk,
             transparent_account_pubkey,
+            #[cfg(test)]
+            fixture_seed_fingerprint: None,
         })
     }
 
@@ -229,11 +236,17 @@ impl AccountContext {
                 "account export is not for account zero".to_owned(),
             ));
         }
-        Self::from_ufvk(
+        let context = Self::from_ufvk(
             export.network,
             &export.canonical_ufvk,
             export.account_commitment,
-        )
+        )?;
+        #[cfg(test)]
+        let context = Self {
+            fixture_seed_fingerprint: Some(*export.seed_fingerprint.as_bytes()),
+            ..context
+        };
+        Ok(context)
     }
 
     pub(crate) fn sapling_dfvk(&self) -> &sapling::zip32::DiversifiableFullViewingKey {
@@ -290,7 +303,17 @@ impl AccountContext {
         let commitment =
             vault_protocol::compute_account_commitment(network, ACCOUNT_INDEX, &canonical)
                 .map_err(|e| Error::Protocol(format!("{e}")))?;
-        Self::from_ufvk(network, &canonical, commitment)
+        let context = Self::from_ufvk(network, &canonical, commitment)?;
+        #[cfg(test)]
+        let context = Self {
+            fixture_seed_fingerprint: Some(
+                zip32::fingerprint::SeedFingerprint::from_seed(seed)
+                    .ok_or(Error::InvalidSeedLength)?
+                    .to_bytes(),
+            ),
+            ..context
+        };
+        Ok(context)
     }
 }
 
@@ -429,6 +452,7 @@ fn derive_sapling_dfvk(
     Ok(key.as_ref().to_diversifiable_full_viewing_key())
 }
 
+#[cfg(any(test, feature = "native-vault"))]
 fn derive_spending_key(network: NetworkId, seed: &[u8]) -> Result<SpendingKey, Error> {
     SpendingKey::from_zip32_seed(seed, coin_type(network), AccountId::ZERO)
         .map_err(|e| Error::KeyDerivation(format!("{e:?}")))
@@ -502,6 +526,7 @@ mod receive_issuance_tests {
     }
 }
 
+#[cfg(any(test, feature = "native-vault", feature = "test-authorization"))]
 fn validate_seed(seed: &[u8]) -> Result<(), Error> {
     if !(32..=252).contains(&seed.len()) {
         return Err(Error::InvalidSeedLength);
@@ -531,8 +556,8 @@ fn pczt_verify(
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("invalid policy field: {0}")]
-    InvalidPolicy(&'static str),
+    #[error("invalid address")]
+    InvalidAddress,
     #[error("PCZT exceeds the byte limit")]
     PcztTooLarge,
     #[error("PCZT contains an oversized collection")]
@@ -549,14 +574,10 @@ pub enum Error {
     Parse(String),
     #[error("invalid PCZT: {0}")]
     InvalidPczt(String),
-    #[error("unsupported transaction version")]
-    UnsupportedTransactionVersion,
     #[error("unsupported consensus branch")]
     UnsupportedConsensusBranch,
     #[error("NU7 transaction expires before this network activates NU7")]
     ConsensusBranchExpiry,
-    #[error("network mismatch")]
-    NetworkMismatch,
     #[error("request digest mismatch")]
     RequestDigestMismatch,
     #[error("account commitment mismatch")]
@@ -567,20 +588,10 @@ pub enum Error {
     SeedDoesNotMatchAccount,
     #[error("protocol error: {0}")]
     Protocol(String),
-    #[error("Sapling spends and outputs are not supported")]
-    UnsupportedSapling,
-    #[error("unsupported transaction shape: {0}")]
-    UnsupportedShape(&'static str),
-    #[error("invalid transaction balance")]
-    InvalidBalance,
-    #[error("signature generation failed: {0}")]
-    Signing(String),
     #[error("seed length must be between 32 and 252 bytes")]
     InvalidSeedLength,
     #[error("key derivation failed: {0}")]
     KeyDerivation(String),
-    #[error("invalid address")]
-    InvalidAddress,
     #[error("internal error: {0}")]
     Internal(String),
 }

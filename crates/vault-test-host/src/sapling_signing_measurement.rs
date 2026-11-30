@@ -23,7 +23,7 @@ use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
     native_operation::NativeSigningRoundLimits, native_vault::VaultDraft,
     signing_account::SigningAccountContext, signing_round_verification::prepare_round_zero,
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 use vault_protocol::{
     NetworkId, PoolId, RequestId, SaplingProofKeyScope, SigningRequest,
@@ -532,7 +532,7 @@ fn measure_original(
     let branch =
         vault_core::SupportedConsensusBranch::try_from(*original.global().consensus_branch_id())
             .map_err(debug_error)?;
-    let policy = SpendPolicyV2::provisional_exact(network, branch);
+    let policy = SpendPolicy::provisional_exact(network, branch);
     let original_bytes = original
         .clone()
         .serialize()
@@ -628,19 +628,19 @@ fn measure_original(
         let output = payment
             .outputs
             .iter()
-            .find(|output| output.pool == vault_core::spend_v2::ReviewPoolV2::Transparent)
+            .find(|output| output.pool == vault_core::spend::ReviewPool::Transparent)
             .context("public transparent recipient fact")?;
         ensure!(
             output.amount_zat > 0
-                && output.address_kind == vault_core::spend_v2::AddressKindV2::Transparent
-                && output.receiver_kind == vault_core::spend_v2::ReceiverKindV2::Transparent
+                && output.address_kind == vault_core::spend::AddressKind::Transparent
+                && output.receiver_kind == vault_core::spend::ReceiverKind::Transparent
                 && output.memo.is_none(),
             "transparent payment keeps its public-pool/address facts"
         );
         let expected_role = if matches!(destination, Destination::OwnedTransparent) {
-            vault_core::spend_v2::OutputRoleV2::OwnedExternalPayment
+            vault_core::spend::OutputRole::OwnedExternalPayment
         } else {
-            vault_core::spend_v2::OutputRoleV2::ExternalPayment
+            vault_core::spend::OutputRole::ExternalPayment
         };
         ensure!(
             output.role == expected_role,
@@ -789,12 +789,12 @@ fn load_public_fixture(destination: &str, name: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn public_fixture_policy(original: &[u8]) -> Result<SpendPolicyV2> {
+fn public_fixture_policy(original: &[u8]) -> Result<SpendPolicy> {
     let pczt = Pczt::parse(original).map_err(debug_error)?;
     let branch =
         vault_core::SupportedConsensusBranch::try_from(*pczt.global().consensus_branch_id())
             .map_err(debug_error)?;
-    Ok(SpendPolicyV2::provisional_exact(NetworkId::Testnet, branch))
+    Ok(SpendPolicy::provisional_exact(NetworkId::Testnet, branch))
 }
 
 pub fn verify_public_case_response(
@@ -1229,7 +1229,7 @@ mod tests {
                     vault_core::signing_account::SigningAccountContext::from_account_export(&export)
                         .unwrap()
                         .validate_member(
-                            SpendPolicyV2::provisional_exact(
+                            SpendPolicy::provisional_exact(
                                 network,
                                 if nu7 {
                                     vault_core::SupportedConsensusBranch::Nu7
@@ -1238,7 +1238,7 @@ mod tests {
                                 },
                             ),
                             &request,
-                            vault_core::spend_v2::SpendScopeV2::Single,
+                            vault_core::spend::SpendScope::Single,
                         )
                 };
                 assert!(
@@ -1248,7 +1248,7 @@ mod tests {
                 );
                 assert!(matches!(
                     validate(mixed_original(network, target, true)),
-                    Err(vault_core::spend_v2::SpendError::SaplingNewFunds)
+                    Err(vault_core::spend::SpendError::SaplingNewFunds)
                 ));
                 let params =
                     std::env::var_os("VAULT_SAPLING_MIXED_PARAMS").map(std::path::PathBuf::from);
@@ -1285,7 +1285,7 @@ mod tests {
 
     #[test]
     fn sapling_orchard_inflow_is_refused_before_approval_in_both_supported_eras() {
-        use vault_core::{SupportedConsensusBranch, spend_v2::SpendError};
+        use vault_core::{SupportedConsensusBranch, spend::SpendError};
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
             for branch in [
                 SupportedConsensusBranch::Nu6_3,
@@ -1305,7 +1305,7 @@ mod tests {
                     .complete_restore()
                     .unwrap();
                 let export = material.account_export().unwrap();
-                let policy = SpendPolicyV2::provisional_exact(network, branch);
+                let policy = SpendPolicy::provisional_exact(network, branch);
                 for destination in [
                     Destination::Orchard,
                     Destination::Sapling,
@@ -1329,7 +1329,7 @@ mod tests {
                         .validate_member(
                             policy,
                             &request,
-                            vault_core::spend_v2::SpendScopeV2::Single,
+                            vault_core::spend::SpendScope::Single,
                         );
                     if matches!(destination, Destination::Orchard) {
                         // Genuine commitments, owned padding and signatures are not
@@ -1396,11 +1396,11 @@ mod tests {
             vault_core::signing_account::SigningAccountContext::from_account_export(&export)
                 .unwrap()
                 .validate_member(
-                    SpendPolicyV2::provisional(NetworkId::Testnet),
+                    SpendPolicy::provisional(NetworkId::Testnet),
                     request.children()[0].request(),
-                    vault_core::spend_v2::SpendScopeV2::Single
+                    vault_core::spend::SpendScope::Single
                 ),
-            Err(vault_core::spend_v2::SpendError::OrchardInflow)
+            Err(vault_core::spend::SpendError::OrchardInflow)
         ));
         // Frozen cryptographic evidence is not a current admissible request:
         // preparation refuses its Orchard inflow before response application.
@@ -1561,7 +1561,7 @@ mod tests {
         .unwrap();
         let native = identity
             .prepare_signing_round_zero(
-                SpendPolicyV2::provisional(network),
+                SpendPolicy::provisional(network),
                 first.clone(),
                 product_limits(),
             )
@@ -1572,7 +1572,7 @@ mod tests {
         let completed = material().finish_signing_round(operation, &lease).unwrap();
         let verified = prepare_round_zero(
             &account,
-            SpendPolicyV2::provisional(network),
+            SpendPolicy::provisional(network),
             first,
             product_limits(),
         )
@@ -1593,7 +1593,7 @@ mod tests {
         .unwrap();
         let native = identity
             .prepare_signing_round_continuation(
-                SpendPolicyV2::provisional(network),
+                SpendPolicy::provisional(network),
                 next.clone(),
                 Arc::new(native_prefix),
                 product_limits(),
@@ -1601,7 +1601,7 @@ mod tests {
             .unwrap();
         let pure = prepare_round_continuation(
             &account,
-            SpendPolicyV2::provisional(network),
+            SpendPolicy::provisional(network),
             next.clone(),
             Arc::new(pure_prefix),
             product_limits(),
@@ -1627,7 +1627,7 @@ mod tests {
         assert!(
             prepare_round_zero(
                 &account,
-                SpendPolicyV2::provisional(network),
+                SpendPolicy::provisional(network),
                 next,
                 product_limits()
             )

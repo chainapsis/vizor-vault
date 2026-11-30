@@ -23,7 +23,7 @@ use crate::{
         FreshVaultSigningContext, VaultProcessViewingIdentity, VaultViewingIdentityBinding,
     },
     signing_member::MemberError,
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 
 struct NativeLease([u8; 32]);
@@ -498,7 +498,7 @@ impl CompletedSigningRound {
 #[cfg(feature = "native-vault")]
 pub(crate) fn prepare_signing_round_zero(
     identity: &VaultProcessViewingIdentity,
-    policy: SpendPolicyV2,
+    policy: SpendPolicy,
     request: SigningRoundRequest,
     limits: NativeSigningRoundLimits,
 ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
@@ -513,7 +513,7 @@ pub(crate) fn prepare_signing_round_zero(
 #[cfg(feature = "native-vault")]
 pub(crate) fn prepare_signing_round_continuation(
     identity: &VaultProcessViewingIdentity,
-    policy: SpendPolicyV2,
+    policy: SpendPolicy,
     request: SigningRoundRequest,
     prior: Arc<ComputedSigningPrefix>,
     limits: NativeSigningRoundLimits,
@@ -566,7 +566,7 @@ mod round_voting_tests;
 mod tests {
     use super::*;
     use crate::native_vault::process_viewing_identity_from_raw_seed_for_test;
-    use crate::spend_v2::{SpendError, SpendPolicyV2};
+    use crate::spend::{SpendError, SpendPolicy};
     use crate::verified_graph::tests::load_fixture;
     use crate::verified_graph::{GraphCheckError, prefix::PrefixError};
     use vault_protocol::{
@@ -719,7 +719,7 @@ mod tests {
         let (_fixture, request) = fixture_round("direct-canonical", 1, 0);
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
-        let policy = SpendPolicyV2::provisional(NetworkId::Testnet);
+        let policy = SpendPolicy::provisional(NetworkId::Testnet);
         let native = identity
             .prepare_signing_round_zero(policy, request.clone(), round_limits())
             .unwrap();
@@ -739,7 +739,7 @@ mod tests {
         let (fixture, manifest) = fixture_partitioned_rounds("consolidation", 3, 2, &partitions);
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
-        let policy = SpendPolicyV2::provisional(NetworkId::Testnet);
+        let policy = SpendPolicy::provisional(NetworkId::Testnet);
         let first_request = request_for_round(&fixture, &manifest, 0, None);
         let native_prepared = identity
             .prepare_signing_round_zero(policy, first_request.clone(), round_limits())
@@ -786,7 +786,7 @@ mod tests {
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let prepared = identity
             .prepare_signing_round_zero(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
+                SpendPolicy::provisional(NetworkId::Testnet),
                 request,
                 round_limits(),
             )
@@ -878,7 +878,7 @@ mod tests {
         let (fixture, manifest) = fixture_partitioned_rounds("multi-stage", 61, 60, &partitions);
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
-        let policy = SpendPolicyV2::provisional(NetworkId::Testnet);
+        let policy = SpendPolicy::provisional(NetworkId::Testnet);
         let mut accepted: Option<Arc<ComputedSigningPrefix>> = None;
         let mut previous_digest = None;
         let mut saw_prior_parent = false;
@@ -998,7 +998,7 @@ mod tests {
         let (fixture, manifest) = fixture_partitioned_rounds("consolidation", 3, 2, &partitions);
         let identity =
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
-        let policy = SpendPolicyV2::provisional(NetworkId::Testnet);
+        let policy = SpendPolicy::provisional(NetworkId::Testnet);
         let first = request_for_round(&fixture, &manifest, 0, None);
         let prepared = identity
             .prepare_signing_round_zero(policy, first, round_limits())
@@ -1090,7 +1090,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             identity.prepare_signing_round_zero(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
+                SpendPolicy::provisional(NetworkId::Testnet),
                 later,
                 round_limits(),
             ),
@@ -1101,7 +1101,7 @@ mod tests {
         let too_small = NativeSigningRoundLimits::new(1, 4096, 1, 1, 8 * 1024 * 1024, 1).unwrap();
         assert!(matches!(
             identity.prepare_signing_round_zero(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
+                SpendPolicy::provisional(NetworkId::Testnet),
                 request,
                 too_small,
             ),
@@ -1116,7 +1116,7 @@ mod tests {
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let prepared = identity
             .prepare_signing_round_zero(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
+                SpendPolicy::provisional(NetworkId::Testnet),
                 request.clone(),
                 round_limits(),
             )
@@ -1179,7 +1179,7 @@ mod tests {
         assert!(
             identity
                 .prepare_signing_round_zero(
-                    SpendPolicyV2::provisional(NetworkId::Testnet),
+                    SpendPolicy::provisional(NetworkId::Testnet),
                     request.clone(),
                     exact(),
                 )
@@ -1243,7 +1243,7 @@ mod tests {
         ] {
             assert!(matches!(
                 identity.prepare_signing_round_zero(
-                    SpendPolicyV2::provisional(NetworkId::Testnet),
+                    SpendPolicy::provisional(NetworkId::Testnet),
                     request.clone(),
                     limits,
                 ),
@@ -1259,7 +1259,7 @@ mod tests {
             process_viewing_identity_from_raw_seed_for_test(NetworkId::Testnet, &[0; 32]).unwrap();
         let prepared = identity
             .prepare_signing_round_zero(
-                SpendPolicyV2::provisional(NetworkId::Testnet),
+                SpendPolicy::provisional(NetworkId::Testnet),
                 request,
                 round_limits(),
             )
@@ -1274,7 +1274,7 @@ mod tests {
 
     #[test]
     fn future_round_parents_require_current_verified_ownership() {
-        use crate::spend_v2::OutputRoleV2;
+        use crate::spend::OutputRole;
         use crate::transparent_inputs::{
             ReviewedTransparentOutput, TransparentOutputClassification,
         };
@@ -1356,14 +1356,14 @@ mod tests {
             action_index: 0,
             value_zat: 50,
             receiver: Some([8; 43]),
-            role: Some(OutputRoleV2::ExternalPayment),
+            role: Some(OutputRole::ExternalPayment),
             note_commitment: [6; 32],
         });
         assert_eq!(
             reject_unproven_future_transparent_parents(&orchard, &orchard.rounds()[0], &facts),
             Err(SigningRoundPrepareError::Graph)
         );
-        facts.shielded_outputs[0].role = Some(OutputRoleV2::OwnedExternalPayment);
+        facts.shielded_outputs[0].role = Some(OutputRole::OwnedExternalPayment);
         assert!(
             reject_unproven_future_transparent_parents(&orchard, &orchard.rounds()[0], &facts)
                 .is_ok()

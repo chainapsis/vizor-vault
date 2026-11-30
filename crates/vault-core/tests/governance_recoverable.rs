@@ -11,7 +11,7 @@ use vault_core::{
     native_vault::{VaultDraft, VaultMaterial, VaultSigningRoundFinishError, VerifiedVaultCustody},
     signing_account::SigningAccountContext,
     signing_round_verification::{self as rounds, SigningPurpose},
-    spend_v2::SpendPolicyV2,
+    spend::SpendPolicy,
 };
 use vault_protocol::{Message, NetworkId, UrMessageType};
 
@@ -50,12 +50,12 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/governance-bip39-v1");
     let index_bytes = fs::read(root.join("SOURCE_INDEX.json")).unwrap();
     let index: Value = serde_json::from_slice(&index_bytes).unwrap();
-    assert_eq!(index["file_count"], 52);
-    assert_eq!(index["indexed_artifact_count"], 44);
+    assert_eq!(index["file_count"], 40);
+    assert_eq!(index["indexed_artifact_count"], 32);
     assert_eq!(index["bundle_count"], 12);
     assert_eq!(index["padding_opening_count"], 16);
     let files = index["files"].as_object().unwrap();
-    assert_eq!(files.len(), 52);
+    assert_eq!(files.len(), 40);
     for (relative, metadata) in files {
         let bytes = fs::read(root.join(relative)).unwrap();
         assert_eq!(
@@ -78,7 +78,7 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
         );
         let current_expected = fixtures::account(f).account_export().clone();
         assert_eq!(export, current_expected);
-        assert_ne!(Message::AccountExport(export).encode().unwrap(), f.pairing);
+        assert_eq!(Message::AccountExport(export).encode().unwrap(), f.pairing);
         assert_ne!(f.pairing, old.pairing);
     }
 }
@@ -92,7 +92,7 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
         let identity = material.process_viewing_identity().unwrap();
         drop(material);
         let request = recoverable::request(f);
-        let policy = SpendPolicyV2::provisional(request.network());
+        let policy = SpendPolicy::provisional(request.network());
         let prepared = identity
             .prepare_signing_round_zero(policy, request.clone(), limits())
             .unwrap();
@@ -156,7 +156,7 @@ fn restored_voting_rejects_another_custody_identity_or_lease_without_a_response(
         let identity = material.process_viewing_identity().unwrap();
         drop(material);
         let request = recoverable::request(f);
-        let policy = SpendPolicyV2::provisional(request.network());
+        let policy = SpendPolicy::provisional(request.network());
         for wrong_material in [false, true] {
             let prepared = identity
                 .prepare_signing_round_zero(policy, request.clone(), limits())

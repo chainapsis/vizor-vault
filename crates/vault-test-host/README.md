@@ -12,13 +12,15 @@ cargo run --locked --offline -p vault-test-host \
   <workspace-source> <fresh-destination>
 ```
 
-The destination must not exist. Producers use only public synthetic keys and never overwrite an existing fixture tree.
+The destination must not exist. Producers use only public synthetic keys and never overwrite an existing fixture tree. The pass needs a macOS host: the receive-address QR producer, `scripts/receive-address-qr.swift`, draws and decodes its rasters with CoreImage and Vision.
+
+`publish_protocol_v1_fixtures <generated> <workspace>` installs the result after it has verified every file. It replaces each family the generator fully owns as a unit, so files the current corpus no longer lists are removed, and it deletes the retired families.
 
 `protocol-v1-manifest.json` records:
 
 - the schema `vizor.vault-protocol-fixtures.v1`;
 - the SDK namespace;
-- all seven typed UR names;
+- the three typed UR names;
 - every emitted family;
 - the byte length and SHA-256 digest of every file created before the root manifest.
 

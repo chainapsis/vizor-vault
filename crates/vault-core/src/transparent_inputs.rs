@@ -836,13 +836,9 @@ mod tests {
     }
 
     #[cfg(feature = "native-vault")]
-    const PAYMENT: &[u8] = include_bytes!(
-        "../../vault-mobile/test-fixtures/linked-tex-native-vault/payment-signer.pczt"
-    );
+    const PAYMENT: &[u8] = include_bytes!("../../../fixtures/pczt-validation/tex-payment.pczt");
     #[cfg(feature = "native-vault")]
-    const FUNDING: &[u8] = include_bytes!(
-        "../../vault-mobile/test-fixtures/linked-tex-native-vault/funding-signer.pczt"
-    );
+    const FUNDING: &[u8] = include_bytes!("../../../fixtures/pczt-validation/tex-funding.pczt");
 
     #[cfg(feature = "native-vault")]
     fn fixture() -> (NetworkId, Pczt, AccountContext, TransparentAccountContext) {
@@ -1028,9 +1024,7 @@ mod tests {
         .unwrap();
         let outputs = classify_transparent_outputs(network, &pczt, &context, 1).unwrap();
         assert_eq!(outputs.len(), 1);
-        assert!(crate::spend_v2::transparent_change_index_unusual(
-            &outputs[0]
-        ));
+        assert!(crate::spend::transparent_change_index_unusual(&outputs[0]));
 
         let reviewed = validate_transparent_inputs(network, &pczt, &context, 1).unwrap();
         let seed = bip39::Mnemonic::from_entropy(&[0_u8; 32])

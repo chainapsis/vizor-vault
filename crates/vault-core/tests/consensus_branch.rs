@@ -1,5 +1,5 @@
 use vault_core::{
-    Error, NetworkId, SupportedConsensusBranch as Branch, spend_v2::SpendPolicyV2 as Policy,
+    Error, NetworkId, SupportedConsensusBranch as Branch, spend::SpendPolicy as Policy,
 };
 
 #[test]

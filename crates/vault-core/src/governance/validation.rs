@@ -26,13 +26,13 @@ use crate::{
     bounded::{self, PcztPurpose},
     coin_type, custom, decode_global, network_params, orchard_only_address,
     signing_account::SigningAccountContext,
-    spend_v2::{ReviewPoolV2, SignatureLocationV2, SpendPolicyV2},
+    spend::{ReviewPool, SignatureLocation, SpendPolicy},
     transaction_effect_hash,
 };
 
 const REVIEW_DOMAIN: &[u8] = b"zcash-offline-signer/voting-delegation-review/v1\0";
-static SIGNATURES: [SignatureLocationV2; 1] = [SignatureLocationV2 {
-    pool: ReviewPoolV2::Ironwood,
+static SIGNATURES: [SignatureLocation; 1] = [SignatureLocation {
+    pool: ReviewPool::Ironwood,
     action_index: 0,
 }];
 
@@ -90,7 +90,7 @@ pub struct ValidatedVotingDelegation {
     review_hash: ReviewHash,
     bindings: GovernanceBindings,
     #[cfg(feature = "native-vault")]
-    policy: SpendPolicyV2,
+    policy: SpendPolicy,
     context_bytes: usize,
     review_bytes: usize,
     synthetic_commitment: [u8; 32],
@@ -119,7 +119,7 @@ impl ValidatedVotingDelegation {
     pub fn shielded_sighash(&self) -> &[u8; 32] {
         &self.review.shielded_sighash
     }
-    pub fn required_signatures(&self) -> &[SignatureLocationV2] {
+    pub fn required_signatures(&self) -> &[SignatureLocation] {
         &SIGNATURES
     }
     pub fn bindings(&self) -> &GovernanceBindings {
@@ -128,7 +128,7 @@ impl ValidatedVotingDelegation {
     pub fn canonical_review_bytes(&self) -> Result<Vec<u8>, GovernanceValidationError> {
         let mut bytes = encode_review(
             &self.review,
-            crate::spend_v2::PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
+            crate::spend::PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
         )?;
         Ok(std::mem::take(&mut *bytes))
     }
@@ -185,23 +185,23 @@ impl ValidatedVotingDelegation {
     pub(crate) fn sign_revalidated(
         self,
         keys: &crate::native_vault::PreparedOperationSigningKeys,
-    ) -> Result<crate::spend_v2::SignedSpendV2, GovernanceValidationError> {
+    ) -> Result<crate::spend::SignedSpend, GovernanceValidationError> {
         #[cfg(test)]
-        crate::spend_v2::observe_bundle_sign();
+        crate::spend::observe_bundle_sign();
         let key = keys
             .orchard_spending_key()
             .map_err(|_| GovernanceValidationError::Account)?;
         let pczt =
             Pczt::parse(self.request.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
-        let signed = crate::spend_v2::sign_shielded_actions(
+        let signed = crate::spend::sign_shielded_actions(
             pczt,
             &SIGNATURES,
             &orchard::keys::SpendAuthorizingKey::from(&key),
         )
         .map_err(|_| GovernanceValidationError::Verification)?;
-        let signature = crate::spend_v2::shielded_action_signature(&signed, &SIGNATURES[0])
+        let signature = crate::spend::shielded_action_signature(&signed, &SIGNATURES[0])
             .map_err(|_| GovernanceValidationError::Verification)?;
-        Ok(crate::spend_v2::SignedSpendV2 {
+        Ok(crate::spend::SignedSpend {
             #[cfg(test)]
             request_id: self.request.request_id,
             #[cfg(test)]
@@ -234,7 +234,7 @@ impl ValidatedVotingDelegation {
 
 pub fn validate_delegation(
     context: &SigningAccountContext,
-    policy: SpendPolicyV2,
+    policy: SpendPolicy,
     request: &SigningRequest,
 ) -> Result<ValidatedVotingDelegation, GovernanceValidationError> {
     policy
