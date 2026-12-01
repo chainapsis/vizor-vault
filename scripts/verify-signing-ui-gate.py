@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -16,6 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "scripts/signing-ui-cases.json"
 CASE_IDS = {f"{platform}-{flow}-completion" for platform in ("android", "ios")
             for flow in ("ordinary", "batch", "voting")}
+PREFLIGHT_TARGETS = {
+    "android": [":app:assembleE2e", ":app:assembleE2eAndroidTest"],
+    "RunnerTests": ["RunnerTests"],
+    **{case_id: ["RunnerAppUITests"] for case_id in sorted(CASE_IDS) if case_id.startswith("ios-")},
+}
 HEX = set("0123456789abcdef")
 
 
@@ -373,6 +379,8 @@ def run_case(args: argparse.Namespace, case: dict) -> None:
     if adapter_output.exists():
         raise GateError("platform adapter output must not already exist")
     command = adapter_command(case, adapter_output, args.adapter_arguments)
+    if getattr(args, "prebuilt", None) is not None:
+        command += ["--prebuilt", str(args.prebuilt)]
     exit_code, started, finished = run_command(command)
     if source_identity() != before:
         raise GateError("source identity changed during platform UI execution")
@@ -420,7 +428,8 @@ def run_case(args: argparse.Namespace, case: dict) -> None:
     atomic_json(args.output / f"{case['id']}.json", receipt)
 
 
-def validate_receipt(receipt: dict, case: dict, manifest_sha: str, identity: dict) -> None:
+def validate_receipt(receipt: dict, case: dict, manifest_sha: str, identity: dict,
+                     *, prebuilt: Path | None = None) -> None:
     required = {"schema", "caseId", "source", "manifestSha256", "adapter", "invocations"}
     if set(receipt) != required or receipt.get("schema") != "vizor.signing-ui-execution-receipt.v1" or receipt.get("caseId") != case["id"]:
         raise GateError(f"invalid execution receipt: {case['id']}")
@@ -437,8 +446,13 @@ def validate_receipt(receipt: dict, case: dict, manifest_sha: str, identity: dic
     output_index = command.index("--output")
     if output_index + 1 >= len(command):
         raise GateError(f"invalid platform adapter output argument: {case['id']}")
-    expected_command = adapter_command(case, Path(command[output_index + 1]),
-                                       command[output_index + 2:])
+    arguments = command[output_index + 2:]
+    build_arguments = ["--prebuilt", str(prebuilt)] if prebuilt is not None else []
+    if build_arguments:
+        if arguments[-2:] != build_arguments:
+            raise GateError(f"adapter did not use the required preflight build: {case['id']}")
+        arguments = arguments[:-2]
+    expected_command = adapter_command(case, Path(command[output_index + 1]), arguments) + build_arguments
     if adapter["command"] != expected_command:
         raise GateError(f"platform adapter command changed: {case['id']}")
     adapter_receipt = adapter.get("receipt")
@@ -478,18 +492,134 @@ def validate_receipt(receipt: dict, case: dict, manifest_sha: str, identity: dic
             raise GateError(f"case invocations used different builds: {case['id']}")
 
 
+def build_runner_tests(destination: str, output: Path, identity: dict) -> tuple[int, int, int]:
+    if not re.fullmatch(r"platform=iOS Simulator,id=[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}", destination):
+        raise GateError("RunnerTests requires an explicit iOS Simulator UUID")
+    output.mkdir()
+    derived = output / "DerivedData"
+    command = [
+        "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "Runner",
+        "-configuration", "Debug", "-sdk", "iphonesimulator", "-destination", destination,
+        "-derivedDataPath", str(derived), "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-",
+        "-parallel-testing-enabled", "NO", "build-for-testing",
+    ]
+    log = output / "build.log"
+    started = time.time_ns()
+    with log.open("xb") as stream:
+        completed = subprocess.run(command, cwd=ROOT, check=False, stdout=stream,
+                                   stderr=subprocess.STDOUT, timeout=3600)
+    finished = time.time_ns()
+    if completed.returncode:
+        return completed.returncode, started, finished
+    products = derived / "Build/Products/Debug-iphonesimulator"
+    bundles = (products / "RunnerTests.xctest", products / "Runner.app/PlugIns/RunnerTests.xctest")
+    executables = {path.resolve() for bundle in bundles if (path := bundle / "RunnerTests").is_file()}
+    if len(executables) != 1:
+        raise GateError("RunnerTests build did not produce exactly one test executable")
+    test = executables.pop()
+    if not test.is_relative_to(products.resolve()) or test.stat().st_size == 0:
+        raise GateError("RunnerTests build produced an invalid test executable")
+    build = {"command": command, "exitCode": 0, "startedNs": started, "finishedNs": finished,
+             "logSha256": digest(log), "testArtifactSha256": digest(test)}
+    atomic_json(output / "build-receipt.json", {"source": identity, "build": build})
+    return 0, started, finished
+
+
+def build_name(case: dict) -> str:
+    return "android" if case["platform"] == "android" else case["id"]
+
+
+def collect_preflight(directory: Path, configured: list[dict], cases: dict[str, dict], identity: dict) -> None:
+    directory.mkdir(parents=True)
+    results = {}
+    first_ios = next(entry for entry in configured if cases[entry["id"]]["platform"] == "ios")
+    for entry in configured:
+        case = cases[entry["id"]]
+        name = build_name(case)
+        if name in results:
+            continue
+        command = adapter_command(case, directory / name, entry["arguments"]) + ["--build-only"]
+        results[name] = record_build(directory, name, lambda: run_command(command))
+
+    # Extracted from the fixed iOS adapter option set checked by load_run_config.
+    destination = first_ios["arguments"][1]
+    results["RunnerTests"] = record_build(
+        directory, "RunnerTests", lambda: build_runner_tests(destination, directory / "RunnerTests", identity))
+    atomic_json(directory / "preflight.json", {"source": identity, "builds": results})
+
+
+def record_build(directory: Path, name: str, run) -> dict:
+    record = {"targets": PREFLIGHT_TARGETS[name]}
+    try:
+        exit_code, started, finished = run()
+        record.update(exitCode=exit_code, startedNs=started, finishedNs=finished)
+        if exit_code == 0:
+            record["receiptSha256"] = digest(directory / name / "build-receipt.json")
+    except (GateError, OSError, subprocess.SubprocessError) as error:
+        record["error"] = str(error)
+    return record
+
+
+def validate_preflight(directory: Path, identity: dict) -> tuple[dict, int]:
+    preflight = bounded_json(directory / "preflight.json")
+    records = preflight.get("builds")
+    if preflight.get("source") != identity or not isinstance(records, dict) or records.keys() != PREFLIGHT_TARGETS.keys():
+        raise GateError("preflight is stale or missing required build targets")
+    prepared = {}
+    for name, targets in PREFLIGHT_TARGETS.items():
+        record = records[name]
+        if not isinstance(record, dict) or record.get("targets") != targets:
+            raise GateError(f"preflight is missing required build results: {name}")
+        if record.get("exitCode") != 0 or "error" in record:
+            detail = record.get("error", f"exit {record.get('exitCode')}")
+            raise GateError(f"required build failed for {', '.join(targets)}: {detail} (see {directory / name})")
+        validate_execution_record(record, f"preflight {name}")
+        path = directory / name / "build-receipt.json"
+        if digest(path) != record.get("receiptSha256"):
+            raise GateError(f"required build receipt changed: {name}")
+        receipt = bounded_json(path)
+        build = receipt.get("build")
+        if receipt.get("source") != identity or not isinstance(build, dict):
+            raise GateError(f"required build has stale source or no result: {name}")
+        validate_execution_record(build, f"target {name}")
+        if not record["startedNs"] <= build["startedNs"] <= build["finishedNs"] <= record["finishedNs"]:
+            raise GateError(f"target build was not produced by the current preflight: {name}")
+        required_digests = ("logSha256", "testArtifactSha256")
+        if name != "RunnerTests":
+            required_digests += ("appSha256",)
+        for field in required_digests:
+            require_sha(build.get(field), f"{name} {field}")
+        if digest(directory / name / "build.log") != build["logSha256"]:
+            raise GateError(f"required build log changed: {name}")
+        prepared[name] = build
+    return prepared, max(record["finishedNs"] for record in records.values())
+
+
 def run_all(args: argparse.Namespace, cases: dict[str, dict]) -> None:
-    if args.output.exists():
+    if args.output.exists() or args.output.is_symlink():
         raise GateError("execution receipt output must not already exist")
     configured = load_run_config(args.config, cases)
+    identity = source_identity()
+    if identity["dirty"]:
+        raise GateError("signing UI gate requires a clean exact source")
+    blocked = [case["id"] for case in cases.values() if not case["implemented"]]
+    if blocked:
+        raise GateError("required signing UI cases are NOT_IMPLEMENTED: " + ", ".join(sorted(blocked)))
+    directory = args.output.absolute() / "builds"
+    collect_preflight(directory, configured, cases, identity)
+    validate_preflight(directory, identity)
+    if source_identity() != identity:
+        raise GateError("source identity changed during native build preflight")
     for entry in configured:
+        case = cases[entry["id"]]
         namespace = argparse.Namespace(
             manifest=args.manifest,
             adapter_output=Path(entry["adapterOutput"]),
             adapter_arguments=entry["arguments"],
             output=args.output,
+            prebuilt=directory / build_name(case),
         )
-        run_case(namespace, cases[entry["id"]])
+        run_case(namespace, case)
     evaluation = argparse.Namespace(manifest=args.manifest, receipts=args.output)
     evaluate(evaluation, cases)
 
@@ -508,12 +638,20 @@ def evaluate(args: argparse.Namespace, cases: dict[str, dict]) -> None:
     identity = source_identity()
     if identity["dirty"]:
         raise GateError("signing UI gate requires a clean exact source")
+    directory = args.receipts.absolute() / "builds"
+    prepared, built_before = validate_preflight(directory, identity)
     present = {path.stem for path in args.receipts.glob("*.json") if path.is_file()}
     if present != CASE_IDS:
         raise GateError("receipt set must contain exactly the six required semantic case IDs")
     manifest_sha = digest(args.manifest)
     for case_id in sorted(CASE_IDS):
-        validate_receipt(bounded_json(args.receipts / f"{case_id}.json"), cases[case_id], manifest_sha, identity)
+        case = cases[case_id]
+        name = build_name(case)
+        receipt = bounded_json(args.receipts / f"{case_id}.json")
+        validate_receipt(receipt, case, manifest_sha, identity, prebuilt=directory / name)
+        adapter = receipt["adapter"]
+        if adapter["startedNs"] < built_before or adapter["receipt"]["build"] != prepared[name]:
+            raise GateError(f"case did not run after the required preflight builds: {case_id}")
     print("PASS: six semantic signing UI cases, eight exact UI invocations")
 
 

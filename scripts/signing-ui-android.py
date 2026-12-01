@@ -218,9 +218,9 @@ def gradle_wrapper() -> Path:
 
 def run_build(output: Path) -> tuple[dict, Path, Path]:
     build_log = output / "build.log"
+    tasks = (":app:assembleE2e", ":app:assembleE2eAndroidTest")
     build_command = [
-        str(gradle_wrapper()), "-PvaultNativeE2e=true",
-        ":app:assembleE2e", ":app:assembleE2eAndroidTest",
+        str(gradle_wrapper()), "--console=plain", "-PvaultNativeE2e=true", *tasks,
     ]
     started = time.time_ns()
     with build_log.open("xb") as stream:
@@ -231,10 +231,11 @@ def run_build(output: Path) -> tuple[dict, Path, Path]:
     finished = time.time_ns()
     if result.returncode:
         raise AdapterError(f"Android signing UI build exited {result.returncode}")
-    app = ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk"
-    test = ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk"
-    bounded_regular(app, 512 * 1024 * 1024, "E2E app APK")
-    bounded_regular(test, 512 * 1024 * 1024, "E2E test APK")
+    task_lines = set(build_log.read_text(errors="replace").splitlines())
+    for task in tasks:
+        if not any(f"> Task {task}{status}" in task_lines for status in ("", " UP-TO-DATE", " FROM-CACHE")):
+            raise AdapterError(f"Android signing UI build omitted or skipped {task}")
+    app, test = built_apks()
     return ({
         "command": build_command,
         "exitCode": result.returncode,
@@ -242,6 +243,33 @@ def run_build(output: Path) -> tuple[dict, Path, Path]:
         "finishedNs": finished,
         "logSha256": digest(build_log),
     }, app, test)
+
+
+def built_apks() -> tuple[Path, Path]:
+    app = ROOT / "app/build/app/outputs/apk/e2e/app-e2e.apk"
+    test = ROOT / "app/build/app/outputs/apk/androidTest/e2e/app-e2e-androidTest.apk"
+    bounded_regular(app, 512 * 1024 * 1024, "E2E app APK")
+    bounded_regular(test, 512 * 1024 * 1024, "E2E test APK")
+    return app, test
+
+
+def prepare_build(output: Path, identity: dict) -> tuple[dict, Path, Path]:
+    build, app, test = run_build(output)
+    if source_identity() != identity:
+        raise AdapterError("source identity changed during Android signing UI build")
+    build.update(appSha256=digest(app), testArtifactSha256=digest(test))
+    atomic_json(output / "build-receipt.json", {"source": identity, "build": build})
+    return build, app, test
+
+
+def load_prebuilt(output: Path, identity: dict) -> tuple[dict, Path, Path]:
+    receipt = bounded_json(output / "build-receipt.json")
+    build = receipt["build"]
+    app, test = built_apks()
+    if (receipt.get("source") != identity or build["exitCode"] != 0
+            or build["appSha256"] != digest(app) or build["testArtifactSha256"] != digest(test)):
+        raise AdapterError("Android preflight build does not match source or APKs")
+    return build, app, test
 
 
 def verify_apk_package(aapt: Path, apk: Path, expected: str) -> None:
@@ -868,13 +896,18 @@ def run_case(args: argparse.Namespace) -> Path:
     identity = source_identity()
     if identity["dirty"]:
         raise AdapterError("Android signing UI adapter requires clean exact source")
+    if args.build_only:
+        output.mkdir(parents=True)
+        prepare_build(output, identity)
+        return output / "build-receipt.json"
     adb, aapt = find_android_tools()
     target, device = validate_owned_emulator(adb, args.serial, args.avd)
     output.mkdir(parents=True)
-    build_record, app, test = run_build(output)
-    if source_identity() != identity:
-        raise AdapterError("source identity changed during Android signing UI build")
+    build_record, app, test = (load_prebuilt(args.prebuilt, identity) if args.prebuilt
+                               else prepare_build(output, identity))
     build, installation = install_build(target, aapt, app, test, output)
+    if any(build[key] != build_record[key] for key in build):
+        raise AdapterError("installed APKs differ from the Android preflight build")
     invocation_records = []
     for invocation in definition["invocations"]:
         invocation_output = output / invocation
@@ -917,6 +950,9 @@ def main() -> int:
     parser.add_argument("--serial", required=True)
     parser.add_argument("--avd", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    phase = parser.add_mutually_exclusive_group()
+    phase.add_argument("--build-only", action="store_true")
+    phase.add_argument("--prebuilt", type=Path)
     args = parser.parse_args()
     try:
         receipt = run_case(args)

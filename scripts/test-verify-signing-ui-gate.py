@@ -2,6 +2,7 @@
 """Host regressions for the fail-closed signing UI execution gate."""
 from __future__ import annotations
 
+import argparse
 import copy
 import hashlib
 import json
@@ -95,7 +96,7 @@ class SigningUiGateTest(unittest.TestCase):
 
     def adapter_arguments(self, case):
         if case["platform"] == "ios":
-            return ["--destination", "platform=iOS Simulator,id=simulator",
+            return ["--destination", "platform=iOS Simulator,id=01234567-89AB-CDEF-0123-456789ABCDEF",
                     "--resource-manifest", "/tmp/resources.json",
                     "--resource-owner", "expected-owner",
                     "--derived-data", "/tmp/derived"]
@@ -128,6 +129,90 @@ class SigningUiGateTest(unittest.TestCase):
             self.assertEqual(GATE["main"](), 0)
         self.assertEqual(len(observed), 1)
         self.assertNotIn("--", observed[0])
+
+    def exercise_preflight(self, directory, events, *, runner_exit=0, runner_artifact=True):
+        configured = [
+            {"id": case["id"], "adapterOutput": str(directory / case["id"]),
+             "arguments": self.adapter_arguments(case)}
+            for case in sorted(self.cases.values(), key=lambda case: case["id"])
+        ]
+        config = directory / "config.json"
+        config.write_text(json.dumps({"schema": "vizor.signing-ui-run-config.v1", "cases": configured}))
+        output = directory / "gate"
+
+        def adapter_build(command):
+            self.assertEqual(command[-1], "--build-only")
+            target = Path(command[command.index("--output") + 1])
+            events.append(("build", target.name))
+            target.mkdir()
+            log = target / "build.log"
+            log.write_text("mock build")
+            GATE["atomic_json"](target / "build-receipt.json", {
+                "source": self.identity, "build": {
+                    "exitCode": 0, "startedNs": 1, "finishedNs": 2,
+                    "logSha256": GATE["digest"](log), "appSha256": "a" * 64, "testArtifactSha256": "b" * 64,
+                },
+            })
+            return 0, 1, 2
+
+        def native_build(command, **kwargs):
+            self.assertEqual(command[:1], ["xcodebuild"])
+            self.assertEqual(command[command.index("-scheme") + 1], "Runner")
+            self.assertEqual(command[-1], "build-for-testing")
+            events.append(("build", "RunnerTests"))
+            if runner_artifact:
+                derived = Path(command[command.index("-derivedDataPath") + 1])
+                artifact = derived / "Build/Products/Debug-iphonesimulator/Runner.app/PlugIns/RunnerTests.xctest/RunnerTests"
+                artifact.parent.mkdir(parents=True)
+                artifact.write_bytes(b"native test executable")
+            return mock.Mock(returncode=runner_exit)
+
+        def run_case(args, case):
+            self.assertEqual(args.prebuilt, output / "builds" / GATE["build_name"](case))
+            events.append(("runtime", case["id"]))
+
+        args = argparse.Namespace(config=config, output=output, manifest=GATE["DEFAULT_MANIFEST"])
+        with mock.patch.dict(GATE["run_all"].__globals__, {
+            "source_identity": lambda: self.identity, "run_command": adapter_build,
+            "run_case": run_case, "evaluate": lambda *_: events.append(("evaluate", None)),
+        }), mock.patch.object(GATE["subprocess"], "run", native_build):
+            GATE["run_all"](args, self.cases)
+
+    def test_run_all_builds_every_target_before_the_first_runtime_case(self):
+        events = []
+        with tempfile.TemporaryDirectory() as temporary:
+            self.exercise_preflight(Path(temporary), events)
+            preflight = GATE["bounded_json"](Path(temporary) / "gate/builds/preflight.json")
+        builds = [("build", name) for name in ("android", "ios-batch-completion",
+                  "ios-ordinary-completion", "ios-voting-completion", "RunnerTests")]
+        self.assertEqual(events, builds + [("runtime", name) for name in sorted(self.cases)] + [("evaluate", None)])
+        self.assertEqual({target for record in preflight["builds"].values() for target in record["targets"]},
+                         {":app:assembleE2e", ":app:assembleE2eAndroidTest", "RunnerTests", "RunnerAppUITests"})
+
+    def test_failed_or_unbuilt_later_target_stops_before_any_runtime(self):
+        for options in ({"runner_exit": 1}, {"runner_artifact": False}):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as temporary:
+                events = []
+                with self.assertRaisesRegex(GateError, "required build failed for RunnerTests"):
+                    self.exercise_preflight(Path(temporary), events, **options)
+                self.assertEqual(len(events), 5)
+                self.assertEqual(events[-1], ("build", "RunnerTests"))
+                self.assertTrue(all(phase == "build" for phase, _ in events))
+                preflight = GATE["bounded_json"](Path(temporary) / "gate/builds/preflight.json")
+                self.assertNotIn("receiptSha256", preflight["builds"]["RunnerTests"])
+
+    def test_android_build_requires_both_gradle_targets_to_run(self):
+        android = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
+        for outcome in (b"", b"> Task :app:assembleE2eAndroidTest SKIPPED\n"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temporary:
+                def build(command, *, stdout, **kwargs):
+                    self.assertIn("--console=plain", command)
+                    stdout.write(b"> Task :app:assembleE2e UP-TO-DATE\n" + outcome)
+                    return mock.Mock(returncode=0)
+
+                with mock.patch.object(android["subprocess"], "run", build):
+                    with self.assertRaisesRegex(android["AdapterError"], "omitted or skipped :app:assembleE2eAndroidTest"):
+                        android["run_build"](Path(temporary))
 
     def test_ios_batch_selects_the_terminal_continuation_case(self):
         batch = self.cases["ios-batch-completion"]

@@ -1043,6 +1043,35 @@ def normalized_result(case_id: str, invocation_id: str, selector: str, source: d
     }
 
 
+def prepare_build(args: argparse.Namespace, output: Path, before: dict) -> dict:
+    derived = require_fresh_directory(args.derived_data, "DerivedData")
+    build_argv = build_command(args.destination, derived)
+    build_log = output / "build.log"
+    build_started = time.time_ns()
+    build_result = execute(build_argv, timeout=3600, stdout_path=build_log)
+    build_finished = time.time_ns()
+    if source_identity() != before:
+        raise AdapterError("source changed during iOS UI build")
+    build = {"source": before, "command": build_argv, "exitCode": build_result.returncode,
+             "startedNs": build_started, "finishedNs": build_finished, "logSha256": digest(build_log)}
+    if build_result.returncode:
+        atomic_json(output / "build-receipt.json", {"source": before, "build": build})
+        raise AdapterError(f"xcodebuild build-for-testing exited {build_result.returncode}")
+    built = resolve_build(derived)
+    signatures = verify_adhoc_signatures(built, output / "codesign")
+    verifier_build = output / "verifier-build.log"
+    verifier_result = execute(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
+                               "--bin", "verify_signing_round_app_response"], timeout=1800,
+                              stdout_path=verifier_build)
+    verifier = ROOT / "target/debug/verify_signing_round_app_response"
+    if verifier_result.returncode or not verifier.is_file() or not os.access(verifier, os.X_OK):
+        raise AdapterError("existing original-PCZT verifier did not build")
+    build.update({key: built[key] for key in ("appSha256", "testArtifactSha256", "xctestrunSha256")})
+    build.update(signatures=signatures, verifierSha256=digest(verifier))
+    atomic_json(output / "build-receipt.json", {"source": before, "build": build})
+    return build
+
+
 def run_case(args: argparse.Namespace) -> dict:
     case = CASES[args.case_id]
     validate_manifest_contract(args.case_id)
@@ -1052,44 +1081,30 @@ def run_case(args: argparse.Namespace) -> dict:
     if before["dirty"]:
         raise AdapterError("signing UI adapter requires a clean exact source")
     output = require_fresh_directory(args.output, "output")
-    derived = require_fresh_directory(args.derived_data, "DerivedData")
+    if args.prebuilt:
+        preflight = strict_json(args.prebuilt / "build-receipt.json")
+        build = preflight["build"]
+        if (preflight.get("source") != before or build.get("source") != before or build["exitCode"] != 0
+                or build["command"] != build_command(args.destination, args.derived_data.absolute())):
+            raise AdapterError("iOS preflight build does not match source or configuration")
+    else:
+        build = prepare_build(args, output, before)
+        if args.build_only:
+            return build
+    built = resolve_build(args.derived_data.absolute())
+    verifier = ROOT / "target/debug/verify_signing_round_app_response"
+    verifier_sha = digest(verifier)
+    if (verifier_sha != build["verifierSha256"] or any(
+            built[key] != build[key] for key in ("appSha256", "testArtifactSha256", "xctestrunSha256"))):
+        raise AdapterError("iOS preflight build artifacts changed")
+    fixture_contract = packaged_fixture_contract(built["app"])
+    voting_reviews = packaged_voting_reviews(built["app"])
     run_id = secrets.token_hex(32)
-    build_argv = build_command(args.destination, derived)
-    build_log = output / "build.log"
-    build_started = time.time_ns()
-    build_result = execute(build_argv, timeout=3600, stdout_path=build_log)
-    build_finished = time.time_ns()
-    if source_identity() != before:
-        raise AdapterError("source changed during iOS UI build")
     receipt = {"schema": "vizor.signing-ui-adapter-receipt.v1", "caseId": args.case_id,
                "source": before, "manifestSha256": digest(MANIFEST),
                "resourceManifestSha256": resource_sha,
                "resourceOwner": args.resource_owner, "runId": run_id,
-               "build": {"source": before, "command": build_argv,
-                         "exitCode": build_result.returncode,
-                         "startedNs": build_started, "finishedNs": build_finished,
-                         "logSha256": digest(build_log)}, "invocations": []}
-    atomic_json(output / "adapter-receipt.json", receipt)
-    if build_result.returncode:
-        atomic_json(output / "adapter-receipt.json", receipt)
-        raise AdapterError(f"xcodebuild build-for-testing exited {build_result.returncode}")
-    built = resolve_build(derived)
-    signatures = verify_adhoc_signatures(built, output / "codesign")
-    fixture_contract = packaged_fixture_contract(built["app"])
-    voting_reviews = packaged_voting_reviews(built["app"])
-    verifier_build = output / "verifier-build.log"
-    verifier_result = execute(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
-                               "--bin", "verify_signing_round_app_response"], timeout=1800,
-                              stdout_path=verifier_build)
-    verifier = ROOT / "target/debug/verify_signing_round_app_response"
-    if verifier_result.returncode or not verifier.is_file() or not os.access(verifier, os.X_OK):
-        atomic_json(output / "adapter-receipt.json", receipt)
-        raise AdapterError("existing original-PCZT verifier did not build")
-    verifier_sha = digest(verifier)
-    receipt["build"].update({key: built[key] for key in (
-        "appSha256", "testArtifactSha256", "xctestrunSha256")})
-    receipt["build"]["signatures"] = signatures
-    receipt["build"]["verifierSha256"] = verifier_sha
+               "build": build, "invocations": []}
     atomic_json(output / "adapter-receipt.json", receipt)
 
     for invocation_id, leaf_id, profile, cycles in case["invocations"]:
@@ -1187,6 +1202,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--resource-owner", required=True)
     parser.add_argument("--derived-data", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    phase = parser.add_mutually_exclusive_group()
+    phase.add_argument("--build-only", action="store_true")
+    phase.add_argument("--prebuilt", type=Path)
     return parser.parse_args(argv)
 
 
@@ -1194,7 +1212,7 @@ def main() -> int:
     try:
         run_case(parse_args())
         return 0
-    except (AdapterError, OSError, plistlib.InvalidFileException,
+    except (AdapterError, KeyError, OSError, ValueError, plistlib.InvalidFileException,
             subprocess.SubprocessError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
