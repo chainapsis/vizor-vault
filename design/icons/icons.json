@@ -1,0 +1,139 @@
+{
+  "arrow_down": [
+    "flutter"
+  ],
+  "arrow_inward": [
+    "flutter"
+  ],
+  "arrow_outward": [
+    "flutter"
+  ],
+  "arrow_right": [
+    "flutter"
+  ],
+  "back": [
+    "flutter",
+    "native"
+  ],
+  "blocked": [
+    "flutter"
+  ],
+  "check": [
+    "flutter",
+    "native"
+  ],
+  "chevron_down": [
+    "flutter"
+  ],
+  "chevron_forward": [
+    "flutter"
+  ],
+  "chevron_right": [
+    "flutter",
+    "native"
+  ],
+  "clock": [
+    "flutter"
+  ],
+  "close": [
+    "flutter",
+    "native"
+  ],
+  "document": [
+    "flutter"
+  ],
+  "eye": [
+    "flutter"
+  ],
+  "flashlight": [
+    "flutter"
+  ],
+  "flask": [
+    "flutter"
+  ],
+  "globe": [
+    "flutter"
+  ],
+  "hourglass": [
+    "flutter"
+  ],
+  "info": [
+    "flutter",
+    "native"
+  ],
+  "key": [
+    "flutter"
+  ],
+  "key_off": [
+    "flutter"
+  ],
+  "link": [
+    "flutter"
+  ],
+  "list": [
+    "flutter"
+  ],
+  "lock": [
+    "flutter",
+    "native"
+  ],
+  "pause": [
+    "flutter"
+  ],
+  "people": [
+    "flutter"
+  ],
+  "play": [
+    "flutter"
+  ],
+  "priority_high": [
+    "native"
+  ],
+  "qr": [
+    "flutter"
+  ],
+  "qr_scan": [
+    "flutter"
+  ],
+  "retry": [
+    "flutter"
+  ],
+  "shield": [
+    "flutter",
+    "native"
+  ],
+  "shield_alert": [
+    "flutter"
+  ],
+  "shield_check": [
+    "flutter"
+  ],
+  "skip_next": [
+    "flutter"
+  ],
+  "stop_circle": [
+    "flutter"
+  ],
+  "swap": [
+    "flutter"
+  ],
+  "timer_off": [
+    "flutter"
+  ],
+  "vote": [
+    "flutter"
+  ],
+  "wallet": [
+    "flutter"
+  ],
+  "warning": [
+    "flutter",
+    "native"
+  ],
+  "warning_circle": [
+    "native"
+  ],
+  "wifi": [
+    "flutter"
+  ]
+}
