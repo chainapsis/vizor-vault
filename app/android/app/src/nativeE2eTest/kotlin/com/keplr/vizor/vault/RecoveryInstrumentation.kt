@@ -28,15 +28,12 @@ class RecoveryInstrumentation : Instrumentation() {
     private val publicTestWalletPasscode = listOf(1, 2, 3, 4, 5, 6)
 
     private fun fullAddressLabel(address: String): String {
-        val value = address.trim()
-        val prefixes = listOf("zregtestsapling1", "ztestsapling1", "texregtest1", "uregtest1",
-            "textest1", "utest1", "tex1", "zs1", "u1")
-        val prefix = prefixes.firstOrNull { value.startsWith(it, ignoreCase = true) }
-        val offset = prefix?.length ?: 0
-        val groups = (if (offset == 0) emptyList() else listOf(value.take(offset))) +
-            value.drop(offset).chunked(4)
-        return "Full address, " + groups.joinToString(" ")
+        // ScreenCopy.fullAddress groups the complete value from its first character.
+        return "Full address, " + address.trim().chunked(4).joinToString(" ")
     }
+
+    private fun reviewBlockHeight(height: Long): String =
+        height.toString().replace(Regex("\\B(?=(\\d{3})+(?!\\d))"), ",")
 
     private var requestedFixtureNetwork: String? = null
     private var realKeystoreProbe = false
@@ -2125,6 +2122,11 @@ class RecoveryInstrumentation : Instrumentation() {
             replay,
             decodedFrames,
         )
+        if (fixture.case in setOf("voting-single", "voting-multi")) {
+            scrollFlutterToTop()
+            revealFlutter("Round 1 of 1 · Step 2 of 2")
+            revealFlutter("Screen stays awake. Scan this with Vizor Wallet to finish delegating.")
+        }
         if (fixture.case in setOf("base-owned-sapling-ironwood", "base-external-sapling-ironwood")) {
             revealFlutter("Anyone who scans this can see this vault's Sapling activity.")
         }
@@ -2179,14 +2181,21 @@ class RecoveryInstrumentation : Instrumentation() {
         check(expected.getString("sourceIndexSha256") ==
             "44ed1c1f7072dd6e48cd760405a2708c9327e7db699509c918db2b44667823bc")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
+        revealFlutter("Voting power")
         revealFlutter("Voting power ${formatZat(expected.getLong("delegatedAmountZat"))} ${fixtureAmountUnit()}")
         revealFlutter("Delegation recipient, ${fullAddressLabel(expected.getString("hotkeyAddress")).removePrefix("Full address, ")}")
         revealFlutter("No funds are sent")
-        revealFlutter("Voting round")
-        revealFlutter(expected.getString("roundName"))
+        revealFlutter("Account\n${checkNotNull(currentBaseWalletName)}")
+        revealFlutter("Type\nVoting")
+        revealFlutter("Network\nZcash testnet")
+        revealFlutter("Voting round\n${expected.getString("roundName")}")
+        revealFlutter("Snapshot height\n${reviewBlockHeight(expected.getLong("snapshotHeight"))}")
+        revealFlutter("Round name and snapshot are from Vizor Wallet.")
         clickFlutter(FlutterControlId.REVIEW_DELEGATION_DETAILS)
         revealFlutter(checkNotNull(currentBaseWalletName))
         revealFlutter("Zcash testnet")
+        revealFlutter("Voting power")
+        revealFlutter("${formatZat(expected.getLong("delegatedAmountZat"))} ${fixtureAmountUnit()}")
         revealFlutter("Amount before rounding")
         revealFlutter("${formatZat(expected.getLong("rawAmountZat"))} ${fixtureAmountUnit()}")
         val members = expected.getJSONArray("memberDelegatedAmountsZat")
@@ -4430,22 +4439,36 @@ class RecoveryInstrumentation : Instrumentation() {
                 canonicalPairedProfile, activity.signingRoundReviewSnapshot(), network,
             )
         }
-        revealFlutter(if (network == "testnet") "From $baseWalletName · Zcash testnet"
-            else "From $baseWalletName")
         val unit = if (network == "testnet") "TAZ" else "ZEC"
+        revealFlutter("Voting power")
         revealFlutter("Voting power ${formatZat(facts.delegatedAmountZat)} $unit")
-        revealFlutter("No funds are sent")
-        revealFlutter("Voting round")
-        revealFlutter(facts.roundName)
         revealFlutter("Delegation recipient, ${fullAddressLabel(facts.hotkeyAddress).removePrefix("Full address, ")}")
+        revealFlutter("No funds are sent")
+        revealFlutter("Account\n${checkNotNull(currentBaseWalletName)}")
+        revealFlutter("Type\nVoting")
+        if (network == "testnet") revealFlutter("Network\nZcash testnet")
+        revealFlutter("Voting round\n${facts.roundName}")
+        revealFlutter("Snapshot height\n${reviewBlockHeight(facts.snapshotHeight)}")
+        revealFlutter("Round name and snapshot are from Vizor Wallet.")
         clickFlutter(FlutterControlId.REVIEW_DELEGATION_DETAILS)
-        revealFlutter("Amount before rounding\n${formatZat(facts.rawAmountZat)} ZEC")
-        revealFlutter("Snapshot height\n${facts.snapshotHeight}")
+        revealFlutter(baseWalletName)
+        revealFlutter(if (network == "testnet") "Zcash testnet" else "Zcash mainnet")
+        revealFlutter("Voting power")
+        revealFlutter("${formatZat(facts.delegatedAmountZat)} $unit")
+        revealFlutter("Amount before rounding")
+        revealFlutter("${formatZat(facts.rawAmountZat)} $unit")
         if (facts.memberDelegatedAmountsZat.size > 1) {
             facts.memberDelegatedAmountsZat.forEachIndexed { index, amount ->
-                revealFlutter("Part ${index + 1} of ${facts.memberDelegatedAmountsZat.size}\n${formatZat(amount)} ZEC")
+                revealFlutter("Part ${index + 1} of ${facts.memberDelegatedAmountsZat.size}")
+                revealFlutter("${formatZat(amount)} $unit")
             }
         }
+        revealFlutter("Voting round")
+        revealFlutter(facts.roundName)
+        revealFlutter("Snapshot height")
+        revealFlutter(facts.snapshotHeight.toString())
+        revealFlutter("Round name and snapshot are from Vizor Wallet.")
+        revealFlutter("Delegation recipient, ${fullAddressLabel(facts.hotkeyAddress).removePrefix("Full address, ")}")
         clickFlutterLabel("Back to summary")
         return facts
     }
