@@ -257,7 +257,7 @@ empty plate over stationary Home.
 ### Native secret screens
 
 Keep PINs, all 24 words and extra words in the native views. Match the shared
-roles, palette, scale and progress. Place a static Vault mark above the PIN prompt.
+roles, palette, scale and progress. Restore uses six setup steps. The review of all 24 words is step four, between word entry and Name. Creation uses five steps. Place a static Vault mark above the PIN prompt.
 Use PIN entry for setup, unlock and approval. Show the Lock step while setting
 and confirming a new PIN. Render the PIN as six dots over a round keypad.
 Show Delete when there is a digit to remove, keep all six dots while a
