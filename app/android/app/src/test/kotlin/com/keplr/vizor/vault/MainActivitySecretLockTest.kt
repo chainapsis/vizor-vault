@@ -9,6 +9,8 @@ import android.widget.FrameLayout
 import java.io.File
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.crypto.Cipher
@@ -31,6 +33,14 @@ class MainActivitySecretLockTest {
     }
     private fun descendants(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+
+    private fun await(latch: CountDownLatch) {
+        repeat(200) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (latch.await(10, TimeUnit.MILLISECONDS)) return
+        }
+        fail("Timed out waiting for the biometric configuration result")
+    }
 
     private class Fixture {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
@@ -98,6 +108,41 @@ class MainActivitySecretLockTest {
         assertEquals(1, cancellations)
         assertEquals(1, terminal)
         assertNull(overlay.parent)
+    }
+
+    @Test @Config(sdk = [32]) fun legacyBackSettlesTheExactBiometricConfigurationOwner() {
+        val f = Fixture()
+        val walletId = ByteArray(16) { (it + 1).toByte() }
+        val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, walletId.copyOf())
+        val delivered = CountDownLatch(1)
+        var value: Any? = null
+        var error: String? = null
+        val result = object : io.flutter.plugin.common.MethodChannel.Result {
+            override fun success(result: Any?) { value = result; delivered.countDown() }
+            override fun error(code: String, message: String?, details: Any?) {
+                error = code
+                delivered.countDown()
+            }
+            override fun notImplemented() = fail("Biometric configuration channel must exist")
+        }
+        val ownerType = Class.forName("com.keplr.vizor.vault.MainActivity\$BiometricConfigurationOwner")
+        val owner = ownerType.getDeclaredConstructor(
+            io.flutter.plugin.common.MethodChannel.Result::class.java,
+            WalletCredentialBinding::class.java,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }.newInstance(result, binding, true)
+        set(f.activity, "isForeground", true)
+        set(f.activity, "biometricConfiguration", owner)
+
+        f.activity.onBackPressed()
+        await(delivered)
+
+        assertNull(error)
+        assertEquals(mapOf("version" to 1, "status" to "cancelled"), value)
+        assertTrue(binding.walletId.all { it == 0.toByte() })
+        assertNull(MainActivity::class.java.getDeclaredField("biometricConfiguration")
+            .apply { isAccessible = true }.get(f.activity))
+        assertFalse(f.activity.isFinishing)
     }
 
     @Test fun explicitPhraseBackAndProgrammaticCloseKeepDistinctCancellationOrigins() {
