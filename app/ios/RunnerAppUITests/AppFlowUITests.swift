@@ -6621,14 +6621,22 @@ final class AppFlowUITests: XCTestCase {
     approval.press(forDuration: 1.3)
   }
 
+  private func homeConnectionRemediationIsVisible() -> Bool {
+    if element(identifier: "vault.home.ignore_connection_warning").exists { return true }
+    let headings = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", "This phone is connected to a network")
+    ).allElementsBoundByIndex.filter { item in
+      guard item.exists else { return false }
+      let frame = item.frame
+      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
+    }
+    XCTAssertLessThanOrEqual(headings.count, 1, "The online remediation heading must be unique")
+    return headings.count == 1
+  }
+
   @discardableResult
   private func handleHomeConnectionWarningIfPresent() -> Bool {
-    let remediationHeading = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "This phone now")
-    ).allElementsBoundByIndex.contains { item in
-      item.exists && !item.frame.isEmpty && app.frame.intersects(item.frame)
-    }
-    if element(identifier: "vault.home.ignore_connection_warning").exists || remediationHeading {
+    if homeConnectionRemediationIsVisible() {
       // Arrival may already have opened the sheet with Ignore below its
       // viewport. The normal tap actor scrolls that action into view.
       tap(identifier: "vault.home.ignore_connection_warning")
@@ -6649,6 +6657,11 @@ final class AppFlowUITests: XCTestCase {
       dismissHomeIntroduction()
     }
     var scrolled = false
+    func warningSheetAlreadyOpened() -> Bool {
+      // First-Home arrival can open this same sheet during action resolution.
+      // The caller still drives Ignore through the strict identified actor.
+      identifier == "vault.home.connection_warning" && homeConnectionRemediationIsVisible()
+    }
     func readyAction() -> XCUIElement? {
       if !scrolled { return uniqueAction(identifier: identifier) }
       let role = element(identifier: identifier)
@@ -6662,20 +6675,24 @@ final class AppFlowUITests: XCTestCase {
       return uniqueAction(identifier: identifier)
     }
     for _ in 0..<16 {
+      if warningSheetAlreadyOpened() { return }
       if let value = readyAction() {
         value.tap()
         if identifier == "vault.action.scan_request" { completeHomeUnlockIfPresented() }
         return
       }
+      if warningSheetAlreadyOpened() { return }
       app.swipeUp()
       scrolled = true
     }
     for _ in 0..<16 {
+      if warningSheetAlreadyOpened() { return }
       if let value = readyAction() {
         value.tap()
         if identifier == "vault.action.scan_request" { completeHomeUnlockIfPresented() }
         return
       }
+      if warningSheetAlreadyOpened() { return }
       app.swipeDown()
     }
     XCTFail("UI action is not available: \(identifier)")
