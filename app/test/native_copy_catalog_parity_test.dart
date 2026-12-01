@@ -22,7 +22,7 @@ void main() {
       (
         'native_multi_wallet_pin_delete_prompt',
         'native_wallet_remove',
-        'Enter this vault’s passcode',
+        'Enter this vault’s PIN',
       ),
       (
         'native_multi_wallet_pin_authorize_prompt',

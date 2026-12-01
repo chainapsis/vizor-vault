@@ -722,7 +722,7 @@ final class RecoveryTests: XCTestCase {
               $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirmationExhausted
             })
             let progress = try XCTUnwrap(views.compactMap { $0 as? IOSNativeSetupProgress }.first)
-            XCTAssertEqual(progress.accessibilityLabel, IOSNativeCopy.setupProgress(step: 3, count: 5, name: IOSNativeCopy.setupBackupStep))
+            XCTAssertEqual(progress.accessibilityLabel, IOSNativeCopy.setupProgress(step: 3, count: 3, name: IOSNativeCopy.setupBackupStep))
             XCTAssertEqual(progress.fraction, 0.08)
             ui.controller.view.layoutIfNeeded()
             XCTAssertLessThan(progress.convert(progress.bounds, to: ui.controller.view).minY,
@@ -2809,18 +2809,27 @@ final class RecoveryTests: XCTestCase {
         func capture(_ name: String) throws {
           controller.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
           controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-          let cells = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
-          let typing = ["empty", "invalid-word", "unique-prefix", "three-words", "before-word-24", "edit"].contains(name)
-          XCTAssertEqual(cells.count, typing ? 0 : 24)
-          for (position, cell) in cells.enumerated() {
-            if let word = cell.accessibilityValue {
-              XCTAssertEqual(word, position == 23 && name != "checksum-error" ? "art" : "abandon")
-            }
+          let descendants = NativeRecoveryTestUI.descendants(controller.view)
+          let cells = descendants.compactMap { $0 as? IOSSecretWordCell }
+          let completed = name == "all-entered" || name == "checksum-error"
+          XCTAssertEqual(cells.count, completed ? 1 : 0)
+          if completed {
+            let cell = try XCTUnwrap(cells.first)
+            XCTAssertEqual(cell.accessibilityIdentifier, IOSNativeAccessibilityID.recoveryWord(24))
+            XCTAssertEqual(cell.accessibilityValue, name == "checksum-error" ? "abandon" : "art")
+            XCTAssertFalse(descendants.contains { $0 is UITextField })
+            let status = name == "checksum-error" ? IOSNativeCopy.invalidRecoveryPhrase : "All 24 words entered."
+            XCTAssertTrue(descendants.compactMap { $0 as? UILabel }.contains { $0.text == status })
+            let action = try XCTUnwrap(descendants.compactMap { $0 as? UIButton }.first {
+              $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm
+            })
+            XCTAssertEqual(action.configuration?.title, name == "checksum-error" ? "Start over" : "Continue")
+            XCTAssertTrue(action.isEnabled)
           }
           let attachment = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
           attachment.name = "native-restore-\(profile)-\(name).png"; attachment.lifetime = .keepAlways; add(attachment)
           let grid = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordGrid }.first
-          XCTAssertEqual(grid == nil, typing)
+          XCTAssertNil(grid)
           let scroll = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIScrollView }.first)
           let data = try JSONSerialization.data(withJSONObject: [
             "schema": "vault.native-word-grid-design.v1", "syntheticOnly": true,

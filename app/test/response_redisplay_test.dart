@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -575,13 +576,15 @@ void main() {
   for (final recovery in const [
     (
       code: 'network_mismatch',
-      action: 'Open Vault settings',
-      opensVaultSettings: true,
+      action: ScreenCopy.closeRequest,
+      actionIdentifier: VaultSemanticIds.actionCloseRequest,
+      opensApplicationSettings: false,
     ),
     (
       code: 'camera_permission',
       action: 'Open Settings',
-      opensVaultSettings: false,
+      actionIdentifier: VaultSemanticIds.actionOpenSettings,
+      opensApplicationSettings: true,
     ),
   ]) {
     testWidgets(
@@ -648,13 +651,7 @@ void main() {
           if (!terminate.isCompleted) terminate.complete();
         });
         service.onTerminate = (_) => terminate.future;
-        await tester.tap(
-          vaultControl(
-            recovery.opensVaultSettings
-                ? VaultSemanticIds.settingsEntry
-                : VaultSemanticIds.actionOpenSettings,
-          ),
-        );
+        await tester.tap(vaultControl(recovery.actionIdentifier));
         await tester.pumpAndSettle();
         expect(find.text('Cancel remaining requests?'), findsOneWidget);
         expect(service.terminated, isEmpty);
@@ -672,11 +669,11 @@ void main() {
         terminate.complete();
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.shell);
+        expect(app.section, AppSection.home);
         expect(
-          app.section,
-          recovery.opensVaultSettings ? AppSection.settings : AppSection.home,
+          applicationSettings.calls,
+          recovery.opensApplicationSettings ? 1 : 0,
         );
-        expect(applicationSettings.calls, recovery.opensVaultSettings ? 0 : 1);
         expect(app.requests.hasOwner, isFalse);
       },
     );

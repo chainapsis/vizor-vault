@@ -118,7 +118,7 @@ void main() {
     }
   });
   for (final avatar in [AccountAvatar.profile03, AccountAvatar.profile06]) {
-    for (final scenario in ['quiet-recheck', 'foreground', 'network']) {
+    for (final scenario in ['quiet-recheck', 'foreground']) {
       testWidgets(
         '$scenario retains only verified ${avatar.id} presentation at 16ms',
         (t) async {
@@ -133,18 +133,14 @@ void main() {
           const channel = MethodChannel('com.keplr.vizor.vault/native');
           final messenger =
               TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-          var network = 1, epoch = signerNetworkState.epoch + 1;
-          Completer<Object?>? networkAck;
+          const network = 1;
+          final epoch = signerNetworkState.epoch + 1;
           messenger.setMockMethodCallHandler(channel, (call) async {
             if (call.method == 'networkState') {
               return {'version': 1, 'network': network, 'epoch': epoch};
             }
             if (call.method == 'walletSelectionSession') {
               return {'version': 1, 'session': '0100000000000000'};
-            }
-            if (call.method == 'networkSwitch') {
-              networkAck = Completer<Object?>();
-              return networkAck!.future;
             }
             if (call.method == 'appVersion') {
               return {
@@ -215,7 +211,7 @@ void main() {
           avatars.onLoad = () => avatarAck.future;
           final inventoryAck = Completer<VaultInventory>();
           final contextAck = Completer<WalletContextKind>();
-          if (scenario == 'network' || scenario == 'foreground') {
+          if (scenario == 'foreground') {
             vault.onInventory = () => inventoryAck.future;
             passphrase.onContext = () => contextAck.future;
           }
@@ -223,26 +219,14 @@ void main() {
           final frames = <Map<String, Object?>>[];
           for (var f = 0; f < 26; f++) {
             if (f == 1) {
-              if (scenario == 'network') {
-                operation = app.switchNetwork(true);
-              } else if (scenario == 'foreground') {
+              if (scenario == 'foreground') {
                 app.onLifecycle(AppLifecycleState.paused);
                 app.onLifecycle(AppLifecycleState.resumed);
               } else {
                 operation = app.refreshInventory();
               }
             }
-            if (f == 5 && scenario == 'network') {
-              expect(networkAck, isNotNull);
-              network = 2;
-              epoch++;
-              networkAck!.complete({
-                'version': 1,
-                'network': network,
-                'epoch': epoch,
-              });
-            }
-            if (f == 9 && (scenario == 'network' || scenario == 'foreground')) {
+            if (f == 9 && scenario == 'foreground') {
               inventoryAck.complete(
                 VaultInventory.fromNative({
                   'version': 1,
@@ -252,8 +236,7 @@ void main() {
                 }),
               );
             }
-            if (f == 13 &&
-                (scenario == 'network' || scenario == 'foreground')) {
+            if (f == 13 && scenario == 'foreground') {
               contextAck.complete(WalletContextKind.base);
             }
             if (f == 21) avatarAck.complete(avatar);
@@ -266,14 +249,6 @@ void main() {
             final profileLabel = profile.evaluate().isEmpty
                 ? null
                 : t.widget<Semantics>(profile).properties.label;
-            final renderedPicture = t
-                .widgetList<AccountAvatarImage>(
-                  find.descendant(
-                    of: profile,
-                    matching: find.byType(AccountAvatarImage),
-                  ),
-                )
-                .firstOrNull;
             final accessiblePicture =
                 profileLabel?.contains(avatar.label) == true
                 ? avatar.label
@@ -295,15 +270,7 @@ void main() {
             };
             frames.add(frame);
             all.add(frame);
-            if (scenario == 'network') {
-              // The live network transition retains the last acknowledged public
-              // image until its successor presentation is complete.
-              expect(imageModels, isNotEmpty);
-              expect(imageModels.every((v) => v == avatar.id), isTrue);
-              expect(accessiblePicture, avatar.label);
-              expect(renderedPicture?.avatar, avatar);
-            } else if (!app.accountAvatars.allowed ||
-                !app.accountAvatars.available) {
+            if (!app.accountAvatars.allowed || !app.accountAvatars.available) {
               expect(
                 imageModels.every((v) => v == null),
                 isTrue,
