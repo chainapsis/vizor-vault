@@ -994,12 +994,16 @@ final class RecoveryTests: XCTestCase {
 
   func testOldQuizOptionCannotAnswerTheNextWord() throws {
     let native = RecoveryFaultNative(); native.publicDisplay = true
+    let committer = ManualRecoveryCommitter()
     let shown = expectation(description: "public backup shown")
     let done = expectation(description: "public backup closed")
     var ui: NativeRecoveryTestUI!
     try onMain {
       ui = try NativeRecoveryTestUI(IOSRecoveryViewController(testMode: .create, native: native,
-        committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() },
+        committer: committer, capture: { .safe }) { result in
+          self.assertFailure(result, .cancelled)
+          done.fulfill()
+        },
         shown: { shown.fulfill() })
     }
     wait(for: [shown], timeout: 8)
@@ -1012,12 +1016,28 @@ final class RecoveryTests: XCTestCase {
       stale.sendActions(for: .touchUpInside)
       stale.sendActions(for: .touchUpInside)
       XCTAssertEqual(native.confirmationChecks, 1)
+      XCTAssertFalse(stale.isUserInteractionEnabled)
+      // The native choice is consumed now; only its public feedback waits.
+      let deadline = Date().addingTimeInterval(1.5)
+      while stale.isDescendant(of: ui.controller.view), Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+      }
+      XCTAssertFalse(stale.isDescendant(of: ui.controller.view))
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.backupQuizSelectWord(2)))
+      stale.sendActions(for: .touchUpInside)
+      XCTAssertEqual(native.confirmationChecks, 1)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
         .compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.backupQuizSelectWord(2)))
       XCTAssertFalse(ui.controller.testRecoveryInputIsFirstResponder)
+      XCTAssertNil(committer.token)
       ui.hide()
     }
     wait(for: [done], timeout: 8)
+    XCTAssertEqual(native.confirmationChecks, 1)
+    XCTAssertEqual(native.aborts, 1)
+    XCTAssertEqual(native.resets, 0)
+    XCTAssertNil(committer.token)
   }
 
   func testNativeVaultIconsLoadApprovedTemplateAssets() {
@@ -1145,7 +1165,7 @@ final class RecoveryTests: XCTestCase {
         let header = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
           .compactMap { $0 as? IOSRecoveryTitleBar }.first)
         XCTAssertEqual(header.control.accessibilityLabel, IOSNativeCopy.walletPINBack)
-        XCTAssertEqual(header.control.bounds.size, CGSize(width: 44, height: 44))
+        XCTAssertEqual(header.control.bounds.size, CGSize(width: 48, height: 48))
         let controls = NativeRecoveryTestUI.descendants(ui.controller.view)
         let progress = try XCTUnwrap(controls.compactMap { $0 as? IOSNativeSetupProgress }.first)
         XCTAssertEqual(progress.accessibilityLabel, "Step 3 of 3: Back up")
@@ -1348,13 +1368,26 @@ final class RecoveryTests: XCTestCase {
       for (width, category) in [(CGFloat(393), UIContentSizeCategory.large), (320, .accessibilityLarge)] {
         if #available(iOS 17.0, *) { host.traitOverrides.preferredContentSizeCategory = category }
         host.view.frame.size.width = width
-        status.frame = host.view.bounds
+        // Production supplies the 24-point gutter on the containing column.
+        status.frame = host.view.bounds.insetBy(dx: 24, dy: 0)
         host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+        status.setNeedsLayout(); status.layoutIfNeeded()
         let label = status.titleLabel
-        XCTAssertEqual(label.bounds.width, status.safeAreaLayoutGuide.layoutFrame.width - 48, accuracy: 0.5)
+        XCTAssertEqual(status.safeAreaLayoutGuide.layoutFrame.width, width - 48, accuracy: 0.5)
+        XCTAssertEqual(label.bounds.width, status.safeAreaLayoutGuide.layoutFrame.width, accuracy: 0.5)
+        XCTAssertEqual(label.bounds.width, width - 48, accuracy: 0.5)
         let fittedSize = label.font.pointSize
         XCTAssertGreaterThanOrEqual(fittedSize, IOSVaultFoundation.title.size)
+        XCTAssertEqual(fittedSize,
+          IOSVaultFoundation.title.font(compatibleWith: label.traitCollection).pointSize, accuracy: 0.01)
+        XCTAssertEqual(label.text, IOSNativeCopy.backupConfirmed)
+        XCTAssertEqual(label.attributedText?.string, IOSNativeCopy.backupConfirmed)
         XCTAssertEqual(label.textAlignment, .center)
+        let measured = label.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude))
+        XCTAssertLessThanOrEqual(measured.height, label.bounds.height + 0.5)
+        let longestWord = IOSNativeCopy.backupConfirmed.split(whereSeparator: { $0.isWhitespace })
+          .map { (String($0) as NSString).size(withAttributes: [.font: label.font!]).width }.max() ?? 0
+        XCTAssertLessThanOrEqual(longestWord, label.bounds.width)
         label.setNeedsLayout(); label.layoutIfNeeded()
         XCTAssertEqual(label.font.pointSize, fittedSize, accuracy: 0.01)
       }
