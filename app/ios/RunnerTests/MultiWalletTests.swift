@@ -4670,7 +4670,122 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(retired, bound)
   }
 
-  func testSetupFailedACKStillAttemptsBoundBiometricRetirementAndTokenCleanup() throws {
+  func testSetupBindsBiometricBeforeStartingDocumentPublication() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-bind-before-document-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let walletFiles = files(directory)
+    var events: [String] = []
+    var retired: [IOSWalletCredentialIdentity] = []
+    let store = IOSMultiWalletStore(
+      files: walletFiles,
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()),
+      bindBiometricEnrollment: { _, _, current in
+        XCTAssertTrue(current())
+        events.append("bind")
+      },
+      retireBiometricEnrollment: { retired.append($0) })
+    try store.prepareEmptyStore()
+    let checked = try store.authorizeDraftPIN(
+      pin([1, 2, 3, 4, 5, 6]), interactiveSetup: true, current: { true })
+    assertOK(checked)
+    let draft = try publicRestoredDraft()
+    walletFiles.testStage = { stage in
+      if case .written = stage, !events.contains("write") { events.append("write") }
+    }
+
+    assertOK(try store.commitAuthorizedDraft(
+      authorization: checked.continuation, draftToken: draft.token, answers: draft.answers,
+      metadata: try walletAdditionMetadata(origin: 2),
+      biometricEnrollment: IOSVaultBiometrics.PendingEnrollment(domainState: Data([3])),
+      current: { true }))
+
+    XCTAssertEqual(events, ["bind", "write"])
+    XCTAssertTrue(retired.isEmpty)
+    XCTAssertTrue(try walletFiles.startupHint())
+  }
+
+  func testSetupPrecommitFailureRetiresBoundBiometricAfterNoWriteProof() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-bind-precommit-failure-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let walletFiles = files(directory)
+    var bound: [IOSWalletCredentialIdentity] = []
+    var retired: [IOSWalletCredentialIdentity] = []
+    let store = IOSMultiWalletStore(
+      files: walletFiles,
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()),
+      bindBiometricEnrollment: { _, identity, _ in bound.append(identity) },
+      retireBiometricEnrollment: { retired.append($0) })
+    try store.prepareEmptyStore()
+    let checked = try store.authorizeDraftPIN(
+      pin([1, 2, 3, 4, 5, 6]), interactiveSetup: true, current: { true })
+    assertOK(checked)
+    let draft = try publicRestoredDraft()
+    walletFiles.testStage = { stage in
+      if case .written = stage { throw IOSVaultFailure.storage }
+    }
+
+    XCTAssertThrowsError(try store.commitAuthorizedDraft(
+      authorization: checked.continuation, draftToken: draft.token, answers: draft.answers,
+      metadata: try walletAdditionMetadata(origin: 2),
+      biometricEnrollment: IOSVaultBiometrics.PendingEnrollment(domainState: Data([4])),
+      current: { true })) {
+        XCTAssertEqual($0 as? IOSWalletDraftAdditionError, .retryablePrecommitStorage)
+      }
+    XCTAssertEqual(bound.count, 1)
+    XCTAssertEqual(retired, bound)
+    XCTAssertFalse(try walletFiles.startupHint())
+  }
+
+  func testSetupAmbiguousDocumentCommitPreservesBoundBiometric() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-bind-ambiguous-commit-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let walletFiles = files(directory)
+    var bound: [IOSWalletCredentialIdentity] = []
+    var retired: [IOSWalletCredentialIdentity] = []
+    let store = IOSMultiWalletStore(
+      files: walletFiles,
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()),
+      bindBiometricEnrollment: { _, identity, _ in bound.append(identity) },
+      retireBiometricEnrollment: { retired.append($0) })
+    try store.prepareEmptyStore()
+    let checked = try store.authorizeDraftPIN(
+      pin([1, 2, 3, 4, 5, 6]), interactiveSetup: true, current: { true })
+    assertOK(checked)
+    let draft = try publicRestoredDraft()
+    let original = try walletFiles.snapshot().document
+    var replacements = 0
+    walletFiles.testStage = { stage in
+      guard case .replaced = stage else { return }
+      replacements += 1
+      if replacements == 2 { throw IOSVaultFailure.storage }
+    }
+
+    XCTAssertThrowsError(try store.commitAuthorizedDraft(
+      authorization: checked.continuation, draftToken: draft.token, answers: draft.answers,
+      metadata: try walletAdditionMetadata(origin: 2),
+      biometricEnrollment: IOSVaultBiometrics.PendingEnrollment(domainState: Data([5])),
+      current: { true })) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+      }
+    XCTAssertEqual(replacements, 2)
+    XCTAssertEqual(bound.count, 1)
+    XCTAssertTrue(retired.isEmpty)
+    XCTAssertNotEqual(try walletFiles.snapshot().document, original)
+  }
+
+  func testSetupFailedACKPreservesBoundBiometricForPublishedDocument() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
     let directory = FileManager.default.temporaryDirectory
@@ -4685,18 +4800,15 @@ final class MultiWalletTests: XCTestCase {
       roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()),
       bindBiometricEnrollment: { _, identity, _ in
         bound.append(identity)
-        operationCurrent = false
       },
-      retireBiometricEnrollment: { identity in
-        retired.append(identity)
-        throw IOSVaultFailure.storage
-      })
+      retireBiometricEnrollment: { retired.append($0) })
     try store.prepareEmptyStore()
     let passcode = pin([6, 5, 4, 3, 2, 1])
     let checked = try store.authorizeDraftPIN(
       passcode, interactiveSetup: true, current: { true })
     assertOK(checked)
     let draft = try publicRestoredDraft()
+    store.testAfterSetupDocumentCommit = { operationCurrent = false }
 
     XCTAssertThrowsError(try store.commitAuthorizedDraft(
       authorization: checked.continuation, draftToken: draft.token, answers: draft.answers,
@@ -4706,7 +4818,8 @@ final class MultiWalletTests: XCTestCase {
         XCTAssertEqual($0 as? IOSVaultFailure, .storage)
       }
     XCTAssertEqual(bound.count, 1)
-    XCTAssertEqual(retired, bound)
+    XCTAssertTrue(retired.isEmpty)
+    XCTAssertTrue(try store.files.startupHint())
     XCTAssertThrowsError(try store.selectedCredentialIdentity()) {
       // The failed cleanup already surfaced as storage above. The store then
       // remains locked, so a direct identity read has no selected credential.

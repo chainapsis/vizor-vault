@@ -1095,6 +1095,9 @@ final class IOSMultiWalletStore {
   }
   private let ackDeadline: TimeInterval = 120
   private let rootInspectionLock = NSRecursiveLock()
+  #if DEBUG
+  var testAfterSetupDocumentCommit: (() -> Void)?
+  #endif
 
   init(
     files: IOSWalletFiles = .forApp(),
@@ -1659,6 +1662,7 @@ final class IOSMultiWalletStore {
     var pendingToken = authorization
     var releaseExpectedDocument: Data?
     var boundBiometricIdentity: IOSWalletCredentialIdentity?
+    var documentMayHavePublished = false
     do {
       return try roots.withFreshRoot { root in
         guard current() else { throw IOSVaultFailure.cancelled }
@@ -1692,15 +1696,6 @@ final class IOSMultiWalletStore {
           guard staged.extraCount == 17 else { throw IOSVaultFailure.storage }
           identity = try staged.withExtra(IOSWalletCredentialIdentity.init)
         }
-        let committed: IOSWalletFiles.CommitReceipt
-        do {
-          committed = try files.commit(
-            authorizedSnapshot, document: staged.document, counter: staged.counter,
-            current: current)
-        } catch IOSWalletCommitFailure.noDocumentWrite {
-          try classifyDraftPrecommitStorage(expected: authorizedSnapshot, root: root)
-        }
-        releaseExpectedDocument = nil
         if let biometricEnrollment {
           guard let identity else { throw IOSVaultFailure.storage }
           do {
@@ -1712,16 +1707,40 @@ final class IOSMultiWalletStore {
             throw (error as? IOSVaultFailure) ?? IOSVaultFailure.storage
           }
         }
-        let result = try acknowledge(committed, token: staged.token, current: current)
-        pendingToken.removeAll(keepingCapacity: false)
-        if result.outcome == .ok {
-          boundBiometricIdentity = nil
-        } else {
+        guard current() else {
           if let identity = boundBiometricIdentity {
             try retireBiometricEnrollment(identity)
+            boundBiometricIdentity = nil
           }
-          boundBiometricIdentity = nil
+          throw IOSVaultFailure.cancelled
         }
+        let committed: IOSWalletFiles.CommitReceipt
+        do {
+          committed = try files.commit(
+            authorizedSnapshot, document: staged.document, counter: staged.counter,
+            current: current)
+        } catch IOSWalletCommitFailure.noDocumentWrite {
+          if let identity = boundBiometricIdentity {
+            try retireBiometricEnrollment(identity)
+            boundBiometricIdentity = nil
+          }
+          try classifyDraftPrecommitStorage(expected: authorizedSnapshot, root: root)
+        } catch {
+          // A non-noDocumentWrite failure cannot prove that the occupied
+          // document was not published. Preserve its already-bound factor.
+          documentMayHavePublished = true
+          throw error
+        }
+        documentMayHavePublished = true
+        releaseExpectedDocument = nil
+        #if DEBUG
+        testAfterSetupDocumentCommit?()
+        #endif
+        let result = try acknowledge(committed, token: staged.token, current: current)
+        pendingToken.removeAll(keepingCapacity: false)
+        // The occupied document is already durable. Every terminal ACK result
+        // transfers the factor; only a proved no-write path may retire it.
+        boundBiometricIdentity = nil
         return IOSWalletAttemptResult(
           outcome: result.outcome, delayMilliseconds: result.delayMilliseconds,
           continuation: result.continuation, credentialIdentity: identity)
@@ -1729,7 +1748,7 @@ final class IOSMultiWalletStore {
     } catch {
       let primaryFailure = error
       var cleanupFailed = false
-      if let boundBiometricIdentity {
+      if let boundBiometricIdentity, !documentMayHavePublished {
         do { try retireBiometricEnrollment(boundBiometricIdentity) }
         catch { cleanupFailed = true }
       }

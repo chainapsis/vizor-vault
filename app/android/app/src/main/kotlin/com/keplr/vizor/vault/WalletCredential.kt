@@ -11,9 +11,15 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
+import java.nio.file.StandardOpenOption.WRITE
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -187,7 +193,7 @@ internal object AndroidVaultBiometrics {
             aliasId = aliasId,
             deleteAlias = { store.deleteEntry(name) },
             aliasStillExists = { store.containsAlias(name) },
-            deleteRecord = { Files.deleteIfExists(path) },
+            deleteRecord = { deleteRecordDurably(path) },
             recordStillExists = {
                 try {
                     Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
@@ -449,7 +455,7 @@ internal object AndroidVaultBiometrics {
             }
             boundWalletId = binding.walletId.copyOf()
             if (writeBinding != null) writeBinding.invoke(binding, aliasId, iv, ciphertext)
-            else writeRecord(checkNotNull(context), binding.walletId, aliasId, iv, ciphertext)
+            else writeRecord(checkNotNull(context), binding.walletId, aliasId, iv, ciphertext, blockCustody)
         }
 
         @Synchronized fun commit() {
@@ -476,7 +482,9 @@ internal object AndroidVaultBiometrics {
                         recordIsOwned = { walletId != null && recordOwnedBy(exactContext, walletId) },
                         deleteAlias = { store.deleteEntry(keyName) },
                         aliasStillExists = { store.containsAlias(keyName) },
-                        deleteRecord = { walletId?.let { Files.deleteIfExists(recordPath(exactContext, it)) } },
+                        deleteRecord = {
+                            walletId?.let { deleteRecordDurably(recordPath(exactContext, it), blockCustody) }
+                        },
                         recordStillExists = { walletId != null && recordExists(exactContext, walletId) },
                     )
                 }
@@ -496,8 +504,7 @@ internal object AndroidVaultBiometrics {
             if (!recordOwnedBy(exactContext, walletId)) return
             val path = recordPath(exactContext, walletId)
             try {
-                Files.deleteIfExists(path)
-                if (recordExists(exactContext, walletId)) throw VaultFailure(VaultFailureCode.STORAGE)
+                deleteRecordDurably(path, blockCustody)
             } catch (failure: Exception) {
                 if (failure is VaultFailure) throw failure
                 throw VaultFailure(VaultFailureCode.STORAGE)
@@ -626,6 +633,7 @@ internal object AndroidVaultBiometrics {
         aliasId: ByteArray,
         iv: ByteArray,
         ciphertext: ByteArray,
+        blockCustody: () -> Unit,
     ) {
         require(aliasId.size == ALIAS_ID_BYTES)
         require(iv.size == IV_BYTES && ciphertext.size == CHALLENGE_BYTES + 16)
@@ -633,20 +641,66 @@ internal object AndroidVaultBiometrics {
         val temporary = path.resolveSibling(path.fileName.toString() + ".new")
         val bytes = ByteBuffer.allocate(1 + ALIAS_ID_BYTES + IV_BYTES + ciphertext.size)
             .put(RECORD_VERSION).put(aliasId).put(iv).put(ciphertext).array()
+        try { writeRecordDurably(path, temporary, bytes, blockCustody = blockCustody) }
+        finally { bytes.fill(0) }
+    }
+
+    internal enum class RecordWriteStage { DIRECTORY_PERSISTED, FILE_SYNCED, REPLACED, DIRECTORY_SYNCED }
+
+    internal fun writeRecordDurably(
+        path: Path,
+        temporary: Path,
+        bytes: ByteArray,
+        syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
+        stage: (RecordWriteStage) -> Unit = {},
+        blockCustody: () -> Unit = { AndroidVaultStorageGate.process.block() },
+    ) {
+        val directory = path.parent
+        var cleanupFailed = false
         try {
-            Files.createDirectories(path.parent)
-            Files.write(temporary, bytes)
+            Files.createDirectories(directory)
+            syncDirectory(checkNotNull(directory.parent))
+            stage(RecordWriteStage.DIRECTORY_PERSISTED)
+            FileChannel.open(temporary, CREATE, TRUNCATE_EXISTING, WRITE, NOFOLLOW_LINKS).use { channel ->
+                val input = ByteBuffer.wrap(bytes)
+                while (input.hasRemaining()) channel.write(input)
+                channel.force(true)
+            }
+            stage(RecordWriteStage.FILE_SYNCED)
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            stage(RecordWriteStage.REPLACED)
+            syncDirectory(directory)
+            stage(RecordWriteStage.DIRECTORY_SYNCED)
         } catch (_: Exception) {
+            runCatching(blockCustody)
             throw VaultFailure(VaultFailureCode.STORAGE)
         } finally {
-            bytes.fill(0)
             try {
-                Files.deleteIfExists(temporary)
-                if (recordExists(temporary)) throw VaultFailure(VaultFailureCode.STORAGE)
+                if (Files.deleteIfExists(temporary)) syncDirectory(directory)
+                if (recordExists(temporary)) cleanupFailed = true
             } catch (_: Exception) {
+                cleanupFailed = true
+            }
+            if (cleanupFailed) {
+                runCatching(blockCustody)
                 throw VaultFailure(VaultFailureCode.STORAGE)
             }
+        }
+    }
+
+    internal fun deleteRecordDurably(
+        path: Path,
+        blockCustody: () -> Unit = { AndroidVaultStorageGate.process.block() },
+        delete: (Path) -> Boolean = Files::deleteIfExists,
+        syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
+    ) {
+        try {
+            delete(path)
+            syncDirectory(path.parent)
+            if (recordExists(path)) throw VaultFailure(VaultFailureCode.STORAGE)
+        } catch (_: Exception) {
+            runCatching(blockCustody)
+            throw VaultFailure(VaultFailureCode.STORAGE)
         }
     }
 

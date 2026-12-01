@@ -2674,9 +2674,10 @@ open class MainActivity : FlutterActivity() {
                                 latchBiometricCleanupFault()
                             if (biometricConfiguration !== owner || owner.settled.get() || !isForeground ||
                                 !biometricAuthorizationIsFresh(owner)) {
-                                disableBiometricConfiguration(owner)
-                                if (biometricConfiguration === owner && !owner.settled.get())
+                                if (biometricConfiguration === owner && !owner.settled.get()) {
+                                    disableBiometricConfiguration(owner)
                                     settleBiometricConfiguration(owner, "cancelled")
+                                }
                             } else settleBiometricConfiguration(owner,
                                 if (biometricOutcome == AndroidVaultBiometrics.Outcome.SUCCESS)
                                     "configured" else "cancelled")

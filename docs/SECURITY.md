@@ -215,8 +215,14 @@ confirms and checks the credential before presenting the opt-in confirmation
 or opening the native word UI. The biometric page invokes the OS prompt only
 from its Use action. The recovery owner keeps any resulting biometric
 enrollment and the one-use derived-key authorization while the person completes
-backup or restore. The enrollment binds to the exact native vault identity
-before acknowledgment. Credential and root bytes are erased after the check.
+backup or restore. The enrollment binds durably to the exact native vault identity
+before the wallet document can be published. Android forces the temporary
+binding file before atomic replacement and its parent directory afterward;
+record removal also synchronizes the directory before acknowledgment. iOS
+uses synchronous Keychain publication. If the wallet document may have been
+published, failure or a missing ACK preserves its required factor. Only proof
+that the document was not published permits factor retirement. Credential and
+root bytes are erased after the check.
 Failed or duplicate checks cannot open the word UI. Home opens only after exact
 durable storage proof and a fresh native open and inventory check.
 

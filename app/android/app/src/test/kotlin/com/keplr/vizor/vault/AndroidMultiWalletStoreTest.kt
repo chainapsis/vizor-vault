@@ -16,6 +16,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -560,7 +561,7 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
-    fun failedSetupAcknowledgementRetiresItsBoundBiometricDuringClose() {
+    fun failedSetupAcknowledgementPreservesItsBoundBiometricDuringClose() {
         val fixture = fixture()
         fixture.installRootAndDocument()
         var cleanupWallet: ByteArray? = null
@@ -576,6 +577,7 @@ class AndroidMultiWalletStoreTest {
             it.authorizeSetupPIN(lifetime, ticket)
         }
         fixture.wallet.ackOutcome = 1
+        fixture.wallet.changeDocument = true
         val creation = fixture.store.prepareAuthorizedCreation(authorization)
         authorization.fill(0)
         creation.attachSetupBiometric(pending)
@@ -590,10 +592,62 @@ class AndroidMultiWalletStoreTest {
             creation.close()
         }
 
-        assertTrue(cleanupWallet!!.contentEquals(fixture.wallet.credentialIdentity.copyOfRange(1, 17)))
+        assertNull(cleanupWallet)
         assertTrue(fixture.files.hasCustodyUncertainty())
+        assertTrue(fixture.hasCleanupFault)
         cleanupWallet?.fill(0)
         fixture.close()
+    }
+
+    @Test fun setupPublicationRetainsFactorUnlessTheDocumentIsKnownUnpublished() {
+        for (failureStage in listOf(null, WalletWriteStage.WRITTEN, WalletWriteStage.REPLACED)) {
+            val fixture = fixture()
+            fixture.installRootAndDocument()
+            val lifetime = activeLifetime()
+            val ticket = lifetime.reserve()
+            val authorization = fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
+                it.authorizeSetupPIN(lifetime, ticket)
+            }
+            val original = fixture.files.document()!!.copyOf()
+            fixture.wallet.changeDocument = true
+            var stages = 0
+            fixture.replaceFiles(stage = {
+                // Settlement counter is first; the second write/replacement is
+                // the new wallet document before/after its atomic publication.
+                if (it == failureStage && ++stages == 2) throw VaultFailure(VaultFailureCode.STORAGE)
+            })
+            var retired = false
+            val aliasId = ByteArray(16) { 27 }
+            val iv = ByteArray(12) { 28 }
+            val encrypted = ByteArray(48) { 29 }
+            val pending = AndroidVaultBiometrics.PendingEnrollment(
+                activity, WalletCredentialMethod.PIN, aliasId, iv, encrypted,
+                cleanupMaterial = { _, _ -> retired = true },
+                writeBinding = { _, _, _, _ -> },
+            )
+            val creation = fixture.store.prepareAuthorizedCreation(authorization)
+            authorization.fill(0)
+            creation.attachSetupBiometric(pending)
+            try {
+                val publish = {
+                    creation.confirmAndPersist(
+                        creation.cipher, ByteArray(32) { 9 }, ByteArray(0), lifetime, ticket)
+                }
+                if (failureStage == null) publish().fill(0)
+                else expect(VaultFailureCode.STORAGE) { publish().fill(0) }
+            } finally {
+                lifetime.cancel(ticket)
+                creation.close()
+            }
+            assertEquals(failureStage == WalletWriteStage.WRITTEN, retired)
+            assertEquals(failureStage == WalletWriteStage.REPLACED, fixture.hasCleanupFault)
+            if (failureStage == WalletWriteStage.WRITTEN) assertArrayEquals(original, fixture.files.document())
+            assertTrue(aliasId.all { it == 0.toByte() })
+            assertTrue(iv.all { it == 0.toByte() })
+            assertTrue(encrypted.all { it == 0.toByte() })
+            original.fill(0)
+            fixture.close()
+        }
     }
 
     @Test

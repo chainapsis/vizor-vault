@@ -434,6 +434,7 @@ internal class AndroidMultiWalletStore(
         private val published = AtomicBoolean(false)
         private val retryable = AtomicBoolean(false)
         private var setupBiometric: AndroidVaultBiometrics.PendingEnrollment? = null
+        private var setupBiometricBound = false
         override val durableMutation get() = published.get()
         override val retryableFailure get() = retryable.get()
         override fun attachSetupBiometric(enrollment: AndroidVaultBiometrics.PendingEnrollment) {
@@ -569,6 +570,7 @@ internal class AndroidMultiWalletStore(
                                 val binding = WalletCredentialBinding.parse(prepared.extra)
                                     ?: throw VaultFailure(VaultFailureCode.BINDING_MISMATCH)
                                 binding.use { setupBiometric?.bind(it) }
+                                setupBiometricBound = true
                             }
                             val stored = lifetime.commit(ticket) {
                                 files.commit(
@@ -586,6 +588,7 @@ internal class AndroidMultiWalletStore(
                             }
                             acknowledged = true
                             setupBiometric?.commit()
+                            setupBiometricBound = false
                         } finally {
                             if (!acknowledged && !cancelPreparedMutation(
                                     prepared.token,
@@ -627,7 +630,12 @@ internal class AndroidMultiWalletStore(
             authorization?.fill(0)
             var clean = true
             val enrollment = setupBiometric.also { setupBiometric = null }
-            if (runCatching { enrollment?.close() }.isFailure) clean = false
+            if (setupBiometricBound && (published.get() || files.hasCustodyUncertainty())) {
+                // The wallet may survive restart. Keep its required factor even
+                // when native publication/ACK could not be confirmed.
+                use.block()
+                if (runCatching { enrollment?.commit() }.isFailure) clean = false
+            } else if (runCatching { enrollment?.close() }.isFailure) clean = false
             if (runCatching { envelope?.close() }.isFailure) clean = false
             if (runCatching { generated?.close() }.isFailure) clean = false
             if (runCatching {
