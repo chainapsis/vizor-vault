@@ -5,6 +5,7 @@ Install design/icons/requirements.txt in a development venv. Runtime clients
 consume the checked-in filled paths, never this tool or an SVG parser.
 """
 
+import argparse
 from copy import deepcopy
 from pathlib import Path
 import json
@@ -12,16 +13,23 @@ import math
 import re
 import xml.etree.ElementTree as ET
 
-from picosvg.svg import SVG
-from picosvg.svg_types import SVGPath, difference, intersection, union
-
 ROOT = Path(__file__).resolve().parents[1]
+SOURCES = Path("design/icons")
+DART = Path("app/lib/core/design/widgets/vault_icon_paths.g.dart")
+RENDERER = DART.with_name("vault_icon.dart")
+SYMBOLS = Path("app/lib/core/design/theme/vault_icons.dart")
+IOS_RUNNER = Path("app/ios/Runner")
+IOS_ASSETS = IOS_RUNNER / "Assets.xcassets"
+ANDROID_MAIN = Path("app/android/app/src/main")
+ANDROID_DRAWABLES = ANDROID_MAIN / "res/drawable"
 NS = "http://www.w3.org/2000/svg"
 ET.register_namespace("", NS)
 
 
 def paint(element):
     """Expand inherited paints, transforms, shapes and strokes with picosvg."""
+    from picosvg.svg import SVG
+
     root = ET.Element(f"{{{NS}}}svg", {"viewBox": "0 0 24 24"})
     root.append(deepcopy(element))
     svg = SVG.fromstring(ET.tostring(root, encoding="unicode"))
@@ -34,10 +42,14 @@ def paint(element):
 
 
 def combine(shapes):
+    from picosvg.svg_types import SVGPath, union
+
     return SVGPath.from_commands(union(shapes))
 
 
 def flatten(source):
+    from picosvg.svg_types import SVGPath, difference, intersection
+
     root = ET.fromstring(source.read_bytes())
     view_box = [float(part) for part in root.get("viewBox", "").split()]
     if (len(view_box) != 4 or not all(math.isfinite(value) for value in view_box)
@@ -102,34 +114,145 @@ def number(value):
     return format(value, ".6f").rstrip("0").rstrip(".") or "0"
 
 
-def generate():
-    shared = {path.stem: path for path in (ROOT / "design/icons/source").glob("*.svg")}
-    dart_only = {path.stem: path for path in (ROOT / "design/icons/dart-only/source").glob("*.svg")}
-    if shared.keys() & dart_only.keys():
-        raise ValueError("Duplicate shared and Dart-only icon names")
-    icons = {name: flatten(path) for name, path in sorted((shared | dart_only).items())}
-    if not icons:
-        raise ValueError("No source icons")
+def unique_entries(pairs):
+    entries = dict(pairs)
+    if len(entries) != len(pairs):
+        raise ValueError("Duplicate icon declaration")
+    return entries
+
+
+def require_exact(label, expected, observed):
+    missing = sorted(expected - observed)
+    unexpected = sorted(observed - expected)
+    if missing or unexpected:
+        raise ValueError(f"{label}: missing {missing}, unexpected {unexpected}")
+
+
+def read_code(paths):
+    return "\n".join(
+        re.sub(r"/\*.*?\*/|//[^\n]*|<!--.*?-->", "", path.read_text(), flags=re.S)
+        for path in paths
+    )
+
+
+def flutter_callers(root):
+    callers = read_code(
+        p for p in (root / "app/lib").rglob("*.dart")
+        if p not in {root / DART, root / RENDERER}
+    )
+    glyphs = set(re.findall(r"\bVaultGlyph\.(\w+)", callers))
+    renderer = read_code([root / RENDERER])
+    if re.search(r"\bVaultIcon\.headerBack\s*\(", callers):
+        constructor = re.search(
+            r"const VaultIcon\.headerBack\(\{[^}]*\}\)\s*:\s*glyph\s*=\s*VaultGlyph\.(\w+)",
+            renderer,
+        )
+        if constructor is None:
+            raise ValueError("Cannot resolve the header-back glyph")
+        glyphs.add(constructor[1])
+    symbols = set(re.findall(r"\bVaultIcons\.(\w+)", callers + "\n" + renderer))
+    declarations = set(re.findall(r"\bstatic const ([a-zA-Z]\w*)\s*=", (root / SYMBOLS).read_text()))
+    require_exact("Flutter symbol callers (unused declarations are missing)", declarations, symbols)
+    return glyphs
+
+
+def ios_callers(root):
+    swift = read_code((root / IOS_RUNNER).rglob("*.swift"))
+    enum = re.search(r"\benum IOSVaultIcon[^{]*\{(.*?)\bvar image:", swift, flags=re.S)
+    if enum is None:
+        raise ValueError("Cannot resolve the iOS icon enum")
+    aliases = {}
+    for cases in re.findall(r"(?m)^\s*case ([^\n]+)", enum[1]):
+        for case in cases.split(","):
+            match = re.fullmatch(r'\s*(\w+)(?:\s*=\s*"([a-z0-9_]+)")?\s*', case)
+            if match is None:
+                raise ValueError(f"Cannot resolve iOS icon case: {case}")
+            aliases[match[1]] = match[2] or match[1]
+    calls = set(re.findall(r"\bIOSVaultIcon\.(\w+)", swift))
+    require_exact("iOS icon callers (unused enum cases are missing)", set(aliases), calls)
+    return {aliases[case] for case in calls}
+
+
+def android_callers(root):
+    main = root / ANDROID_MAIN
+    source = read_code(p for p in main.rglob("*") if p.suffix in {".kt", ".java", ".xml"})
+    enum_mapping = r"\bNativeVizorGlyph\.(\w+)\s*->\s*R\.drawable\.vault_icon_(\w+)"
+    adapters = dict(re.findall(enum_mapping, source))
+    callers = re.sub(enum_mapping, "", source)
+    used_adapters = set(re.findall(r"\bNativeVizorGlyph\.(\w+)", callers))
+    require_exact("Android glyph callers (unused adapters are missing)", set(adapters), used_adapters)
+    direct = set(re.findall(r"(?:\bR\.drawable\.|@drawable/)vault_icon_(\w+)", callers))
+    return set(adapters.values()) | direct
+
+
+def read_inventory(root):
+    directory = root / SOURCES
+    targets = json.loads((directory / "icons.json").read_text(), object_pairs_hook=unique_entries)
+    if not isinstance(targets, dict) or not targets:
+        raise ValueError("Expected a nonempty icon target map")
+    for name, platforms in targets.items():
+        if not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name) or platforms not in (
+            ["flutter"], ["native"], ["flutter", "native"],
+        ):
+            raise ValueError(f"Invalid icon declaration: {name}")
+    if any(path.is_dir() for path in directory.iterdir()):
+        raise ValueError("Icon sources must be in a single directory")
+    require_exact("SVG sources", set(targets), {path.stem for path in directory.glob("*.svg")})
+    flutter = {name for name, platforms in targets.items() if "flutter" in platforms}
+    flutter_names = {camel(name) for name in flutter}
+    if len(flutter_names) != len(flutter):
+        raise ValueError("Flutter glyph names collide")
+    require_exact("Flutter glyph callers (unused declarations are missing)", flutter_names, flutter_callers(root))
+    ios = ios_callers(root)
+    android = android_callers(root)
+    native = {name for name, platforms in targets.items() if "native" in platforms}
+    require_exact("Native icon callers (unused declarations are missing)", native, ios | android)
+    return flutter, ios, android
+
+
+def check_outputs(root, flutter, ios, android):
+    dart = (root / DART).read_text()
+    enum = re.search(r"\benum VaultGlyph\s*\{([^}]*)\}", dart)
+    if enum is None:
+        raise ValueError("Missing generated VaultGlyph enum")
+    expected_dart = {camel(name) for name in flutter}
+    require_exact("Generated Flutter glyph enum", expected_dart, set(re.findall(r"(\w+),", enum[1])))
+    require_exact("Generated Flutter glyph paths", expected_dart, set(re.findall(r"VaultGlyph\.(\w+)\s*=>", dart)))
+    existing_ios = {
+        p.name for p in (root / IOS_ASSETS).glob("VaultIcon_*")
+    }
+    require_exact("Generated iOS icon sets", {f"VaultIcon_{name}.imageset" for name in ios}, existing_ios)
+    for name in ios:
+        asset = root / IOS_ASSETS / f"VaultIcon_{name}.imageset"
+        require_exact(
+            f"Generated files for {asset.name}",
+            {"icon.svg", "Contents.json"},
+            {path.name for path in asset.iterdir() if path.is_file()},
+        )
+    existing_android = {p.name for p in (root / ANDROID_DRAWABLES).glob("vault_icon_*")}
+    require_exact("Generated Android drawables", {f"vault_icon_{name}.xml" for name in android}, existing_android)
+
+
+def generate(root, flutter, ios, android):
+    icons = {name: flatten(root / SOURCES / f"{name}.svg") for name in sorted(flutter | ios | android)}
     dart = [
         "// Generated by scripts/generate-vault-icons.py. Do not edit.",
         "// Approved SVG geometry, including its original stroke-width exceptions.",
         "import 'dart:ui';", "", "enum VaultGlyph {",
-        *(f"  {camel(name)}," for name in icons), "}", "",
+        *(f"  {camel(name)}," for name in sorted(flutter)), "}", "",
         "/// Shared immutable fill paths. Callers must not modify the result.",
         "Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {",
-        *(f"  VaultGlyph.{camel(name)} => _{camel(name)}," for name in icons),
+        *(f"  VaultGlyph.{camel(name)} => _{camel(name)}," for name in sorted(flutter)),
         "};", "",
     ]
     commands = {"M": "moveTo", "L": "lineTo", "Q": "quadraticBezierTo", "C": "cubicTo", "Z": "close"}
     for name, outline in icons.items():
-        svg = ET.Element(f"{{{NS}}}svg", {"viewBox": "0 0 24 24", "width": "24", "height": "24"})
-        ET.SubElement(svg, f"{{{NS}}}path", {"fill": "currentColor", "d": outline.d})
-        data = ET.tostring(svg, encoding="unicode") + "\n"
-        filled = ROOT / ("design/icons/filled" if name in shared else "design/icons/dart-only/filled")
-        filled.mkdir(parents=True, exist_ok=True)
-        (filled / f"{name}.svg").write_text(data)
-        if name in shared:
-            write_native_templates(name, data, outline)
+        if name in ios:
+            write_ios_template(root, name, outline)
+        if name in android:
+            write_android_template(root, name, outline)
+        if name not in flutter:
+            continue
         dart.append(f"final Path _{camel(name)} = Path()")
         for command, arguments in outline.as_cmd_seq():
             if command not in commands:
@@ -137,22 +260,26 @@ def generate():
             dart.append(f"  ..{commands[command]}({', '.join(number(value) for value in arguments)})")
         dart[-1] += ";"
         dart.append("")
-    (ROOT / "app/lib/core/design/widgets/vault_icon_paths.g.dart").write_text("\n".join(dart))
-    print(f"Generated {len(icons)} Dart glyphs and {len(shared)} shared native templates.")
+    (root / DART).write_text("\n".join(dart))
 
 
-def write_native_templates(name, data, outline):
-    asset = ROOT / f"app/ios/Runner/Assets.xcassets/VaultIcon_{name}.imageset"
+def write_ios_template(root, name, outline):
+    asset = root / IOS_ASSETS / f"VaultIcon_{name}.imageset"
     asset.mkdir(exist_ok=True)
-    (asset / "icon.svg").write_text(data)
+    svg = ET.Element(f"{{{NS}}}svg", {"viewBox": "0 0 24 24", "width": "24", "height": "24"})
+    ET.SubElement(svg, f"{{{NS}}}path", {"fill": "currentColor", "d": outline.d})
+    (asset / "icon.svg").write_text(ET.tostring(svg, encoding="unicode") + "\n")
     (asset / "Contents.json").write_text(json.dumps({
         "images": [{"filename": "icon.svg", "idiom": "universal"}],
         "info": {"author": "xcode", "version": 1},
         "properties": {"preserves-vector-representation": True, "template-rendering-intent": "template"},
     }, indent=2) + "\n")
+
+
+def write_android_template(root, name, outline):
     # VectorDrawable is a tintable template. The UI supplies its existing
     # state color; Android's required base fill is opaque black.
-    drawable = ROOT / f"app/android/app/src/main/res/drawable/vault_icon_{name}.xml"
+    drawable = root / ANDROID_DRAWABLES / f"vault_icon_{name}.xml"
     drawable.parent.mkdir(exist_ok=True)
     drawable.write_text(
         '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
@@ -164,4 +291,11 @@ def write_native_templates(name, data, outline):
 
 
 if __name__ == "__main__":
-    generate()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Check callers and generated file inventory without writing.")
+    args = parser.parse_args()
+    flutter, ios, android = read_inventory(ROOT)
+    if not args.check:
+        generate(ROOT, flutter, ios, android)
+    check_outputs(ROOT, flutter, ios, android)
+    print(f"Vault icon inventory: {len(flutter)} Flutter glyphs, {len(ios)} iOS templates, {len(android)} Android drawables.")

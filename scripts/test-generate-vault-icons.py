@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Check exported SVG coordinate normalization without changing source art."""
+"""Check SVG normalization and the icon inventory guard."""
 
 import importlib.util
+import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -43,6 +45,43 @@ class ExportCoordinatesTest(unittest.TestCase):
         for view_box in ["", "0 0 0 24", "0 0 -1 24", "0 0 nan 24"]:
             with self.subTest(view_box=view_box), self.assertRaises(ValueError):
                 self.outline(view_box, "M0 0H10V10H0Z")
+
+
+class InventoryGuardTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        for path in (icons.SOURCES, Path("app/lib"), icons.IOS_RUNNER, icons.ANDROID_MAIN):
+            shutil.copytree(icons.ROOT / path, self.root / path)
+
+    def check_inventory(self):
+        icons.check_outputs(self.root, *icons.read_inventory(self.root))
+
+    def test_current_inventory_passes(self):
+        self.check_inventory()
+
+    def test_rejects_an_unused_flutter_declaration(self):
+        source = self.root / icons.SOURCES / "flashlight.svg"
+        shutil.copyfile(source, source.with_name("unused.svg"))
+        targets = source.with_name("icons.json")
+        declaration = json.loads(targets.read_text())
+        declaration["unused"] = ["flutter"]
+        targets.write_text(json.dumps(declaration))
+        with self.assertRaisesRegex(ValueError, r"Flutter glyph callers.*missing .*unused"):
+            self.check_inventory()
+
+    def test_rejects_an_undeclared_caller(self):
+        (self.root / "app/lib/extra_icon.dart").write_text(
+            "const icon = VaultIcon(VaultGlyph.undeclared);\n"
+        )
+        with self.assertRaisesRegex(ValueError, r"Flutter glyph callers.*unexpected .*undeclared"):
+            self.check_inventory()
+
+    def test_rejects_a_stale_native_output(self):
+        (self.root / icons.ANDROID_DRAWABLES / "vault_icon_unused.xml").touch()
+        with self.assertRaisesRegex(ValueError, r"Generated Android drawables.*unexpected .*unused"):
+            self.check_inventory()
 
 
 if __name__ == "__main__":
