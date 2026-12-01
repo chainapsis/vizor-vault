@@ -1,5 +1,5 @@
 //! Direct native-only multi-wallet commit protocol. No JSON/Flutter dispatch can reach it.
-//! Inputs are eight length-prefixed binary fields; PIN/root/material never become strings.
+//! Inputs are eight length-prefixed binary fields; credentials/root/material never become strings.
 
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -107,6 +107,26 @@ enum Publication {
     Removal(selection::PreparedRemoval),
     RemovalDraining(selection::CommittedRemoval),
     Failure(MultiWalletError, Option<Authorization>),
+}
+impl Publication {
+    fn credential_identity(&self) -> Option<[u8; 17]> {
+        match self {
+            Self::Open(_, opened, _) => {
+                let mut identity = [0; 17];
+                identity[0] = opened.credential_method() as u8;
+                identity[1..].copy_from_slice(&opened.selection().wallet_id());
+                Some(identity)
+            }
+            Self::ChangeAuthorization(authorization) => {
+                Some(authorization.action.credential_identity())
+            }
+            Self::ReadAuthorization(authorization) => {
+                Some(authorization.action.credential_identity())
+            }
+            Self::Removal(removal) => Some(removal.credential_identity()),
+            _ => None,
+        }
+    }
 }
 struct Prepared {
     remaining_delay_ms: u64,
@@ -591,7 +611,7 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         let mut attempt = reserved
             .budget
             .acknowledge_reserved(reserved.reservation, f[2])?;
-        let pin = Passcode::from_digits(f[3])?;
+        let pin = Passcode::from_bytes(f[3])?;
         let publication = match reserved.operation {
             Operation::Open(ticket) => match document.unlock(&pin, &mut attempt) {
                 Ok(opened) => Publication::Open(
@@ -691,7 +711,17 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             _ => reserved.snapshot,
         };
         let remaining_delay_ms = reserved.budget.remaining_delay_ms();
-        let result = response(PENDING, remaining_delay_ms, handle, &counter, &staged, &[]);
+        let credential_identity = publication.credential_identity();
+        let result = response(
+            PENDING,
+            remaining_delay_ms,
+            handle,
+            &counter,
+            &staged,
+            credential_identity
+                .as_ref()
+                .map_or(&[], |identity| identity.as_slice()),
+        );
         publish(
             epoch,
             handle,
@@ -964,7 +994,17 @@ fn finish_addition(
         let ticket = auth.ticket;
         let write = document.prepare_write(&root)?;
         let bytes = write.bytes().to_vec();
-        let result = response(PENDING, 0, handle, &auth.counter, &bytes, &[]);
+        let mut credential_identity = [0; 17];
+        credential_identity[0] = opened.credential_method() as u8;
+        credential_identity[1..].copy_from_slice(&opened.selection().wallet_id());
+        let result = response(
+            PENDING,
+            0,
+            handle,
+            &auth.counter,
+            &bytes,
+            &credential_identity,
+        );
         publish(
             epoch,
             handle,
@@ -1241,6 +1281,19 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             &[],
             &selection::session()?,
         )),
+        22 => {
+            if f.iter().any(|field| !field.is_empty()) {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            Ok(response(
+                OK,
+                0,
+                EMPTY_TOKEN,
+                &[],
+                &[],
+                &selection::credential_identity()?,
+            ))
+        }
         11 => {
             let value = selection::presentation()?;
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], value.as_slice()))
@@ -1694,6 +1747,43 @@ mod tests {
         (prepared, committed)
     }
 
+    #[test]
+    fn password_method_and_wallet_id_are_provisional_and_selected_scoped() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let password = b"ExactCase1!";
+        let (added, done) = round(&root, &empty, &[], password, material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        assert_eq!(added.extra.len(), 17);
+        assert_eq!(added.extra[0], 2);
+        assert!(added.extra[1..].iter().any(|byte| *byte != 0));
+        let selected = call(22, [&[]; 8]);
+        assert_eq!(selected.code, OK);
+        assert_eq!(selected.extra.as_slice(), added.extra.as_slice());
+
+        let session = call(15, [&[]; 8]).extra;
+        let mut intent = [7; 33];
+        intent[0] = 1;
+        let (prepared, grant) = reauthorize(
+            &root,
+            &added.doc,
+            &added.counter,
+            password,
+            &intent,
+            &session,
+        );
+        assert_eq!(prepared.extra.as_slice(), selected.extra.as_slice());
+        assert_eq!(grant.code, OK);
+        assert_eq!(
+            call(10, [&[], &[], &[], &[], &[], &[], &grant.token, &[]]).code,
+            OK
+        );
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        assert_eq!(call(22, [&[]; 8]).code, STALE);
+    }
+
     fn assert_selected_payload_readable(root: &[u8], doc: &[u8], counter: &mut Vec<u8>) {
         let mut intent = [0x35; 33];
         intent[0] = 1;
@@ -2098,6 +2188,9 @@ mod tests {
             crate::vault_passphrase_context_commit(begun.context),
             VaultNativeStatus::Ok
         );
+        let selected_credential = call(22, [&[]; 8]);
+        assert_eq!(selected_credential.code, OK);
+        assert_eq!(selected_credential.extra.as_slice(), added.extra.as_slice());
         assert_eq!(
             call(5, [&root, &added.doc, &[], &[], &[], &[], &token, &[]]).code,
             STALE
