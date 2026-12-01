@@ -155,8 +155,10 @@ with the platform's font scaling. Preserve semantic system weights, including
 
 Use tabular figures for the keypad, supporting counters and amounts that need
 to align. Give addresses, voting keys and other exact values a grouped,
-fixed-width treatment. Shorten an address only in a summary with the full
-verified address available in the flow. Preserve verified amount precision.
+fixed-width treatment. Full addresses use Menlo Bold at 17/24 with Courier and
+monospace system fallbacks, 0.2-point tracking and four-character groups starting
+at the first character, including the prefix. Shorten an address only in a
+summary with the full verified address available in the flow. Preserve verified amount precision.
 Allow display titles to wrap at word boundaries and leave room for the full
 glyph height. Keep words, controls and explanations readable at large text.
 Balanced public copy must not narrow a line below its widest word. Native
@@ -172,7 +174,8 @@ heading and places its action in a 52-point top bar with a leading control.
 Setup progress occupies the centre of that bar when present. Without progress,
 a hero or a custom body, place the title there in 17/22 semibold system type
 and omit the duplicate body title. Allow the bar to grow for large text so
-the full title remains readable. Use a single
+the full title remains readable. Measure and render it with the same full
+system text scale. Use a single
 navigation action. A chevron goes back and an X cancels a task. Android Back
 and the iOS edge gesture use the screen's same action and availability.
 
@@ -227,9 +230,20 @@ radius and a 3-point stroke.
   spoken label.
 - **Result and review.** Result badges distinguish positive, caution, danger
   and neutral outcomes. Pair the icon ink and fill from the same status role.
-  Review uses type chips, amount and address blocks,
-  disclosure rows and a fixed approval area. Slide to confirm is a
-  deliberate action and has an accessible alternative.
+  Review leads with the amount, its unit on a separate line and 44 points of
+  vertical room. Use a separate recipient card, then a 20-point gap before
+  message, fee and total facts. Put caveated types among those facts; ordinary
+  shielded payments need no type chip. Pool signs use the approved shield-Z
+  and dashed-circle-Z geometry. Collection rows place the pool below the amount.
+  Transaction details is a clear, centered text-and-chevron target of at least
+  44 points. Keep disclosure rows and a fixed approval area. Slide to confirm is a
+  deliberate action and has an accessible alternative. Its normal track and
+  metal knob are 64 points high, edge aligned, with the caption centered on
+  the full track. Keep native approval admission and one-use binding intact.
+  Preserve full captions at large text by growing the track around the 64-point
+  knob. Keep the resting fill covered and restrict the contrasting caption to
+  the painted bar. Use the shared 24-point page gutter and safe-area Dock for
+  canonical reviews.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
   across density changes. For multipart displays, expose the visible part
   and playback controls. A coarser level is available through **Scan not
@@ -250,7 +264,8 @@ radius and a 3-point stroke.
 | Feedback | 140 ms |
 | Disclosure | 200 ms |
 | Page | 220 ms |
-| Scan card exit | 440 ms |
+| Scan fade entry / return | 450 / 200 ms |
+| Scan presentation wait bound | 440 ms |
 | Paper reveal | 1200 ms |
 
 The shared ease-out curve is `(0.23, 1, 0.32, 1)` and the ease-in-out
@@ -268,8 +283,17 @@ Keep the setup canvas opaque and the progress value continuous within the
 same setup. Reduce Motion removes travel and stagger, allowing a short fade
 or an immediate change.
 
-Keep Home still when Scan opens and closes. Animate the scrim and card around
-the camera surface. Stop capture and acknowledge concealment before the
+Keep Home still and fully opaque when Scan opens and closes. Fade the scrim and
+card together using ease-in-out on entry and Flutter easeOut on remaining
+progress during return. Rebuilding the shell after concealment must not replay
+a Home fade; actual Home/Settings section switches retain their entrance.
+Request scanner chrome shares one 800 ms entry clock: brackets settle from
+1.15 scale over 80–576 ms, the prompt fades and rises 6 points over 260–640 ms,
+and safety/Cancel fades and rises 12 points over 320–720 ms. Looking brackets
+breathe by 2 percent over 1800 ms each direction; actual reading settles the
+breath and closes scale to 0.95 through 260 ms. Reduce Motion fixes geometry. Stop cosmetic clocks when inactive
+or offstage; camera geometry and actual verification never wait for them.
+Stop capture and acknowledge concealment before the
 bounded exit. When a response changes density or closes, clear the old QR
 immediately. Keep the empty plate during a short wait. Done dissolves the
 empty plate over stationary Home.
@@ -491,8 +515,8 @@ cleanup run independently of animation.
   Use the complete verified address in details and keep exact technical
   facts under the applicable disclosure. Exclude zero padding from
   recipient lists and summaries.
-- Payment review shows the type chip, serif amount and a recipient card with
-  an address-type label and a recessed address block. For multiple recipients
+- Payment review shows the serif amount and a recipient card with the pool sign,
+  address-type label and full grouped address. For multiple recipients
   and independent transactions, show the aggregate first and open each row's
   own amount, address, message and applicable fee. Return to the same
   summary. Details group Pools, Inputs, Outputs and Expiry, with exact

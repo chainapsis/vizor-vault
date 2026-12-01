@@ -134,7 +134,7 @@ final class UnifiedScanScreen extends StatelessWidget {
             0.95,
           );
     final message = verifying
-        ? 'Checking this request…'
+        ? 'Checking request…'
         : estimate == null
         ? 'Point your camera at the request'
         : 'Receiving request… ${(estimate * 100).floor()}% estimated';

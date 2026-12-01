@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -9,9 +10,11 @@ import '../theme/app_theme.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
 import '../haptics.dart';
+import '../motion/swap.dart';
 import '../theme/theme.dart';
 import 'vault_icon.dart';
 import 'metal_knob.dart';
+import 'step_scaffold.dart' show Dock;
 
 enum ApprovalTone { signing, neutral, destructive }
 
@@ -21,6 +24,9 @@ enum ApprovalTone { signing, neutral, destructive }
 /// track. Keyboard and assistive-technology activation use the same current
 /// binding and exactly-once completion path.
 class SlideToApprove extends StatefulWidget {
+  @visibleForTesting
+  static bool debugDisableShimmer = false;
+
   const SlideToApprove({
     super.key,
     required this.binding,
@@ -55,10 +61,11 @@ class SlideToApprove extends StatefulWidget {
 }
 
 class _SlideToApproveState extends State<SlideToApprove>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   static const _completionThreshold = 0.95;
   double get _knobDiameter =>
-      widget.foundationAppearance ? 56 : VaultSizing.slider - 8;
+      widget.foundationAppearance ? 64 : VaultSizing.slider - 8;
+  double get _knobInset => widget.foundationAppearance ? 0 : 4;
   static const _knobHitSlop = 8.0;
   static const _verticalToleranceInTrackHeights = 1.5;
 
@@ -66,6 +73,7 @@ class _SlideToApproveState extends State<SlideToApprove>
   final _trackKey = GlobalKey();
   final Set<int> _downPointers = <int>{};
   late final AnimationController _position;
+  late final AnimationController _settlement;
   int? _activePointer;
   double _dragStartX = 0;
   double _dragStartPosition = 0;
@@ -81,11 +89,16 @@ class _SlideToApproveState extends State<SlideToApprove>
       duration: VaultMotion.feedback,
       animationBehavior: AnimationBehavior.preserve,
     )..addListener(_reportProgress);
+    _settlement = AnimationController(
+      vsync: this,
+      animationBehavior: AnimationBehavior.preserve,
+    );
   }
 
   void _reportProgress() => widget.onProgressChanged?.call(_position.value);
 
   void _resetForFreshIntent() {
+    _settlement.stop();
     _activePointer = null;
     _dragging = false;
     _completed = false;
@@ -141,6 +154,7 @@ class _SlideToApproveState extends State<SlideToApprove>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _position.dispose();
+    _settlement.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -163,12 +177,70 @@ class _SlideToApproveState extends State<SlideToApprove>
   );
 
   double _trackHeight(BuildContext context, double availableWidth) {
+    if (widget.foundationAppearance) {
+      double measure(String label) {
+        final width = math.max(1.0, availableWidth - 136);
+        final caption = _approvalCaption(
+          context,
+          width,
+          label,
+          textStyle: context.type.headline,
+        );
+        final painter = TextPainter(
+          text: caption.span,
+          textDirection: Directionality.of(context),
+          textAlign: TextAlign.center,
+          textScaler: MediaQuery.textScalerOf(context),
+        )..setPlaceholderDimensions(caption.dimensions);
+        painter.layout(maxWidth: width);
+        final textHeight = painter.height;
+        final boxes = painter.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: painter.plainText.length),
+        );
+        final textLeft = 68 + (width - painter.width) / 2;
+        painter.dispose();
+        bool fits(double height) {
+          final clip = RRect.fromRectAndRadius(
+            Rect.fromLTWH(0, 0, availableWidth, height),
+            Radius.circular(height / 2),
+          ).scaleRadii();
+          final offset = Offset(textLeft, (height - textHeight) / 2);
+          return boxes.every((box) {
+            final rect = box.toRect().shift(offset);
+            return [
+              rect.topLeft,
+              rect.topRight,
+              rect.bottomLeft,
+              rect.bottomRight,
+            ].every(clip.contains);
+          });
+        }
+
+        var low = math.max(64.0, textHeight + 16);
+        if (fits(low)) return low;
+        var high = math.max(low, textHeight + availableWidth);
+        for (var step = 0; step < 12; step++) {
+          final middle = (low + high) / 2;
+          if (fits(middle)) {
+            high = middle;
+          } else {
+            low = middle;
+          }
+        }
+        return high.ceilToDouble();
+      }
+
+      return math.max(
+        measure(_visibleLabel(context)),
+        measure('Release to confirm'),
+      );
+    }
     final fitted = _approvalTrackHeight(
       context,
       availableWidth,
       _visibleLabel(context),
     );
-    return widget.foundationAppearance ? math.max(64.0, fitted) : fitted;
+    return fitted;
   }
 
   void _completeIntent() {
@@ -177,12 +249,17 @@ class _SlideToApproveState extends State<SlideToApprove>
       _cancelIntent(animate: false);
       return;
     }
+    final visualStart = _position.value;
     _activePointer = null;
     _dragging = false;
     _completed = true;
     _position
       ..stop()
       ..value = 1;
+    if (widget.foundationAppearance) {
+      _settlement.value = visualStart;
+      _settleFoundation(_settlement, 1, response: .22);
+    }
     setState(() {});
     widget.onCompleted();
     Haptics.success();
@@ -201,6 +278,8 @@ class _SlideToApproveState extends State<SlideToApprove>
     if (resetPosition && _position.value != 0) {
       if (!animate || VaultMotion.reduced(context)) {
         _position.value = 0;
+      } else if (widget.foundationAppearance) {
+        _settleFoundation(_position, 0, response: .34);
       } else {
         _position.animateBack(
           0,
@@ -210,6 +289,36 @@ class _SlideToApproveState extends State<SlideToApprove>
       }
     }
     if (notify && hadIntent) setState(() {});
+  }
+
+  void _settleFoundation(
+    AnimationController controller,
+    double target, {
+    required double response,
+  }) {
+    if (VaultMotion.reduced(context)) {
+      controller.animateTo(
+        target,
+        duration: VaultMotion.quick,
+        curve: VaultMotion.easeOut,
+      );
+      return;
+    }
+    // Paint settlement never decides whether to approve, and never projects
+    // release velocity into an approval. The immutable intent already ended.
+    controller
+        .animateWith(
+          SpringSimulation(
+            VaultMotion.spring(damping: 1, response: response),
+            controller.value,
+            target,
+            0,
+            tolerance: const Tolerance(distance: .001, velocity: .01),
+          ),
+        )
+        .then((_) {
+          if (mounted) controller.value = target;
+        });
   }
 
   void _activate() => _completeIntent();
@@ -232,9 +341,12 @@ class _SlideToApproveState extends State<SlideToApprove>
     final box = _trackBox;
     if (box == null) return false;
     final local = box.globalToLocal(event.position);
-    final travel = math.max(0.0, box.size.width - _knobDiameter - 8);
+    final travel = math.max(
+      0.0,
+      box.size.width - _knobDiameter - _knobInset * 2,
+    );
     final center = Offset(
-      4 + _knobDiameter / 2 + travel * _position.value,
+      _knobInset + _knobDiameter / 2 + travel * _position.value,
       box.size.height / 2,
     );
     return Rect.fromCenter(
@@ -287,7 +399,7 @@ class _SlideToApproveState extends State<SlideToApprove>
             box.size.height * _verticalToleranceInTrackHeights) {
       return null;
     }
-    final travel = box.size.width - _knobDiameter - 8;
+    final travel = box.size.width - _knobDiameter - _knobInset * 2;
     if (travel <= 0) return null;
     if (local.dx >= box.size.width) return 1;
     return (_dragStartPosition + (local.dx - _dragStartX) / travel).clamp(
@@ -351,6 +463,125 @@ class _SlideToApproveState extends State<SlideToApprove>
     ),
   );
 
+  Widget _foundationLabel(
+    BuildContext context,
+    Color color, {
+    bool shimmer = false,
+  }) {
+    final c = context.colors;
+    final destructive = widget.tone == ApprovalTone.destructive;
+    final armed = _dragging && _position.value >= _completionThreshold;
+    final words = _completed
+        ? ''
+        : armed
+        ? 'Release to confirm'
+        : _visibleLabel(context);
+    final moreContrast = MediaQuery.highContrastOf(context);
+    return Positioned.fill(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 68, vertical: 8),
+        child: Center(
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final caption = _approvalCaption(
+                context,
+                bounds.maxWidth,
+                words,
+                color: shimmer && !armed && !_completed ? Colors.white : color,
+                textStyle: context.type.headline,
+              );
+              final text = Text.rich(
+                caption.span,
+                key: ValueKey(
+                  shimmer
+                      ? 'slide-to-approve-label'
+                      : 'slide-to-approve-bar-label',
+                ),
+                textAlign: TextAlign.center,
+                style: caption.span.style,
+              );
+              final content = !shimmer || armed || _completed
+                  ? text
+                  : _ApprovalShimmer(
+                      baseColor: destructive
+                          ? moreContrast
+                                ? c.dangerGlint
+                                : c.dangerDim
+                          : moreContrast
+                          ? color
+                          : c.ink.withValues(alpha: .4),
+                      highlightColor: destructive && !moreContrast
+                          ? c.dangerGlint
+                          : c.ink,
+                      stillColor: destructive ? c.danger : color,
+                      child: text,
+                    );
+              return Swap(
+                duration: VaultMotion.quick,
+                child: KeyedSubtree(key: ValueKey(words), child: content),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _foundationTrack(BuildContext context, double height, double travel) {
+    final c = context.colors;
+    final destructive = widget.tone == ApprovalTone.destructive;
+    final x = travel * (_completed ? _settlement.value : _position.value);
+    final expanded = height > _knobDiameter;
+    // In the source's 64-point track, the knob hides the resting bar and
+    // every label pixel beneath its leading cap. A taller accessible track
+    // exposes those pixels: keep rest neutral and clip recoloring to the
+    // actual painted stadium, including the area above/below the knob.
+    final barWidth = expanded && x == 0 ? 0.0 : _knobDiameter + x;
+    final onBar = Stack(
+      children: [
+        _foundationLabel(context, destructive ? c.canvas : c.onPrimary),
+      ],
+    );
+    return Stack(
+      children: [
+        _foundationLabel(context, c.inkSecondary, shimmer: true),
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: barWidth,
+          child: DecoratedBox(
+            key: const ValueKey('slide-to-approve-progress'),
+            decoration: ShapeDecoration(
+              color: destructive ? c.danger : c.primary,
+              shape: const StadiumBorder(),
+            ),
+          ),
+        ),
+        Positioned.fill(
+          child: expanded
+              ? ClipPath(
+                  key: const ValueKey('expanded-approval-bar-label'),
+                  clipper: _ExpandedApprovalBarClipper(barWidth),
+                  child: onBar,
+                )
+              : ClipRect(clipper: _ApprovalBarClipper(x), child: onBar),
+        ),
+        Positioned(
+          left: x,
+          top: (height - _knobDiameter) / 2,
+          child: MetalKnob(
+            key: const ValueKey('slide-to-approve-knob'),
+            size: _knobDiameter,
+            pressed: _dragging,
+            done: _completed,
+            destructive: destructive,
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final interactive = widget.enabled && !_completed;
@@ -363,7 +594,11 @@ class _SlideToApproveState extends State<SlideToApprove>
     final foundation = widget.foundationAppearance ? context.colors : null;
     final destructive = widget.tone == ApprovalTone.destructive;
     final held = _completed || _dragging;
-    final trackColor = foundation?.surfaceSunken ?? fill;
+    final trackColor = foundation == null
+        ? fill
+        : destructive
+        ? Color.alphaBlend(foundation.dangerWash, foundation.surfaceSunken)
+        : foundation.surfaceSunken;
     final knobColor = foundation == null
         ? (destructive ? AppColors.destructiveTrack : scheme.onPrimary)
         : destructive
@@ -408,8 +643,14 @@ class _SlideToApproveState extends State<SlideToApprove>
             onExit: (_) {
               if (!_dragging) _cancelIntent();
             },
-            child: Opacity(
-              opacity: widget.enabled || foundation != null ? 1 : 0.5,
+            child: AnimatedOpacity(
+              duration: foundation != null ? VaultMotion.quick : Duration.zero,
+              curve: VaultMotion.easeOut,
+              opacity: widget.enabled
+                  ? 1
+                  : foundation != null
+                  ? .4
+                  : .5,
               child: Listener(
                 behavior: HitTestBehavior.opaque,
                 onPointerDown: _handlePointerDown,
@@ -423,7 +664,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                       outerConstraints.maxWidth,
                     );
                     return AnimatedBuilder(
-                      animation: _position,
+                      animation: Listenable.merge([_position, _settlement]),
                       builder: (context, _) => SizedBox(
                         key: _trackKey,
                         height: height,
@@ -432,7 +673,9 @@ class _SlideToApproveState extends State<SlideToApprove>
                           decoration: BoxDecoration(
                             color: trackColor,
                             borderRadius: BorderRadius.circular(
-                              VaultRadii.approval,
+                              foundation != null
+                                  ? height / 2
+                                  : VaultRadii.approval,
                             ),
                             boxShadow:
                                 _focusNode.hasFocus &&
@@ -455,14 +698,25 @@ class _SlideToApproveState extends State<SlideToApprove>
                           ),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(
-                              VaultRadii.approval,
+                              foundation != null
+                                  ? height / 2
+                                  : VaultRadii.approval,
                             ),
                             child: LayoutBuilder(
                               builder: (context, constraints) {
                                 final travel = math.max(
                                   0.0,
-                                  constraints.maxWidth - _knobDiameter - 8,
+                                  constraints.maxWidth -
+                                      _knobDiameter -
+                                      _knobInset * 2,
                                 );
+                                if (foundation != null) {
+                                  return _foundationTrack(
+                                    context,
+                                    height,
+                                    travel,
+                                  );
+                                }
                                 final fillWidth =
                                     _position.value == 0 ||
                                         _completed ||
@@ -555,6 +809,118 @@ class _SlideToApproveState extends State<SlideToApprove>
       ),
     );
   }
+}
+
+class _ApprovalBarClipper extends CustomClipper<Rect> {
+  const _ApprovalBarClipper(this.extent);
+  final double extent;
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTWH(0, 0, extent, size.height);
+
+  @override
+  bool shouldReclip(_ApprovalBarClipper oldClipper) =>
+      extent != oldClipper.extent;
+}
+
+/// Paint-only source shimmer; it never drives the approval position.
+class _ApprovalShimmer extends StatefulWidget {
+  const _ApprovalShimmer({
+    required this.baseColor,
+    required this.highlightColor,
+    required this.stillColor,
+    required this.child,
+  });
+  final Color baseColor, highlightColor, stillColor;
+  final Widget child;
+
+  @override
+  State<_ApprovalShimmer> createState() => _ApprovalShimmerState();
+}
+
+class _ApprovalShimmerState extends State<_ApprovalShimmer>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2200),
+  );
+  bool _active = true;
+  bool _still = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _active = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void _sync() {
+    _still =
+        SlideToApprove.debugDisableShimmer ||
+        VaultMotion.reduced(context) ||
+        !_active ||
+        !TickerMode.valuesOf(context).enabled;
+    if (_still) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    setState(() {
+      _active = state == AppLifecycleState.resumed;
+      _sync();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: AnimatedBuilder(
+      animation: _controller,
+      child: widget.child,
+      builder: (context, child) {
+        final sweep = (_controller.value / .85).clamp(0.0, 1.0);
+        return ShaderMask(
+          key: const ValueKey('slide-to-approve-shimmer'),
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (bounds) => LinearGradient(
+            colors: _still
+                ? [widget.stillColor, widget.stillColor, widget.stillColor]
+                : [widget.baseColor, widget.highlightColor, widget.baseColor],
+            stops: const [.35, .5, .65],
+            transform: _ApprovalShimmerGradient(-.68 + 1.36 * sweep),
+          ).createShader(bounds),
+          child: child,
+        );
+      },
+    ),
+  );
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _controller.dispose();
+    super.dispose();
+  }
+}
+
+class _ApprovalShimmerGradient extends GradientTransform {
+  const _ApprovalShimmerGradient(this.fraction);
+  final double fraction;
+
+  @override
+  Matrix4 transform(Rect bounds, {TextDirection? textDirection}) =>
+      Matrix4.translationValues(bounds.width * fraction, 0, 0);
 }
 
 /// Shared sensitive-decision dock; the owner supplies the immutable binding.
@@ -667,40 +1033,41 @@ class ReviewApprovalDock extends StatelessWidget {
               ),
             ),
           );
-    return VaultActionDock(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (summary case final summary?) ...[
-            summary,
-            const SizedBox(height: VaultSpacing.sm),
-          ],
-          Row(
-            children: [
-              if (showCancel) ...[
-                cancel,
-                SizedBox(
-                  width: usesCompactConsentLayout(context)
-                      ? VaultSpacing.xs
-                      : VaultSpacing.sm,
-                ),
-              ],
-              Expanded(child: approval),
-            ],
-          ),
-          if (progressLabel != null && progressDescription != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              progressDescription!,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyLarge
-                  ?.copyWith(color: context.secondaryText),
-            ),
-          ],
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (summary case final summary?) ...[
+          summary,
+          const SizedBox(height: VaultSpacing.sm),
         ],
-      ),
+        Row(
+          children: [
+            if (showCancel) ...[
+              cancel,
+              SizedBox(
+                width: usesCompactConsentLayout(context)
+                    ? VaultSpacing.xs
+                    : VaultSpacing.sm,
+              ),
+            ],
+            Expanded(child: approval),
+          ],
+        ),
+        if (progressLabel != null && progressDescription != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            progressDescription!,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyLarge
+                ?.copyWith(color: context.secondaryText),
+          ),
+        ],
+      ],
     );
+    return foundationAppearance
+        ? Dock(children: [content])
+        : VaultActionDock(child: content);
   }
 }
 
@@ -806,9 +1173,10 @@ String _approvalVisibleLabel(
   double width,
   String label, {
   Color? color,
+  TextStyle? textStyle,
 }) {
   var base = DefaultTextStyle.of(context).style
-      .merge(VaultType.action)
+      .merge(textStyle ?? VaultType.action)
       .copyWith(color: color);
   if (MediaQuery.boldTextOf(context)) {
     base = base.copyWith(fontWeight: FontWeight.bold);
@@ -891,4 +1259,21 @@ String _approvalVisibleLabel(
     span: TextSpan(style: style, children: spans),
     dimensions: dimensions,
   );
+}
+
+/// Matches the bar's real ink footprint when large text grows the track.
+class _ExpandedApprovalBarClipper extends CustomClipper<Path> {
+  const _ExpandedApprovalBarClipper(this.width);
+  final double width;
+
+  @override
+  Path getClip(Size size) => width <= 0
+      ? Path()
+      : const StadiumBorder().getOuterPath(
+          Rect.fromLTWH(0, 0, width, size.height),
+        );
+
+  @override
+  bool shouldReclip(_ExpandedApprovalBarClipper oldClipper) =>
+      oldClipper.width != width;
 }

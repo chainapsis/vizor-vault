@@ -53,7 +53,29 @@ void main() {
         .handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
 
-  for (final elapsed in [80, 300]) {
+  testWidgets('closing during entry never admits the camera surface', (
+    tester,
+  ) async {
+    final key = GlobalKey<_ExitHostState>();
+    await tester.pumpWidget(_ExitHost(key: key));
+    await tester.pump(const Duration(milliseconds: 100));
+    final card = find.byKey(const ValueKey('exit-test-card'));
+    final bounds = tester.getRect(card);
+    final opacity = _opacity(tester, 'scan-card-opacity');
+    expect(tester.widget<ColoredBox>(card).color, Colors.black);
+    final close = key.currentState!.transition.currentState!.close();
+    await tester.pump();
+    expect(_opacity(tester, 'scan-card-opacity'), opacity);
+    await tester.pump(const Duration(milliseconds: 201));
+    await close;
+    expect(_opacity(tester, 'scan-card-opacity'), 0);
+    expect(_opacity(tester, 'scan-card-scrim'), 0);
+    expect(tester.getRect(card), bounds);
+    expect(tester.widget<ColoredBox>(card).color, Colors.black);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final elapsed in [80, 160]) {
     testWidgets('dispose at exit ${elapsed}ms completes the close hook', (
       tester,
     ) async {
@@ -115,11 +137,11 @@ void main() {
         await tester.pump();
         expect(_opacity(tester, 'scan-card-opacity'), card);
         expect(_opacity(tester, 'scan-card-scrim'), scrim);
-        final transform = tester.widget<Transform>(
-          find.byKey(const ValueKey('scan-card-translation')),
-        );
-        expect(transform.transform.getTranslation().y, 0);
-        await tester.pump(Duration(milliseconds: 440 - elapsed));
+        expect(scrim, card);
+        await tester.pump(Duration(milliseconds: 200 - elapsed));
+        expect(_opacity(tester, 'scan-card-opacity'), 0);
+        expect(_opacity(tester, 'scan-card-scrim'), 0);
+        await tester.pump(const Duration(milliseconds: 1));
         expect(done, isTrue);
         await close;
         expect(_opacity(tester, 'scan-card-opacity'), 0);
@@ -170,7 +192,9 @@ void main() {
       expect(identical(first, second), isTrue);
       await tester.pump();
       expect(_opacity(tester, 'scan-card-opacity'), card);
-      await tester.pump(const Duration(milliseconds: 360));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(_opacity(tester, 'scan-card-opacity'), 0);
+      await tester.pump(const Duration(milliseconds: 1));
       expect(done, isTrue);
       await Future.wait([first, second]);
       expect(_opacity(tester, 'scan-card-scrim'), 0);

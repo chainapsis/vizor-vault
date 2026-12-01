@@ -170,7 +170,7 @@ abstract final class ScreenCopy {
       'Your secret passphrase gives full access to your funds. View it in private, and never share or record it.';
   static const delegationRecipientLabel = 'Delegation recipient';
   static const snapshotAndRoundProvenance =
-      'Snapshot and round name are from your wallet app.';
+      'Round name and snapshot are from Vizor Wallet.';
   static const accountLabel = 'Account';
   // Approved shared signing presentation.
   static const youSend = 'You send',
@@ -184,11 +184,11 @@ abstract final class ScreenCopy {
   static const selectedOnPhone = 'Selected on this phone';
   static const scanResponse = 'Show to Vizor Wallet';
   static const responseSendingInstruction =
-      'Screen stays awake. Scan this with Vizor to send.';
+      'Screen stays awake. Scan this with Vizor Wallet to send.';
   static const responseDelegatingInstruction =
-      'Screen stays awake. Scan this with Vizor to finish delegating.';
+      'Screen stays awake. Scan this with Vizor Wallet to finish delegating.';
   static const responseRequestInstruction =
-      'Screen stays awake. Scan this with Vizor to finish this request.';
+      'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
   static const responseSent = 'Sent';
   static const intentTotal = 'Total', intentNone = 'None';
   static const fromPrefix = 'From ';
@@ -662,7 +662,7 @@ abstract final class ScreenCopy {
   static const amountBeforeRounding = 'Amount before rounding';
   static const snapshotHeight = 'Snapshot height';
   static const snapshotFromWallet =
-      'Snapshot and round name are from your wallet app.';
+      'Round name and snapshot are from Vizor Wallet.';
   static String stageAndPart(int stage, int part) =>
       'Stage $stage · Part $part';
   static const scheduleDetail =
@@ -752,7 +752,7 @@ abstract final class ScreenCopy {
       'One minute left to review this request.';
   static const scanNextRequest = 'Sign next round';
   static const responseNextInstruction =
-      'Then scan the next request from Vizor.';
+      'Then scan the next request from Vizor Wallet.';
   static String voteResponseStep(int index, int count) =>
       'Round $index of $count · $stepTwoOfTwo';
   static const done = 'Done';

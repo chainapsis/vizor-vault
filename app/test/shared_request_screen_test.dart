@@ -38,7 +38,7 @@ import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart'
-    show IntentSummaryRow;
+    show ReviewMessageRow;
 import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/features/scanning/widgets/scan_progress_bar.dart';
@@ -1485,12 +1485,15 @@ void main() {
               find.widgetWithText(DetailRow, 'Total leaving'),
             );
             expect(leaving.value, formatZat(frozen.review.totalLeavingZat));
-            final chip = tester.widget<KindChip>(find.byType(KindChip));
+            // The verified public count and Sapling disclosure above carry
+            // the warning; mixed recipients have no aggregate type chip.
+            expect(find.byType(KindChip), findsNothing);
             expect(
-              chip.label,
-              transactions ? 'Mixed · 1 transparent' : 'Mixed · 2 transparent',
+              destinations.where(
+                (output) => output.pool == SpendPool.transparent,
+              ),
+              hasLength(transactions ? 1 : 2),
             );
-            expect(chip.tone, ChipTone.warn);
             await captureDesignSurface(
               tester,
               boundaryKey: boundary,
@@ -1567,7 +1570,7 @@ void main() {
             await tester.tap(collectionDetails);
             await tester.pumpAndSettle();
             final wallet = find.text(
-              transactions ? 'Vault 1' : 'Vault 1 · Zcash testnet',
+              transactions ? 'Vault 1' : 'Vault 1 · Testnet',
             );
             expect(wallet, findsOneWidget);
             expect(find.textContaining('Account 0'), findsNothing);
@@ -1677,9 +1680,9 @@ void main() {
               viewport: viewport,
               primaryControls: const ['Back to review'],
             );
-            final wallet = find.text('Vault 1 · Zcash testnet');
+            final wallet = find.text('Vault 1 · Testnet');
             expect(wallet, findsOneWidget);
-            expect(find.text('Account 0 · Zcash testnet'), findsNothing);
+            expect(find.text('Account 0 · Testnet'), findsNothing);
             await tester.ensureVisible(wallet);
             await tester.pumpAndSettle();
             await captureDesignSurface(
@@ -1729,8 +1732,8 @@ void main() {
             expect(find.text(ScreenCopy.transactionDetails), findsOneWidget);
             expect(find.text('Migration'), findsOneWidget);
             expect(find.text('Stays shielded'), findsOneWidget);
-            expect(find.text('Vault 1 · Zcash testnet'), findsOneWidget);
-            expect(find.text('Account 0 · Zcash testnet'), findsNothing);
+            expect(find.text('Vault 1 · Testnet'), findsOneWidget);
+            expect(find.text('Account 0 · Testnet'), findsNothing);
             void expectDetail(String label, String value) {
               expect(
                 tester
@@ -1747,7 +1750,7 @@ void main() {
               'Fee',
               scenario == 'ironwood' ? '0.0002 TAZ' : '0.0001 TAZ',
             );
-            expectDetail('Expires at block', '4134060');
+            expectDetail('Expires at block', '4,134,060');
             final exactOutputs =
                 frozen.review.members.single.review.review.outputs;
             Finder outputRow(int index) =>
@@ -1879,10 +1882,37 @@ void main() {
             ? ScreenCopy.reviewOneTimePayment
             : ScreenCopy.reviewPayment;
         expect(find.text(title), findsOneWidget);
-        expect(
-          find.text(ScreenCopy.oneTimeExperimentalChip),
-          oneTime ? findsOneWidget : findsNothing,
+        final oneTimeType = find.byWidgetPredicate(
+          (widget) =>
+              widget is KindRow &&
+              widget.kind == 'One-time address' &&
+              widget.caveat == 'Experimental',
         );
+        expect(oneTimeType, oneTime ? findsOneWidget : findsNothing);
+        expect(find.byType(KindChip), findsNothing);
+        if (oneTime) {
+          expect(find.text('One-time address'), findsOneWidget);
+          final caveat = find.text('Experimental');
+          expect(caveat, findsOneWidget);
+          final caveatParagraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: caveat, matching: find.byType(RichText)),
+          );
+          expect(
+            caveatParagraph.getBoxesForSelection(
+              const TextSelection(baseOffset: 0, extentOffset: 12),
+            ),
+            hasLength(1),
+            reason: 'The experimental warning remains a complete word at large text',
+          );
+          expect(
+            tester.widget<Text>(caveat).style?.color,
+            tester.element(caveat).colors.warnInk,
+          );
+          expect(
+            tester.getTopLeft(oneTimeType).dy,
+            greaterThan(tester.getBottomLeft(find.byType(PayeeCard)).dy),
+          );
+        }
         final frozen = value.controller.review! as SharedRoundReviewReady;
         final review = frozen.review.members.single.review.review;
         final recipient = review.payments.single;
@@ -2056,6 +2086,9 @@ void main() {
   }) {
     final finder = find.byKey(const ValueKey('shared-request-scroll'));
     final scroll = tester.widget<SingleChildScrollView>(finder);
+    final padding = scroll.padding! as EdgeInsets;
+    expect(padding.left, 24);
+    expect(padding.right, 24);
     final content = scroll.child! as Container;
     final column = find
         .descendant(of: finder, matching: find.byType(Column))
@@ -2184,7 +2217,7 @@ void main() {
       final finish = Completer<Map<String, dynamic>>();
       final value = rig(finishReply: finish);
       await _reachReview(tester, value);
-      expectRequestBodyTop(tester, bottom: 0, top: 6);
+      expectRequestBodyTop(tester, bottom: 0, top: 16);
       expect(
         find.byKey(const ValueKey('review-request-context')),
         findsNothing,
@@ -2195,7 +2228,7 @@ void main() {
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.authorizing);
       expect(value.controller.review, same(frozen));
-      expectRequestBodyTop(tester, bottom: 0, top: 6);
+      expectRequestBodyTop(tester, bottom: 0, top: 16);
       finish.complete({
         'version': 1,
         'id': value.id,
@@ -2207,7 +2240,7 @@ void main() {
       await signing;
       await _pumpFrames(tester, count: 8);
       expect(value.controller.phase, RequestPhase.responded);
-      expectRequestBodyTop(tester, bottom: 16, top: 12);
+      expectRequestBodyTop(tester, bottom: 16, top: 16);
       final code = tester.getRect(
         find.byKey(const ValueKey('qr-plate-square')),
       );
@@ -2260,7 +2293,7 @@ void main() {
       await _finishScanCompletion(tester);
       expect(find.text('Sign vote'), findsOneWidget);
       expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
-      expectRequestBodyTop(tester, bottom: 20, top: 6);
+      expectRequestBodyTop(tester, bottom: 20, top: 16);
       await _closeController(tester, controller);
     });
   }
@@ -2666,7 +2699,8 @@ void main() {
     expect(round.externalOutgoingZat, 0);
     expect(round.hasExternalPayment, isTrue);
     expect(find.bySemanticsLabel('You send 0 TAZ'), findsOneWidget);
-    expect(find.text('Shielded payments'), findsOneWidget);
+    expect(find.text('Shielded payments'), findsNothing);
+    expect(find.byType(KindChip), findsNothing);
     expect(
       tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
       approvalLabel,
@@ -3703,15 +3737,30 @@ void main() {
           of: find.byKey(const ValueKey('review-headline-number')),
           matching: find.byType(RichText),
         );
-        final visible = number
+        final visibleLines = number
             .evaluate()
             .map(
               (e) => (e.widget as RichText).text.toPlainText(
                 includeSemanticsLabels: false,
               ),
             )
-            .join();
-        expect(visible, '$expected TAZ');
+            .toList();
+        expect(visibleLines, [expected, 'TAZ']);
+        final hero = tester.widget<AmountHero>(find.byType(AmountHero));
+        expect(hero.amount, expected);
+        expect(hero.unit, 'TAZ');
+        final valueLine = find.descendant(
+          of: find.byType(AmountHero),
+          matching: find.text(expected),
+        );
+        final unitLine = find.descendant(
+          of: find.byType(AmountHero),
+          matching: find.text('TAZ'),
+        );
+        expect(
+          tester.getTopLeft(unitLine).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(valueLine).dy),
+        );
         expect(
           tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
           'Slide to send $expected TAZ',
@@ -3827,8 +3876,7 @@ void main() {
           }
           final memo = find.byWidgetPredicate(
             (widget) =>
-                widget is IntentSummaryRow &&
-                widget.label == 'Message' &&
+                widget is ReviewMessageRow &&
                 widget.value ==
                     (expected.pool == SpendPool.transparent
                         ? ScreenCopy.noTransparentMemo

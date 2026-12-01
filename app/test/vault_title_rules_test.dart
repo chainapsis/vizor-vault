@@ -112,6 +112,7 @@ void main() {
       expect(p.size.height, greaterThan(52));
       expect(p.text.style!.fontFamily, 'Roboto');
       expect(p.text.style!.fontSize, 17);
+      expect(p.textScaler.scale(17), 34);
       expect(
         tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight,
         greaterThanOrEqualTo(p.size.height + 12 - .1),

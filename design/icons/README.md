@@ -32,3 +32,9 @@ generator verifies the resulting inventory after writing.
 The converter normalizes viewBoxes into a 24-unit square with proportional
 centering. It expands strokes and transforms with picosvg and resolves binary
 layer masks into filled paths before generating the platform outputs.
+
+
+`pool_shield.svg` and `pool_transparent.svg` retain Vizor Wallet's shield-Z and
+circle-Z signs (Apache-2.0), as supplied by the prototype's
+`lib/core/widgets/pool_badge.dart`. They are Flutter-only presentation assets;
+the verified review facts select the sign, never address-prefix inference.

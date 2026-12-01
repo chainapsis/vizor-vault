@@ -8,10 +8,9 @@ abstract final class VaultSpacing {
   static const sm = 12.0;
   static const md = 16.0;
   static const lg = 24.0;
-  static const compactInset = 16.0;
 
-  /// Shared mobile gutter from the approved Vizor language.
-  static double pageInset(double width) => compactInset;
+  /// Shared page gutter from the approved Vizor layout.
+  static double pageInset(double width) => lg;
 }
 
 abstract final class VaultSizing {
@@ -168,7 +167,7 @@ abstract final class VaultMotion {
   static const disclosure = Duration(milliseconds: 200);
   static const page = Duration(milliseconds: 220);
 
-  /// Card and scrim exit in sequence; the presentation wait cannot exceed them.
+  /// Bound the presentation wait independently of the visible fade duration.
   static final scanCardExit = page * 2;
   static const paperReveal = Duration(milliseconds: 1200);
   static const enter = Curves.easeOutCubic;

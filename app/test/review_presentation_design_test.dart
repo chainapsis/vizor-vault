@@ -12,9 +12,51 @@ import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 import 'support/approval_gesture.dart';
 import 'support/design_capture.dart';
 import 'support/transparent_operation_fixtures.dart';
+import 'support/spend_review_fixtures.dart';
+
+import 'package:vizor_vault/core/review/spend_review.dart';
+import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets('pool disclosure counts positive owned transparent output', (
+    tester,
+  ) async {
+    final facts = spendReviewFields('three-mixed-recipients');
+    facts['schema_version'] = 3;
+    facts['transparent_inputs'] = <Object>[];
+    final outputs = facts['outputs'] as List;
+    final transparent = outputs.cast<Map<String, dynamic>>().singleWhere(
+      (output) => output['pool'] == 'transparent',
+    );
+    transparent['role'] = 'owned_internal';
+    facts['external_payment_zat'] = 350000;
+    facts['external_debit_zat'] = 360000;
+    final review = SpendReview.fromVerifiedFacts(facts);
+    expect(review.transparentInputs, isEmpty);
+    expect(
+      review.paymentDestinations.every(
+        (output) => output.pool != SpendPool.transparent,
+      ),
+      isTrue,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: PaymentDetailsScreen(
+          review: review,
+          account: 'Public fixture vault',
+          moreDetails: const SizedBox.shrink(),
+          onBack: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 output is transparent'), findsOneWidget);
+    expect(find.text('Stays shielded'), findsNothing);
+    expect(find.byType(EditableText), findsNothing);
+  });
+
   for (final viewport in captureViewports) {
     testWidgets('route keeps full pool tags readable at ${viewport.name}', (
       tester,
@@ -146,10 +188,7 @@ void main() {
       (2100000000000000, '21000000'),
     ]) {
       for (final bold in [false, true]) {
-        for (final inset
-            in viewport.textScale > 1
-                ? [VaultSpacing.pageInset(viewport.size.width), 24.0]
-                : [VaultSpacing.pageInset(viewport.size.width)]) {
+        for (final inset in [VaultSpacing.pageInset(viewport.size.width)]) {
           testWidgets(
             'exact headline $amount bold=$bold inset=$inset at ${viewport.name}',
             (tester) async {
@@ -256,7 +295,11 @@ void main() {
                 hasLength(1),
                 reason: 'The complete numeric value is one visual line',
               );
-              expect(boxes.single.left, greaterThanOrEqualTo(0));
+              expect(
+                boxes.single.left,
+                greaterThanOrEqualTo(-.5),
+                reason: 'Selection rectangles include half the negative tracking at the line edge',
+              );
               expect(
                 paragraph.localToGlobal(Offset(boxes.single.right, 0)).dx,
                 lessThanOrEqualTo(rect.right),
@@ -264,7 +307,7 @@ void main() {
               );
               expect(
                 paragraph.localToGlobal(Offset(boxes.single.left, 0)).dx,
-                greaterThanOrEqualTo(rect.left),
+                greaterThanOrEqualTo(rect.left - .5),
               );
               final rich = tester.widget<RichText>(digits);
               TextStyle? numericStyle;
@@ -304,8 +347,7 @@ void main() {
               await captureDesignSurface(
                 tester,
                 boundaryKey: boundaryKey,
-                scenario:
-                    'numeric-headline-$amount${bold ? '-bold' : ''}${viewport.textScale > 1 && inset == 24 ? '-conservative' : ''}',
+                scenario: 'numeric-headline-$amount${bold ? '-bold' : ''}',
                 viewport: viewport,
                 primaryControls: [
                   'Cancel request',
@@ -317,8 +359,6 @@ void main() {
                   'exactAmount': expected,
                   'boldPreference': bold,
                   'pageInset': inset,
-                  'conservativeWidthControl':
-                      viewport.textScale > 1 && inset == 24,
                   'logicalHeadlineSize': fontSize,
                   'renderedHeadlineSize': renderedSize,
                   'renderedUnitSize': unitSize,

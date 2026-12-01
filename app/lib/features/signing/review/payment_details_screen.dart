@@ -1,12 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/review/spend_review.dart';
-import '../../../core/review/review_format.dart' show formatZat;
+import '../../../core/review/review_format.dart'
+    show formatZat, formatBlockHeight;
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/pool_badge.dart';
+import '../../../core/design/widgets/warn_mark.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import 'review_presentation.dart';
 import 'sapling_payment_chip.dart';
@@ -67,38 +70,45 @@ class PaymentDetailsScreen extends StatelessWidget {
         ? formatZat(value)
         : '${formatReviewZecAmount(value)} $unit';
 
-    final chip =
-        saplingChip ??
-        (move != null
-            ? const KindChip(label: 'Migration', icon: VaultIcons.layers)
-            : hasOneTimeInput
-            ? const KindChip(
-                label: ScreenCopy.oneTimeExperimentalChip,
-                icon: VaultIcons.experimental,
-                tone: ChipTone.warn,
-              )
-            : hasTransparent
-            ? const KindChip(
-                label: ScreenCopy.transparent,
-                icon: VaultIcons.warnFill,
-                tone: ChipTone.warn,
-              )
-            : const KindChip(
-                label: ScreenCopy.shieldedPayment,
-                icon: VaultIcons.shield,
-              ));
+    final publicRecipients = review.paymentDestinations
+        .where((output) => output.pool == SpendPool.transparent)
+        .length;
+    final allPublic =
+        publicRecipients > 0 &&
+        publicRecipients == review.paymentDestinations.length;
+    final publicOutputs = review.outputs
+        .where(
+          (output) =>
+              output.pool == SpendPool.transparent && output.amountZat > 0,
+        )
+        .length;
+    final kind = saplingChip != null
+        ? KindRow(saplingChip.label)
+        : move != null
+        ? const KindRow('Migration')
+        : hasOneTimeInput
+        ? const KindRow(ScreenCopy.oneTimeAddress, caveat: 'Experimental')
+        : publicRecipients > 0
+        ? KindRow(
+            allPublic ? ScreenCopy.transparent : 'Mixed',
+            caveat: '$publicRecipients transparent',
+          )
+        : const KindRow(ScreenCopy.shieldedPayment);
     return StepScaffold(
       title: ScreenCopy.transactionDetails,
       onBack: onBack,
       content: [
-        Center(child: chip),
-        const SizedBox(height: 28),
+        Section(children: [kind]),
+        sectionGap,
         if (sources.isNotEmpty || destinations.isNotEmpty) ...[
           Section(
             label: 'Pools',
             children: [
               Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -120,25 +130,35 @@ class PaymentDetailsScreen extends StatelessWidget {
                         for (final pool in destinations) _PoolTag(pool),
                       ],
                     ),
-                    if (!hasTransparent) ...[
-                      const SizedBox(height: 12),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(VaultIcons.okFill, size: 20, color: c.ok),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Stays shielded',
-                              style: t.callout.copyWith(
-                                color: c.ok,
-                                fontWeight: FontWeight.w600,
-                              ),
+                    const SizedBox(height: 12),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: hasTransparent
+                              ? const SizedBox.square(
+                                  dimension: 20,
+                                  child: Center(child: WarnMark(size: 17)),
+                                )
+                              : Icon(VaultIcons.okFill, size: 20, color: c.ok),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            !hasTransparent
+                                ? 'Stays shielded'
+                                : publicOutputs > 0
+                                ? '$publicOutputs ${publicOutputs == 1 ? 'output is' : 'outputs are'} transparent'
+                                : ScreenCopy.publicInputPrivacy,
+                            style: t.callout.copyWith(
+                              color: hasTransparent ? c.warnInk : c.ok,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -201,7 +221,7 @@ class PaymentDetailsScreen extends StatelessWidget {
         sectionGap,
         Section(
           label: ScreenCopy.expiry,
-          footer: "Vault can't see the current block height.",
+          footer: "Vizor Vault can't see the current block height.",
           children: [
             if (review.expiryHeight == 0)
               const DetailRow(
@@ -211,13 +231,19 @@ class PaymentDetailsScreen extends StatelessWidget {
             else
               DetailRow(
                 label: 'Expires at block',
-                value: '${review.expiryHeight}',
+                value: formatBlockHeight(review.expiryHeight),
               ),
           ],
         ),
         sectionGap,
         Section(
-          children: [DetailRow(label: ScreenCopy.accountLabel, value: account)],
+          children: [
+            DetailRow(
+              label: ScreenCopy.accountLabel,
+              value:
+                  '$account · ${review.network == SpendNetwork.testnet ? 'Testnet' : 'Mainnet'}',
+            ),
+          ],
         ),
         sectionGap,
         moreDetails,
@@ -254,8 +280,23 @@ class _PoolTag extends StatelessWidget {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        child: Text(_poolName(pool), style: context.type.callout),
+        padding: const EdgeInsets.fromLTRB(7, 4, 9, 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PoolIcon(shielded: pool != SpendPool.transparent),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                _poolName(pool),
+                style: context.type.callout.copyWith(
+                  color: c.ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

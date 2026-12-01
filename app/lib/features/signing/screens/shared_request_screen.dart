@@ -47,7 +47,7 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/widgets/vault_sheet.dart' show VaultSheetScope;
 import '../../../core/design/widgets/vault_icon.dart';
-import '../../../core/design/widgets/vault_status_title.dart';
+import '../../../core/design/widgets/balanced_text.dart';
 
 /// The single native-owned signing flow. QR callbacks never supply a review.
 class SharedRequestScreen extends StatefulWidget {
@@ -59,6 +59,7 @@ class SharedRequestScreen extends StatefulWidget {
     this.responsePlateKey,
     this.accountName = AccountDisplayName.defaultAccount0,
     this.walletName,
+    this.accountAvatar,
     this.isPassphraseWallet = false,
     this.cameraBuilder,
     this.presentationService,
@@ -77,6 +78,7 @@ class SharedRequestScreen extends StatefulWidget {
   final bool connectionWarningIgnored;
   final AccountDisplayName accountName;
   final String? walletName;
+  final Widget? accountAvatar;
   final bool isPassphraseWallet;
   final CameraBuilder? cameraBuilder;
   final QrPresentationClient? presentationService;
@@ -161,14 +163,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     Widget contents, {
     int? saplingMoveZat,
   }) async {
-    final network = review.network == SpendNetwork.testnet
-        ? ScreenCopy.zcashTestnet
-        : ScreenCopy.zcashMainnet;
     await _openBoundReviewPage(
       frozen,
       (onBack) => PaymentDetailsScreen(
         review: review,
-        account: '$_reviewWalletName · $network',
+        account: _reviewWalletName,
         saplingMoveZat: saplingMoveZat,
         moreDetails: VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.reviewSupportDetails,
@@ -816,9 +815,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             child: Scaffold(
               appBar: vaultAppBar(
                 context,
-                title: showingResponse || fidelityReview
-                    ? const SizedBox.shrink()
-                    : Text(pageTitle),
+                title: Text(
+                  showingResponse ? ScreenCopy.scanResponse : pageTitle,
+                ),
                 leading: showingReview && fidelityReview
                     ? VaultCloseButton(
                         padding: EdgeInsets.zero,
@@ -853,9 +852,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                           final contentPadding = EdgeInsets.fromLTRB(
                             inset,
                             showingResponse
-                                ? 12
+                                ? 16
                                 : showingReview && fidelityReview
-                                ? 6
+                                ? 16
                                 : 20,
                             inset,
                             showingResponse
@@ -870,7 +869,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                           final responseHeading = showingResponse
                               ? Column(
                                   children: [
-                                    Text(
+                                    BalancedText(
                                       votingRound != null && roundReview != null
                                           ? ScreenCopy.voteResponseStep(
                                               roundReview.roundIndex + 1,
@@ -879,23 +878,21 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                           : roundLabel ??
                                                 ScreenCopy.stepTwoOfTwo,
                                       textAlign: TextAlign.center,
-                                      style: context.type.callout.copyWith(
+                                      style: context.type.footnote.copyWith(
+                                        fontWeight: FontWeight.w600,
                                         color: context.secondaryText,
                                       ),
                                     ),
-                                    const SizedBox(height: 4),
-                                    VaultStatusTitle(
-                                      ScreenCopy.scanResponse,
-                                      textStyle: context.type.title,
-                                    ),
-                                    const SizedBox(height: 20),
+                                    SizedBox(height: qrFirst ? 20 : 34),
                                   ],
                                 )
                               : null;
                           return Center(
                             child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                maxWidth: VaultSizing.contentWidth,
+                              constraints: BoxConstraints(
+                                maxWidth: fidelityReview || showingResponse
+                                    ? double.infinity
+                                    : VaultSizing.contentWidth,
                               ),
                               child: ScrollAffordance(
                                 controller: _scroll,
@@ -1008,7 +1005,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                           ),
                                           const SizedBox(height: 20),
                                           if (qrFirst) responseHeading!,
-                                          Text(
+                                          BalancedText(
                                             controller.responseHasNextRound
                                                 ? ScreenCopy
                                                       .responseNextInstruction
@@ -1057,19 +1054,23 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               ),
                                             ),
                                         ] else if (showingReview) ...[
-                                          if (fidelityReview) ...[
-                                            Semantics(
-                                              header: true,
-                                              child: Text(
-                                                pageTitle,
-                                                textAlign: TextAlign.center,
-                                                style: context.type.title,
-                                              ),
+                                          if (votingRound != null &&
+                                              roundReview != null) ...[
+                                            BalancedText(
+                                              roundReview.roundCount > 1
+                                                  ? 'Voting power · Round ${roundReview.roundIndex + 1} of ${roundReview.roundCount}'
+                                                  : ScreenCopy.votingPower,
+                                              textAlign: TextAlign.center,
+                                              style: context.type.footnote
+                                                  .copyWith(
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
                                             ),
-                                            const SizedBox(height: 12),
+                                            const SizedBox(height: 8),
                                           ],
                                           ?widget.connectionWarning,
-                                          if (roundLabel != null ||
+                                          if ((roundLabel != null &&
+                                                  votingRound == null) ||
                                               (roundReview?.isPayment == true &&
                                                   roundReview!
                                                       .intermediates
@@ -1081,7 +1082,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               crossAxisAlignment:
                                                   CrossAxisAlignment.stretch,
                                               children: [
-                                                if (roundLabel != null)
+                                                if (roundLabel != null &&
+                                                    votingRound == null)
                                                   Text(
                                                     roundLabel,
                                                     style: Theme.of(context)
@@ -1148,6 +1150,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               kind: specialReview,
                                               round: roundReview!,
                                               walletName: _reviewWalletName,
+                                              accountAvatar:
+                                                  widget.accountAvatar,
                                               openDetails: () => unawaited(
                                                 _openSpecialReviewDetails(
                                                   frozen,

@@ -26,7 +26,7 @@ AppBar vaultAppBar(
   final style = context.type.headline.copyWith(
     color: Theme.of(context).colorScheme.onSurface,
   );
-  final titleWidth = (width - 136).clamp(0.0, width);
+  final titleWidth = (width - 116).clamp(0.0, width);
   final scaler = title is Text
       ? title.textScaler ?? MediaQuery.textScalerOf(context)
       : MediaQuery.textScalerOf(context);
@@ -42,7 +42,7 @@ AppBar vaultAppBar(
           locale: title.locale,
           softWrap: true,
           overflow: TextOverflow.visible,
-          textScaler: title.textScaler,
+          textScaler: scaler,
           semanticsLabel: title.semanticsLabel,
           semanticsIdentifier: title.semanticsIdentifier,
           textHeightBehavior: title.textHeightBehavior,
@@ -74,11 +74,11 @@ AppBar vaultAppBar(
       constraints: BoxConstraints(maxWidth: titleWidth),
       child: DefaultTextStyle.merge(style: style, child: headerTitle),
     ),
-    leadingWidth: 68,
+    leadingWidth: 58,
     leading: leading == null
         ? null
         : Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.only(left: 10),
             child: Center(
               child: SizedBox(
                 width: VaultSizing.iconTarget,
@@ -90,7 +90,7 @@ AppBar vaultAppBar(
     actions: trailing != null
         ? [trailing]
         : leading != null
-        ? const [SizedBox(width: 68)]
+        ? const [SizedBox(width: 58)]
         : null,
     toolbarHeight: (contentHeight + 12).clamp(52.0, double.infinity),
   );
@@ -103,7 +103,7 @@ class VaultCloseButton extends StatelessWidget {
     required this.onPressed,
     required this.label,
     required this.identifier,
-    this.padding = const EdgeInsets.only(right: 16),
+    this.padding = const EdgeInsets.only(right: 10),
   });
   final VoidCallback? onPressed;
   final String label, identifier;

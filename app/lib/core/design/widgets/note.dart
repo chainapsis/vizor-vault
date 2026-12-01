@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/theme.dart';
 import '../theme/vault_icons.dart';
 import 'badge_note.dart';
+import 'balanced_text.dart';
+import 'warn_mark.dart';
 
 enum NoteTone { info, ok, warn, danger }
 
@@ -25,11 +27,7 @@ class Note extends StatelessWidget {
     if (tone == NoteTone.warn) {
       return Semantics(
         liveRegion: true,
-        child: BadgeNote(
-          icon: icon ?? VaultIcons.warnLine,
-          text: text,
-          color: c.warnInk,
-        ),
+        child: BadgeNote(mark: const WarnMark(size: 24), text: text),
       );
     }
     final (Color bg, Color fg, IconData glyph) = switch (tone) {
@@ -55,7 +53,7 @@ class Note extends StatelessWidget {
             Icon(icon ?? glyph, size: 20, color: fg),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
+              child: BalancedText(
                 text,
                 style: context.type.callout.copyWith(color: c.ink),
               ),

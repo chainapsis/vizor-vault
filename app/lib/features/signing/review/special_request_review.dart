@@ -71,11 +71,13 @@ class SpecialRequestReview extends StatelessWidget {
     required this.round,
     required this.walletName,
     required this.openDetails,
+    this.accountAvatar,
   });
 
   final SpecialRequestKind kind;
   final NativeSigningRoundReview round;
   final String walletName;
+  final Widget? accountAvatar;
   final VoidCallback openDetails;
 
   @override
@@ -83,10 +85,6 @@ class SpecialRequestReview extends StatelessWidget {
     final vote = round.voting;
     final unit = round.network == SpendNetwork.testnet ? 'TAZ' : 'ZEC';
     if (vote != null) {
-      final eyebrow = round.roundCount > 1
-          ? 'Voting power · Round ${round.roundIndex + 1} of ${round.roundCount}'
-          : ScreenCopy.votingPower;
-      final from = 'From $walletName';
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -96,31 +94,15 @@ class SpecialRequestReview extends StatelessWidget {
                 '${ScreenCopy.votingPower} ${formatReviewZecAmount(vote.delegatedAmountZat)} $unit',
             excludeSemantics: true,
             child: AmountHero(
-              chip: const KindChip(label: 'Voting', icon: VaultIcons.vote),
-              eyebrow: eyebrow,
               amount: formatReviewZecAmount(vote.delegatedAmountZat),
               unit: unit,
             ),
           ),
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: from),
-                if (round.network == SpendNetwork.testnet)
-                  const TextSpan(text: ' · ${ScreenCopy.zcashTestnet}'),
-              ],
-            ),
-            key: const ValueKey('intent-from-alias'),
-            textAlign: TextAlign.center,
-            style: context.type.callout.copyWith(
-              color: context.colors.inkSecondary,
-            ),
-          ),
-          sectionGap,
+          const SizedBox(height: 24),
           Section(
             children: [
               DetailRow(
-                label: 'Voting key from Vizor',
+                label: 'Voting key from Vizor Wallet',
                 below: AddressBlock(
                   vote.hotkeyAddress,
                   semanticsLabel: ScreenCopy.delegationRecipientSemantics(
@@ -134,15 +116,26 @@ class SpecialRequestReview extends StatelessWidget {
           const Note(ScreenCopy.noFundsSent, tone: NoteTone.ok),
           sectionGap,
           Section(
-            footer: 'Round name and snapshot are from Vizor.',
+            footer: 'Round name and snapshot are from Vizor Wallet.',
             children: [
+              DetailRow(
+                label: 'Account',
+                value: walletName,
+                valueLeading: accountAvatar,
+              ),
+              const KindRow('Voting'),
+              if (round.network == SpendNetwork.testnet)
+                const DetailRow(
+                  label: 'Network',
+                  value: ScreenCopy.zcashTestnet,
+                ),
               DetailRow(
                 label: ScreenCopy.votingRoundLabel,
                 value: vote.roundName,
               ),
               DetailRow(
                 label: ScreenCopy.snapshotHeight,
-                value: '${vote.snapshotHeight}',
+                value: formatBlockHeight(vote.snapshotHeight),
               ),
             ],
           ),
@@ -207,7 +200,7 @@ class SpecialRequestReview extends StatelessWidget {
             ),
           ),
         ),
-        sectionGap,
+        const SizedBox(height: 24),
         if (kind == SpecialRequestKind.saplingToIronwood) ...[
           const VaultCautionCard(text: ScreenCopy.saplingToIronwoodPrivacy),
           sectionGap,

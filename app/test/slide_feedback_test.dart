@@ -7,8 +7,61 @@ import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'support/design_capture.dart';
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  testWidgets(
+    'foundation shimmer repeats without advancing approval and stops when hidden',
+    (tester) async {
+      final previous = SlideToApprove.debugDisableShimmer;
+      SlideToApprove.debugDisableShimmer = false;
+      addTearDown(() => SlideToApprove.debugDisableShimmer = previous);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      var approvals = 0;
+      var progress = 0.0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: false),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 342,
+                  child: SlideToApprove(
+                    foundationAppearance: true,
+                    binding: 'shimmer-facts',
+                    onProgressChanged: (value) => progress = value,
+                    onCompleted: () => approvals++,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.byKey(const ValueKey('slide-to-approve-shimmer')),
+        findsOneWidget,
+      );
+      expect(tester.hasRunningAnimations, isTrue);
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(tester.hasRunningAnimations, isTrue);
+      await tester.pump(const Duration(milliseconds: 2200));
+      expect(tester.hasRunningAnimations, isTrue);
+      expect(progress, 0);
+      expect(approvals, 0);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 3));
+      expect(tester.hasRunningAnimations, isFalse);
+      expect(progress, 0);
+      expect(approvals, 0);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(tester.hasRunningAnimations, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final variant in [
     (tone: ApprovalTone.signing, brightness: Brightness.light, alpha: .16),
     (tone: ApprovalTone.destructive, brightness: Brightness.light, alpha: .20),

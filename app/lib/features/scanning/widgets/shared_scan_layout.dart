@@ -508,303 +508,529 @@ class SharedScanViewport extends StatelessWidget {
     final statusSemantics = contextLabel == null
         ? semanticsMessage
         : ScreenCopy.scanSemantics(contextLabel!, semanticsMessage);
-    return SizedBox(
-      key: const ValueKey('scan-modal-card'),
-      width: width,
-      height: height,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ColoredBox(
-            key: const ValueKey('shared-scan-black-backing'),
-            color: fullScreen ? Colors.black : AppColors.darkBase,
-          ),
-          ExcludeSemantics(child: ExcludeFocus(child: camera)),
-          if (!fullScreen)
-            IgnorePointer(child: CustomPaint(painter: _ScanCardShade(window))),
-          if (completionVisual case final visual?)
+    return _RequestViewfinderMotion(
+      enabled: fullScreen && !addressViewfinder,
+      reading:
+          progress != null ||
+          verifying ||
+          completionVisual?.received == true ||
+          completionVisual?.verifyingOverlay == true,
+      builder: (motion) => SizedBox(
+        key: const ValueKey('scan-modal-card'),
+        width: width,
+        height: height,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
             ColoredBox(
-              key: const ValueKey('scan-completion-dim'),
-              color: (fullScreen ? Colors.black : AppColors.lightHeading)
-                  .withValues(alpha: .6 * visual.backdropProgress),
+              key: const ValueKey('shared-scan-black-backing'),
+              color: fullScreen ? Colors.black : AppColors.darkBase,
             ),
-          if (completionVisual == null && verifying)
-            const IgnorePointer(
-              child: ColoredBox(color: AppColors.cameraBusyShade),
-            ),
-          if (connectionWarningIgnored)
+            ExcludeSemantics(child: ExcludeFocus(child: camera)),
+            if (!fullScreen)
+              IgnorePointer(
+                child: CustomPaint(painter: _ScanCardShade(window)),
+              ),
+            if (completionVisual case final visual?)
+              ColoredBox(
+                key: const ValueKey('scan-completion-dim'),
+                color: (fullScreen ? Colors.black : AppColors.lightHeading)
+                    .withValues(alpha: .6 * visual.backdropProgress),
+              ),
+            if (completionVisual == null && verifying)
+              const IgnorePointer(
+                child: ColoredBox(color: AppColors.cameraBusyShade),
+              ),
+            if (connectionWarningIgnored)
+              Positioned(
+                top: insets.top + 12,
+                left: 24,
+                right: 24,
+                child: fullScreen
+                    ? _ViewfinderConnectionNote(style: warningStyle)
+                    : const VaultCautionCard(
+                        key: ValueKey('scan-connection-warning'),
+                        text: ScreenCopy.offlineWarningIgnored,
+                      ),
+              ),
             Positioned(
-              top: insets.top + 12,
-              left: 24,
-              right: 24,
-              child: fullScreen
-                  ? _ViewfinderConnectionNote(style: warningStyle)
-                  : const VaultCautionCard(
-                      key: ValueKey('scan-connection-warning'),
-                      text: ScreenCopy.offlineWarningIgnored,
-                    ),
-            ),
-          Positioned(
-            top: addressViewfinder
-                ? window.top - titleHeight - 28
-                : fullScreen
-                ? window.center.dy - titleHeight / 2
-                : titleTop,
-            left: headingInset,
-            right: headingInset,
-            child: Semantics(
-              identifier: VaultSemanticIds.scanViewfinderHeading,
-              label: title,
-              excludeSemantics: true,
-              header: true,
-              child: Text(title, textAlign: TextAlign.center, style: heading),
-            ),
-          ),
-          Positioned.fromRect(
-            rect: window,
-            child: IgnorePointer(
-              child: SizedBox.expand(
-                key: const ValueKey('scan-viewport-square'),
-                child: Opacity(
-                  key: const ValueKey('scan-completion-corners'),
-                  opacity: fullScreen || completionVisual == null
-                      ? 1
-                      : 1 - completionVisual!.backdropProgress,
-                  child: CustomPaint(
-                    painter: _ScanCardCorners(
-                      Offset.zero & window.size,
-                      color:
-                          !fullScreen &&
-                              completionVisual == null &&
-                              (mutedCorners || verifying)
-                          ? AppColors.lightControlOutline
-                          : Colors.white,
-                    ),
+              top: addressViewfinder
+                  ? window.top - titleHeight - 28
+                  : fullScreen
+                  ? window.center.dy - titleHeight / 2
+                  : titleTop,
+              left: headingInset,
+              right: headingInset,
+              child: motion.prompt(
+                Semantics(
+                  identifier: VaultSemanticIds.scanViewfinderHeading,
+                  label: title,
+                  excludeSemantics: true,
+                  header: true,
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: heading,
                   ),
                 ),
               ),
             ),
-          ),
-          if (!fullScreen &&
-              (completionVisual?.verifyingOverlay == true ||
-                  (completionVisual == null && verifying)))
             Positioned.fromRect(
               rect: window,
-              child: Center(
-                child: SizedBox.square(
-                  key: const ValueKey('shared-scan-verifying-indicator'),
-                  dimension: completionVisual == null ? 36 : 32,
-                  child: VaultMotion.reduced(context)
-                      ? const VaultIcon(
-                          VaultGlyph.hourglass,
-                          size: 32,
-                          color: Colors.white,
-                        )
-                      : const CircularProgressIndicator(
-                          color: Colors.white,
-                          backgroundColor: Color(0x66FFFFFF),
-                          strokeWidth: 2,
-                        ),
-                ),
-              ),
-            ),
-          Positioned(
-            top: statusTop,
-            left: 24,
-            right: 24,
-            height: math.max(1.0, statusBottom - statusTop),
-            child: Semantics(
-              container: true,
-              liveRegion: true,
-              label: statusSemantics,
-              value: showCameraGuidance && !addressViewfinder
-                  ? ScreenCopy.scanKeepCameraGuidance
-                  : null,
-              child: ExcludeSemantics(
-                child: ClipRect(
-                  child: SingleChildScrollView(
-                    key: const ValueKey('scan-status-scroll'),
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Column(
-                      children: [
-                        if (contextLabel != null) ...[
-                          Text(
-                            contextLabel!,
-                            key: const ValueKey('shared-scan-context-slot'),
-                            style: status,
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        if (fullScreen && effectiveProgress != null) ...[
-                          ScanProgressBar(
-                            key: const ValueKey('scan-progress-follower'),
-                            progress: effectiveProgress!,
-                            width: window.width,
-                            strokeWidth: progressStrokeWidth,
-                            onProgressComplete: onProgressComplete,
-                          ),
-                          const SizedBox(height: 14),
-                          if (statusLabel == ScreenCopy.checkingRequest ||
-                              statusLabel == ScreenCopy.checkingAddress)
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SizedBox.square(
-                                  key: const ValueKey(
-                                    'shared-scan-verifying-indicator',
-                                  ),
-                                  dimension: 16,
-                                  child: VaultMotion.reduced(context)
-                                      ? const VaultIcon(
-                                          VaultGlyph.hourglass,
-                                          size: 16,
-                                          color: Colors.white70,
-                                        )
-                                      : const CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Colors.white70,
-                                        ),
-                                ),
-                                const SizedBox(width: 10),
-                                Flexible(
-                                  child: Text(
-                                    addressViewfinder
-                                        ? ScreenCopy.checkingAddress
-                                        : '${ScreenCopy.checkingRequest}…',
-                                    style: viewfinderStatusStyle,
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              ],
-                            )
-                          else if (fragmentCounts case final count?
-                              when count.received < count.expected)
-                            Text(
-                              '${count.received} of ${count.expected} parts',
-                              style: viewfinderStatusStyle,
-                              textAlign: TextAlign.center,
-                            )
-                          else
-                            Text(
-                              label,
-                              style: viewfinderStatusStyle,
-                              textAlign: TextAlign.center,
-                            ),
-                        ] else if (fullScreen && viewfinderNotice)
-                          Text(
-                            message,
-                            style: viewfinderStatusStyle,
-                            textAlign: TextAlign.center,
-                          )
-                        else if (!fullScreen && completionVisual == null)
-                          Text(
-                            label,
-                            key: const ValueKey('shared-scan-message-slot'),
-                            style: status,
-                            textAlign: TextAlign.center,
-                          )
-                        else if (!fullScreen)
-                          AnimatedSwitcher(
-                            key: const ValueKey('shared-scan-message-slot'),
-                            duration: VaultMotion.reduced(context)
-                                ? Duration.zero
-                                : const Duration(milliseconds: 140),
-                            child: Text(
-                              label,
-                              key: ValueKey(label),
-                              style: status,
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        if (!fullScreen && effectiveProgress != null)
-                          Text(
-                            '$displayPercent%',
-                            key: const ValueKey('shared-scan-progress-percent'),
-                            style: status,
-                          ),
-                        if (!fullScreen && effectiveProgress != null) ...[
-                          const SizedBox(height: 16),
-                          ScanProgressBar(
-                            key: const ValueKey('scan-progress-follower'),
-                            progress: effectiveProgress!,
-                            strokeWidth: progressStrokeWidth,
-                            onProgressComplete: onProgressComplete,
-                          ),
-                        ],
-                        if (showCameraGuidance && !fullScreen) ...[
-                          const SizedBox(height: 12),
-                          const Text(
-                            ScreenCopy.scanKeepCameraGuidance,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontFamily: 'Geist',
-                              fontSize: 16,
-                              height: 22 / 16,
-                              fontWeight: FontWeight.w500,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                        ?extraActions,
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          if (torchControl != null)
-            Positioned(top: controlsTop - 2, left: 28, child: torchControl!),
-          if (fullScreen)
-            Positioned(
-              top: controlsTop - safetyHeight - 16,
-              left: 24,
-              right: 24,
-              child: Text(
-                safety,
-                textAlign: TextAlign.center,
-                style: safetyStyle,
-              ),
-            ),
-          if (closeControl != null)
-            Positioned(
-              top: addressViewfinder ? insets.top + 4 : controlsTop,
-              left: addressViewfinder
-                  ? 12
-                  : fullScreen
-                  ? window.left
-                  : width < 340
-                  ? 76
-                  : 90,
-              right: addressViewfinder
-                  ? null
-                  : fullScreen
-                  ? width - window.right
-                  : width < 340
-                  ? 76
-                  : 90,
-              child: Center(
-                child: IconTheme(
-                  data: const IconThemeData(color: Colors.white),
-                  child: Theme(
-                    data: Theme.of(context).copyWith(
-                      iconButtonTheme: IconButtonThemeData(
-                        style: IconButton.styleFrom(
-                          foregroundColor: Colors.white,
+              child: IgnorePointer(
+                child: SizedBox.expand(
+                  key: const ValueKey('scan-viewport-square'),
+                  child: motion.brackets(
+                    Opacity(
+                      key: const ValueKey('scan-completion-corners'),
+                      opacity: fullScreen || completionVisual == null
+                          ? 1
+                          : 1 - completionVisual!.backdropProgress,
+                      child: CustomPaint(
+                        painter: _ScanCardCorners(
+                          Offset.zero & window.size,
+                          color:
+                              !fullScreen &&
+                                  completionVisual == null &&
+                                  (mutedCorners || verifying)
+                              ? AppColors.lightControlOutline
+                              : Colors.white,
                         ),
                       ),
                     ),
-                    child: fullScreen && !addressViewfinder
-                        ? SizedBox(width: window.width, child: closeControl!)
-                        : closeControl!,
                   ),
                 ),
               ),
             ),
-        ],
+            if (!fullScreen &&
+                (completionVisual?.verifyingOverlay == true ||
+                    (completionVisual == null && verifying)))
+              Positioned.fromRect(
+                rect: window,
+                child: Center(
+                  child: SizedBox.square(
+                    key: const ValueKey('shared-scan-verifying-indicator'),
+                    dimension: completionVisual == null ? 36 : 32,
+                    child: VaultMotion.reduced(context)
+                        ? const VaultIcon(
+                            VaultGlyph.hourglass,
+                            size: 32,
+                            color: Colors.white,
+                          )
+                        : const CircularProgressIndicator(
+                            color: Colors.white,
+                            backgroundColor: Color(0x66FFFFFF),
+                            strokeWidth: 2,
+                          ),
+                  ),
+                ),
+              ),
+            Positioned(
+              top: statusTop,
+              left: 24,
+              right: 24,
+              height: math.max(1.0, statusBottom - statusTop),
+              child: Semantics(
+                container: true,
+                liveRegion: true,
+                label: statusSemantics,
+                value: showCameraGuidance && !addressViewfinder
+                    ? ScreenCopy.scanKeepCameraGuidance
+                    : null,
+                child: ExcludeSemantics(
+                  child: ClipRect(
+                    child: SingleChildScrollView(
+                      key: const ValueKey('scan-status-scroll'),
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Column(
+                        children: [
+                          if (contextLabel != null) ...[
+                            Text(
+                              contextLabel!,
+                              key: const ValueKey('shared-scan-context-slot'),
+                              style: status,
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                          if (fullScreen && effectiveProgress != null) ...[
+                            ScanProgressBar(
+                              key: const ValueKey('scan-progress-follower'),
+                              progress: effectiveProgress!,
+                              width: window.width,
+                              strokeWidth: progressStrokeWidth,
+                              onProgressComplete: onProgressComplete,
+                            ),
+                            const SizedBox(height: 14),
+                            if (statusLabel == ScreenCopy.checkingRequest ||
+                                statusLabel == ScreenCopy.checkingAddress)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox.square(
+                                    key: const ValueKey(
+                                      'shared-scan-verifying-indicator',
+                                    ),
+                                    dimension: 16,
+                                    child: VaultMotion.reduced(context)
+                                        ? const VaultIcon(
+                                            VaultGlyph.hourglass,
+                                            size: 16,
+                                            color: Colors.white70,
+                                          )
+                                        : const CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white70,
+                                          ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      addressViewfinder
+                                          ? ScreenCopy.checkingAddress
+                                          : '${ScreenCopy.checkingRequest}…',
+                                      style: viewfinderStatusStyle,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            else if (fragmentCounts case final count?
+                                when count.received < count.expected)
+                              Text(
+                                '${count.received} of ${count.expected} parts',
+                                style: viewfinderStatusStyle,
+                                textAlign: TextAlign.center,
+                              )
+                            else
+                              Text(
+                                label,
+                                style: viewfinderStatusStyle,
+                                textAlign: TextAlign.center,
+                              ),
+                          ] else if (fullScreen && viewfinderNotice)
+                            Text(
+                              message,
+                              style: viewfinderStatusStyle,
+                              textAlign: TextAlign.center,
+                            )
+                          else if (!fullScreen && completionVisual == null)
+                            Text(
+                              label,
+                              key: const ValueKey('shared-scan-message-slot'),
+                              style: status,
+                              textAlign: TextAlign.center,
+                            )
+                          else if (!fullScreen)
+                            AnimatedSwitcher(
+                              key: const ValueKey('shared-scan-message-slot'),
+                              duration: VaultMotion.reduced(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 140),
+                              child: Text(
+                                label,
+                                key: ValueKey(label),
+                                style: status,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          if (!fullScreen && effectiveProgress != null)
+                            Text(
+                              '$displayPercent%',
+                              key: const ValueKey(
+                                'shared-scan-progress-percent',
+                              ),
+                              style: status,
+                            ),
+                          if (!fullScreen && effectiveProgress != null) ...[
+                            const SizedBox(height: 16),
+                            ScanProgressBar(
+                              key: const ValueKey('scan-progress-follower'),
+                              progress: effectiveProgress!,
+                              strokeWidth: progressStrokeWidth,
+                              onProgressComplete: onProgressComplete,
+                            ),
+                          ],
+                          if (showCameraGuidance && !fullScreen) ...[
+                            const SizedBox(height: 12),
+                            const Text(
+                              ScreenCopy.scanKeepCameraGuidance,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontFamily: 'Geist',
+                                fontSize: 16,
+                                height: 22 / 16,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                          ?extraActions,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (torchControl != null)
+              Positioned(top: controlsTop - 2, left: 28, child: torchControl!),
+            if (fullScreen)
+              Positioned(
+                top: controlsTop - safetyHeight - 16,
+                left: 24,
+                right: 24,
+                child: motion.footer(
+                  Text(safety, textAlign: TextAlign.center, style: safetyStyle),
+                ),
+              ),
+            if (closeControl != null)
+              Positioned(
+                top: addressViewfinder ? insets.top + 4 : controlsTop,
+                left: addressViewfinder
+                    ? 12
+                    : fullScreen
+                    ? window.left
+                    : width < 340
+                    ? 76
+                    : 90,
+                right: addressViewfinder
+                    ? null
+                    : fullScreen
+                    ? width - window.right
+                    : width < 340
+                    ? 76
+                    : 90,
+                child: motion.footer(
+                  Center(
+                    child: IconTheme(
+                      data: const IconThemeData(color: Colors.white),
+                      child: Theme(
+                        data: Theme.of(context).copyWith(
+                          iconButtonTheme: IconButtonThemeData(
+                            style: IconButton.styleFrom(
+                              foregroundColor: Colors.white,
+                            ),
+                          ),
+                        ),
+                        child: fullScreen && !addressViewfinder
+                            ? SizedBox(
+                                width: window.width,
+                                child: closeControl!,
+                              )
+                            : closeControl!,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
+  }
+}
+
+/// Public viewfinder decoration only. Real scan progress drives reading;
+/// this clock never admits capture, advances verification or closes an owner.
+class _RequestViewfinderMotion extends StatefulWidget {
+  const _RequestViewfinderMotion({
+    required this.enabled,
+    required this.reading,
+    required this.builder,
+  });
+
+  final bool enabled, reading;
+  final Widget Function(_RequestViewfinderMotionState motion) builder;
+
+  @override
+  State<_RequestViewfinderMotion> createState() =>
+      _RequestViewfinderMotionState();
+}
+
+class _RequestViewfinderMotionState extends State<_RequestViewfinderMotion>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  static const _entranceDuration = Duration(milliseconds: 800);
+  static const _brackets = Interval(.1, .72, curve: VaultMotion.easeOut);
+  late final _entry = AnimationController(
+    vsync: this,
+    duration: _entranceDuration,
+    animationBehavior: AnimationBehavior.preserve,
+    value: widget.enabled ? 0 : 1,
+  )..addStatusListener(_entryStatus);
+  late final _breathe = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+    animationBehavior: AnimationBehavior.preserve,
+  );
+  late final _lock = AnimationController(
+    vsync: this,
+    duration: VaultMotion.base,
+    animationBehavior: AnimationBehavior.preserve,
+  );
+  bool _active = true, _ticking = true, _still = false, _breathing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _active = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _still = VaultMotion.reduced(context);
+    _ticking = TickerMode.valuesOf(context).enabled;
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RequestViewfinderMotion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.enabled != oldWidget.enabled ||
+        widget.reading != oldWidget.reading) {
+      _sync();
+    }
+  }
+
+  void _stop() {
+    _entry.stop();
+    _breathe.stop();
+    _lock.stop();
+    _breathing = false;
+  }
+
+  void _sync() {
+    if (!widget.enabled) {
+      _stop();
+      _entry.value = 1;
+      return;
+    }
+    if (!_active || !_ticking) {
+      _stop();
+      return;
+    }
+    if (!_entry.isCompleted && !_entry.isAnimating) _entry.forward();
+    if (_still) {
+      _breathe.stop();
+      _breathe.value = 0;
+      _lock.stop();
+      _lock.value = widget.reading ? 1 : 0;
+      _breathing = false;
+    } else if (widget.reading) {
+      if (_breathing) {
+        _breathe.stop();
+        _breathing = false;
+      }
+      if (_breathe.value > 0 && !_breathe.isAnimating) {
+        _breathe.animateBack(
+          0,
+          duration: VaultMotion.base,
+          curve: VaultMotion.easeOut,
+        );
+      }
+      if (!_lock.isCompleted && !_lock.isAnimating) _lock.forward();
+    } else {
+      _lock.stop();
+      _lock.value = 0;
+      if (_entry.isCompleted && !_breathing) {
+        _breathing = true;
+        _breathe.repeat(reverse: true);
+      }
+    }
+  }
+
+  void _entryStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) _sync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    _sync();
+  }
+
+  @override
+  void didChangeAccessibilityFeatures() {
+    if (!mounted) return;
+    setState(() {
+      _still = VaultMotion.reduced(context);
+      _sync();
+    });
+  }
+
+  Widget brackets(Widget child) => !widget.enabled
+      ? child
+      : RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: Listenable.merge([_entry, _breathe, _lock]),
+            child: child,
+            builder: (context, child) {
+              final entry = _brackets.transform(_entry.value);
+              final settle = _still ? 1.0 : 1.15 - .15 * entry;
+              final pulse = _still
+                  ? 1.0
+                  : 1 + .02 * Curves.easeInOut.transform(_breathe.value);
+              final closeIn = _still
+                  ? 1.0
+                  : 1 - .05 * VaultMotion.easeOut.transform(_lock.value);
+              return Opacity(
+                key: const ValueKey('scan-viewfinder-bracket-opacity'),
+                opacity: entry,
+                child: Transform.scale(
+                  key: const ValueKey('scan-viewfinder-bracket-scale'),
+                  scale: settle * pulse * closeIn,
+                  child: child,
+                ),
+              );
+            },
+          ),
+        );
+
+  Widget prompt(Widget child) => _fade(child, delay: 260, length: 380, rise: 6);
+
+  Widget footer(Widget child) =>
+      _fade(child, delay: 320, length: 400, rise: 12);
+
+  Widget _fade(
+    Widget child, {
+    required int delay,
+    required int length,
+    required double rise,
+  }) => !widget.enabled
+      ? child
+      : AnimatedBuilder(
+          animation: _entry,
+          child: child,
+          builder: (context, child) {
+            final progress = Interval(
+              delay / 800,
+              (delay + length) / 800,
+              curve: VaultMotion.easeOut,
+            ).transform(_entry.value);
+            return Opacity(
+              opacity: progress,
+              alwaysIncludeSemantics: true,
+              child: Transform.translate(
+                offset: Offset(0, _still ? 0 : rise * (1 - progress)),
+                child: child,
+              ),
+            );
+          },
+        );
+
+  @override
+  Widget build(BuildContext context) => widget.builder(this);
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _entry.dispose();
+    _breathe.dispose();
+    _lock.dispose();
+    super.dispose();
   }
 }
 
