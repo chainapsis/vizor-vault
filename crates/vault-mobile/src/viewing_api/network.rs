@@ -14,6 +14,8 @@ static ACTIVATION_EPOCH: AtomicU64 = AtomicU64::new(1);
 static NETWORK_GATE: RwLock<()> = RwLock::new(());
 
 thread_local! {
+    // Clippy 0.1.97 falsely flags this already-const initializer on Android, reproduced without Vault.
+    #[allow(clippy::missing_const_for_thread_local)]
     static ENTRY_DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
