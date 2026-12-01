@@ -16,7 +16,9 @@ colors:
   primary: "#2E3232"
   primary-pressed: "#862D4E"
   on-primary: "#EBEBEB"
+  on-primary-pressed: "#F7F7F7"
   accent: "#A83861"
+  accent-ink: "#A83861"
   accent-soft: "#F6EBEF"
   ok: "#007F49"
   ok-soft: "#3BD38B26"
@@ -58,7 +60,7 @@ components:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.on-primary}"
     typography: "{typography.headline}"
-  primary-button-pressed: {backgroundColor: "{colors.primary-pressed}", textColor: "{colors.surface}"}
+  primary-button-pressed: {backgroundColor: "{colors.primary-pressed}", textColor: "{colors.on-primary-pressed}"}
   secondary-button: {backgroundColor: "{colors.surface-sunken}", textColor: "{colors.ink}"}
   secondary-button-pressed: {backgroundColor: "{colors.surface-pressed}", textColor: "{colors.ink}"}
   button-disabled: {backgroundColor: "{colors.surface-sunken}", textColor: "{colors.ink-secondary}"}
@@ -67,11 +69,10 @@ components:
   settings-row-pressed: {backgroundColor: "{colors.surface-sunken}"}
   name-card: {backgroundColor: "{colors.dark-card}", textColor: "{colors.on-dark-card}"}
   result-positive: {backgroundColor: "{colors.ok-soft}", height: 72px, width: 72px}
-  result-caution: {backgroundColor: "{colors.warn-soft}", height: 72px, width: 72px}
+  result-caution: {backgroundColor: "{colors.warn}", height: 72px, width: 72px}
   result-danger: {backgroundColor: "{colors.danger-soft}", height: 72px, width: 72px}
   result-neutral: {backgroundColor: "{colors.surface-sunken}", height: 72px, width: 72px}
   group-divider: {backgroundColor: "{colors.hairline}", height: 0.5px}
-  avatar-placement-hint: {textColor: "{colors.ink-tertiary}"}
   text-field:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.ink}"
@@ -94,16 +95,15 @@ and [QR transport](docs/QR_TRANSPORT.md).
 
 Use the semantic role for its surface and state. Grouped pages lift cards off
 the page ground. Recessed wells hold secondary controls or exact values.
-Primary actions use the primary fill and on-primary ink, with light ink on the
-crimson pressed fill. Accent highlights guidance such as the seed phrase
-protection badge. Pair status ink and its soft surface with an icon or
-explicit status text. Use the dedicated
-danger role for PIN errors, wait states and wallet removal. Draw QR modules in
-black on a white plate in either theme.
+Primary actions use the primary fill and on-primary ink. On press, use the
+crimson fill and on-primary-pressed ink. Accent highlights guidance such as
+the seed phrase protection badge. Pair status colors with an icon or explicit
+status text. Use the dedicated danger role for PIN errors, wait states and
+wallet removal. Draw QR modules in black on a white plate in either theme.
 
 ## Themes
 
-Front matter gives the light values. Dark mode changes the following semantic
+Front matter gives the light values. The table gives the corresponding dark
 values. Match system bar content to the displayed surface, including native
 overlays and pages without an app bar.
 
@@ -115,11 +115,13 @@ overlays and pages without an app bar.
 | Primary ink | `#FFFFFF` | Pressed Settings row (sunken surface) | `#2D3232` |
 | Secondary ink | `#A3A4A4` | Tertiary ink | `#858686` |
 | Hairline | `#2D3232` | Dark card | `#393E3E` |
-| On dark card | `#F7F7F7` | Primary action | `#F7F7F7` |
-| On primary | `#1B1F1F` | Pressed primary | `#862D4E` |
-| Accent | `#CF92A8` | Soft accent | `#32111D` |
+| On dark card | `#F7F7F7` | Primary fill | `#F7F7F7` |
+| On primary | `#1B1F1F` | Pressed primary fill | `#862D4E` |
+| On pressed primary | `#F7F7F7` | Accent | `#C4476F` |
+| Accent ink | `#CF92A8` | Soft accent | `#32111D` |
 | Positive | `#3BD38B` | Soft positive | `#0DC87D26` |
-| Caution | `#CD9F64` | Soft caution | `#36251A` |
+| Caution fill | `#F0BF5E` | Caution ink | `#EFC66E` |
+| On caution | `#141818` | Soft caution | `#3A2E12` |
 | Danger | `#C06ECE` | Soft danger | `#2F133A` |
 
 Use the canvas for the launch surface on both platforms (`#F7F7F7` in light
@@ -130,9 +132,10 @@ Android adaptive launcher icon uses a fixed `#151515` background behind its mark
 
 ## Typography
 
-Use SF Pro on iOS and Roboto on Android. On iOS the Flutter scale uses the
-system Display face for display, title, title2 and keypad, and the system Text
-face for the other roles. Use display for brand moments, title for screen
+Use Young Serif Medium for the display roles. Use SF Pro on iOS and Roboto on
+Android for the system roles. On iOS the Flutter scale uses the system Display
+face for title, title2 and keypad, and the system Text face for headlines,
+body and supporting text. Use display for brand moments, title for screen
 headings and title2 for result and card headings. Headline is the action and
 emphasis role. Body is the reading role. Callout, footnote and caption are the
 supporting roles at a base size of 16. Native secret surfaces match the size
