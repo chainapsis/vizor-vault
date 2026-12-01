@@ -2280,8 +2280,11 @@ class RecoveryInstrumentation : Instrumentation() {
         val transitionTrace = org.json.JSONArray()
         val transitionEvents = mutableSetOf<Triple<String, Int, Int>>()
         val transitionStartedAt = SystemClock.elapsedRealtime()
+        var alignmentHops = 0
         signingRoundFrameCaptureProgress = progress
             .put("frameCount", total)
+            .put("alignmentHopLimit", total)
+            .put("alignmentHops", alignmentHops)
             .put("attempts", captureAttempts)
             .put("transitionTrace", transitionTrace)
             .put("transitionTraceTruncated", false)
@@ -2336,6 +2339,11 @@ class RecoveryInstrumentation : Instrumentation() {
             try {
                 await {
                     val observed = current()
+                    if (observed != null) {
+                        check(observed.second == total && observed.first in 1..total) {
+                            "Unexpected signing-round response ordinal or count"
+                        }
+                    }
                     lastObserved = observed?.let { it.first to it.second }
                     observed?.let { it.first == expectedOrdinal && it.second == total } == true
                 }
@@ -2344,32 +2352,58 @@ class RecoveryInstrumentation : Instrumentation() {
                 traceTransition("$event-await-observed", lastObserved, expectedOrdinal, transition, captureIndex, completed)
             }
         }
+        fun pausedWitness(): Boolean =
+            flutterNode(FlutterControlId.QR_PLAY, action = true) != null &&
+                flutterNode(FlutterControlId.QR_PAUSE) == null
+
+        fun alignOrdinal(
+            event: String,
+            expectedOrdinal: Int,
+            captureIndex: Int = 0,
+        ): Triple<Int, Int, AccessibilityNodeInfo> {
+            check(expectedOrdinal in 1..total)
+            stage = "signing-round capture $event align expected=$expectedOrdinal count=$total captureIndex=$captureIndex"
+            traceTransition("$event-align-enter", observeOrdinal(), expectedOrdinal,
+                transition = alignmentHops, captureIndex = captureIndex)
+            while (true) {
+                check(total == 1 || pausedWitness()) { "Signing-round QR is not paused" }
+                val observed = current() ?: error("Missing paused signing-round response ordinal")
+                check(observed.second == total && observed.first in 1..total) {
+                    "Unexpected signing-round response ordinal or count"
+                }
+                if (observed.first == expectedOrdinal) return observed
+                // Share the original one-cycle normalization allowance across
+                // the whole response, including any rejected capture retry.
+                check(total > 1 && alignmentHops < total) {
+                    "Signing-round response alignment hop budget exhausted"
+                }
+                val transition = alignmentHops++
+                progress.put("alignmentHops", alignmentHops)
+                val next = if (observed.first == total) 1 else observed.first + 1
+                traceTransition("$event-next-before", observed.first to observed.second, next,
+                    transition = transition, captureIndex = captureIndex)
+                clickFlutter(FlutterControlId.QR_NEXT_FRAME)
+                traceTransition("$event-next-returned", observeOrdinal(), next,
+                    transition = transition, captureIndex = captureIndex)
+                awaitOrdinal(event, next, transition = transition, captureIndex = captureIndex)
+            }
+        }
+
         if (total > 1) {
             traceTransition("pause-before", observeOrdinal())
             clickFlutter(FlutterControlId.QR_PAUSE)
+            await { pausedWitness() }
             traceTransition("pause-returned", observeOrdinal())
-            var transitions = 0
-            while (current()?.first != 1 && transitions < total) {
-                val observed = current() ?: error("Missing paused signing-round response ordinal")
-                val ordinal = observed.first
-                val next = if (ordinal == total) 1 else ordinal + 1
-                traceTransition("normalize-next-before", ordinal to observed.second, next, transitions)
-                clickFlutter(FlutterControlId.QR_NEXT_FRAME)
-                traceTransition("normalize-next-returned", observeOrdinal(), next, transitions)
-                awaitOrdinal("normalize", next, transition = transitions)
-                transitions += 1
-            }
-            check(current()?.let { it.first to it.second } == (1 to total))
         }
+        alignOrdinal("normalize", 1)
 
         mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
         try {
             for (index in 1..total) {
-                awaitOrdinal("capture-index", index, captureIndex = index)
                 val expectedFrame = expected.getString(index - 1)
                 var matched: JSONObject? = null
                 for (attemptIndex in 0 until 30) {
-                    val observedBefore = checkNotNull(current())
+                    val observedBefore = alignOrdinal("capture-index", index, captureIndex = index)
                     check(observedBefore.first == index && observedBefore.second == total)
                     val node = observedBefore.third
                     check(node.isVisibleToUser)
