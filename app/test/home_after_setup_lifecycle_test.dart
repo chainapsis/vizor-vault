@@ -140,7 +140,8 @@ void main() {
         return RecoveryOutcome.completed;
       };
       await rig.app.launchRecovery(RecoveryMode.create);
-      await t.pumpAndSettle();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 100));
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(rig.app.homeIntroductionPending, isTrue);
       rig.app.onLifecycle(AppLifecycleState.hidden);

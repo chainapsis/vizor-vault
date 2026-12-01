@@ -9,6 +9,10 @@ import 'package:vizor_vault/core/design/widgets/ascii_field.dart';
 
 import 'support/material_symbols_test_font.dart';
 
+import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
+import 'package:vizor_vault/features/home/widgets/lock_skeleton.dart';
+import 'package:vizor_vault/features/home/widgets/key_lane.dart';
+
 /// Existing presentation fixtures describe Testnet, after a native activation.
 /// This host-only precondition neither changes the app's Mainnet startup nor
 /// authenticates custody. Runtime-network tests explicitly exercise both states;
@@ -38,5 +42,11 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   await loadMaterialSymbolsTestFont();
   LiquidMetal.debugDisableMotion = true;
   AsciiField.debugDisableMotion = true;
+  LockSkeleton.debugDisableMotion = true;
+  KeyLane.debugDisableMotion = true;
+  // flutter_tester cannot render Flutter GPU. Runtime captures exercise the
+  // real model; host widgets exercise the explicitly supported visual failure.
+  PadlockPreload.debugLoad = () =>
+      Future.error(StateError('No host Flutter GPU'));
   await testMain();
 }

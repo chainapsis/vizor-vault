@@ -6166,17 +6166,14 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun dismissHomeIntroduction() {
         await {
-            flutterNode(FlutterControlId.HOME_CONNECTION_WARNING, action = true) != null ||
+            homeConnectionRemediationIsOpen() ||
+                flutterNode(FlutterControlId.HOME_CONNECTION_WARNING, action = true) != null ||
                 flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION, action = true) != null ||
                 flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) != null
         }
         // Predicates run on the app main thread. Drive UI actions outside
         // them so Flutter can render the existing remediation sheet.
-        if (flutterNode(FlutterControlId.HOME_CONNECTION_WARNING, action = true) != null) {
-            clickFlutter(FlutterControlId.HOME_CONNECTION_WARNING)
-            awaitFlutterActions(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING)
-            clickFlutter(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING)
-        }
+        handleHomeConnectionWarningIfPresent()
         await {
             flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION, action = true) != null ||
                 flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) != null
@@ -6187,6 +6184,25 @@ class RecoveryInstrumentation : Instrumentation() {
             await { flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION) == null }
         }
     }
+
+    private fun handleHomeConnectionWarningIfPresent(): Boolean {
+        if (homeConnectionRemediationIsOpen()) {
+            // Ignore may be below the sheet viewport; the shared click actor
+            // scrolls it into view rather than requiring it to start clickable.
+            clickFlutter(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING)
+            return true
+        }
+        if (flutterNode(FlutterControlId.HOME_CONNECTION_WARNING, action = true) != null) {
+            clickFlutter(FlutterControlId.HOME_CONNECTION_WARNING)
+            clickFlutter(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING)
+            return true
+        }
+        return false
+    }
+
+    private fun homeConnectionRemediationIsOpen(): Boolean =
+        flutterNode(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING) != null ||
+            flutterNode("This phone now")?.let(::isVisibleAccessibilityNode) == true
 
     /** Done returns directly to a clean Home with its primary scan action usable. */
     private fun completeResponseToUsableHome() {
@@ -8687,10 +8703,18 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun clickFlutter(ids: List<FlutterControlRole>) {
+        if (ids.any { it in setOf(FlutterControlId.ACTION_SCAN_REQUEST,
+                FlutterControlId.HOME_CONNECT_WALLET, FlutterControlId.HOME_SHOW_MY_ADDRESS) } &&
+            handleHomeConnectionWarningIfPresent()) {
+            dismissHomeIntroduction()
+        }
         stage = "Flutter action: ${ids.joinToString(" or ") { it.value }}"
         repeat(40) {
-            val node = ids.firstNotNullOfOrNull { flutterNode(it, action = true) }
-            if (node != null && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            val target = ids.firstNotNullOfOrNull { id ->
+                flutterNode(id, action = true)?.let { id to it }
+            }
+            if (target != null && target.second.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                if (target.first == FlutterControlId.ACTION_SCAN_REQUEST) completeHomeUnlockIfPresented()
                 Thread.sleep(150)
                 return
             }
@@ -8720,6 +8744,32 @@ class RecoveryInstrumentation : Instrumentation() {
         uiAutomation.rootInActiveWindow?.let(::inspect)
         stage = "$stage / found=${found != null} clickable=${found?.isClickable} enabled=${found?.isEnabled} visible=${found?.isVisibleToUser} bounds=$bounds candidates=$candidates"
         error("Flutter action unavailable")
+    }
+
+    private fun completeHomeUnlockIfPresented() {
+        stage = "Flutter Home unlock before request scanner"
+        repeat(300) {
+            val root = uiAutomation.rootInActiveWindow
+            val owner = root?.packageName?.toString()
+            if (owner == targetContext.packageName) {
+                if (flutterScreenNode(FlutterScreenId.REQUEST_SCAN)?.isVisibleToUser == true) return
+                val role = flutterNode(FlutterControlId.HOME_UNLOCK)
+                if (role != null && role.isVisibleToUser && role.isEnabled && role.isClickable) {
+                    check(accessibilityLines(role).map { it.substringBefore(", ") }
+                        .count { it == "Unlock Vizor Vault" } == 1)
+                    // This role owns its accessibility action. Its full-screen
+                    // bounds also contain Back, which must not become the actor.
+                    check(role.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    return
+                }
+            } else if (owner?.contains("permissioncontroller") == true) {
+                // The direct scanner path can already have requested camera
+                // permission. Preserve the caller's existing allow/deny actor.
+                return
+            }
+            Thread.sleep(50)
+        }
+        error("Scan Request showed neither its Home unlock action nor the scanner")
     }
 
     private fun scrollFlutterToTop() {

@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "model": "padlock2.glb",
+  "background": "#F7F7F7",
+  "toneMapping": "pbrNeutral",
+  "exposure": 1,
+  "environment": {
+    "intensity": 0.78,
+    "rotationDeg": 0,
+    "ambient": 0.065,
+    "topLight": 2.5,
+    "softbox": {
+      "top": 1.05,
+      "fill": 0.46,
+      "widthDeg": 43,
+      "tint": "#F2F2F2"
+    },
+    "strips": {
+      "intensity": 10.5,
+      "angleDeg": 85,
+      "widthDeg": 4,
+      "tint": "#FFFFFF"
+    }
+  },
+  "materials": {
+    "plates": {
+      "color": "#E7E7E7",
+      "metallic": 1,
+      "roughness": 0.205,
+      "clearcoat": 0,
+      "clearcoatRoughness": 0
+    },
+    "body": {
+      "color": "#5E5E5E",
+      "metallic": 1,
+      "roughness": 0.225,
+      "clearcoat": 0,
+      "clearcoatRoughness": 0
+    },
+    "plug": {
+      "color": "#E7E7E7",
+      "metallic": 1,
+      "roughness": 0.205,
+      "clearcoat": 0,
+      "clearcoatRoughness": 0
+    },
+    "key": {
+      "color": "#E7E7E7",
+      "metallic": 1,
+      "roughness": 0.15,
+      "clearcoat": 0,
+      "clearcoatRoughness": 0
+    },
+    "logo": {
+      "color": "#E7E7E7",
+      "metallic": 1,
+      "roughness": 0.205,
+      "clearcoat": 0,
+      "clearcoatRoughness": 0
+    },
+    "shackle": {
+      "color": "#E7E7E7",
+      "metallic": 1,
+      "roughness": 0.245,
+      "clearcoat": 0,
+      "clearcoatRoughness": 0
+    }
+  }
+}

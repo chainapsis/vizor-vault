@@ -55,15 +55,24 @@ void main() {
               ),
             );
             await t.pumpAndSettle();
+            expect(find.byType(BottomSheet), findsOneWidget);
+            await t.tap(vaultControl(VaultSemanticIds.actionClose).last);
+            await t.pumpAndSettle();
             expect(find.textContaining('Airplane Mode is off.'), findsNothing);
             expect(find.text('Open connection settings'), findsNothing);
             expect(find.byType(BottomSheet), findsNothing);
-            final scan = vaultControl(VaultSemanticIds.actionScanRequest);
-            expect(t.widget<Semantics>(scan).properties.enabled, isFalse);
+            expect(
+              vaultControl(VaultSemanticIds.actionScanRequest),
+              findsNothing,
+            );
+            expect(
+              vaultControl(VaultSemanticIds.homeConnectionWarning),
+              findsOneWidget,
+            );
             rig.app.selectSection(AppSection.settings);
             await t.pumpAndSettle();
             final offline = vaultControl(VaultSemanticIds.settingsProtection);
-            await t.ensureVisible(offline);
+            await Scrollable.ensureVisible(t.element(offline), alignment: .5);
             await t.pumpAndSettle();
             final rowData = t.getSemantics(offline).getSemanticsData();
             expect(rowData.label, contains('Offline check'));

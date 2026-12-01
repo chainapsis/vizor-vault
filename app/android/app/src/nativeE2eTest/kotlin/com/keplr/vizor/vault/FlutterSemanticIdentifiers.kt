@@ -24,6 +24,7 @@ internal enum class FlutterControlId(override val value: String) : FlutterContro
     HOME_WALLET_NAME("vault.home.wallet_name"),
     HOME_CONNECTION_WARNING("vault.home.connection_warning"),
     HOME_IGNORE_CONNECTION_WARNING("vault.home.ignore_connection_warning"),
+    HOME_UNLOCK("vault.home.unlock"),
     HOME_CONNECT_WALLET("vault.home.connect_wallet"),
     HOME_SHOW_MY_ADDRESS("vault.home.show_my_address"),
     RECEIVE_ADDRESS_ROTATE("vault.receive_address.rotate"),

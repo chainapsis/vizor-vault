@@ -1694,8 +1694,12 @@ open class MainActivity : FlutterActivity() {
         result: MethodChannel.Result,
     ): Boolean = false
 
+    private var homePresentationEffects: HomePresentationEffects? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        homePresentationEffects?.dispose()
+        homePresentationEffects = HomePresentationEffects(this, flutterEngine.dartExecutor.binaryMessenger)
         qrAutoClose.read()
         oneTimeVerification.bootstrap()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
@@ -2355,6 +2359,7 @@ open class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        homePresentationEffects?.resume()
         if (!screenIsInteractive()) cancelCredentialForScreenOff()
         isForeground = true
         retryWalletLockOnForeground()
@@ -2374,6 +2379,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        homePresentationEffects?.pause()
         frozenPreview.clearAll()
         isForeground = false
         cancelBiometricConfigurationForLifecycle()
@@ -2442,6 +2448,8 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        homePresentationEffects?.dispose()
+        homePresentationEffects = null
         isForeground = false
         vaultInspectEpoch += 1
         frozenPreview.clearAll()

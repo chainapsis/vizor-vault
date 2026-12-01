@@ -58,6 +58,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(rig.app.stage, AppStage.shell);
+    if (find.byType(BottomSheet).evaluate().isNotEmpty) {
+      // Home raises the connection sheet after its arrival, before its strip.
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+      await tester.pumpAndSettle();
+    }
     return rig;
   }
 
@@ -183,7 +188,10 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pumpAndSettle();
       final offlineCheck = vaultControl(VaultSemanticIds.settingsProtection);
-      await tester.ensureVisible(offlineCheck);
+      await Scrollable.ensureVisible(
+        tester.element(offlineCheck),
+        alignment: .5,
+      );
       await tester.pumpAndSettle();
       await tester.tap(offlineCheck);
       await tester.pumpAndSettle();

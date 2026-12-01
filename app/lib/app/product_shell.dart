@@ -1,4 +1,3 @@
-import '../features/connectivity/native/connection_state_client.dart';
 import '../features/home/state/home_attention.dart';
 import '../features/connectivity/widgets/home_connection_warning.dart';
 import '../core/copy/screen_copy.dart';
@@ -32,6 +31,7 @@ import '../features/connectivity/state/connection_state_controller.dart';
 import '../core/design/theme/app_theme.dart';
 import '../features/home/widgets/home_presentation.dart';
 import '../features/home/screens/home_content.dart';
+import '../features/home/widgets/padlock_preload.dart';
 import '../features/setup/screens/setup_screens.dart';
 import '../features/settings/screens/settings_screen.dart';
 export '../features/settings/screens/settings_screen.dart' show SettingsScreen;
@@ -171,6 +171,13 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     _seenSetupSerial = controller.setupCompletionSerial;
     _showHomeIntroduction = controller.homeIntroductionPending;
     controller.addListener(_observeSetup);
+    _preloadHome();
+  }
+
+  void _preloadHome() {
+    if (controller.stage == AppStage.protection) {
+      PadlockPreload.start(after: PadlockPreload.afterEntrance);
+    }
   }
 
   @override
@@ -186,6 +193,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   void _observeSetup() {
+    _preloadHome();
     final fence = _remainingRoundExitFence;
     if (fence != null &&
         (controller.stage != AppStage.requestReview ||
@@ -1160,7 +1168,9 @@ class _HomeScreenState extends State<HomeScreen> {
         final scannerOwnsForeground =
             controller.stage == AppStage.unifiedScan ||
             controller.stage == AppStage.requestReview;
-        if (_homePaint != null && scannerOwnsForeground) return _homePaint!;
+        if (_homePaint != null && scannerOwnsForeground) {
+          return HomeVisibility(active: false, child: _homePaint!);
+        }
         if (!controller.hasLockedVault) {
           return SafeArea(
             child: VaultPage(
@@ -1200,7 +1210,10 @@ class _HomeScreenState extends State<HomeScreen> {
             (observation?.homeBlockingCauses.isNotEmpty ?? false) &&
             !controller.homeAccessUnavailable;
         final passphrase = controller.homeShowsPassphraseBadge;
-        return _homePaint = HomeContent(
+        _homePaint = HomeContent(
+          firstRun: widget.firstRun,
+          onArrivalComplete: widget.onDismissIntroduction,
+          isHidden: passphrase,
           animateEntrance: _animateHomeEntrance ??= !scannerOwnsForeground,
           scrollStorageKey: PageStorageKey((
             'home-scroll',
@@ -1222,7 +1235,6 @@ class _HomeScreenState extends State<HomeScreen> {
           onConnect: enabled ? controller.openAccountReveal : null,
           onAddress: enabled ? controller.openReceiveAddress : null,
           onScan: enabled ? controller.openUnifiedScan : null,
-          scanBusy: controller.busy && !scannerOwnsForeground,
           passphraseClose: passphrase && enabled
               ? () => unawaited(controller.closePassphraseWallet())
               : null,
@@ -1230,9 +1242,6 @@ class _HomeScreenState extends State<HomeScreen> {
               ? () => unawaited(showHomeConnectionWarning(context, controller))
               : null,
           admittedWithRisk: showsWarning && !connectionBlocked,
-          hasNetworkPath:
-              observation?.networkStatus == NetworkConnectionStatus.detected ||
-              observation?.wifi == ConnectionSetting.on,
           unavailable: controller.homeAccessUnavailable
               ? HomeAccessPanel(
                   title: ShellCopy.checkThisWallet,
@@ -1243,6 +1252,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   action: _CheckWalletButton(controller: controller),
                 )
               : null,
+        );
+        return HomeVisibility(
+          active:
+              controller.stage == AppStage.shell &&
+              controller.section == AppSection.home &&
+              attention == null &&
+              !_attentionShowing &&
+              !controller.busy &&
+              !controller.homeAccessUnavailable,
+          child: _homePaint!,
         );
       },
     );

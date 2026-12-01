@@ -44,3 +44,6 @@ artifacts/
 # Native mobile libraries are rebuilt from the pinned Rust source.
 /app/android/app/src/main/jniLibs/
 /app/ios/Native/
+
+# Home model outputs are generated for the pinned Flutter engine.
+/app/flutter_scene_generated/
