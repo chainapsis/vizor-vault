@@ -640,9 +640,6 @@ class AppController extends ChangeNotifier {
   }
 
   bool get networkBusy => _privateOwner.isKind(PrivateOperationKind.network);
-  AppMessage? networkMessage;
-  NativeFailure? networkFailure;
-  AppNetworkTarget? networkTargetLabel;
   String? _networkOperationId;
 
   bool get canSwitchNetwork =>
@@ -659,6 +656,7 @@ class AppController extends ChangeNotifier {
       ? WalletSelectionController.capture()
       : Future.value(null);
 
+  /// Only native E2E fixtures request a network change from the application.
   Future<void> switchNetwork(
     bool testnet, {
     String? session,
@@ -674,11 +672,6 @@ class AppController extends ChangeNotifier {
     final route = _state.stamp;
     final operation = newPrivateOperationId();
     _networkOperationId = operation;
-    networkMessage = null;
-    networkFailure = null;
-    networkTargetLabel = target == 2
-        ? AppNetworkTarget.testnet
-        : AppNetworkTarget.mainnet;
     _settingsNamePresentation = null;
     ++_inventoryEpoch;
     inventoryBusy = false;
@@ -761,21 +754,6 @@ class AppController extends ChangeNotifier {
         );
         _entryInspectionFailure = _EntryInspectionFailure.fromNative(failure);
         _dispatch(AppEvent.storageFault);
-      } else if (!_disposed && _operationIsCurrent(lease)) {
-        if (!const {
-          NativeFailureKind.cancelled,
-          NativeFailureKind.denied,
-          NativeFailureKind.busy,
-          NativeFailureKind.inactive,
-        }.contains(NativeFailureInfo(failure).kind)) {
-          networkFailure = failure;
-        }
-        networkMessage = switch (NativeFailureInfo(failure).kind) {
-          NativeFailureKind.cancelled || NativeFailureKind.denied => null,
-          NativeFailureKind.busy ||
-          NativeFailureKind.inactive => AppMessage.networkBusy,
-          _ => AppMessage.networkChangeFailed,
-        };
       }
     } finally {
       if (_networkOperationId == operation) {
@@ -1552,9 +1530,6 @@ class AppController extends ChangeNotifier {
     retirementMessage = null;
     recoveryMessage = null;
     _clearUnifiedScanFailure();
-    networkMessage = null;
-    networkFailure = null;
-    networkTargetLabel = null;
     section = AppSection.home;
   }
 

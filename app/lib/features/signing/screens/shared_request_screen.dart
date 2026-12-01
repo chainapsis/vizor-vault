@@ -588,12 +588,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   semanticsIdentifier: VaultSemanticIds.settingsEntry,
                   onPressed: widget.onOpenVaultSettings,
                 ),
-              if (wrongNetwork && widget.onOpenVaultSettings != null)
-                VaultButton(
-                  label: ScreenCopy.openVaultSettings,
-                  semanticsIdentifier: VaultSemanticIds.settingsEntry,
-                  onPressed: widget.onOpenVaultSettings,
-                ),
               if (controller.canStart && !_needsNewPreparation(controller))
                 VaultButton(
                   label:
@@ -613,7 +607,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                 semanticsIdentifier: VaultSemanticIds.actionCloseRequest,
                 kind:
                     _needsNewPreparation(controller) &&
-                        !((wrongNetwork || experimentalFeatureOff) &&
+                        !(experimentalFeatureOff &&
                             widget.onOpenVaultSettings != null)
                     ? VaultButtonKind.primary
                     : VaultButtonKind.secondary,

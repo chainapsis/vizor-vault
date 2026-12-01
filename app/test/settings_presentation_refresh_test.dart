@@ -155,127 +155,107 @@ void main() {
     );
   }
 
-  for (final setting in ['network', 'qr']) {
-    testWidgets('$setting switch pending keeps paint and real admission', (
-      tester,
-    ) async {
-      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      tester.view.physicalSize = const Size(400, 1000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final epoch = signerNetworkState.epoch + 1;
-      final nativeReply = Completer<Object?>();
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'networkState') {
-          return {'version': 1, 'network': 1, 'epoch': epoch};
-        }
-        if (call.method == 'walletSelectionSession') {
-          return {'version': 1, 'session': '0100000000000000'};
-        }
-        if (call.method == 'networkSwitch') return nativeReply.future;
-        if (call.method == 'appVersion') {
-          return {
-            'version': 1,
-            'name': 'host test',
-            'build': 'f2d',
-            'supportedNetworkUpgrade': 'public upgrade',
-          };
-        }
-        throw MissingPluginException(call.method);
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      await verifyNativeSignerNetwork();
-      final signer = VaultController(CustodyObservationNative());
-      final qr = _HeldQr();
-      final app = AppController(
-        signer,
-        vaultService: MemoryVaultService(
-          state: VaultState.locked,
-          profile: RecoveryProfile.iosKeychain.wireId,
-        ),
-        passphraseService: PassphraseFake(),
-        qrAutoCloseService: qr,
-        accountDisplayNameStore: _Names(),
-        accountAvatarStore: MemoryAvatarStore()
-          ..stored = AccountAvatar.profile01,
-        setupMetadataService: _Metadata(),
-      );
-      addTearDown(() {
-        app.dispose();
-        signer.dispose();
-      });
-      await app.refreshInventory();
-      await app.qrAutoClose.load();
-      await app.refreshAccountAvatar();
-      app.selectSection(AppSection.settings);
-      final theme = buildAppTheme(Brightness.light)
-          .copyWith(platform: TargetPlatform.iOS);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: theme,
-          home: ProductShell(controller: app),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await precacheVisibleImages(tester);
-      await tester.pumpAndSettle();
-      final choosingNetwork = setting == 'network';
-      final network = vaultControl(
-        VaultSemanticIds.settingsNetworkTestnetOption,
-      );
-      final settingToggle = vaultControl(VaultSemanticIds.settingsQrAutoClose);
-      final tile = choosingNetwork ? network : settingToggle;
-      final other = choosingNetwork ? settingToggle : network;
-      await tester.ensureVisible(tile);
-      await tester.pumpAndSettle();
-      expect(tile.hitTestable(), findsOneWidget);
-
-      SemanticsProperties properties(Finder finder) =>
-          tester.widget<Semantics>(finder).properties;
-      final before = properties(tile);
-      final geometry = tester.getRect(tile);
-      final otherGeometry = tester.getRect(other);
-      expect(before.enabled, isTrue);
-      await tester.tap(tile);
-      await tester.pump();
-      expect(app.busy, isTrue);
-      final pending = properties(tile);
-      expect(pending.enabled, isFalse);
-      expect(pending.onTap, isNull);
-      expect(pending.selected, before.selected);
-      expect(pending.toggled, before.toggled);
-      expect(tester.getRect(tile), geometry);
-      expect(tester.getRect(other), otherGeometry);
-
-      if (choosingNetwork) {
-        nativeReply.completeError(PlatformException(code: 'vault_cancelled'));
-      } else {
-        final rendered = find.descendant(
-          of: tile,
-          matching: find.byType(Switch),
-        );
-        expect(tester.widget<Switch>(rendered).value, before.toggled);
-        expect(tester.widget<Switch>(rendered).onChanged, isNull);
-        qr.reply.complete(
-          const QrAutoCloseResult(
-            _HeldQr.current,
-            QrAutoCloseOutcome.cancelled,
-          ),
-        );
+  testWidgets('QR switch pending keeps paint and real admission', (
+    tester,
+  ) async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final epoch = signerNetworkState.epoch + 1;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'networkState') {
+        return {'version': 1, 'network': 1, 'epoch': epoch};
       }
-      await tester.pumpAndSettle();
-      final cancelled = properties(tile);
-      expect(cancelled.enabled, isTrue);
-      expect(cancelled.selected, before.selected);
-      expect(cancelled.toggled, before.toggled);
-      expect(app.busy, isFalse);
-      expect(tester.getRect(tile), geometry);
-      expect(tester.getRect(other), otherGeometry);
+      if (call.method == 'walletSelectionSession') {
+        return {'version': 1, 'session': '0100000000000000'};
+      }
+      if (call.method == 'appVersion') {
+        return {
+          'version': 1,
+          'name': 'host test',
+          'build': 'f2d',
+          'supportedNetworkUpgrade': 'public upgrade',
+        };
+      }
+      throw MissingPluginException(call.method);
     });
-  }
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await verifyNativeSignerNetwork();
+    final signer = VaultController(CustodyObservationNative());
+    final qr = _HeldQr();
+    final app = AppController(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: RecoveryProfile.iosKeychain.wireId,
+      ),
+      passphraseService: PassphraseFake(),
+      qrAutoCloseService: qr,
+      accountDisplayNameStore: _Names(),
+      accountAvatarStore: MemoryAvatarStore()..stored = AccountAvatar.profile01,
+      setupMetadataService: _Metadata(),
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    await app.qrAutoClose.load();
+    await app.refreshAccountAvatar();
+    app.selectSection(AppSection.settings);
+    final theme = buildAppTheme(Brightness.light)
+        .copyWith(platform: TargetPlatform.iOS);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: ProductShell(controller: app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await precacheVisibleImages(tester);
+    await tester.pumpAndSettle();
+    final tile = vaultControl(VaultSemanticIds.settingsQrAutoClose);
+    final other = vaultControl(VaultSemanticIds.settingsProtection);
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    expect(tile.hitTestable(), findsOneWidget);
+
+    SemanticsProperties properties(Finder finder) =>
+        tester.widget<Semantics>(finder).properties;
+    final before = properties(tile);
+    final geometry = tester.getRect(tile);
+    final otherGeometry = tester.getRect(other);
+    expect(before.enabled, isTrue);
+    await tester.tap(tile);
+    await tester.pump();
+    expect(app.busy, isTrue);
+    final pending = properties(tile);
+    expect(pending.enabled, isFalse);
+    expect(pending.onTap, isNull);
+    expect(pending.selected, before.selected);
+    expect(pending.toggled, before.toggled);
+    expect(tester.getRect(tile), geometry);
+    expect(tester.getRect(other), otherGeometry);
+
+    final rendered = find.descendant(of: tile, matching: find.byType(Switch));
+    expect(tester.widget<Switch>(rendered).value, before.toggled);
+    expect(tester.widget<Switch>(rendered).onChanged, isNull);
+    qr.reply.complete(
+      const QrAutoCloseResult(_HeldQr.current, QrAutoCloseOutcome.cancelled),
+    );
+    await tester.pumpAndSettle();
+    final cancelled = properties(tile);
+    expect(cancelled.enabled, isTrue);
+    expect(cancelled.selected, before.selected);
+    expect(cancelled.toggled, before.toggled);
+    expect(app.busy, isFalse);
+    expect(tester.getRect(tile), geometry);
+    expect(tester.getRect(other), otherGeometry);
+  });
 
   for (final failedName in [false, true]) {
     testWidgets(

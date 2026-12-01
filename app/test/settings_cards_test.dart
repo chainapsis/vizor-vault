@@ -113,10 +113,6 @@ const _groups = <String, List<(String, String, IconData?)>>{
       VaultIcons.experimental,
     ),
   ],
-  'Network': [
-    ('Mainnet', VaultSemanticIds.settingsNetworkMainnet, null),
-    ('Testnet', VaultSemanticIds.settingsNetworkTestnetOption, null),
-  ],
   'About': [
     (
       'About & update guide',

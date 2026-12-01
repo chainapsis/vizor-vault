@@ -295,11 +295,17 @@ final class AppFlowUITests: XCTestCase {
     name.contains("testSystemKeychainRestoreLockOpenSignAndVerifyOriginalPCZT")
       || name.contains("testSystemKeychainLastWalletRemovalStartsAtWelcome")
       || name.contains("testSystemKeychainCreatedQuizAndColdPINOpen")
-      || restoreProgressCaptureTheme != nil
+      || restoreProgressCaptureTheme != nil || mainnetSurfaceTheme != nil
   }
   private var restoreProgressCaptureTheme: String? {
     if name.contains("testRestoreProgressAndAccountLight") { return "light" }
     if name.contains("testRestoreProgressAndAccountDark") { return "dark" }
+    return nil
+  }
+
+  private var mainnetSurfaceTheme: String? {
+    if name.contains("testMainnetSurfacesLight") { return "light" }
+    if name.contains("testMainnetSurfacesDark") { return "dark" }
     return nil
   }
 
@@ -806,7 +812,7 @@ final class AppFlowUITests: XCTestCase {
       firstScanProbeFile = file
       app.launchEnvironment["VAULT_IOS_FIRST_SCAN_PROBE"] = file.path
     }
-    if let theme = foundationIconTheme ?? restoreProgressCaptureTheme ?? publicCreationProgressTheme {
+    if let theme = foundationIconTheme ?? restoreProgressCaptureTheme ?? publicCreationProgressTheme ?? mainnetSurfaceTheme {
       app.launchArguments += ["-AppleInterfaceStyle", theme == "dark" ? "Dark" : "Light"]
     }
     if welcomeFlow { app.launchArguments += ["--vault-welcome-flow-e2e", "--vault-unified-scan-supplement"] }
@@ -910,9 +916,6 @@ final class AppFlowUITests: XCTestCase {
       app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_RUN_ID"] = runId
       app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"] = nonce
     }
-    if name.contains("testRuntimeNetworkWalletSwitching") {
-      app.launchArguments += ["--vault-runtime-network-e2e"]
-    }
     if name.contains("testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning") ||
        name.contains("testAccountNameAndQrPresentationLifetime") ||
        name.contains("testR5NameThemeReentryNativeMetadata") ||
@@ -1004,8 +1007,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func launchOnFixtureNetwork() {
     app.launch()
-    fixtureNetworkActivationPending = !name.contains("testRuntimeNetworkWalletSwitching")
-      && !name.contains("testSlideApprovalTouchTolerance")
+    fixtureNetworkActivationPending = !name.contains("testSlideApprovalTouchTolerance")
   }
 
   private func identifiedSettingsSwitch(identifier: String) -> XCUIElement? {
@@ -1051,82 +1053,19 @@ final class AppFlowUITests: XCTestCase {
     }
   }
 
-  private var networkOptionDiagnostic: Bool {
-    name.contains("testCanonicalSigningRoundOrdinaryDone") &&
-      ProcessInfo.processInfo.environment["VAULT_NETWORK_OPTION_DIAGNOSTIC"] == "1"
-  }
-  private var networkOptionDiagnosticRecorded = false
-
   private func selectFixtureNetworkAfterWalletReady() {
     guard fixtureNetworkActivationPending else { return }
     fixtureNetworkActivationPending = false
-    let selected = fixtureNetworkForAssertions
-    guard selected == "testnet" else { return }
-    guard !element("Testnet").exists else { return }
-    // The one wallet is ready on Mainnet. Its first Testnet derivation uses
-    // the real Settings action and one synthetic device-credential read.
-    openSettings()
-    reveal(identifier: "vault.settings.network.mainnet")
-    wait(identifier: "vault.settings.network.mainnet")
-    wait(identifier: "vault.settings.network.testnet_option")
-    XCTAssertTrue(element(identifier: "vault.settings.network.mainnet").isSelected)
-    XCTAssertFalse(element(identifier: "vault.settings.network.testnet_option").isSelected)
-    if networkOptionDiagnostic {
-      let id = "vault.settings.network.testnet_option"
-      let row = element(identifier: id)
-      func frame(_ rect: CGRect) -> [String: Any] {
-        var value: [String: Any] = ["empty": rect.isEmpty, "null": rect.isNull,
-                                    "infinite": rect.isInfinite]
-        if [rect.minX, rect.minY, rect.width, rect.height].allSatisfy({ $0.isFinite }) {
-          value.merge(["x": Double(rect.minX), "y": Double(rect.minY),
-                       "width": Double(rect.width), "height": Double(rect.height)]) { _, new in new }
-        }
-        return value
-      }
-      let roles = app.descendants(matching: .any).matching(
-        NSPredicate(format: "identifier == %@", id)).allElementsBoundByIndex
-      let windows = app.windows.allElementsBoundByIndex.filter {
-        $0.exists && $0.descendants(matching: .any).matching(
-          NSPredicate(format: "identifier == %@", id)).count == 1
-      }
-      let peers = windows.flatMap { $0.descendants(matching: .button).allElementsBoundByIndex }
-        .filter { $0.exists && $0.frame.intersects(row.frame) }
-      let metadata: [String: Any] = [
-        "scope": "public network option only; not a signing gate",
-        "identifier": id, "role_count": roles.count, "type": row.elementType.rawValue,
-        "label": row.label, "value": String(describing: row.value ?? NSNull()),
-        "enabled": row.isEnabled, "hittable": row.isHittable, "selected": row.isSelected,
-        "frame": frame(row.frame), "app_frame": frame(app.frame),
-        "app_contains_role": app.frame.contains(row.frame),
-        "owning_window_count": windows.count,
-        "owning_window_frames": windows.map { frame($0.frame) },
-        "intersecting_button_peers": peers.map { peer -> [String: Any] in
-          ["frame": frame(peer.frame), "same_frame": peer.frame == row.frame,
-           "enabled": peer.isEnabled, "hittable": peer.isHittable]
-        },
-        "existing_resolver_accepts": resolvedAction(identifier: id) != nil,
-      ]
-      let attachment = XCTAttachment(
-        data: try! JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys]),
-        uniformTypeIdentifier: "public.json")
-      attachment.name = "public-network-option-diagnostic.json"
-      attachment.lifetime = .keepAlways
-      add(attachment)
-      networkOptionDiagnosticRecorded = true
-      return
-    }
-    tap(identifier: "vault.settings.network.testnet_option")
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists,
-      "Network selection must not request OS authentication")
-    let switched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      let row = self.element(identifier: "vault.settings.network.testnet_option")
-      return row.exists && row.isSelected
-    }, object: nil)
-    wait(for: [switched], timeout: 15)
-    // Switching stays in Settings; the network badge belongs to Home.
-    tap(identifier: "vault.action.back")
-    wait("Testnet")
-    waitForLockedHome()
+    guard fixtureNetworkForAssertions == "testnet" else { return }
+    activateFixtureNetwork("testnet")
+  }
+
+  private func activateFixtureNetwork(_ network: String) {
+    let request = "com.keplr.vizor.vault.fixture-network.\(network)"
+    let ready = DarwinSignal(test: self, name: request + ".ready", oneShot: true)
+    DarwinSignal.post(request)
+    wait(for: [ready.expectation], timeout: 15)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
   private func runTwoAppDynamicOrdinarySigningRoundTrip(namespace: String) throws {
@@ -1669,10 +1608,6 @@ final class AppFlowUITests: XCTestCase {
 
   func testCanonicalSigningRoundOrdinaryDone() throws {
     prepareCanonicalSigningRoundWallet()
-    if networkOptionDiagnostic {
-      XCTAssertTrue(networkOptionDiagnosticRecorded, "The requested Network-row checkpoint was not observed")
-      throw XCTSkip("Public Network-row diagnostic only; QR, approval and signing were not run")
-    }
 
     if firstScanProbeFile != nil { firstScanStartedNs = DispatchTime.now().uptimeNanoseconds }
     tap(identifier: "vault.action.scan_request")
@@ -4129,61 +4064,6 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(element("Restore from secret passphrase").exists)
   }
 
-  func testRuntimeNetworkWalletSwitching() throws {
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
-    tap(identifier: "vault.settings.entry")
-    let toggle = app.switches["vault.settings.network.testnet"]
-    XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-    XCTAssertFalse(toggle.isEnabled)
-    XCTAssertTrue(element("Create or restore your wallet first.").exists)
-    tap(identifier: "vault.action.back")
-    restoreFixture()
-    waitForLockedHome()
-    XCTAssertTrue(element("Zcash mainnet").exists)
-    func switchNetwork() {
-      openSettings()
-      XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-      XCTAssertTrue(toggle.isEnabled)
-      toggle.tap()
-    }
-    switchNetwork()
-    authenticate("Deny")
-    XCTAssertEqual(toggle.value as? String, "0")
-    XCTAssertFalse(element("Storage could not be checked").exists)
-    toggle.tap()
-    authenticate("Allow")
-    waitForLockedHome()
-    XCTAssertTrue(element("Zcash testnet").exists)
-    switchNetwork()
-    waitForLockedHome()
-    XCTAssertTrue(element("Zcash mainnet").exists)
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    switchNetwork()
-    waitForLockedHome()
-    XCTAssertTrue(element("Zcash testnet").exists)
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-
-    // A new process reads the same canonical record on Mainnet. Testnet is
-    // uncached again and cancellation cannot change selection or that wallet.
-    app.terminate()
-    app.launchArguments = ["--vault-app-e2e", "--vault-runtime-network-e2e", "--vault-runtime-network-resume"]
-    app.launch()
-    authenticate("Allow")
-    waitForLockedHome()
-    XCTAssertTrue(element("Zcash mainnet").exists)
-    switchNetwork()
-    authenticate("Deny")
-    XCTAssertEqual(toggle.value as? String, "0")
-    toggle.tap()
-    authenticate("Allow")
-    waitForLockedHome()
-    XCTAssertTrue(element("Zcash testnet").exists)
-    switchNetwork()
-    waitForLockedHome()
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    XCTAssertTrue(element("Zcash mainnet").exists)
-  }
-
   func testSlideApprovalTouchTolerance() throws {
     XCTAssertNil(twoAppNamespace)
     XCTAssertFalse(multipleRecipient || independentBatch)
@@ -4571,23 +4451,7 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     observeUnifiedExit()
     openSettings()
-    let mainnetID = "vault.settings.network.mainnet"
-    let testnetID = "vault.settings.network.testnet_option"
-    reveal(identifier: testnetID)
-    let network = element(identifier: "vault.settings.network")
-    XCTAssertEqual(network.label, "Network\nFor every vault on this phone. Vault starts on Mainnet each time it opens.")
-    let testnet = try XCTUnwrap(uniqueAction(identifier: testnetID))
-    XCTAssertTrue(testnet.isEnabled && testnet.isHittable && testnet.isSelected)
-    reveal(identifier: mainnetID)
-    let mainnet = try XCTUnwrap(uniqueAction(identifier: mainnetID))
-    XCTAssertTrue(mainnet.isEnabled && mainnet.isHittable)
-    XCTAssertFalse(mainnet.isSelected)
-    tap(identifier: mainnetID)
-    let switched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      let row = self.element(identifier: mainnetID)
-      return row.exists && row.isEnabled && row.isSelected
-    }, object: nil)
-    wait(for: [switched], timeout: 15)
+    wait(identifier: "vault.screen.settings")
     tap(identifier: "vault.action.back")
     waitForLockedHome(selectFixtureNetwork: false)
     observeUnifiedExit()
@@ -5742,6 +5606,35 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
+  func testMainnetSurfacesLight() { captureMainnetSurfaces() }
+  func testMainnetSurfacesDark() { captureMainnetSurfaces() }
+
+  private func captureMainnetSurfaces() {
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    XCTAssertFalse(element("Zcash testnet").exists)
+    recordDesignScreen("mainnet-welcome.png")
+    restoreFixture(deferFixtureNetworkSelection: true)
+    XCTAssertFalse(element("Testnet").exists)
+    recordDesignScreen("mainnet-home.png")
+
+    openSettings()
+    showSettingsTopForCapture()
+    XCTAssertFalse(element("Network").exists)
+    XCTAssertFalse(element("Testnet").exists)
+    recordDesignScreen("mainnet-settings.png")
+    tap(identifier: "vault.action.back")
+    waitForLockedHome(selectFixtureNetwork: false)
+
+    activateFixtureNetwork("testnet")
+    XCTAssertFalse(element("Testnet").exists)
+    tap(identifier: "vault.home.connect_wallet")
+    tapAccountExportButton()
+    wait("Scan with Vizor Wallet")
+    reveal("Zcash testnet")
+    tap(identifier: "vault.account_export.hide")
+    waitForLockedHome(selectFixtureNetwork: false)
+  }
+
   func testRestoreProgressAndAccountLight() throws { try captureRestoreProgressAndAccount() }
   func testRestoreProgressAndAccountDark() throws { try captureRestoreProgressAndAccount() }
 
@@ -6109,7 +6002,6 @@ final class AppFlowUITests: XCTestCase {
   private func showSettingsTopForCapture() {
     let identifier = "vault.screen.settings"
     wait(identifier: identifier)
-    // Testnet activation can leave Settings scrolled to its Network section.
     let title = app.staticTexts.matching(NSPredicate(format: "label == %@", "Settings")).firstMatch
     for _ in 0..<8 {
       if title.exists, !title.frame.isEmpty, app.frame.contains(title.frame), title.isHittable { break }

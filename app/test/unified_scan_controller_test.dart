@@ -1241,7 +1241,7 @@ void main() {
       expect(
         controllerMessageText(value.controller.message!),
         'This address is for Mainnet and is too long to check. '
-        'Switch to Mainnet in Settings and ask your wallet app for a shorter address before scanning again.',
+        'Ask your wallet app for a shorter receiving address on this vault’s network.',
       );
       await value.controller.close();
     },

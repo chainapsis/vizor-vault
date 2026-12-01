@@ -62,7 +62,6 @@ void main() {
     );
     expect(ShellCopy.appearance, 'Appearance');
     expect(ShellCopy.changingQRSetting, 'Changing QR setting');
-    expect(ShellCopy.networkTransitionPlaceholder, '—');
     expect(
       AppCopy.message(AppMessage.appearanceLoadFailed),
       'Theme could not be loaded. Choose it again.',

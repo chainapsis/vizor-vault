@@ -8,8 +8,6 @@ enum AppMessage {
   accountQrExpired,
   setupCompleted,
   appSettingsUnavailable,
-  networkBusy,
-  networkChangeFailed,
   setupUnverified,
   establishedWalletMissing,
   establishedProfileChanged,
@@ -51,5 +49,3 @@ enum AppMessage {
   remainingRequestsCancelled,
   addressCleanup,
 }
-
-enum AppNetworkTarget { mainnet, testnet }

@@ -154,7 +154,7 @@ void main() {
     },
   );
 
-  testWidgets('Home displays the selected network', (tester) async {
+  testWidgets('Home omits Testnet chrome for a fixture', (tester) async {
     final signer = VaultController(CustodyObservationNative());
     addTearDown(signer.dispose);
     await tester.pumpWidget(
@@ -168,10 +168,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.text('Testnet'),
-      kSignerNetwork == 'testnet' ? findsOneWidget : findsNothing,
-    );
+    expect(kSignerNetwork, 'testnet');
+    expect(find.text('Testnet'), findsNothing);
     expect(find.text('Zcash mainnet'), findsNothing);
   });
 }

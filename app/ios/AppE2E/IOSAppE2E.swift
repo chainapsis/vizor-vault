@@ -74,7 +74,7 @@ private enum IOSR3RecoveryRelay {
     precondition(env["VAULT_R3_CAPTURE_POLICY_CHECKED"] == "1")
     precondition(env["VAULT_IOS_R3_NONCE"]?.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil)
     precondition(!IOSCreationModeE2E.enabled && !iosPresentationE2EEnabled
-      && !iosRuntimeNetworkE2E && !IOSSigningRoundE2E.enabled)
+      && !IOSSigningRoundE2E.enabled)
     begun = true; snapshot = read; inventory = observe
     initialCommits = IOSAppE2E.keychain.creations
     priorIdle = UIApplication.shared.isIdleTimerDisabled
@@ -797,13 +797,6 @@ private var iosPresentationE2EFresh: Bool {
 
 private var iosColdEntryE2E: Bool {
   ProcessInfo.processInfo.arguments.contains("--vault-cold-entry-e2e")
-}
-
-private var iosRuntimeNetworkE2E: Bool {
-  ProcessInfo.processInfo.arguments.contains("--vault-runtime-network-e2e")
-}
-private var iosRuntimeNetworkResuming: Bool {
-  ProcessInfo.processInfo.arguments.contains("--vault-runtime-network-resume")
 }
 
 // This lane exercises a genuinely generated create draft, then restores the
@@ -3657,6 +3650,31 @@ enum IOSAppE2E {
       IOSCanonicalPairedE2E.isEnabled
   }
 
+  private static var fixtureNetworkActivation: ((Int, @escaping (Bool) -> Void) -> Void)?
+  private static let fixtureNetworkSignal = "com.keplr.vizor.vault.fixture-network"
+
+  private static func configureFixtureNetwork(_ bridge: NativeBridge) {
+    fixtureNetworkActivation = { [weak bridge] target, completion in
+      guard let bridge else { completion(false); return }
+      bridge.activateFixtureNetwork(target, complete: completion)
+    }
+    for suffix in ["mainnet", "testnet"] {
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        { _, _, name, _, _ in
+          guard let name else { return }
+          let request = name.rawValue as String
+          let target = request.hasSuffix(".testnet") ? 2 : 1
+          DispatchQueue.main.async {
+            IOSAppE2E.fixtureNetworkActivation?(target) { success in
+              let receipt = request + (success ? ".ready" : ".failed")
+              CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                CFNotificationName(receipt as CFString), nil, nil, true)
+            }
+          }
+        }, "\(fixtureNetworkSignal).\(suffix)" as CFString, nil, .deliverImmediately)
+    }
+  }
+
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--vault-app-e2e"))
@@ -3699,7 +3717,6 @@ enum IOSAppE2E {
     // its matching installation marker together with that synthetic custody.
     let preservePresentationFixture = (iosPresentationE2EEnabled && iosPresentationE2EResuming)
       || (IOSCreationModeE2E.enabled && IOSCreationModeE2E.resuming)
-      || (iosRuntimeNetworkE2E && iosRuntimeNetworkResuming)
     let directory = IOSFileVaultExpectations.forApp().directory
     if !preservePresentationFixture && FileManager.default.fileExists(atPath: directory.path) {
       try! FileManager.default.removeItem(at: directory)
@@ -3877,6 +3894,7 @@ enum IOSAppE2E {
       }, testMultiWallet: multiWallet)
     IOSSigningFaultE2E.configureRuntimeSnapshot { bridge.appE2ERuntimeSnapshot() }
     IOSSigningRoundE2E.configureFinalHomeSnapshot { bridge.appE2ERuntimeSnapshot() }
+    configureFixtureNetwork(bridge)
     IOSFirstScanProbe.configure()
     IOSUnifiedScanE2E.configure { bridge.appE2ERuntimeSnapshot() }
     IOSR3RecoveryRelay.configure(snapshot: { bridge.appE2ERuntimeSnapshot() }, inventory: {
@@ -5024,21 +5042,6 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
 
   init() {
     if IOSSigningRoundE2E.enabled { persistedFixture = nil; return }
-    if iosRuntimeNetworkE2E {
-      let url = Self.runtimeWalletFixture
-      persistedFixture = url
-      if !iosRuntimeNetworkResuming {
-        if FileManager.default.fileExists(atPath: url.path) { try! FileManager.default.removeItem(at: url) }
-        return
-      }
-      guard let bytes = try? Data(contentsOf: url), bytes.count == IOSVaultQueries.payloadBytes else {
-        preconditionFailure("Missing public runtime-wallet fixture")
-      }
-      installPersistedPublicRecord(bytes)
-      creationCount = 1
-      return
-    }
-
     if IOSCreationModeE2E.enabled {
       let url = IOSCreationModeE2E.fixture
       persistedFixture = url
@@ -5087,11 +5090,6 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     values[kSecAttrGeneric as String] = identity.marker
     values[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     return values
-  }
-
-  private static var runtimeWalletFixture: URL {
-    FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("vault-runtime-public-wallet.bin")
   }
 
   private func persist(_ value: Data?) {

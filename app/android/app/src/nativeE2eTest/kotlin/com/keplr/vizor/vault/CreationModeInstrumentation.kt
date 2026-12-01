@@ -198,6 +198,8 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun runRestore(owned: E2EMainActivity) {
         stage = "restore preparation"
         awaitFlutter("Restore from secret passphrase")
+        check(flutterTextNode("Zcash testnet") == null)
+        captureSetupSurface(owned, "restore-welcome")
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         completePreparation(owned, FlutterControlId.SETUP_RESTORE)
         clickFlutter(FlutterControlId.SETUP_RESTORE)
@@ -463,14 +465,24 @@ class CreationModeInstrumentation : Instrumentation() {
         if (captureSetupHome) {
             awaitFlutter("Vault 1")
             captureSetupSurface(owned, "$phase-home")
+            if (phase == "restore" && setupCaptureTheme != null) {
+                check(NativeBridge.signerNetwork() == 1)
+                check(flutterTextNode("Testnet") == null)
+                clickFlutter(FlutterControlId.SETTINGS_ENTRY)
+                await { flutterScreenNode(FlutterScreenId.SETTINGS) != null }
+                check(flutterTextNode("Network") == null)
+                captureSetupSurface(owned, "restore-settings")
+                clickFlutter(FlutterControlId.ACTION_BACK)
+                await { flutterScreenNode(FlutterScreenId.HOME) != null }
+            }
         }
         mainNow { check(owned.lastInventoryState == VaultInventoryState.LOCKED && !owned.nativeVault.isBusy) }
         if (NativeBridge.signerNetwork() != 2) {
             check(NativeBridge.signerNetwork() == 1)
-            clickFlutter(FlutterControlId.SETTINGS_ENTRY)
-            clickFlutter(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION)
-            await { NativeBridge.signerNetwork() == 2 }
-            clickFlutter(FlutterControlId.ACTION_BACK)
+            val result = java.util.concurrent.atomic.AtomicReference<Boolean?>()
+            mainNow { owned.activateFixtureNetwork(2, result::set) }
+            await { result.get() != null }
+            check(result.get() == true && NativeBridge.signerNetwork() == 2)
             await { flutterScreenNode(FlutterScreenId.HOME) != null }
         }
     }

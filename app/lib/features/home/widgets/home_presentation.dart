@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/balanced_title.dart';
 import '../../../core/design/theme/design_tokens.dart'
@@ -72,7 +71,6 @@ class HomePresentation extends StatelessWidget {
   const HomePresentation({
     super.key,
     required this.header,
-    required this.network,
     required this.connect,
     required this.receive,
     required this.scan,
@@ -82,7 +80,7 @@ class HomePresentation extends StatelessWidget {
     this.firstRun = false,
     this.onDismissIntroduction,
   });
-  final Widget header, network, connect, receive, scan;
+  final Widget header, connect, receive, scan;
   final Widget? connectionAction, connectionReminder;
   final bool headerHasBadge;
   final bool firstRun;
@@ -132,8 +130,6 @@ class HomePresentation extends StatelessWidget {
                           height: accountHeight + badgeHeight,
                           child: header,
                         ),
-                        const SizedBox(height: 8),
-                        Center(child: network),
                         const SizedBox(height: 20),
                         if (connectionReminder case final reminder?) ...[
                           reminder,
@@ -452,20 +448,4 @@ class HomeDialButton extends StatelessWidget {
       ],
     );
   }
-}
-
-class HomeNetworkChip extends StatelessWidget {
-  const HomeNetworkChip({super.key, required this.label, this.caution = false});
-  final String label;
-  final bool caution;
-  @override
-  Widget build(BuildContext context) => Text(
-    label,
-    textAlign: TextAlign.center,
-    maxLines: 2,
-    style: context.type.callout.copyWith(
-      fontWeight: FontWeight.w500,
-      color: caution ? context.warningMark : context.positiveText,
-    ),
-  );
 }

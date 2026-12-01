@@ -10,7 +10,6 @@ import 'package:vizor_vault/features/scanning/native/camera_permission_client.da
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
-import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -85,18 +84,6 @@ final class _FailingApplicationSettings implements ApplicationSettingsClient {
     calls++;
     throw const NativeFailure('application_settings_unavailable');
   }
-}
-
-final class _CaptureNetwork implements SignerNetworkClient {
-  @override
-  Future<RuntimeNetworkState> refresh() async => RuntimeNetworkState(
-    network: signerNetworkState.network,
-    epoch: signerNetworkState.epoch + 1,
-  );
-
-  @override
-  Future<RuntimeNetworkState> switchTo(int target, {String? session}) async =>
-      throw const NativeFailure('vault_expired');
 }
 
 Map<String, dynamic> _migrationReview() {
@@ -201,16 +188,7 @@ void main() {
       await app.openRequestReview();
       await tester.pumpAndSettle();
       expect(find.text('Wrong network'), findsOneWidget);
-      expect(
-        tester
-            .widget<foundation.VaultButton>(
-              vaultControlAncestor<foundation.VaultButton>(
-                VaultSemanticIds.settingsEntry,
-              ),
-            )
-            .kind,
-        foundation.VaultButtonKind.primary,
-      );
+      expect(find.text(ScreenCopy.refusalOpenSettings), findsNothing);
       expect(
         tester
             .widget<foundation.VaultButton>(
@@ -219,12 +197,9 @@ void main() {
               ),
             )
             .kind,
-        foundation.VaultButtonKind.plain,
+        foundation.VaultButtonKind.primary,
       );
-      await capture('request-wrong-network', [
-        ScreenCopy.refusalOpenSettings,
-        ScreenCopy.backToHome,
-      ]);
+      await capture('request-wrong-network', [ScreenCopy.backToHome]);
       await tester.tap(vaultControl(VaultSemanticIds.actionCloseRequest));
       await tester.pumpAndSettle();
 
@@ -293,7 +268,6 @@ void main() {
         passphraseService: PassphraseFake(),
         vaultService: vault,
         retirementService: retirement,
-        networkService: _CaptureNetwork(),
         sharedSpendService: shared,
         requestCameraService: _Camera(),
         waitForHiddenFrame: () async {},
@@ -392,30 +366,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(remove.hitTestable(), findsOneWidget);
       expect(vaultControl(VaultSemanticIds.settingsProtection), findsOneWidget);
-      final originalNetwork = signerNetworkState.network;
-      final networkToggle = vaultControl(
-        originalNetwork == 1
-            ? VaultSemanticIds.settingsNetworkTestnetOption
-            : VaultSemanticIds.settingsNetworkMainnet,
-      );
-      await tester.ensureVisible(networkToggle);
-      await tester.pumpAndSettle();
-      expect(networkToggle.hitTestable(), findsOneWidget);
-      await tester.tap(networkToggle);
-      await tester.pumpAndSettle();
-      expect(app.networkFailure, isNotNull);
-      await Scrollable.ensureVisible(
-        tester.element(find.text('Details for support')),
-        alignment: 0.5,
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Details for support').hitTestable());
-      await tester.pumpAndSettle();
-      expect(find.text('Network switch'), findsOneWidget);
-      await capture('network-switch-details', ['Network switch']);
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-      await tester.pumpAndSettle();
-      expect(signerNetworkState.network, originalNetwork);
       await tester.tap(vaultControl(VaultSemanticIds.actionBack));
       await tester.pumpAndSettle();
       app.openRetirement();
@@ -816,15 +766,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(app.hasLockedVault, isFalse);
-    for (final id in [
-      VaultSemanticIds.settingsNetworkMainnet,
-      VaultSemanticIds.settingsNetworkTestnetOption,
-    ]) {
-      expect(
-        tester.widget<Semantics>(vaultControl(id)).properties.enabled,
-        isFalse,
-      );
-    }
+    expect(find.text('Mainnet'), findsNothing);
+    expect(find.text('Testnet'), findsNothing);
     expect(
       tester
           .widget<Semantics>(vaultControl(VaultSemanticIds.phraseEntry))

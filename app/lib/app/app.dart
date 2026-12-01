@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/copy/shell_copy.dart';
@@ -27,6 +28,7 @@ import 'navigation/presentation_activity_observer.dart';
 import '../features/scanning/widgets/qr_camera.dart';
 import '../core/design/widgets/scroll_affordance.dart';
 import 'vault_controller.dart';
+import 'debug/fixture_network.dart';
 
 class VaultApp extends StatefulWidget {
   const VaultApp({
@@ -112,6 +114,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    if (kDebugMode) bindFixtureNetwork(_appController);
     _ownsAppearance = widget.appearance == null;
     if (!_appearance.loaded) unawaited(_appearance.load());
     WidgetsBinding.instance.addObserver(this);
@@ -135,6 +138,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    if (kDebugMode) unbindFixtureNetwork();
     WidgetsBinding.instance.removeObserver(this);
     _connectionState.dispose();
     if (_ownsAppearance) _appearance.dispose();

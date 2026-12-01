@@ -11,7 +11,7 @@ String controllerMessageText(
   ControllerMessageCode.addressCleanupUnconfirmed => 'Private address cleanup could not be confirmed. Close and reopen the app before continuing.',
   ControllerMessageCode.addressScanUnreadable =>
     'The address scan could not be read safely. Start a new check.',
-  ControllerMessageCode.addressNetworkOrFormatMismatch => 'This address may use a different network or unsupported format. Check the selected network in both apps, then scan a receiving address again.',
+  ControllerMessageCode.addressNetworkOrFormatMismatch => 'This address may use a different network or unsupported format. Check the network in your wallet app, then scan another receiving address.',
   ControllerMessageCode.addressCheckFailed =>
     'The address could not be checked. Retry while this app is active.',
   ControllerMessageCode.cameraPermissionRequired =>
@@ -96,8 +96,8 @@ String controllerMessageText(
   ControllerMessageCode.addressTooLong => 'This address is too long to check. Ask your wallet app for a shorter address, then scan it again.',
   ControllerMessageCode.addressTooLongWrongNetwork =>
     'This address is for ${_networkText(message.network)} and is too long to check. '
-        'Switch to ${_networkText(message.network)} in Settings and ask your wallet app for a shorter address before scanning again.',
-  ControllerMessageCode.addressTooLongUnsupportedNetwork => "This address uses a network Vault doesn't support and is too long to check. Show a shorter Mainnet or Testnet address in your wallet app.",
+        'Ask your wallet app for a shorter receiving address on this vault’s network.',
+  ControllerMessageCode.addressTooLongUnsupportedNetwork => "This address uses a network Vault doesn't support and is too long to check. Show a shorter address for the current network in your wallet app.",
   ControllerMessageCode.scannerResourceBusy => 'The scanner is unavailable because another scan is active. Close the other scan, then try again.',
   ControllerMessageCode.scanStopped => 'The scan stopped before it could finish. Start a new scan when you are ready.',
   ControllerMessageCode.scanNotApproved =>

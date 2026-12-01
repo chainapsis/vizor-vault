@@ -168,7 +168,7 @@ void main() {
         await tester.pumpAndSettle();
         if (scene == 'home') {
           expect(find.text('Unavailable'), findsNothing);
-          expect(find.text('Testnet'), findsOneWidget);
+          expect(find.text('Testnet'), findsNothing);
         } else if (scene == 'settings') {
           expect(find.text('Name and picture'), findsOneWidget);
           expect(find.text('Vault'), findsOneWidget);

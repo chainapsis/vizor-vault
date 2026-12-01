@@ -1226,7 +1226,6 @@ class _HomeScreenState extends State<HomeScreen> {
           passphraseClose: passphrase && enabled
               ? () => unawaited(controller.closePassphraseWallet())
               : null,
-          testnet: kSignerNetwork == 'testnet',
           warning: showsWarning
               ? () => unawaited(showHomeConnectionWarning(context, controller))
               : null,

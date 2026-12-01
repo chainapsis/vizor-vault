@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../wallet/state/account_display_name_controller.dart';
-import '../../../core/wallet/signer_network_client.dart';
 import '../../../app/app_controller.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/app_messages.dart';
@@ -28,14 +27,7 @@ class PhraseScreen extends StatelessWidget {
     heading: ScreenCopy.recoveryWords,
     presentation: RevealConsentPresentation.recoveryWords,
     warning: ScreenCopy.recoveryWordsConsent,
-    scopeLabels: [
-      accountName.signingLabel,
-      signerNetworkState.signerNetworkLabel,
-      ScreenCopy.recoveryBackup,
-    ],
-    cautionLabels: {
-      if (kSignerNetwork == 'testnet') signerNetworkState.signerNetworkLabel,
-    },
+    scopeLabels: [accountName.signingLabel, ScreenCopy.recoveryBackup],
     binding: 'phrase-reveal',
     label: ScreenCopy.slideToViewWords,
     compactLabel: ScreenCopy.viewWords,

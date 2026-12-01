@@ -44,7 +44,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
   ControllerMessageCode.signingNetworkUnverified => _refusal(
     ScreenCopy.wrongNetwork,
     ResultTone.danger,
-    action: RefusalAction.settings,
   ),
   ControllerMessageCode.unifiedScanNetworkMismatch => _refusal(
     ScreenCopy.wrongNetwork,
@@ -56,7 +55,7 @@ RequestRefusalPresentation? requestRefusalPresentation(
             walletNetwork: walletNetwork,
           )
         : null,
-    action: RefusalAction.settings,
+    action: RefusalAction.scanAgain,
   ),
   ControllerMessageCode.unsupportedRequestVersion => _refusal(
     ScreenCopy.updateRequestRefusal,

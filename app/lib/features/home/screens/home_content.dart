@@ -26,7 +26,6 @@ class HomeContent extends StatelessWidget {
     this.scanBusy = false,
     this.scrollStorageKey,
     this.passphraseClose,
-    this.testnet = false,
     this.warning,
     this.admittedWithRisk = false,
     this.hasNetworkPath = false,
@@ -41,7 +40,7 @@ class HomeContent extends StatelessWidget {
   final VoidCallback? onConnect;
   final VoidCallback? onAddress;
   final VoidCallback? passphraseClose;
-  final bool testnet, animateEntrance, scanBusy;
+  final bool animateEntrance, scanBusy;
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
   final bool admittedWithRisk;
@@ -129,15 +128,6 @@ class HomeContent extends StatelessWidget {
                                                 ),
                                               ),
                                             ),
-                                            if (testnet) ...[
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                'Testnet',
-                                                style: type.footnote.copyWith(
-                                                  color: colors.warnInk,
-                                                ),
-                                              ),
-                                            ],
                                           ],
                                         ),
                                       ),
