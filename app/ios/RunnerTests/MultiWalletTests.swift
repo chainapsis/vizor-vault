@@ -2754,7 +2754,7 @@ final class MultiWalletTests: XCTestCase {
     let labels = descendants(controller.view).compactMap { $0 as? UILabel }
     XCTAssertTrue(labels.contains { $0.text == "Remove vault" && $0 is IOSNativeTextLabel })
     XCTAssertTrue(labels.contains { $0.text == "Enter this vault’s passcode" && $0 is IOSNativeTextLabel })
-    XCTAssertTrue(labels.contains { $0.text?.contains("This removes Account 0 from this phone.") == true })
+    XCTAssertTrue(labels.contains { $0.text == "This removes Account 0 from this phone." })
     XCTAssertFalse(labels.contains { $0.text?.contains("Daily spending") == true })
     let buttons = descendants(controller.view).compactMap { $0 as? UIButton }
     XCTAssertTrue(buttons.contains { $0.accessibilityLabel == "Back" })
@@ -2779,7 +2779,7 @@ final class MultiWalletTests: XCTestCase {
       let unnamed = IOSWalletPINViewController(purpose: .delete, walletName: missingName) { _ in }
       unnamed.loadViewIfNeeded()
       let copy = descendants(unnamed.view).compactMap { ($0 as? UILabel)?.text }
-      XCTAssertTrue(copy.contains { $0.contains("This removes Account 0 from this phone.") })
+      XCTAssertTrue(copy.contains("This removes Account 0 from this phone."))
     }
   }
 

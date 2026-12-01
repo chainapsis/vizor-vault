@@ -344,13 +344,7 @@ internal class AndroidRecoveryOverlay(
         }
         val editing = session.editingPosition != null
         restoreProgress = mountBackupProgressBar(NativeSetupProgress.backupFraction(session.selectedCount))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
-            id = R.id.vault_native_recovery_title
-            setText(R.string.native_recovery_restore_phrase_title)
-            setTextColor(heading)
-            gravity = Gravity.CENTER
-            isAccessibilityHeading = true
-        }, rowParams(20))
+        addRestoreHeading(R.string.native_recovery_restore_phrase_title)
         column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
             setText(R.string.native_recovery_restore_phrase_instruction)
             setTextColor(body)
@@ -505,9 +499,20 @@ internal class AndroidRecoveryOverlay(
         }.also { column.addView(it, rowParams(20)) }
     }
 
+    private fun addRestoreHeading(title: Int) {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
+            id = R.id.vault_native_recovery_title
+            setText(title)
+            setTextColor(heading)
+            gravity = Gravity.CENTER
+            isAccessibilityHeading = true
+        }, rowParams(20))
+    }
+
     private fun renderRestoreReview() {
         val validated = session.phase == AndroidRecoverySession.Phase.RESTORE_REVIEW
         mountSetupProgressBar(NativeSetupProgress.Step.REVIEW, 0.5f)
+        addRestoreHeading(R.string.native_recovery_review_title)
         if (!restoreError) {
             column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
                 text = resources.getString(R.string.native_recovery_review_body)
@@ -521,8 +526,7 @@ internal class AndroidRecoveryOverlay(
                 accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
             })
         }
-        column.addView(NativeSeedPhraseCard(context,
-            resources.getString(R.string.native_recovery_review_title),
+        column.addView(NativeSeedPhraseCard(context, null,
             List(24) { WordView(it, editable = true, inPhraseCard = true) }, editableReview = true), rowParams(16))
         primary = button(resources.getString(if (!restoreError) R.string.native_recovery_restore_wallet
             else R.string.native_recovery_fix_to_continue), true) {

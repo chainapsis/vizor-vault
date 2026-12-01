@@ -389,7 +389,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This removes %@ from this phone. Other passcodes won’t work here."
+            "value": "This removes %@ from this phone."
           }
         }
       }

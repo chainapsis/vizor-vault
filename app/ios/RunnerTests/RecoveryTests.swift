@@ -3205,6 +3205,16 @@ extension RecoveryTests {
       XCTAssertTrue(disabled, "Review retains the same secret wake lease")
       XCTAssertEqual(try progress().accessibilityLabel, "Step 4 of 6: Check your 24 words")
       XCTAssertEqual(try progress().fraction, 0.5, accuracy: 0.001)
+      let views = NativeRecoveryTestUI.descendants(ui.controller.view)
+      let heading = try XCTUnwrap(views.compactMap { $0 as? IOSNativeTitleLabel }
+        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryScreen })
+      XCTAssertEqual(heading.text, "Check your 24 words")
+      XCTAssertTrue(heading.accessibilityTraits.contains(.header))
+      let card = try XCTUnwrap(views.compactMap { $0 as? IOSSeedPhraseCard }.first)
+      let column = try XCTUnwrap(heading.superview as? UIStackView)
+      XCTAssertTrue(card.superview === column)
+      XCTAssertLessThan(try XCTUnwrap(column.arrangedSubviews.firstIndex(of: heading)),
+        try XCTUnwrap(column.arrangedSubviews.firstIndex(of: card)))
       XCTAssertNil(committer.token, "Review precedes custody submission")
       ui.controller.interrupt()
       XCTAssertFalse(disabled, "Interrupting review must release the wake lease")

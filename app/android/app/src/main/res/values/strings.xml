@@ -73,7 +73,7 @@
     <string name="native_phrase_talkback_warning">This screen hides your secret passphrase from TalkBack.</string>
 
     <string name="native_wallet_back">Back</string>
-    <string name="native_wallet_remove_body">This removes %1$s from this phone. Other passcodes won’t work here.</string>
+    <string name="native_wallet_remove_body">This removes %1$s from this phone.</string>
     <string name="native_wallet_new">New vault</string>
     <string name="native_wallet_enter">Vizor Vault</string>
     <string name="native_wallet_unlock_detail">Enter a vault’s PIN</string>

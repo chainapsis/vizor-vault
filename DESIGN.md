@@ -279,10 +279,9 @@ Keep the Back up progress during the setup quiz. Each **Select word N**
 prompt offers five rows with chevrons and shows the remaining wrong picks.
 **Check your paper** keeps the same progress and offers to view the words
 again. Restore uses one numbered field with suggestions and a pinned
-continuation. **Check your 24 words** opens the review and lets the person
-edit an individual word. Restore then asks when the vault was first used.
-Offer unknown, month and year, or block height. Require the month to be
-confirmed or the height to be valid before continuing with that choice.
+continuation. The next screen places **Check your 24 words** above the
+instructions and the editable word grid. Confirming the review proceeds to
+Name without collecting a wallet start.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its native entry has two obscured fields, a dashed warning
@@ -345,8 +344,9 @@ cleanup run independently of animation.
   **This phone now**. Keep the offline update guide under About, with
   platform-specific numbered instructions and a pinned **Done**.
 - Use the selected vault's name and picture on the removal confirmation.
-  Keep the danger badge and recessed slider, then require the selected
-  vault's PIN. **Vault removed** gives the close-and-reopen instruction.
+  State that removal affects this phone and that restoring needs the secret
+  passphrase. Keep the danger badge and recessed slider, then require the
+  selected vault's PIN. **Vault removed** gives the close-and-reopen instruction.
 
 ### Connect and addresses
 

@@ -407,7 +407,7 @@ final class IOSRecoveryViewController: UIViewController {
       if showingPasscodeDraftWords {
         if mode == .restore { _ = addRecoveryProgressBar(step: .review, fraction: 0.5) }
         focusTarget = mode == .restore
-          ? addText(IOSNativeCopy.checkRecoveryWords)
+          ? addRestoreReviewHeading()
           : addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
         addText(
           mode == .restore
@@ -587,7 +587,8 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func renderRestoreReview(_ session: IOSRecoverySession) -> UIView {
     _ = addRecoveryProgressBar(step: .review, fraction: 0.5)
-    let heading = addRestoreReviewCard(session)
+    let heading = addRestoreReviewHeading()
+    addRestoreReviewCard(session)
     primary = addPinnedPrimary(restoreError == nil ? IOSNativeCopy.restoreWallet : IOSNativeCopy.fixWordToContinue) {
       self.mutate {
         do {
@@ -604,7 +605,16 @@ final class IOSRecoveryViewController: UIViewController {
     return heading
   }
 
-  private func addRestoreReviewCard(_ session: IOSRecoverySession) -> UIView {
+  private func addRestoreReviewHeading() -> UILabel {
+    let heading = IOSNativeTitleLabel(role: IOSVaultFoundation.title)
+    heading.text = IOSNativeCopy.checkRecoveryWords
+    heading.textAlignment = .center
+    heading.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
+    column.addArrangedSubview(heading)
+    return heading
+  }
+
+  private func addRestoreReviewCard(_ session: IOSRecoverySession) {
     if let restoreError {
       column.addArrangedSubview(IOSNativeNoticeRow(text: restoreError, icon: IOSVaultIcon.warning,
         ink: IOSRecoveryStyle.error, large: true))
@@ -622,10 +632,8 @@ final class IOSRecoveryViewController: UIViewController {
         }
       }
     }
-    let card = IOSSeedPhraseCard(title: IOSNativeCopy.checkRecoveryWords, cells: cells, editableReview: true)
-    column.addArrangedSubview(card)
+    column.addArrangedSubview(IOSSeedPhraseCard(title: nil, cells: cells, editableReview: true))
     if displayIsSafe() { voiceOverNotice.announceIfNeeded() }
-    return card.arrangedSubviews.first ?? card
   }
 
   @objc private func prefixChanged(_ sender: UITextField) {
