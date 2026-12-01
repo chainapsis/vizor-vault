@@ -676,7 +676,7 @@ class RecoveryInputPresentationTest {
             val back = descendants(deletion).filterIsInstance<ImageButton>().single()
             assertEquals(activity.getString(R.string.native_wallet_back), back.contentDescription)
             assertTrue(descendants(deletion).filterIsInstance<TextView>().any {
-                it.text == activity.getString(R.string.native_wallet_remove_body, "this vault")
+                it.text == "This removes this vault from this phone."
             })
             assertTrue(descendants(deletion).filterIsInstance<TextView>().any {
                 it.text == activity.getString(R.string.native_retirement_title)
@@ -1532,6 +1532,13 @@ class RecoveryInputPresentationTest {
             val review = overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
             assertEquals("Step 4 of 6: Check your 24 words", review.contentDescription)
             assertEquals(0.5f, review.fraction, 0.001f)
+            val title = overlay.findViewById<TextView>(R.id.vault_native_recovery_title)
+            assertEquals("Check your 24 words", title.text.toString())
+            assertTrue(title.isAccessibilityHeading)
+            val phraseCard = descendants(overlay).filterIsInstance<NativeSeedPhraseCard>().single()
+            val column = title.parent as ViewGroup
+            assertSame(column, phraseCard.parent)
+            assertTrue(column.indexOfChild(title) < column.indexOfChild(phraseCard))
             assertEquals(0, native.restores)
             descendants(overlay).filterIsInstance<NativeSecretWordCell>().first().performClick()
             val edit = descendants(overlay).filterIsInstance<EditText>().single()
