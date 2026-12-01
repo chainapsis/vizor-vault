@@ -1071,6 +1071,94 @@ pub(super) struct AcceptedPrefixOwner {
     lifetime: qr_lifetime::QrLifetime,
 }
 
+#[derive(Default)]
+struct RoundWorkLedger {
+    active: usize,
+    faulted: bool,
+}
+
+impl RoundWorkLedger {
+    fn preflight(&self) -> Result<(), VaultNativeStatus> {
+        if self.faulted {
+            return Err(VaultNativeStatus::Internal);
+        }
+        self.active
+            .checked_add(1)
+            .ok_or(VaultNativeStatus::ResourceLimit)?;
+        Ok(())
+    }
+
+    fn acquire(&mut self) -> Result<(), VaultNativeStatus> {
+        self.preflight()?;
+        self.acquire_preflighted();
+        Ok(())
+    }
+
+    fn acquire_preflighted(&mut self) {
+        self.active = self
+            .active
+            .checked_add(1)
+            .expect("round work capacity was checked under the owner lock");
+    }
+
+    fn release(&mut self) {
+        match self.active.checked_sub(1) {
+            Some(active) => self.active = active,
+            None => self.faulted = true,
+        }
+    }
+
+    fn is_drained(&self) -> bool {
+        self.active == 0 && !self.faulted
+    }
+}
+
+/// Viewing-bound round state that outlives an individual request phase.
+///
+/// The live [`RoundSession`] remains in the process-wide [`SessionOwner`] so it
+/// stays mutually exclusive with phrase, address, export and unified-scan
+/// sessions. Accepted continuation authority, terminal retirement and work
+/// drain accounting instead follow the selected viewing generation and are
+/// therefore owned here as one runtime.
+#[derive(Default)]
+pub(super) struct RoundRuntime {
+    pub(super) accepted: Option<AcceptedPrefixOwner>,
+    pub(super) closing: Option<ClosingRoundMarker>,
+    work: RoundWorkLedger,
+}
+
+impl RoundRuntime {
+    pub(super) fn worker_count(&self) -> usize {
+        self.work.active
+    }
+
+    pub(super) fn worker_faulted(&self) -> bool {
+        self.work.faulted
+    }
+
+    pub(super) fn workers_pending(&self) -> bool {
+        self.work.active != 0
+    }
+
+    pub(super) fn workers_drained(&self) -> bool {
+        self.work.is_drained()
+    }
+
+    pub(super) fn preserve_work_from(&mut self, retired: &mut Self) {
+        self.work = std::mem::take(&mut retired.work);
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_worker_count_for_test(&mut self, active: usize) {
+        self.work.active = active;
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_worker_fault_for_test(&mut self, faulted: bool) {
+        self.work.faulted = faulted;
+    }
+}
+
 impl AcceptedPrefixOwner {
     fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
         self.generation == viewing.generation
@@ -1126,6 +1214,27 @@ impl From<&ClosingRoundMarker> for ClosingRoundIdentity {
 pub(super) struct RoundWorkerClaim {
     authorization: Option<viewing_api::SelectedAuthorizationClaim>,
     identity: Option<Arc<VaultProcessViewingIdentity>>,
+    drain: Option<RoundDrainClaim>,
+}
+
+struct RoundDrainClaim;
+
+impl RoundDrainClaim {
+    fn acquire(viewing: &mut viewing_api::ViewingOwner) -> Result<Self, VaultNativeStatus> {
+        viewing.round.work.acquire()?;
+        Ok(Self)
+    }
+
+    fn acquire_preflighted(runtime: &mut RoundRuntime) -> Self {
+        runtime.work.acquire_preflighted();
+        Self
+    }
+}
+
+impl Drop for RoundDrainClaim {
+    fn drop(&mut self) {
+        viewing_api::cleanup_lock().round.work.release();
+    }
 }
 
 struct RedisplayWorker {
@@ -1174,13 +1283,7 @@ impl Drop for RoundWorkerClaim {
                 });
             }
         });
-        {
-            let mut viewing = viewing_api::cleanup_lock();
-            match viewing.round_worker_claims.checked_sub(1) {
-                Some(value) => viewing.round_worker_claims = value,
-                None => viewing.round_worker_fault = true,
-            }
-        }
+        drop(self.drain.take());
     }
 }
 
@@ -1189,16 +1292,11 @@ fn arm_worker(
     identity: Arc<VaultProcessViewingIdentity>,
     authorization: Option<viewing_api::SelectedAuthorizationClaim>,
 ) -> Result<RoundWorkerClaim, VaultNativeStatus> {
-    if viewing.round_worker_fault {
-        return Err(VaultNativeStatus::Internal);
-    }
-    viewing.round_worker_claims = viewing
-        .round_worker_claims
-        .checked_add(1)
-        .ok_or(VaultNativeStatus::ResourceLimit)?;
+    let drain = RoundDrainClaim::acquire(viewing)?;
     Ok(RoundWorkerClaim {
         authorization,
         identity: Some(identity),
+        drain: Some(drain),
     })
 }
 
@@ -1318,7 +1416,8 @@ fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
         }
         let retirement = retire_for_request_loss(&mut viewing, &mut session)?;
         let expected = viewing
-            .closing_round
+            .round
+            .closing
             .as_ref()
             .map(ClosingRoundIdentity::from);
         (retirement, expected)
@@ -1328,7 +1427,7 @@ fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
         && matches!(expected.owner, ClosingRoundOwner::Intake(_))
     {
         let mut viewing = viewing_api::healthy_lock()?;
-        if viewing.round_worker_claims == 0 && !viewing.round_worker_fault {
+        if viewing.round.worker_count() == 0 && !viewing.round.worker_faulted() {
             let _ = finish_exact_retirement(&mut viewing, expected)?;
         }
     }
@@ -1476,7 +1575,7 @@ impl Drop for ExactPhaseGuard {
             let retirement = retire_for_request_loss(&mut viewing, &mut session)
                 .ok()
                 .flatten()?;
-            let marker = ClosingRoundIdentity::from(viewing.closing_round.as_ref()?);
+            let marker = ClosingRoundIdentity::from(viewing.round.closing.as_ref()?);
             Some((retirement, marker))
         })();
         let marker = retirement.as_ref().map(|(_, marker)| *marker);
@@ -1547,10 +1646,10 @@ fn begin_stage_rollback_locked(
     if matches!(staging.phase, RoundStagePhase::Closing(_)) {
         return Err(VaultNativeStatus::Pending);
     }
-    if viewing.round_worker_fault {
+    if viewing.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
-    let accepted_current = viewing.accepted_round.as_ref().is_some_and(|accepted| {
+    let accepted_current = viewing.round.accepted.as_ref().is_some_and(|accepted| {
         accepted.is_current(viewing)
             && accepted.request_retire == staging.predecessor.value.request_retire
             && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
@@ -1569,7 +1668,8 @@ fn begin_stage_rollback_locked(
         let retirement =
             retire_for_lifecycle(viewing, session)?.ok_or(VaultNativeStatus::Internal)?;
         let expected = viewing
-            .closing_round
+            .round
+            .closing
             .as_ref()
             .map(ClosingRoundIdentity::from)
             .ok_or(VaultNativeStatus::Internal)?;
@@ -1651,9 +1751,10 @@ fn accepted_owner_replaced(
     viewing: &viewing_api::ViewingOwner,
     published: &Arc<AcceptedLogicalPrefix>,
 ) -> bool {
-    viewing.closing_round.is_none()
+    viewing.round.closing.is_none()
         && viewing
-            .accepted_round
+            .round
+            .accepted
             .as_ref()
             .is_some_and(|accepted| !Arc::ptr_eq(&accepted.accepted, published))
 }
@@ -1662,10 +1763,10 @@ fn finish_stage_rollback(
     expected: RoundStageClosing,
 ) -> Result<StageRollbackFinish, VaultNativeStatus> {
     let mut viewing = viewing_api::healthy_lock()?;
-    if viewing.round_worker_fault {
+    if viewing.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
-    if viewing.round_worker_claims != 0 {
+    if viewing.round.worker_count() != 0 {
         return Ok(StageRollbackFinish::Pending);
     }
     let mut session = OWNER
@@ -1698,7 +1799,7 @@ fn finish_stage_rollback(
             CountedDetachedStaging::new(staging, cleanup_claim),
         ));
     }
-    let current = viewing.accepted_round.as_ref().is_some_and(|accepted| {
+    let current = viewing.round.accepted.as_ref().is_some_and(|accepted| {
         accepted.is_current(&viewing)
             && accepted.request_retire == staging.predecessor.value.request_retire
             && accepted.terminal_cancel == staging.predecessor.value.terminal_cancel
@@ -1707,7 +1808,8 @@ fn finish_stage_rollback(
     if !current || staging.predecessor.value.lifetime.is_expired() {
         let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
         let marker = viewing
-            .closing_round
+            .round
+            .closing
             .as_ref()
             .map(ClosingRoundIdentity::from)
             .ok_or(VaultNativeStatus::Internal)?;
@@ -1731,7 +1833,7 @@ fn finish_stage_rollback(
 
 fn finish_stage_escalation(expected: RoundStageClosing) -> Result<bool, VaultNativeStatus> {
     let mut viewing = viewing_api::healthy_lock()?;
-    let Some(current) = viewing.closing_round.as_ref() else {
+    let Some(current) = viewing.round.closing.as_ref() else {
         return Ok(false);
     };
     if current.generation != expected.generation
@@ -1843,7 +1945,8 @@ impl ExactStageGuard {
             return Err(VaultNativeStatus::ViewingStale);
         }
         let accepted = viewing
-            .accepted_round
+            .round
+            .accepted
             .as_ref()
             .ok_or(VaultNativeStatus::ViewingStale)?;
         let selected_identity = accepted
@@ -1947,10 +2050,10 @@ impl Drop for ExactStageGuard {
                     detach_exact_staging_session(&mut session),
                 ));
             }
-            let current = viewing.closing_round.is_none()
+            let current = viewing.round.closing.is_none()
                 && self.generation == viewing.generation
                 && staging.predecessor.value.generation == viewing.generation
-                && viewing.accepted_round.as_ref().is_some_and(|accepted| {
+                && viewing.round.accepted.as_ref().is_some_and(|accepted| {
                     accepted.generation == viewing.generation
                         && accepted.origin == self.origin
                         && Some(accepted.origin) == origin
@@ -1971,7 +2074,8 @@ impl Drop for ExactStageGuard {
                     .ok()
                     .flatten()?;
                 let expected = viewing
-                    .closing_round
+                    .round
+                    .closing
                     .as_ref()
                     .map(ClosingRoundIdentity::from)?;
                 return Some(ExactStageGuardCleanup::Shared(Box::new(
@@ -2052,22 +2156,22 @@ impl ActiveLineage {
     fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
         match self {
             Self::RoundZero => {
-                (viewing.accepted_round.is_none()
-                    || viewing.accepted_round.as_ref().is_some_and(|accepted| {
+                (viewing.round.accepted.is_none()
+                    || viewing.round.accepted.as_ref().is_some_and(|accepted| {
                         accepted.delivery == RoundDeliveryState::AwaitingExplicitAcknowledgement
                             && accepted.is_current(viewing)
                     }))
-                    && viewing.closing_round.is_none()
+                    && viewing.round.closing.is_none()
                     && !viewing_api::selection_mutation_pending(viewing)
             }
             Self::Continuation(anchor) => {
                 viewing.generation == anchor.generation
-                    && viewing.closing_round.is_none()
+                    && viewing.round.closing.is_none()
                     && !viewing_api::selection_mutation_pending(viewing)
                     && viewing_api::selected_origin(viewing) == Some(anchor.origin)
                     && viewing_api::selected_identity(viewing)
                         .is_some_and(|current| Arc::ptr_eq(&current, &anchor.selected_identity))
-                    && viewing.accepted_round.as_ref().is_some_and(|current| {
+                    && viewing.round.accepted.as_ref().is_some_and(|current| {
                         current.generation == anchor.generation
                             && current.origin == anchor.origin
                             && matches!(
@@ -2428,7 +2532,8 @@ impl Drop for IntakeReceiveWorker {
                             .flatten()
                             .and_then(|retirement| {
                                 let expected = viewing
-                                    .closing_round
+                                    .round
+                                    .closing
                                     .as_ref()
                                     .map(ClosingRoundIdentity::from)?;
                                 Some(StageRollbackCleanup::Retirement {
@@ -2514,7 +2619,7 @@ fn scan_begin_admission(
     let expires_at = deadline(opened_at)?;
     let fresh_lifetime = qr_lifetime::QrLifetime::capture_at(opened_at, SESSION_TIMEOUT)?;
     let mut viewing = viewing_api::healthy_lock()?;
-    if viewing.closing_round.is_some() || viewing_api::selection_mutation_pending(&viewing) {
+    if viewing.round.closing.is_some() || viewing_api::selection_mutation_pending(&viewing) {
         return Err(VaultNativeStatus::Pending);
     }
     let identity =
@@ -2531,7 +2636,8 @@ fn scan_begin_admission(
     {
         let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
         let expected = viewing
-            .closing_round
+            .round
+            .closing
             .as_ref()
             .map(ClosingRoundIdentity::from)
             .ok_or(VaultNativeStatus::Internal)?;
@@ -2543,7 +2649,7 @@ fn scan_begin_admission(
         return Err(VaultNativeStatus::Expired);
     }
     let (lineage, predecessor_deadline, lifetime, staged_final_candidate) = match &session.state {
-        SessionState::Idle => match viewing.accepted_round.as_ref() {
+        SessionState::Idle => match viewing.round.accepted.as_ref() {
             None => (ActiveLineage::RoundZero, None, fresh_lifetime, false),
             Some(accepted) => {
                 let selected = accepted
@@ -2576,7 +2682,8 @@ fn scan_begin_admission(
                 return Err(VaultNativeStatus::Pending);
             };
             let accepted = viewing
-                .accepted_round
+                .round
+                .accepted
                 .as_ref()
                 .ok_or(VaultNativeStatus::ViewingStale)?;
             let selected = accepted
@@ -2679,7 +2786,7 @@ pub(super) fn adopt_unified_supported_locked(
 ) -> Result<RoundScanBegin, VaultNativeStatus> {
     let now = Instant::now();
     unified_scan_api::validate_transfer_locked(viewing, session, neutral, now)?;
-    if viewing.round_worker_fault {
+    if viewing.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
     let scan = unified_scan_api::fresh_handle_distinct_from(&[neutral.bytes])?;
@@ -2767,7 +2874,8 @@ pub fn scan_frame(
         {
             let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
             let expected = viewing
-                .closing_round
+                .round
+                .closing
                 .as_ref()
                 .map(ClosingRoundIdentity::from)
                 .ok_or(VaultNativeStatus::Internal)?;
@@ -2804,7 +2912,8 @@ pub fn scan_frame(
             }
             let retirement = retire_for_request_loss(&mut viewing, &mut session)?;
             let expected = viewing
-                .closing_round
+                .round
+                .closing
                 .as_ref()
                 .map(ClosingRoundIdentity::from)
                 .ok_or(VaultNativeStatus::Internal)?;
@@ -3048,7 +3157,8 @@ pub fn scan_frame(
             let retirement = retire_for_lifecycle(&mut viewing, &mut session)?
                 .ok_or(VaultNativeStatus::Internal)?;
             let expected = viewing
-                .closing_round
+                .round
+                .closing
                 .as_ref()
                 .map(ClosingRoundIdentity::from)
                 .ok_or(VaultNativeStatus::Internal)?;
@@ -3064,7 +3174,8 @@ pub fn scan_frame(
                 let retirement = retire_for_request_loss(&mut viewing, &mut session)?
                     .ok_or(VaultNativeStatus::Internal)?;
                 let expected = viewing
-                    .closing_round
+                    .round
+                    .closing
                     .as_ref()
                     .map(ClosingRoundIdentity::from)
                     .ok_or(VaultNativeStatus::Internal)?;
@@ -3248,7 +3359,8 @@ pub fn camera_stopped(scan: RoundScanHandle) -> Result<RoundHiddenResult, VaultN
     {
         let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
         let expected = viewing
-            .closing_round
+            .round
+            .closing
             .as_ref()
             .map(ClosingRoundIdentity::from)
             .ok_or(VaultNativeStatus::Internal)?;
@@ -3386,7 +3498,8 @@ pub fn acknowledge_hidden(
         {
             let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
             let expected = viewing
-                .closing_round
+                .round
+                .closing
                 .as_ref()
                 .map(ClosingRoundIdentity::from)
                 .ok_or(VaultNativeStatus::Internal)?;
@@ -3433,7 +3546,8 @@ pub fn acknowledge_hidden(
             if predecessor_lifetime.is_expired() {
                 let retirement = retire_for_lifecycle(&mut viewing, &mut session)?;
                 let expected = viewing
-                    .closing_round
+                    .round
+                    .closing
                     .as_ref()
                     .map(ClosingRoundIdentity::from)
                     .ok_or(VaultNativeStatus::Internal)?;
@@ -3602,7 +3716,7 @@ pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), VaultNativeStatus> {
             })
         );
         if is_exact_stage {
-            let workers_pending = viewing.round_worker_claims != 0;
+            let workers_pending = viewing.round.worker_count() != 0;
             Some((
                 begin_stage_rollback_locked(&mut viewing, &mut session, scan.0)?,
                 workers_pending,
@@ -3659,7 +3773,7 @@ pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), VaultNativeStatus> {
             }
         }
     }
-    let (retirement, fault, expected) = {
+    let retirement = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -3693,7 +3807,8 @@ pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), VaultNativeStatus> {
             },
             SessionState::Idle => {
                 let closing = viewing
-                    .closing_round
+                    .round
+                    .closing
                     .as_ref()
                     .ok_or(VaultNativeStatus::InvalidHandle)?;
                 if closing.owner != ClosingRoundOwner::Intake(scan.0)
@@ -3705,7 +3820,7 @@ pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), VaultNativeStatus> {
             }
             _ => return Err(VaultNativeStatus::InvalidHandle),
         };
-        let retirement = match viewing.closing_round.as_ref() {
+        let retirement = match viewing.round.closing.as_ref() {
             Some(closing)
                 if closing.owner == ClosingRoundOwner::Intake(scan.0)
                     && closing.request_retire == request_retire
@@ -3716,19 +3831,11 @@ pub fn cancel_intake(scan: RoundScanHandle) -> Result<(), VaultNativeStatus> {
             Some(_) => return Err(VaultNativeStatus::InvalidHandle),
             None => retire_for_request_loss(&mut viewing, &mut session)?,
         };
-        let expected = viewing
-            .closing_round
-            .as_ref()
-            .map(ClosingRoundIdentity::from)
-            .ok_or(VaultNativeStatus::Internal)?;
-        (retirement, viewing.round_worker_fault, expected)
+        RoundRetirementTransaction::exact(&viewing.round, retirement)?
     };
-    drop(retirement);
-    if fault {
-        return Err(VaultNativeStatus::Internal);
-    }
+    let retirement = retirement.release();
     let mut viewing = viewing_api::healthy_lock()?;
-    if finish_exact_retirement(&mut viewing, expected)? {
+    if retirement.finish_exact(&mut viewing)? {
         Ok(())
     } else {
         Err(VaultNativeStatus::Pending)
@@ -3776,7 +3883,7 @@ fn prepare_round(
     let fresh_lifetime = qr_lifetime::QrLifetime::capture_at(opened_at, SESSION_TIMEOUT)?;
     let (generation, terminal_cancel, claim, prior, lifetime, expires_at) = {
         let mut viewing = viewing_api::healthy_lock()?;
-        if viewing.closing_round.is_some() {
+        if viewing.round.closing.is_some() {
             return Err(VaultNativeStatus::Pending);
         }
         if viewing_api::selection_mutation_pending(&viewing) {
@@ -3794,7 +3901,7 @@ fn prepare_round(
         }
         let (lineage, prior, lifetime) = match mode {
             PrepareMode::RoundZero => {
-                if viewing.accepted_round.is_some() {
+                if viewing.round.accepted.is_some() {
                     return Err(VaultNativeStatus::Pending);
                 }
                 let account = identity.signing_account().account_context();
@@ -3814,7 +3921,8 @@ fn prepare_round(
             }
             PrepareMode::Continuation => {
                 let accepted = viewing
-                    .accepted_round
+                    .round
+                    .accepted
                     .as_ref()
                     .ok_or(VaultNativeStatus::ViewingStale)?;
                 let selected = accepted
@@ -4263,7 +4371,8 @@ fn complete_staged_preparation(
             return Err(VaultNativeStatus::ViewingStale);
         }
         let accepted = viewing
-            .accepted_round
+            .round
+            .accepted
             .as_ref()
             .ok_or(VaultNativeStatus::ViewingStale)?;
         if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement
@@ -4310,10 +4419,11 @@ fn complete_staged_preparation(
         };
         let predecessor = staging.predecessor;
         let retired_accepted = if classification == RoundRequestClassification::Replacement {
-            viewing.accepted_round.take()
+            viewing.round.accepted.take()
         } else {
             viewing
-                .accepted_round
+                .round
+                .accepted
                 .as_mut()
                 .expect("validated accepted predecessor")
                 .delivery = RoundDeliveryState::ContinuationEligible;
@@ -4323,7 +4433,8 @@ fn complete_staged_preparation(
             ActiveLineage::Continuation(ContinuationAnchor {
                 accepted: Arc::clone(
                     &viewing
-                        .accepted_round
+                        .round
+                        .accepted
                         .as_ref()
                         .expect("retained predecessor")
                         .accepted,
@@ -4812,7 +4923,7 @@ pub fn finish(
         {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        RoundRetirement::preflight(&viewing)?;
+        RoundRetirement::preflight(&viewing.round)?;
         let origin = authorization.origin();
         let responded = RoundSession::Responded(RoundRespondedSession {
             published: Arc::clone(&accepted),
@@ -4841,9 +4952,9 @@ pub fn finish(
         let remaining_ms = marker.7.remaining_ms();
         let retired_session =
             std::mem::replace(&mut session.state, SessionState::Round(Box::new(responded)));
-        let retired_accepted = viewing.accepted_round.replace(accepted_owner);
+        let retired_accepted = viewing.round.accepted.replace(accepted_owner);
         let retirement = RoundRetirement::new_preflighted(
-            &mut viewing,
+            &mut viewing.round,
             Some(retired_session),
             retired_accepted,
             None,
@@ -4878,7 +4989,8 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
     let (response, claim, lifetime) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
-            .accepted_round
+            .round
+            .accepted
             .as_ref()
             .ok_or(VaultNativeStatus::ViewingStale)?;
         if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement {
@@ -4934,7 +5046,8 @@ pub fn redisplay(handle: RoundResponseHandle) -> Result<RoundResponseSnapshot, V
     let remaining_ms = {
         let viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
-            .accepted_round
+            .round
+            .accepted
             .as_ref()
             .ok_or(VaultNativeStatus::ViewingStale)?;
         if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement {
@@ -4988,7 +5101,8 @@ pub fn response_frame(
     let (response, claim, lifetime, frame_count) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
-            .accepted_round
+            .round
+            .accepted
             .as_ref()
             .ok_or(VaultNativeStatus::ViewingStale)?;
         if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement {
@@ -5062,7 +5176,8 @@ pub fn response_frame(
     let remaining_ms = {
         let viewing = viewing_api::healthy_lock()?;
         let accepted = viewing
-            .accepted_round
+            .round
+            .accepted
             .as_ref()
             .ok_or(VaultNativeStatus::ViewingStale)?;
         if accepted.delivery != RoundDeliveryState::AwaitingExplicitAcknowledgement
@@ -5114,9 +5229,10 @@ pub fn mark_delivery_lost(
     let (retirement, pending) = {
         let mut viewing = viewing_api::healthy_lock()?;
         let generation = viewing.generation;
-        let worker_pending = viewing.round_worker_claims != 0;
+        let worker_pending = viewing.round.worker_count() != 0;
         let accepted = viewing
-            .accepted_round
+            .round
+            .accepted
             .as_ref()
             .ok_or(VaultNativeStatus::ViewingStale)?;
         let mut session = OWNER
@@ -5157,28 +5273,30 @@ pub fn mark_delivery_lost(
         if !accepted.is_current(&viewing) {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        if viewing.round_worker_fault {
+        if viewing.round.worker_faulted() {
             return Err(VaultNativeStatus::Internal);
         }
         if worker_pending {
             viewing
-                .accepted_round
+                .round
+                .accepted
                 .as_mut()
                 .expect("validated accepted round")
                 .delivery = RoundDeliveryState::DeliveryLost;
             (None, true)
         } else {
-            RoundRetirement::preflight(&viewing)?;
+            RoundRetirement::preflight(&viewing.round)?;
             let retired_session = std::mem::replace(&mut session.state, SessionState::Idle);
             let accepted = viewing
-                .accepted_round
+                .round
+                .accepted
                 .as_mut()
                 .expect("validated accepted round");
             accepted.delivery = RoundDeliveryState::DeliveryLost;
             let retired_identity = accepted.selected_identity.take();
             (
                 Some(RoundRetirement::new_preflighted(
-                    &mut viewing,
+                    &mut viewing.round,
                     Some(retired_session),
                     None,
                     retired_identity,
@@ -5229,7 +5347,7 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
                 },
                 _ => unreachable!(),
             };
-            let workers_pending = viewing.round_worker_claims != 0;
+            let workers_pending = viewing.round.worker_count() != 0;
             Some((
                 begin_stage_rollback_locked(&mut viewing, &mut session, scan)?,
                 workers_pending,
@@ -5286,7 +5404,7 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
             }
         }
     }
-    let (retirement, fault, expected) = {
+    let retirement = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -5295,7 +5413,8 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
         let live_token = match &session.state {
             SessionState::Round(round) => Some(round.request_retire()),
             SessionState::Idle => viewing
-                .closing_round
+                .round
+                .closing
                 .as_ref()
                 .map(|closing| closing.request_retire),
             _ => None,
@@ -5303,7 +5422,7 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
         if live_token != Some(token.0) {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        let retirement = match viewing.closing_round.as_ref() {
+        let retirement = match viewing.round.closing.as_ref() {
             Some(closing)
                 if closing.request_retire == token.0
                     && closing.intent == ClosingIntent::RequestLoss =>
@@ -5316,23 +5435,15 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
             Some(_) => return Err(VaultNativeStatus::InvalidHandle),
             None => retire_for_request_loss(&mut viewing, &mut session)?,
         };
-        let expected = viewing
-            .closing_round
-            .as_ref()
-            .map(ClosingRoundIdentity::from)
-            .ok_or(VaultNativeStatus::Internal)?;
-        (retirement, viewing.round_worker_fault, expected)
+        RoundRetirementTransaction::exact(&viewing.round, retirement)?
     };
     #[cfg(test)]
     pause_cleanup_once_for_test(&RETIREMENT_DROP_PAUSE);
-    drop(retirement);
+    let retirement = retirement.release();
     #[cfg(test)]
     pause_cleanup_once_for_test(&RETIREMENT_FINAL_FENCE_PAUSE);
-    if fault {
-        return Err(VaultNativeStatus::Internal);
-    }
     let mut viewing = viewing_api::healthy_lock()?;
-    if finish_exact_retirement(&mut viewing, expected)? {
+    if retirement.finish_exact(&mut viewing)? {
         Ok(())
     } else {
         Err(VaultNativeStatus::Pending)
@@ -5340,20 +5451,21 @@ pub fn conceal_request(token: RoundRequestRetireToken) -> Result<(), VaultNative
 }
 
 pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), VaultNativeStatus> {
-    let (retirement, fault, expected) = {
+    let retirement = {
         let mut viewing = viewing_api::healthy_lock()?;
         let mut session = OWNER
             .get_or_init(|| Mutex::new(SessionOwner::default()))
             .lock()
             .map_err(|_| VaultNativeStatus::Internal)?;
-        let already_closing = if let Some(closing) = viewing.closing_round.as_ref() {
+        let already_closing = if let Some(closing) = viewing.round.closing.as_ref() {
             if closing.terminal_cancel != token.0 {
                 return Err(VaultNativeStatus::InvalidHandle);
             }
             true
         } else {
             let live_token = viewing
-                .accepted_round
+                .round
+                .accepted
                 .as_ref()
                 .map(|owner| owner.terminal_cancel)
                 .or_else(|| match &session.state {
@@ -5372,53 +5484,48 @@ pub fn terminal_cancel(token: RoundTerminalCancelToken) -> Result<(), VaultNativ
         };
         if already_closing {
             let marker = viewing
-                .closing_round
+                .round
+                .closing
                 .as_ref()
                 .ok_or(VaultNativeStatus::Internal)?;
-            if let Some(accepted) = viewing.accepted_round.as_ref()
+            if let Some(accepted) = viewing.round.accepted.as_ref()
                 && (accepted.terminal_cancel != token.0 || marker.generation != accepted.generation)
             {
                 return Err(VaultNativeStatus::InvalidHandle);
             }
-            if viewing.round_worker_fault {
+            if viewing.round.worker_faulted() {
                 return Err(VaultNativeStatus::Internal);
             }
-            if marker.intent == ClosingIntent::RequestLoss && viewing.accepted_round.is_some() {
-                RoundRetirement::preflight(&viewing)?;
+            if marker.intent == ClosingIntent::RequestLoss && viewing.round.accepted.is_some() {
+                RoundRetirement::preflight(&viewing.round)?;
                 let accepted = viewing
-                    .accepted_round
+                    .round
+                    .accepted
                     .take()
                     .ok_or(VaultNativeStatus::Internal)?;
                 retirement = Some(RoundRetirement::new_preflighted(
-                    &mut viewing,
+                    &mut viewing.round,
                     None,
                     Some(accepted),
                     None,
                 ));
             }
             viewing
-                .closing_round
+                .round
+                .closing
                 .as_mut()
                 .expect("validated closing marker")
                 .intent = ClosingIntent::Terminal;
         }
-        let expected = viewing
-            .closing_round
-            .as_ref()
-            .map(ClosingRoundIdentity::from)
-            .ok_or(VaultNativeStatus::Internal)?;
-        (retirement, viewing.round_worker_fault, expected)
+        RoundRetirementTransaction::exact(&viewing.round, retirement)?
     };
     #[cfg(test)]
     pause_cleanup_once_for_test(&RETIREMENT_DROP_PAUSE);
-    drop(retirement);
+    let retirement = retirement.release();
     #[cfg(test)]
     pause_cleanup_once_for_test(&RETIREMENT_FINAL_FENCE_PAUSE);
-    if fault {
-        return Err(VaultNativeStatus::Internal);
-    }
     let mut viewing = viewing_api::healthy_lock()?;
-    if !finish_exact_retirement(&mut viewing, expected)? {
+    if !retirement.finish_exact(&mut viewing)? {
         return Err(VaultNativeStatus::Pending);
     }
     Ok(())
@@ -5594,37 +5701,109 @@ pub(super) struct RoundRetirement {
     accepted: Option<AcceptedPrefixOwner>,
     selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
     payload_probe: Option<WorkerPayloadProbe>,
-    counted: bool,
+    drain: Option<RoundDrainClaim>,
+}
+
+/// One retirement transition captured while Viewing and Session are locked.
+///
+/// The detached payload must be released after both locks are dropped.  Only
+/// the resulting receipt may complete the exact closing marker, which keeps
+/// payload destruction ahead of the final drain fence at every caller.
+pub(super) struct RoundRetirementTransaction {
+    detached: Option<RoundRetirement>,
+    expected: Option<ClosingRoundIdentity>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RoundRetirementReceipt {
+    expected: Option<ClosingRoundIdentity>,
+    detached_payload: bool,
+}
+
+impl RoundRetirementTransaction {
+    fn exact(
+        runtime: &RoundRuntime,
+        detached: Option<RoundRetirement>,
+    ) -> Result<Self, VaultNativeStatus> {
+        if runtime.worker_faulted() {
+            return Err(VaultNativeStatus::Internal);
+        }
+        let expected = runtime
+            .closing_identity()
+            .ok_or(VaultNativeStatus::Internal)?;
+        Ok(Self {
+            detached,
+            expected: Some(expected),
+        })
+    }
+
+    fn lifecycle(
+        runtime: &RoundRuntime,
+        detached: Option<RoundRetirement>,
+    ) -> Result<Self, VaultNativeStatus> {
+        if runtime.worker_faulted() {
+            return Err(VaultNativeStatus::Internal);
+        }
+        Ok(Self {
+            detached,
+            expected: runtime.closing_identity(),
+        })
+    }
+
+    pub(super) fn identity(&self) -> Option<ClosingRoundIdentity> {
+        self.expected
+    }
+
+    pub(super) fn has_detached_payload(&self) -> bool {
+        self.detached.is_some()
+    }
+
+    pub(super) fn release(mut self) -> RoundRetirementReceipt {
+        let detached_payload = self.detached.is_some();
+        drop(self.detached.take());
+        RoundRetirementReceipt {
+            expected: self.expected,
+            detached_payload,
+        }
+    }
+}
+
+impl RoundRetirementReceipt {
+    pub(super) fn had_detached_payload(self) -> bool {
+        self.detached_payload
+    }
+
+    pub(super) fn finish_lifecycle(self, viewing: &mut viewing_api::ViewingOwner) -> bool {
+        viewing.round.finish_lifecycle(self.expected)
+    }
+
+    fn finish_exact(
+        self,
+        viewing: &mut viewing_api::ViewingOwner,
+    ) -> Result<bool, VaultNativeStatus> {
+        viewing
+            .round
+            .finish_exact(self.expected.ok_or(VaultNativeStatus::Internal)?)
+    }
 }
 
 impl RoundRetirement {
-    fn preflight(viewing: &viewing_api::ViewingOwner) -> Result<(), VaultNativeStatus> {
-        if viewing.round_worker_fault {
-            return Err(VaultNativeStatus::Internal);
-        }
-        viewing
-            .round_worker_claims
-            .checked_add(1)
-            .ok_or(VaultNativeStatus::ResourceLimit)?;
-        Ok(())
+    fn preflight(runtime: &RoundRuntime) -> Result<(), VaultNativeStatus> {
+        runtime.work.preflight()
     }
 
     fn new_preflighted(
-        viewing: &mut viewing_api::ViewingOwner,
+        runtime: &mut RoundRuntime,
         session: Option<SessionState>,
         accepted: Option<AcceptedPrefixOwner>,
         selected_identity: Option<Arc<VaultProcessViewingIdentity>>,
     ) -> Self {
-        viewing.round_worker_claims = viewing
-            .round_worker_claims
-            .checked_add(1)
-            .expect("retirement capacity was checked under the owner lock");
         Self {
             session,
             accepted,
             selected_identity,
             payload_probe: Some(WorkerPayloadProbe::new()),
-            counted: true,
+            drain: Some(RoundDrainClaim::acquire_preflighted(runtime)),
         }
     }
 }
@@ -5635,13 +5814,7 @@ impl Drop for RoundRetirement {
         drop(self.accepted.take());
         drop(self.selected_identity.take());
         drop(self.payload_probe.take());
-        if self.counted {
-            let mut viewing = viewing_api::cleanup_lock();
-            match viewing.round_worker_claims.checked_sub(1) {
-                Some(value) => viewing.round_worker_claims = value,
-                None => viewing.round_worker_fault = true,
-            }
-        }
+        drop(self.drain.take());
     }
 }
 
@@ -5649,47 +5822,26 @@ pub(super) fn retire_for_lifecycle(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
 ) -> Result<Option<RoundRetirement>, VaultNativeStatus> {
-    if viewing.closing_round.is_some() {
-        if viewing.round_worker_fault {
-            return Err(VaultNativeStatus::Internal);
-        }
-        let has_session = matches!(session.state, SessionState::Round(_));
-        let has_accepted = viewing.accepted_round.is_some();
-        if has_session || has_accepted {
-            RoundRetirement::preflight(viewing)?;
-        }
-        let retired_session =
-            has_session.then(|| std::mem::replace(&mut session.state, SessionState::Idle));
-        let accepted = viewing.accepted_round.take();
-        viewing
-            .closing_round
-            .as_mut()
-            .expect("checked closing marker")
-            .intent = ClosingIntent::Terminal;
-        return Ok((has_session || has_accepted)
-            .then(|| RoundRetirement::new_preflighted(viewing, retired_session, accepted, None)));
-    }
-    retire_round(
-        viewing,
-        session,
-        ClosingIntent::Terminal,
-        AcceptedRetirement::Detach,
-    )
+    viewing
+        .round
+        .begin_lifecycle_retirement(session, viewing.generation)
+}
+
+pub(super) fn begin_lifecycle_retirement(
+    viewing: &mut viewing_api::ViewingOwner,
+    session: &mut SessionOwner,
+) -> Result<RoundRetirementTransaction, VaultNativeStatus> {
+    let detached = retire_for_lifecycle(viewing, session)?;
+    RoundRetirementTransaction::lifecycle(&viewing.round, detached)
 }
 
 pub(super) fn preflight_lifecycle_retirement(
     viewing: &viewing_api::ViewingOwner,
     session: &SessionOwner,
 ) -> Result<(), VaultNativeStatus> {
-    if viewing.closing_round.is_some()
-        || viewing.accepted_round.is_some()
-        || matches!(session.state, SessionState::Round(_))
-    {
-        RoundRetirement::preflight(viewing)?;
-    } else if viewing.round_worker_fault {
-        return Err(VaultNativeStatus::Internal);
-    }
-    Ok(())
+    viewing
+        .round
+        .preflight_lifecycle(matches!(session.state, SessionState::Round(_)))
 }
 
 #[derive(Clone, Copy)]
@@ -5697,6 +5849,152 @@ enum AcceptedRetirement {
     PreserveEligible,
     RetainAsLost,
     Detach,
+}
+
+impl RoundRuntime {
+    fn preflight_lifecycle(&self, has_session: bool) -> Result<(), VaultNativeStatus> {
+        if self.closing.is_some() || self.accepted.is_some() || has_session {
+            RoundRetirement::preflight(self)
+        } else if self.worker_faulted() {
+            Err(VaultNativeStatus::Internal)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn begin_lifecycle_retirement(
+        &mut self,
+        session: &mut SessionOwner,
+        generation: u64,
+    ) -> Result<Option<RoundRetirement>, VaultNativeStatus> {
+        if self.closing.is_none() {
+            return self.begin_retirement(
+                session,
+                generation,
+                ClosingIntent::Terminal,
+                AcceptedRetirement::Detach,
+            );
+        }
+        if self.worker_faulted() {
+            return Err(VaultNativeStatus::Internal);
+        }
+        let has_session = matches!(session.state, SessionState::Round(_));
+        let has_accepted = self.accepted.is_some();
+        if !has_session && !has_accepted {
+            self.closing
+                .as_mut()
+                .expect("checked closing marker")
+                .intent = ClosingIntent::Terminal;
+            return Ok(None);
+        }
+        RoundRetirement::preflight(self)?;
+        let retired_session =
+            has_session.then(|| std::mem::replace(&mut session.state, SessionState::Idle));
+        let accepted = self.accepted.take();
+        self.closing
+            .as_mut()
+            .expect("checked closing marker")
+            .intent = ClosingIntent::Terminal;
+        Ok(Some(RoundRetirement::new_preflighted(
+            self,
+            retired_session,
+            accepted,
+            None,
+        )))
+    }
+
+    fn begin_retirement(
+        &mut self,
+        session: &mut SessionOwner,
+        generation: u64,
+        intent: ClosingIntent,
+        accepted_retirement: AcceptedRetirement,
+    ) -> Result<Option<RoundRetirement>, VaultNativeStatus> {
+        let has_round = matches!(session.state, SessionState::Round(_)) || self.accepted.is_some();
+        if !has_round {
+            return Ok(None);
+        }
+        RoundRetirement::preflight(self)?;
+        let (request_retire, terminal_cancel, owner) = match &session.state {
+            SessionState::Round(round) => (
+                round.request_retire(),
+                round.terminal_cancel().ok_or(VaultNativeStatus::Internal)?,
+                round.owner_key(),
+            ),
+            _ => {
+                let accepted = self.accepted.as_ref().ok_or(VaultNativeStatus::Internal)?;
+                (
+                    accepted.request_retire,
+                    accepted.terminal_cancel,
+                    ClosingRoundOwner::Operation(accepted.accepted.binding.request.operation_id),
+                )
+            }
+        };
+        let retired_session = matches!(session.state, SessionState::Round(_))
+            .then(|| std::mem::replace(&mut session.state, SessionState::Idle));
+        let (accepted, selected_identity) = match accepted_retirement {
+            AcceptedRetirement::PreserveEligible => (None, None),
+            AcceptedRetirement::RetainAsLost => {
+                let selected_identity = self.accepted.as_mut().and_then(|accepted| {
+                    accepted.delivery = RoundDeliveryState::DeliveryLost;
+                    accepted.selected_identity.take()
+                });
+                (None, selected_identity)
+            }
+            AcceptedRetirement::Detach => (self.accepted.take(), None),
+        };
+        self.closing = Some(ClosingRoundMarker {
+            request_retire,
+            terminal_cancel,
+            generation,
+            owner,
+            intent,
+        });
+        Ok(Some(RoundRetirement::new_preflighted(
+            self,
+            retired_session,
+            accepted,
+            selected_identity,
+        )))
+    }
+
+    fn closing_identity(&self) -> Option<ClosingRoundIdentity> {
+        self.closing.as_ref().map(ClosingRoundIdentity::from)
+    }
+
+    fn finish_lifecycle(&mut self, expected: Option<ClosingRoundIdentity>) -> bool {
+        if !self.workers_drained() {
+            return false;
+        }
+        match expected {
+            Some(expected) => self.finish_exact(expected).unwrap_or(false),
+            None => self.closing.is_none(),
+        }
+    }
+
+    fn finish_exact(&mut self, expected: ClosingRoundIdentity) -> Result<bool, VaultNativeStatus> {
+        if self.worker_faulted() {
+            return Err(VaultNativeStatus::Internal);
+        }
+        let Some(current) = self.closing.as_ref() else {
+            return Err(VaultNativeStatus::InvalidHandle);
+        };
+        let actual = ClosingRoundIdentity::from(current);
+        if actual.request_retire != expected.request_retire
+            || actual.terminal_cancel != expected.terminal_cancel
+            || actual.generation != expected.generation
+            || actual.owner != expected.owner
+        {
+            return Err(VaultNativeStatus::InvalidHandle);
+        }
+        if actual.intent != expected.intent || self.workers_pending() {
+            return Ok(false);
+        }
+        let mut current = self.closing.take().expect("checked exact marker");
+        current.request_retire.zeroize();
+        current.terminal_cancel.zeroize();
+        Ok(true)
+    }
 }
 
 fn retire_for_request_loss(
@@ -5707,9 +6005,9 @@ fn retire_for_request_loss(
         &session.state,
         SessionState::Round(round) if round.preserves_eligible_prior()
     );
-    retire_round(
-        viewing,
+    viewing.round.begin_retirement(
         session,
+        viewing.generation,
         ClosingIntent::RequestLoss,
         if preserve_eligible_prior {
             AcceptedRetirement::PreserveEligible
@@ -5719,114 +6017,25 @@ fn retire_for_request_loss(
     )
 }
 
-fn retire_round(
-    viewing: &mut viewing_api::ViewingOwner,
-    session: &mut SessionOwner,
-    intent: ClosingIntent,
-    accepted_retirement: AcceptedRetirement,
-) -> Result<Option<RoundRetirement>, VaultNativeStatus> {
-    let has_round =
-        matches!(session.state, SessionState::Round(_)) || viewing.accepted_round.is_some();
-    if !has_round {
-        return Ok(None);
-    }
-    RoundRetirement::preflight(viewing)?;
-    let (request_retire, terminal_cancel, owner) = match &session.state {
-        SessionState::Round(round) => (
-            round.request_retire(),
-            round.terminal_cancel().ok_or(VaultNativeStatus::Internal)?,
-            round.owner_key(),
-        ),
-        _ => {
-            let accepted = viewing
-                .accepted_round
-                .as_ref()
-                .ok_or(VaultNativeStatus::Internal)?;
-            (
-                accepted.request_retire,
-                accepted.terminal_cancel,
-                ClosingRoundOwner::Operation(accepted.accepted.binding.request.operation_id),
-            )
-        }
-    };
-    let retired_session = matches!(session.state, SessionState::Round(_))
-        .then(|| std::mem::replace(&mut session.state, SessionState::Idle));
-    let (accepted, selected_identity) = match accepted_retirement {
-        AcceptedRetirement::PreserveEligible => (None, None),
-        AcceptedRetirement::RetainAsLost => {
-            let selected_identity = viewing.accepted_round.as_mut().and_then(|accepted| {
-                accepted.delivery = RoundDeliveryState::DeliveryLost;
-                accepted.selected_identity.take()
-            });
-            (None, selected_identity)
-        }
-        AcceptedRetirement::Detach => (viewing.accepted_round.take(), None),
-    };
-    viewing.closing_round = Some(ClosingRoundMarker {
-        request_retire,
-        terminal_cancel,
-        generation: viewing.generation,
-        owner,
-        intent,
-    });
-    Ok(Some(RoundRetirement::new_preflighted(
-        viewing,
-        retired_session,
-        accepted,
-        selected_identity,
-    )))
-}
-
+#[cfg(test)]
 pub(super) fn closing_identity(
     viewing: &viewing_api::ViewingOwner,
 ) -> Option<ClosingRoundIdentity> {
-    viewing
-        .closing_round
-        .as_ref()
-        .map(ClosingRoundIdentity::from)
+    viewing.round.closing_identity()
 }
 
 pub(super) fn finish_lifecycle_retirement(
     viewing: &mut viewing_api::ViewingOwner,
     expected: Option<ClosingRoundIdentity>,
 ) -> bool {
-    if viewing.round_worker_claims != 0 || viewing.round_worker_fault {
-        return false;
-    }
-    match expected {
-        Some(expected) => finish_exact_retirement(viewing, expected).unwrap_or(false),
-        None => viewing.closing_round.is_none(),
-    }
+    viewing.round.finish_lifecycle(expected)
 }
 
 fn finish_exact_retirement(
     viewing: &mut viewing_api::ViewingOwner,
     expected: ClosingRoundIdentity,
 ) -> Result<bool, VaultNativeStatus> {
-    if viewing.round_worker_fault {
-        return Err(VaultNativeStatus::Internal);
-    }
-    let Some(current) = viewing.closing_round.as_ref() else {
-        return Err(VaultNativeStatus::InvalidHandle);
-    };
-    let actual = ClosingRoundIdentity::from(current);
-    if actual.request_retire != expected.request_retire
-        || actual.terminal_cancel != expected.terminal_cancel
-        || actual.generation != expected.generation
-        || actual.owner != expected.owner
-    {
-        return Err(VaultNativeStatus::InvalidHandle);
-    }
-    if actual.intent != expected.intent {
-        return Ok(false);
-    }
-    if viewing.round_worker_claims != 0 {
-        return Ok(false);
-    }
-    let mut current = viewing.closing_round.take().expect("checked exact marker");
-    current.request_retire.zeroize();
-    current.terminal_cancel.zeroize();
-    Ok(true)
+    viewing.round.finish_exact(expected)
 }
 
 #[cfg(test)]
@@ -6341,8 +6550,8 @@ mod tests {
             SessionState::Idle
         ));
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.closing_round.is_none());
-        assert_eq!(viewing.round_worker_claims, 0);
+        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
         drop(viewing);
 
         let fresh = prepare_round_zero(
@@ -6927,7 +7136,8 @@ mod tests {
             let viewing = viewing_api::owner().lock().unwrap();
             AcceptedPrefixDigest::new(
                 viewing
-                    .accepted_round
+                    .round
+                    .accepted
                     .as_ref()
                     .unwrap()
                     .accepted
@@ -6990,7 +7200,7 @@ mod tests {
         );
         {
             let viewing = viewing_api::owner().lock().unwrap();
-            let successor = viewing.accepted_round.as_ref().unwrap();
+            let successor = viewing.round.accepted.as_ref().unwrap();
             assert_eq!(successor.accepted.binding.request.round_index, 1);
             assert_eq!(successor.generation, selection.generation);
             assert_eq!(successor.terminal_cancel, first.terminal_cancel().0);
@@ -6998,8 +7208,8 @@ mod tests {
         assert!(redisplay(second_response).is_ok());
         terminal_cancel(second.terminal_cancel()).unwrap();
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.accepted_round.is_none());
-        assert!(viewing.closing_round.is_none());
+        assert!(viewing.round.accepted.is_none());
+        assert!(viewing.round.closing.is_none());
     }
 
     fn wait_for_signing_pause() {
@@ -7041,7 +7251,7 @@ mod tests {
 
     fn exact_predecessor_snapshot() -> ExactPredecessorSnapshot {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let selected_identity = accepted.selected_identity.as_ref().unwrap();
         let session = crate::OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &session.state else {
@@ -7068,7 +7278,7 @@ mod tests {
 
     fn assert_exact_accepted_owner(snapshot: &ExactPredecessorSnapshot) {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         assert!(Arc::ptr_eq(&accepted.accepted, &snapshot.accepted));
         assert!(
             accepted
@@ -7081,7 +7291,7 @@ mod tests {
         assert_eq!(accepted.generation, snapshot.generation);
         assert_eq!(accepted.origin, snapshot.origin);
         assert_eq!(accepted.delivery, snapshot.delivery);
-        assert!(viewing.closing_round.is_none());
+        assert!(viewing.round.closing.is_none());
     }
 
     fn assert_exact_predecessor(snapshot: &ExactPredecessorSnapshot) {
@@ -7272,7 +7482,7 @@ mod tests {
         assert!(!redisplay(response).unwrap().metadata().is_empty());
         assert_eq!(terminal_cancel(begun.terminal_cancel()), Ok(()));
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.accepted_round.is_none());
+        assert!(viewing.round.accepted.is_none());
         drop(viewing);
         assert!(matches!(
             crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -7393,7 +7603,7 @@ mod tests {
             let snapshot = worker_pending.then(|| redisplay(response).unwrap());
             {
                 let mut viewing = viewing_api::owner().lock().unwrap();
-                viewing.round_worker_fault = true;
+                viewing.round.set_worker_fault_for_test(true);
             }
             let mut wrong = response;
             wrong.acknowledgement[0] ^= 1;
@@ -7408,10 +7618,10 @@ mod tests {
             {
                 let mut viewing = viewing_api::owner().lock().unwrap();
                 assert_eq!(
-                    viewing.accepted_round.as_ref().unwrap().delivery,
+                    viewing.round.accepted.as_ref().unwrap().delivery,
                     RoundDeliveryState::AwaitingExplicitAcknowledgement
                 );
-                viewing.round_worker_fault = false;
+                viewing.round.set_worker_fault_for_test(false);
             }
             if worker_pending {
                 assert_eq!(
@@ -7422,7 +7632,8 @@ mod tests {
                     viewing_api::owner()
                         .lock()
                         .unwrap()
-                        .accepted_round
+                        .round
+                        .accepted
                         .as_ref()
                         .unwrap()
                         .delivery,
@@ -7620,7 +7831,8 @@ mod tests {
             viewing_api::owner()
                 .lock()
                 .unwrap()
-                .accepted_round
+                .round
+                .accepted
                 .is_some()
         );
         assert_eq!(
@@ -7631,8 +7843,8 @@ mod tests {
         terminal_cancel(begun.terminal_cancel()).unwrap();
         {
             let viewing = viewing_api::owner().lock().unwrap();
-            assert!(viewing.accepted_round.is_none());
-            assert!(viewing.closing_round.is_none());
+            assert!(viewing.round.accepted.is_none());
+            assert!(viewing.round.closing.is_none());
         }
         assert!(matches!(
             crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -7816,7 +8028,8 @@ mod tests {
             viewing_api::owner()
                 .lock()
                 .unwrap()
-                .accepted_round
+                .round
+                .accepted
                 .is_none()
         );
     }
@@ -7852,8 +8065,8 @@ mod tests {
             SessionState::Idle
         ));
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.closing_round.is_none());
-        assert_eq!(viewing.round_worker_claims, 0);
+        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
         drop(viewing);
         assert_worker_payloads_drained_before_claim();
 
@@ -7962,8 +8175,8 @@ mod tests {
                 SessionState::Idle
             ));
             let viewing = viewing_api::owner().lock().unwrap();
-            assert!(viewing.accepted_round.is_none());
-            assert_eq!(viewing.round_worker_claims, 0);
+            assert!(viewing.round.accepted.is_none());
+            assert_eq!(viewing.round.worker_count(), 0);
         }
     }
 
@@ -8076,8 +8289,8 @@ mod tests {
                     (0, 0, 0)
                 );
                 let viewing = viewing_api::owner().lock().unwrap();
-                assert!(viewing.accepted_round.is_none());
-                assert_eq!(viewing.round_worker_claims, 0);
+                assert!(viewing.round.accepted.is_none());
+                assert_eq!(viewing.round.worker_count(), 0);
                 drop(viewing);
                 for enabled in [1, 0] {
                     assert_eq!(
@@ -8165,8 +8378,8 @@ mod tests {
         .unwrap();
         {
             let viewing = viewing_api::owner().lock().unwrap();
-            assert!(viewing.accepted_round.is_none());
-            assert_eq!(viewing.round_worker_claims, 0);
+            assert!(viewing.round.accepted.is_none());
+            assert_eq!(viewing.round.worker_count(), 0);
         }
         assert_eq!(
             crate::vault_one_time_address_verification_policy_set(0),
@@ -8441,10 +8654,10 @@ mod tests {
             review(begun.review()),
             Err(VaultNativeStatus::InvalidHandle)
         ));
-        assert!(viewing_api::owner().lock().unwrap().closing_round.is_some());
+        assert!(viewing_api::owner().lock().unwrap().round.closing.is_some());
         drop(snapshot);
         terminal_cancel(begun.terminal_cancel()).unwrap();
-        assert!(viewing_api::owner().lock().unwrap().closing_round.is_none());
+        assert!(viewing_api::owner().lock().unwrap().round.closing.is_none());
     }
 
     #[test]
@@ -8653,7 +8866,7 @@ mod tests {
                 Err(VaultNativeStatus::ViewingStale)
             ));
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
+            let accepted = viewing.round.accepted.as_ref().unwrap();
             assert_eq!(accepted.delivery, RoundDeliveryState::DeliveryLost);
             assert!(accepted.selected_identity.is_none());
             drop(viewing);
@@ -8746,7 +8959,8 @@ mod tests {
                 viewing_api::owner()
                     .lock()
                     .unwrap()
-                    .accepted_round
+                    .round
+                    .accepted
                     .is_none()
             );
             assert!(matches!(
@@ -8792,7 +9006,7 @@ mod tests {
         assert!(redisplay(response).is_ok());
         let (prefix, identity) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
+            let accepted = viewing.round.accepted.as_ref().unwrap();
             (
                 Arc::downgrade(&accepted.accepted),
                 Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
@@ -8819,7 +9033,8 @@ mod tests {
             viewing_api::owner()
                 .lock()
                 .unwrap()
-                .accepted_round
+                .round
+                .accepted
                 .is_none()
         );
         assert!(prefix.upgrade().is_none());
@@ -8850,7 +9065,7 @@ mod tests {
         .response;
         let (expected_prefix, prefix, identity) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
+            let accepted = viewing.round.accepted.as_ref().unwrap();
             (
                 AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
                 Arc::downgrade(&accepted.accepted),
@@ -8914,7 +9129,7 @@ mod tests {
         assert!(redisplay(response).is_ok());
         let (prefix, identity) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
+            let accepted = viewing.round.accepted.as_ref().unwrap();
             (
                 Arc::downgrade(&accepted.accepted),
                 Arc::downgrade(accepted.selected_identity.as_ref().unwrap()),
@@ -8933,8 +9148,8 @@ mod tests {
         assert_eq!(invalidation.join().unwrap(), VaultNativeStatus::Pending);
         assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.accepted_round.is_none());
-        assert!(viewing.closing_round.is_none());
+        assert!(viewing.round.accepted.is_none());
+        assert!(viewing.round.closing.is_none());
         drop(viewing);
         assert!(prefix.upgrade().is_none());
         assert!(identity.upgrade().is_none());
@@ -8947,7 +9162,7 @@ mod tests {
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
             assert_eq!(viewing.generation, base.generation);
-            viewing.round_worker_fault = true;
+            viewing.round.set_worker_fault_for_test(true);
         }
         assert_eq!(
             crate::vault_viewing_invalidate(),
@@ -8961,8 +9176,8 @@ mod tests {
                 Some(viewing_api::SelectedOrigin::Base)
             );
             assert!(!viewing_api::selection_mutation_pending(&viewing));
-            assert!(viewing.closing_round.is_none());
-            viewing.round_worker_fault = false;
+            assert!(viewing.round.closing.is_none());
+            viewing.round.set_worker_fault_for_test(false);
         }
         assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
 
@@ -8970,7 +9185,7 @@ mod tests {
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
             assert_eq!(viewing.generation, hidden.generation);
-            viewing.round_worker_fault = true;
+            viewing.round.set_worker_fault_for_test(true);
         }
         assert_eq!(
             crate::vault_passphrase_context_close_begin().status,
@@ -8984,8 +9199,8 @@ mod tests {
                 Some(viewing_api::SelectedOrigin::Passphrase)
             );
             assert!(!viewing_api::selection_mutation_pending(&viewing));
-            assert!(viewing.closing_round.is_none());
-            viewing.round_worker_fault = false;
+            assert!(viewing.round.closing.is_none());
+            viewing.round.set_worker_fault_for_test(false);
         }
         let close = crate::vault_passphrase_context_close_begin();
         assert_eq!(close.status, VaultNativeStatus::Ok);
@@ -9013,7 +9228,7 @@ mod tests {
         };
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            viewing.closing_round = Some(ClosingRoundMarker {
+            viewing.round.closing = Some(ClosingRoundMarker {
                 request_retire: replacement.request_retire,
                 terminal_cancel: replacement.terminal_cancel,
                 generation: replacement.generation,
@@ -9028,7 +9243,7 @@ mod tests {
             Some(replacement)
         );
         assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
-        assert!(viewing_api::owner().lock().unwrap().closing_round.is_none());
+        assert!(viewing_api::owner().lock().unwrap().round.closing.is_none());
     }
 
     #[test]
@@ -9049,9 +9264,9 @@ mod tests {
             SessionState::Idle
         ));
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.accepted_round.is_none());
-        assert!(viewing.closing_round.is_none());
-        assert_eq!(viewing.round_worker_claims, 0);
+        assert!(viewing.round.accepted.is_none());
+        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
     }
 
     #[test]
@@ -9101,8 +9316,8 @@ mod tests {
         );
         {
             let viewing = viewing_api::owner().lock().unwrap();
-            assert!(viewing.accepted_round.is_none());
-            assert!(viewing.closing_round.is_none());
+            assert!(viewing.round.accepted.is_none());
+            assert!(viewing.round.closing.is_none());
         }
 
         let mut stripped_parent = build_owned_round_tex_fixture_for_seed_and_network(
@@ -9124,8 +9339,8 @@ mod tests {
             Some(VaultNativeStatus::InvalidInput)
         );
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.accepted_round.is_none());
-        assert!(viewing.closing_round.is_none());
+        assert!(viewing.round.accepted.is_none());
+        assert!(viewing.round.closing.is_none());
     }
 
     #[test]
@@ -9259,7 +9474,7 @@ mod tests {
                 publish_round_zero_predecessor(&selection, requests.round_zero.clone());
             let (old_wrapper, old_response) = {
                 let viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let accepted = viewing.round.accepted.as_ref().unwrap();
                 let session = crate::OWNER.get().unwrap().lock().unwrap();
                 let SessionState::Round(round) = &session.state else {
                     panic!("round predecessor")
@@ -9287,7 +9502,7 @@ mod tests {
                     panic!("staged predecessor")
                 };
                 let request_retire = stage_phase_request_retire(&staging.phase);
-                let accepted = viewing.accepted_round.as_mut().unwrap();
+                let accepted = viewing.round.accepted.as_mut().unwrap();
                 let replacement = Arc::new(AcceptedLogicalPrefix {
                     prefix: Arc::clone(&accepted.accepted.prefix),
                     binding: accepted.accepted.binding,
@@ -9310,7 +9525,7 @@ mod tests {
                     wait_for_cleanup_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
                     assert!(old_wrapper.upgrade().is_some());
                     assert!(old_response.upgrade().is_some());
-                    assert!(viewing_api::owner().lock().unwrap().round_worker_claims > 0);
+                    assert!(viewing_api::owner().lock().unwrap().round.worker_count() > 0);
                     assert_eq!(
                         scan_begin(
                             SpendPolicy::provisional(crate::selected_network()),
@@ -9332,7 +9547,7 @@ mod tests {
                     assert!(old_response.upgrade().is_some());
                     {
                         let viewing = viewing_api::owner().lock().unwrap();
-                        let accepted = viewing.accepted_round.as_ref().unwrap();
+                        let accepted = viewing.round.accepted.as_ref().unwrap();
                         assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
                         assert!(
                             accepted
@@ -9345,7 +9560,7 @@ mod tests {
                         assert_eq!(accepted.request_retire, first.request_retire().0);
                         assert_eq!(accepted.terminal_cancel, terminal);
                         assert_eq!(accepted.delivery, delivery);
-                        assert!(viewing.closing_round.is_none());
+                        assert!(viewing.round.closing.is_none());
                     }
                     {
                         let mut session = crate::OWNER.get().unwrap().lock().unwrap();
@@ -9387,7 +9602,7 @@ mod tests {
             assert!(old_response.upgrade().is_none());
             {
                 let viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let accepted = viewing.round.accepted.as_ref().unwrap();
                 assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
                 assert!(
                     accepted
@@ -9400,8 +9615,8 @@ mod tests {
                 assert_eq!(accepted.request_retire, first.request_retire().0);
                 assert_eq!(accepted.terminal_cancel, terminal);
                 assert_eq!(accepted.delivery, delivery);
-                assert!(viewing.closing_round.is_none());
-                assert_eq!(viewing.round_worker_claims, 0);
+                assert!(viewing.round.closing.is_none());
+                assert_eq!(viewing.round.worker_count(), 0);
             }
             assert!(matches!(
                 crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -9420,7 +9635,7 @@ mod tests {
                 publish_round_zero_predecessor(&selection, requests.round_zero.clone());
             let (old_wrapper, old_response) = {
                 let viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let accepted = viewing.round.accepted.as_ref().unwrap();
                 let session = crate::OWNER.get().unwrap().lock().unwrap();
                 let SessionState::Round(round) = &session.state else {
                     panic!("round predecessor")
@@ -9481,7 +9696,7 @@ mod tests {
             };
             let (replacement, identity, generation, origin, terminal, delivery) = {
                 let mut viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_mut().unwrap();
+                let accepted = viewing.round.accepted.as_mut().unwrap();
                 let replacement = Arc::new(AcceptedLogicalPrefix {
                     prefix: Arc::clone(&accepted.accepted.prefix),
                     binding: accepted.accepted.binding,
@@ -9496,7 +9711,7 @@ mod tests {
                     accepted.delivery,
                 )
             };
-            assert!(viewing_api::owner().lock().unwrap().round_worker_claims > 0);
+            assert!(viewing_api::owner().lock().unwrap().round.worker_count() > 0);
             assert_eq!(
                 if preparing {
                     conceal_request(request_retire)
@@ -9511,14 +9726,14 @@ mod tests {
             } else {
                 assert!(old_response.upgrade().is_none());
             }
-            assert!(viewing_api::owner().lock().unwrap().round_worker_claims > 0);
+            assert!(viewing_api::owner().lock().unwrap().round.worker_count() > 0);
             release_cleanup_pause(pause);
             assert_eq!(worker.join().unwrap(), Err(VaultNativeStatus::ViewingStale));
             assert!(old_wrapper.upgrade().is_none());
             assert!(old_response.upgrade().is_none());
             {
                 let viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let accepted = viewing.round.accepted.as_ref().unwrap();
                 assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
                 assert!(
                     accepted
@@ -9531,8 +9746,8 @@ mod tests {
                 assert_eq!(accepted.request_retire, first.request_retire().0);
                 assert_eq!(accepted.terminal_cancel, terminal);
                 assert_eq!(accepted.delivery, delivery);
-                assert!(viewing.closing_round.is_none());
-                assert_eq!(viewing.round_worker_claims, 0);
+                assert!(viewing.round.closing.is_none());
+                assert_eq!(viewing.round.worker_count(), 0);
             }
             assert!(matches!(
                 crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -9549,7 +9764,7 @@ mod tests {
                 publish_round_zero_predecessor(&selection, requests.round_zero.clone());
             let (digest, old_wrapper, old_response, delivery) = {
                 let viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let accepted = viewing.round.accepted.as_ref().unwrap();
                 let session = crate::OWNER.get().unwrap().lock().unwrap();
                 let SessionState::Round(round) = &session.state else {
                     panic!("round predecessor")
@@ -9577,7 +9792,7 @@ mod tests {
             wait_for_cleanup_pause(&PREPARE_FINAL_FENCE_PAUSE);
             let replacement = {
                 let mut viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_mut().unwrap();
+                let accepted = viewing.round.accepted.as_mut().unwrap();
                 let replacement = Arc::new(AcceptedLogicalPrefix {
                     prefix: Arc::clone(&accepted.accepted.prefix),
                     binding: accepted.accepted.binding,
@@ -9601,13 +9816,13 @@ mod tests {
             assert!(old_response.upgrade().is_none());
             {
                 let viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let accepted = viewing.round.accepted.as_ref().unwrap();
                 assert!(Arc::ptr_eq(
                     &accepted.accepted,
                     &replacement_weak.upgrade().unwrap()
                 ));
                 assert_eq!(accepted.delivery, delivery);
-                assert!(viewing.closing_round.is_none());
+                assert!(viewing.round.closing.is_none());
             }
             terminal_cancel(first.terminal_cancel()).unwrap();
             assert!(replacement_weak.upgrade().is_none());
@@ -9632,7 +9847,7 @@ mod tests {
                 publish_round_zero_predecessor(&selection, requests.round_zero.clone());
             let (digest, old_wrapper, old_response) = {
                 let viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let accepted = viewing.round.accepted.as_ref().unwrap();
                 let session = crate::OWNER.get().unwrap().lock().unwrap();
                 let SessionState::Round(round) = &session.state else {
                     panic!("round predecessor")
@@ -9673,7 +9888,7 @@ mod tests {
                 replacement_delivery,
             ) = {
                 let mut viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_mut().unwrap();
+                let accepted = viewing.round.accepted.as_mut().unwrap();
                 let replacement = Arc::new(AcceptedLogicalPrefix {
                     prefix: Arc::clone(&accepted.accepted.prefix),
                     binding: accepted.accepted.binding,
@@ -9698,7 +9913,7 @@ mod tests {
             assert!(old_response.upgrade().is_none());
             {
                 let viewing = viewing_api::owner().lock().unwrap();
-                let accepted = viewing.accepted_round.as_ref().unwrap();
+                let accepted = viewing.round.accepted.as_ref().unwrap();
                 assert!(Arc::ptr_eq(&accepted.accepted, &replacement));
                 assert!(
                     accepted
@@ -9711,8 +9926,8 @@ mod tests {
                 assert_eq!(accepted.request_retire, replacement_request_retire);
                 assert_eq!(accepted.terminal_cancel, replacement_terminal_cancel);
                 assert_eq!(accepted.delivery, replacement_delivery);
-                assert!(viewing.closing_round.is_none());
-                assert_eq!(viewing.round_worker_claims, 0);
+                assert!(viewing.round.closing.is_none());
+                assert_eq!(viewing.round.worker_count(), 0);
             }
             assert!(matches!(
                 crate::OWNER.get().unwrap().lock().unwrap().state,
@@ -9736,7 +9951,8 @@ mod tests {
                 viewing_api::owner()
                     .lock()
                     .unwrap()
-                    .accepted_round
+                    .round
+                    .accepted
                     .as_ref()
                     .unwrap()
                     .delivery,
@@ -9753,7 +9969,7 @@ mod tests {
             wait_for_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
             {
                 let mut viewing = viewing_api::owner().lock().unwrap();
-                viewing.accepted_round.as_mut().unwrap().origin =
+                viewing.round.accepted.as_mut().unwrap().origin =
                     viewing_api::SelectedOrigin::Passphrase;
             }
             release_cleanup_pause(&APPROVE_FINAL_FENCE_PAUSE);
@@ -9764,7 +9980,8 @@ mod tests {
             viewing_api::owner()
                 .lock()
                 .unwrap()
-                .accepted_round
+                .round
+                .accepted
                 .as_mut()
                 .unwrap()
                 .origin = prior.origin;
@@ -9794,7 +10011,8 @@ mod tests {
                 viewing_api::owner()
                     .lock()
                     .unwrap()
-                    .accepted_round
+                    .round
+                    .accepted
                     .as_ref()
                     .unwrap()
                     .delivery,
@@ -9804,7 +10022,8 @@ mod tests {
             let selected = viewing_api::owner()
                 .lock()
                 .unwrap()
-                .accepted_round
+                .round
+                .accepted
                 .as_mut()
                 .unwrap()
                 .selected_identity
@@ -9816,7 +10035,8 @@ mod tests {
             viewing_api::owner()
                 .lock()
                 .unwrap()
-                .accepted_round
+                .round
+                .accepted
                 .as_mut()
                 .unwrap()
                 .selected_identity = selected;
@@ -9856,7 +10076,8 @@ mod tests {
                 viewing_api::owner()
                     .lock()
                     .unwrap()
-                    .accepted_round
+                    .round
+                    .accepted
                     .as_ref()
                     .unwrap()
                     .delivery,
@@ -9919,7 +10140,7 @@ mod tests {
         .response;
         let expected_prefix = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
+            let accepted = viewing.round.accepted.as_ref().unwrap();
             assert_eq!(accepted.accepted.binding.request.round_index, 0);
             AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
         };
@@ -9961,7 +10182,8 @@ mod tests {
             viewing_api::owner()
                 .lock()
                 .unwrap()
-                .accepted_round
+                .round
+                .accepted
                 .is_none()
         );
     }
@@ -9999,13 +10221,14 @@ mod tests {
                     viewing_api::owner()
                         .lock()
                         .unwrap()
-                        .accepted_round
+                        .round
+                        .accepted
                         .is_none()
                 );
             } else {
                 let prefix = {
                     let viewing = viewing_api::owner().lock().unwrap();
-                    let accepted = viewing.accepted_round.as_ref().unwrap();
+                    let accepted = viewing.round.accepted.as_ref().unwrap();
                     assert_eq!(accepted.accepted.binding.request.round_index, round_index);
                     AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
                 };
@@ -10037,7 +10260,7 @@ mod tests {
         .response;
         let expected_prefix = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
+            let accepted = viewing.round.accepted.as_ref().unwrap();
             assert_eq!(accepted.origin, viewing_api::SelectedOrigin::Passphrase);
             assert_eq!(accepted.generation, selection.generation);
             AcceptedPrefixDigest::new(accepted.accepted.prefix.digest())
@@ -10061,7 +10284,8 @@ mod tests {
             viewing_api::owner()
                 .lock()
                 .unwrap()
-                .accepted_round
+                .round
+                .accepted
                 .is_none()
         );
     }
@@ -10088,7 +10312,7 @@ mod tests {
 
         let prefix = {
             let viewing = viewing_api::owner().lock().unwrap();
-            Arc::downgrade(&viewing.accepted_round.as_ref().unwrap().accepted)
+            Arc::downgrade(&viewing.round.accepted.as_ref().unwrap().accepted)
         };
         assert!(prefix.upgrade().is_some());
         assert_eq!(
@@ -10123,7 +10347,7 @@ mod tests {
         .response;
         let (expected_prefix, old_prefix, selected_identity) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
+            let accepted = viewing.round.accepted.as_ref().unwrap();
             (
                 AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
                 Arc::downgrade(&accepted.accepted),
@@ -10181,7 +10405,7 @@ mod tests {
         let request_token = begun.request_retire();
         let stale = std::thread::spawn(move || conceal_request(request_token));
         wait_for_cleanup_pause(&RETIREMENT_FINAL_FENCE_PAUSE);
-        assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 0);
+        assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
 
         arm_cleanup_pause(&RETIREMENT_DROP_PAUSE);
         let terminal_token = begun.terminal_cancel();
@@ -10221,7 +10445,7 @@ mod tests {
         .response;
         let (expected_prefix, prior, identity) = {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
+            let accepted = viewing.round.accepted.as_ref().unwrap();
             (
                 AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
                 Arc::downgrade(&accepted.accepted),
@@ -10240,7 +10464,7 @@ mod tests {
         wait_for_cleanup_pause(&EXACT_GUARD_FINAL_FENCE_PAUSE);
         {
             let viewing = viewing_api::owner().lock().unwrap();
-            let accepted = viewing.accepted_round.as_ref().unwrap();
+            let accepted = viewing.round.accepted.as_ref().unwrap();
             assert_eq!(accepted.delivery, RoundDeliveryState::ContinuationEligible);
             assert!(Arc::ptr_eq(&accepted.accepted, &prior.upgrade().unwrap()));
             assert!(Arc::ptr_eq(
@@ -10248,7 +10472,7 @@ mod tests {
                 &identity.upgrade().unwrap()
             ));
             assert_eq!(
-                viewing.closing_round.as_ref().unwrap().intent,
+                viewing.round.closing.as_ref().unwrap().intent,
                 ClosingIntent::RequestLoss
             );
         }
@@ -10286,7 +10510,7 @@ mod tests {
         .unwrap();
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            viewing.round_worker_fault = true;
+            viewing.round.set_worker_fault_for_test(true);
         }
         assert_eq!(
             conceal_request(begun.request_retire()),
@@ -10298,13 +10522,13 @@ mod tests {
         );
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            assert!(viewing.closing_round.is_none());
+            assert!(viewing.round.closing.is_none());
             assert!(matches!(
                 OWNER.get().unwrap().lock().unwrap().state,
                 SessionState::Round(_)
             ));
-            viewing.round_worker_fault = false;
-            viewing.round_worker_claims = usize::MAX;
+            viewing.round.set_worker_fault_for_test(false);
+            viewing.round.set_worker_count_for_test(usize::MAX);
         }
         assert_eq!(
             conceal_request(begun.request_retire()),
@@ -10316,12 +10540,12 @@ mod tests {
         );
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
-            assert!(viewing.closing_round.is_none());
+            assert!(viewing.round.closing.is_none());
             assert!(matches!(
                 OWNER.get().unwrap().lock().unwrap().state,
                 SessionState::Round(_)
             ));
-            viewing.round_worker_claims = 0;
+            viewing.round.set_worker_count_for_test(0);
         }
 
         let detached = {
@@ -10335,10 +10559,10 @@ mod tests {
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
             assert_eq!(
-                viewing.closing_round.as_ref().unwrap().intent,
+                viewing.round.closing.as_ref().unwrap().intent,
                 ClosingIntent::RequestLoss
             );
-            viewing.round_worker_fault = true;
+            viewing.round.set_worker_fault_for_test(true);
         }
         assert_eq!(
             terminal_cancel(begun.terminal_cancel()),
@@ -10347,10 +10571,10 @@ mod tests {
         {
             let mut viewing = viewing_api::owner().lock().unwrap();
             assert_eq!(
-                viewing.closing_round.as_ref().unwrap().intent,
+                viewing.round.closing.as_ref().unwrap().intent,
                 ClosingIntent::RequestLoss
             );
-            viewing.round_worker_fault = false;
+            viewing.round.set_worker_fault_for_test(false);
         }
         terminal_cancel(begun.terminal_cancel()).unwrap();
     }
@@ -10378,9 +10602,9 @@ mod tests {
             {
                 let mut viewing = viewing_api::owner().lock().unwrap();
                 if fault {
-                    viewing.round_worker_fault = true;
+                    viewing.round.set_worker_fault_for_test(true);
                 } else {
-                    viewing.round_worker_claims = usize::MAX;
+                    viewing.round.set_worker_count_for_test(usize::MAX);
                 }
             }
             release_signing_pause();
@@ -10394,8 +10618,8 @@ mod tests {
             );
             {
                 let mut viewing = viewing_api::owner().lock().unwrap();
-                assert!(viewing.accepted_round.is_none());
-                assert!(viewing.closing_round.is_none());
+                assert!(viewing.round.accepted.is_none());
+                assert!(viewing.round.closing.is_none());
                 assert!(matches!(
                     OWNER.get().unwrap().lock().unwrap().state,
                     SessionState::Round(ref round)
@@ -10404,8 +10628,8 @@ mod tests {
                             ..
                         }))
                 ));
-                viewing.round_worker_fault = false;
-                viewing.round_worker_claims = 0;
+                viewing.round.set_worker_fault_for_test(false);
+                viewing.round.set_worker_count_for_test(0);
             }
             conceal_request(begun.request_retire()).unwrap();
         }
@@ -10568,7 +10792,8 @@ mod tests {
             viewing_api::owner()
                 .lock()
                 .unwrap()
-                .accepted_round
+                .round
+                .accepted
                 .is_none()
         );
         assert!(matches!(
@@ -10640,7 +10865,8 @@ mod tests {
             viewing_api::owner()
                 .lock()
                 .unwrap()
-                .accepted_round
+                .round
+                .accepted
                 .is_none()
         );
         assert!(matches!(

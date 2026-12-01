@@ -353,7 +353,7 @@ fn sign_response(
 
 fn later_request(rounds: &IndependentRounds) -> SigningRoundRequest {
     let viewing = viewing_api::owner().lock().unwrap();
-    let accepted = viewing.accepted_round.as_ref().unwrap();
+    let accepted = viewing.round.accepted.as_ref().unwrap();
     SigningRoundRequest::later(
         rounds.operation,
         crate::selected_network(),
@@ -456,9 +456,9 @@ fn wrong_network_request_reports_its_cause_and_drains_before_a_fresh_scan() {
     );
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        assert_eq!(viewing.round_worker_claims, 0);
-        assert!(viewing.closing_round.is_none());
-        assert!(viewing.accepted_round.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(viewing.round.closing.is_none());
+        assert!(viewing.round.accepted.is_none());
     }
     let fresh = scan_begin(SpendPolicy::provisional(selected), limits()).unwrap();
     let request = app_fixture_request("base-ordinary-ironwood", 0);
@@ -502,8 +502,8 @@ fn wrong_network_replacement_preserves_the_exact_previous_response() {
     assert!(redisplay(response).is_ok());
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        assert_eq!(viewing.round_worker_claims, 0);
-        assert!(viewing.closing_round.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(viewing.round.closing.is_none());
     }
     terminal_cancel(terminal).unwrap();
     assert!(redisplay(response).is_err());
@@ -857,7 +857,7 @@ fn nfkd_hidden_continuation_keeps_exact_origin_identity_and_prefix() {
     let first_response = sign_response(first, &selection);
     let (prior, digest, origin, generation) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         (
             Arc::clone(&accepted.accepted),
             AcceptedPrefixDigest::new(accepted.accepted.prefix.digest()),
@@ -884,7 +884,7 @@ fn nfkd_hidden_continuation_keeps_exact_origin_identity_and_prefix() {
     .unwrap();
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         assert!(Arc::ptr_eq(&accepted.accepted, &prior));
         assert_eq!(accepted.origin, origin);
         assert_eq!(accepted.generation, generation);
@@ -912,7 +912,7 @@ fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
     let first_response = sign_response(first, &selection);
     let (prior, digest) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let prior = viewing.accepted_round.as_ref().unwrap();
+        let prior = viewing.round.accepted.as_ref().unwrap();
         (
             Arc::clone(&prior.accepted),
             AcceptedPrefixDigest::new(prior.accepted.prefix.digest()),
@@ -936,7 +936,7 @@ fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
     {
         let viewing = viewing_api::owner().lock().unwrap();
         assert!(Arc::ptr_eq(
-            &viewing.accepted_round.as_ref().unwrap().accepted,
+            &viewing.round.accepted.as_ref().unwrap().accepted,
             &prior
         ));
     }
@@ -950,7 +950,8 @@ fn accepted_prefix_continuation_stays_native_owned_across_intakes() {
         viewing_api::owner()
             .lock()
             .unwrap()
-            .accepted_round
+            .round
+            .accepted
             .is_none()
     );
 }
@@ -976,7 +977,7 @@ fn typed_resource_failure_retires_only_the_linked_intake() {
         cancel_intake(begun.scan),
         Err(VaultNativeStatus::InvalidHandle)
     );
-    assert!(viewing_api::owner().lock().unwrap().closing_round.is_none());
+    assert!(viewing_api::owner().lock().unwrap().round.closing.is_none());
 }
 
 #[test]
@@ -1247,7 +1248,7 @@ fn full_invalidation_terminally_retires_a_collecting_intake() {
         scan_status(begun.scan),
         Err(VaultNativeStatus::InvalidHandle)
     ));
-    assert!(viewing_api::owner().lock().unwrap().closing_round.is_none());
+    assert!(viewing_api::owner().lock().unwrap().round.closing.is_none());
 }
 
 #[test]
@@ -1284,7 +1285,7 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
     let first_response = sign_response(first, &selection);
     let (prior, terminal, digest) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         (
             Arc::clone(&accepted.accepted),
             accepted.terminal_cancel,
@@ -1314,13 +1315,13 @@ fn continuation_request_loss_preserves_the_exact_eligible_prior() {
     assert_eq!(cancel_intake(next.scan), Ok(()));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         assert!(Arc::ptr_eq(&accepted.accepted, &prior));
         assert_eq!(
             accepted.delivery,
             RoundDeliveryState::AwaitingExplicitAcknowledgement
         );
-        assert!(viewing.closing_round.is_none());
+        assert!(viewing.round.closing.is_none());
     }
     assert!(redisplay(first_response).is_ok());
     assert_eq!(terminal_cancel(RoundTerminalCancelToken(terminal)), Ok(()));
@@ -1433,7 +1434,7 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
     let old_response = sign_response(first, &selection);
     let (prior, selected_identity, generation, origin) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         (
             Arc::clone(&accepted.accepted),
             Arc::clone(accepted.selected_identity.as_ref().unwrap()),
@@ -1469,7 +1470,7 @@ fn next_request_nonfinal_k_plus_one_promotes_only_after_hidden_ack() {
     assert!(redisplay(old_response).is_err());
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         assert!(Arc::ptr_eq(&accepted.accepted, &prior));
         assert!(Arc::ptr_eq(
             accepted.selected_identity.as_ref().unwrap(),
@@ -1592,7 +1593,8 @@ fn next_request_replay_expiry_retires_the_composite_before_detach() {
         viewing_api::owner()
             .lock()
             .unwrap()
-            .accepted_round
+            .round
+            .accepted
             .is_none()
     );
 }
@@ -1655,7 +1657,8 @@ fn next_request_replay_budget_fence_retires_after_the_outer_expiry_check() {
         viewing_api::owner()
             .lock()
             .unwrap()
-            .accepted_round
+            .round
+            .accepted
             .is_none()
     );
 }
@@ -1750,7 +1753,7 @@ fn next_request_cancel_restores_exact_predecessor() {
     let response = sign_response(first, &selection);
     let (published, selected_identity, generation, origin, deadline) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let session = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &session.state else {
             panic!()
@@ -1786,7 +1789,7 @@ fn next_request_cancel_restores_exact_predecessor() {
     assert_eq!(cancel_intake(staged.scan), Ok(()));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let session = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &session.state else {
             panic!()
@@ -1846,7 +1849,7 @@ fn next_request_receiving_cancel_revokes_publication_until_payload_drain() {
         };
         assert_eq!(Arc::strong_count(&staging.predecessor.value.response), 1);
         drop(owner);
-        assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 1);
+        assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 1);
     }
     assert!(matches!(
         scan_begin(
@@ -1887,7 +1890,7 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     let scan = staged.scan;
     let cancel = std::thread::spawn(move || cancel_intake(scan));
     wait_for_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
-    assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 1);
+    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 1);
     assert_eq!(terminal_cancel(terminal), Err(VaultNativeStatus::Pending));
     assert!(matches!(
         scan_begin(
@@ -1900,7 +1903,7 @@ fn next_request_detached_cancel_payload_blocks_terminal_escalation_until_drop() 
     arm_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     release_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
     wait_for_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
-    assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 0);
+    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
     assert_eq!(terminal_cancel(terminal), Ok(()));
     let fresh = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
@@ -1954,7 +1957,7 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
     arm_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
     let conceal = std::thread::spawn(move || conceal_request(retire));
     wait_for_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
-    assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 1);
+    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 1);
     assert_eq!(
         crate::vault_viewing_invalidate(),
         VaultNativeStatus::Pending
@@ -1970,7 +1973,7 @@ fn next_request_detached_conceal_payload_blocks_global_invalidation_until_drop()
     arm_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     release_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
     wait_for_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
-    assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 0);
+    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
     assert_eq!(crate::vault_viewing_invalidate(), VaultNativeStatus::Ok);
     release_pause(&STAGE_ROLLBACK_DRAIN_PAUSE);
     assert_eq!(conceal.join().unwrap(), Err(VaultNativeStatus::Pending));
@@ -2335,7 +2338,7 @@ fn next_request_predecessor_expiry_escalates_a_live_closing_composite() {
     ));
     release_pause(&STAGE_DETACHED_PAYLOAD_DROP_PAUSE);
     assert_eq!(cancel.join().unwrap(), Err(VaultNativeStatus::Pending));
-    assert_eq!(viewing_api::owner().lock().unwrap().round_worker_claims, 0);
+    assert_eq!(viewing_api::owner().lock().unwrap().round.worker_count(), 0);
     assert!(redisplay(response).is_err());
     assert_eq!(terminal_cancel(terminal), Ok(()));
     let fresh = scan_begin(
@@ -2423,7 +2426,7 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
     let response = sign_response(first, &selection);
     let (prefix, identity, deadline) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -2477,7 +2480,7 @@ fn next_request_preparing_expiry_restores_only_the_exact_live_predecessor() {
     ));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -2701,7 +2704,7 @@ fn next_request_final_replacement_counts_old_response_and_prefix_until_drop() {
     let old_response = sign_response(first, &selection);
     let (response_payload, old_prefix) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -3469,7 +3472,7 @@ fn next_request_lifecycle_invalidation_drains_staged_predecessor_and_payload() {
     let response = sign_response(first, &selection);
     let (response_payload, prefix) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -3522,7 +3525,7 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     let response = sign_response(first, &selection);
     let (published, selected_identity, generation, origin, deadline) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -3554,7 +3557,7 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
     ));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -3572,8 +3575,8 @@ fn next_request_projection_failure_restores_the_exact_live_predecessor() {
         assert_eq!(responded.value.deadline, deadline);
         assert_eq!(responded.value.request_retire, retire.0);
         assert_eq!(responded.value.terminal_cancel, terminal.0);
-        assert!(viewing.closing_round.is_none());
-        assert_eq!(viewing.round_worker_claims, 0);
+        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
     }
     assert!(redisplay(response).is_ok());
     terminal_cancel(terminal).unwrap();
@@ -3782,9 +3785,9 @@ fn closed_round_stream_refusal_checks_identity_before_continuation() {
             SessionState::Idle
         ));
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.accepted_round.is_none());
-        assert!(viewing.closing_round.is_none());
-        assert_eq!(viewing.round_worker_claims, 0);
+        assert!(viewing.round.accepted.is_none());
+        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
     }
 }
 
@@ -4095,7 +4098,7 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
     let response = sign_response(first, &selection);
     let (published, selected_identity, generation, origin, deadline) = {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -4129,7 +4132,7 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
     ));
     {
         let viewing = viewing_api::owner().lock().unwrap();
-        let accepted = viewing.accepted_round.as_ref().unwrap();
+        let accepted = viewing.round.accepted.as_ref().unwrap();
         let owner = OWNER.get().unwrap().lock().unwrap();
         let SessionState::Round(round) = &owner.state else {
             panic!()
@@ -4147,8 +4150,8 @@ fn next_request_projected_response_limit_restores_the_exact_live_predecessor() {
         assert_eq!(responded.value.deadline, deadline);
         assert_eq!(responded.value.request_retire, retire.0);
         assert_eq!(responded.value.terminal_cancel, terminal.0);
-        assert!(viewing.closing_round.is_none());
-        assert_eq!(viewing.round_worker_claims, 0);
+        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
     }
     assert!(redisplay(response).is_ok());
     terminal_cancel(terminal).unwrap();
@@ -4250,7 +4253,8 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
         (
             round.lifetime(),
             viewing
-                .accepted_round
+                .round
+                .accepted
                 .as_ref()
                 .unwrap()
                 .accepted
@@ -4286,7 +4290,8 @@ fn network_target_cancel_and_fault_preserve_the_exact_retained_response() {
     assert_eq!(round.lifetime(), lifetime);
     assert_eq!(
         viewing
-            .accepted_round
+            .round
+            .accepted
             .as_ref()
             .unwrap()
             .accepted
@@ -4330,7 +4335,8 @@ fn network_activation_waits_for_response_workers_then_retires_the_old_round() {
         viewing_api::owner()
             .lock()
             .unwrap()
-            .accepted_round
+            .round
+            .accepted
             .is_none()
     );
 }
