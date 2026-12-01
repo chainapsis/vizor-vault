@@ -1466,8 +1466,8 @@ final class MultiWalletTests: XCTestCase {
     let store = IOSMultiWalletStore(
       files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
     try store.prepareEmptyStore()
-    let authorization = try store.perform(
-      kind: .add, pin: pin([1, 2, 3, 4, 5, 6]), current: { true })
+    let authorization = try store.authorizeDraftPIN(
+      pin([1, 2, 3, 4, 5, 6]), interactiveSetup: false, current: { true })
     assertOK(authorization)
     try store.releasePending(authorization.continuation)
     let before = try walletFiles.snapshot()
@@ -1739,8 +1739,8 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(try rootOnlyStore.state(), .both)
 
     let preservedRoot = try XCTUnwrap((rootOnlyStore.roots.keychain as? MultiWalletRoot64Keychain)?.root)
-    let firstProbe = try rootOnlyStore.perform(
-      kind: .add, pin: pin([1, 2, 3, 4, 5, 6]), current: { true })
+    let firstProbe = try rootOnlyStore.authorizeDraftPIN(
+      pin([1, 2, 3, 4, 5, 6]), interactiveSetup: false, current: { true })
     XCTAssertEqual(firstProbe.outcome, .ok)
     XCTAssertEqual(firstProbe.continuation.count, 32)
     try rootOnlyStore.releasePending(firstProbe.continuation)
@@ -1754,8 +1754,8 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual((rootOnlyStore.roots.keychain as? MultiWalletRoot64Keychain)?.root,
                    preservedRoot)
     XCTAssertEqual(try rootOnlyStore.files.snapshot().counter, checkpoint)
-    let preservedProbe = try rootOnlyStore.perform(
-      kind: .add, pin: pin([6, 5, 4, 3, 2, 1]), current: { true })
+    let preservedProbe = try rootOnlyStore.authorizeDraftPIN(
+      pin([6, 5, 4, 3, 2, 1]), interactiveSetup: false, current: { true })
     XCTAssertEqual(preservedProbe.outcome, .ok)
     XCTAssertEqual(preservedProbe.continuation.count, 32)
     try rootOnlyStore.releasePending(preservedProbe.continuation)

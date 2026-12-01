@@ -8096,7 +8096,8 @@ final class VaultTests: XCTestCase {
     }
     let pin = IOSWalletPIN()
     [UInt8(6), 5, 4, 3, 2, 1].forEach { XCTAssertTrue(pin.append($0)) }
-    let authorization = try store.perform(kind: .add, pin: pin, current: { true })
+    let authorization = try store.authorizeDraftPIN(
+      pin, interactiveSetup: true, current: { true })
     XCTAssertEqual(authorization.outcome, .ok,
       "Launch consumption must preserve kind-6 authority until cancellation or completion")
     try store.releasePending(authorization.continuation)
