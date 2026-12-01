@@ -953,7 +953,7 @@ final class NativeBridge {
         }
         let controller = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, showsSetupProgress: true,
-          restoringSetup: mode == .restore, completion: completion)
+          completion: completion)
         recovery.present(controller, animated: false)
         return controller
       })

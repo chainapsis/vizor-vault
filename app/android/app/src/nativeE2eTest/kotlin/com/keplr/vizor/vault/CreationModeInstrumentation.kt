@@ -204,12 +204,32 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitOverlay(owned)
         enterPIN(owned, setup = true)
         awaitNativeText(owned, R.id.vault_native_recovery_title, "Enter your secret passphrase")
-        assertNativeProgress(owned, "Step 3 of 4: Back up", 0.08f)
+        assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
         captureSetupSurface(owned, "restore-entry")
+        if (setupCaptureTheme != null) {
+            repeat(24) { enterWord(owned, "abandon") }
+            click(owned, R.id.vault_native_recovery_primary)
+            awaitRestoreStatus(owned, "These words don't form a valid secret passphrase.")
+            captureSetupSurface(owned, "restore-checksum-error")
+            mainNow {
+                val action = currentNativeOverlay(owned).findViewById<Button>(R.id.vault_native_recovery_primary)
+                check(action.text.toString() == "Start over")
+            }
+            click(owned, R.id.vault_native_recovery_primary)
+            assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
+            mainNow {
+                val overlay = currentNativeOverlay(owned)
+                val progress = overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
+                check(progress.stateDescription == "0 of 24 words entered · Word 1")
+                check(overlay.findViewById<EditText>(R.id.vault_native_recovery_word_input).text.isEmpty())
+                check(!overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+            }
+        }
         repeat(23) { enterWord(owned, "abandon") }
         enterWord(owned, "art")
-        assertNativeProgress(owned, "Step 4 of 4: Check your 24 words", 0.5f)
-        captureSetupSurface(owned, "restore-review")
+        awaitRestoreStatus(owned, "All 24 words entered.")
+        assertNativeProgress(owned, "Step 3 of 3: Back up", 1f)
+        captureSetupSurface(owned, "restore-all-entered")
         click(owned, R.id.vault_native_recovery_primary)
         openCompletedVault(owned)
         awaitLockedHome(owned, captureSetupHome = true)
@@ -219,6 +239,16 @@ class CreationModeInstrumentation : Instrumentation() {
         }
         captureAccountQr(owned)
         verifyRotatedAddressOwnership(owned)
+    }
+
+    private fun awaitRestoreStatus(owned: E2EMainActivity, label: String) {
+        await {
+            currentNativeOverlayOrNull(owned)?.let { overlay ->
+                descendants(overlay).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == label } &&
+                    descendants(overlay).none { it is EditText } &&
+                    overlay.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true
+            } == true
+        }
     }
 
     private fun assertNativeProgress(owned: E2EMainActivity, label: String, fraction: Float) {
@@ -491,7 +521,7 @@ class CreationModeInstrumentation : Instrumentation() {
                 })
             } }
             if (title != null) {
-                val label = if (phase == "restore") "Step 2 of 4: Lock" else "Step 2 of 3: Lock"
+                val label = "Step 2 of 3: Lock"
                 mainNow {
                     val pad = descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>()
                         .single { it.isShown }

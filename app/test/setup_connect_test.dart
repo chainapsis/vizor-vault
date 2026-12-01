@@ -107,13 +107,12 @@ void main() {
           }
           controller.continueSetupIntroduction();
           await tester.pumpAndSettle();
-          final steps = mode == RecoveryMode.create ? 3 : 4;
           void assertPrepareProgress() {
             final position = tester
                 .widget<StepProgress>(find.byType(StepProgress))
                 .position;
             expect(position.index, 0);
-            expect(position.count, steps);
+            expect(position.count, 3);
           }
 
           assertPrepareProgress();

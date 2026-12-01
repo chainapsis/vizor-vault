@@ -30,8 +30,7 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
-int _setupStepCount(AppController controller) =>
-    controller.setupMode == RecoveryMode.restore ? 4 : 3;
+const _setupStepCount = 3;
 
 class SetupPreparationScreen extends StatelessWidget {
   const SetupPreparationScreen({
@@ -180,7 +179,7 @@ class _PreparationState extends State<_Preparation>
         return StepScaffold(
           progress: StepPosition(
             index: 0,
-            count: _setupStepCount(controller),
+            count: _setupStepCount,
             fraction: .5,
             label: 'Prepare',
           ),
@@ -280,7 +279,7 @@ class _PreparationState extends State<_Preparation>
       return StepScaffold(
         progress: StepPosition(
           index: 0,
-          count: _setupStepCount(controller),
+          count: _setupStepCount,
           label: 'Prepare',
         ),
         centered: true,

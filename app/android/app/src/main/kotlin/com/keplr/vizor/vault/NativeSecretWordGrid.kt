@@ -34,9 +34,8 @@ internal abstract class NativeSecretWordCell(
     private val secondary: Int,
     private val inPhraseCard: Boolean = false,
     private val readOnlyPhrase: Boolean = false,
-    private val editableReview: Boolean = false,
 ) : View(context) {
-    private val usesFoundationType = readOnlyPhrase || editableReview
+    private val usesFoundationType = readOnlyPhrase
     private val wordPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = if (usesFoundationType) VaultFoundationTokens.word.typeface() else face
         textSize = sp(if (usesFoundationType) VaultFoundationTokens.word.sizeSp else if (inPhraseCard) 16f else 15f)
@@ -73,7 +72,6 @@ internal abstract class NativeSecretWordCell(
         }
         val minimum = when {
             readOnlyPhrase -> dp(38)
-            editableReview -> ceil(48f * resources.displayMetrics.density).toInt()
             inPhraseCard -> ceil(46.75f * resources.displayMetrics.density).toInt()
             else -> dp(if (isClickable) 48 else 40)
         }
@@ -167,7 +165,6 @@ internal class NativeSeedPhraseCard(
     title: String?,
     cells: List<View>,
     readOnlyPhrase: Boolean = false,
-    editableReview: Boolean = false,
 ) : LinearLayout(context) {
     init {
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -177,7 +174,7 @@ internal class NativeSeedPhraseCard(
         isSaveFromParentEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-        val usesFoundation = readOnlyPhrase || editableReview
+        val usesFoundation = readOnlyPhrase
         val horizontal = dp(if (usesFoundation) 20 else 24)
         val vertical = dp(if (usesFoundation) 20 else 32)
         setPadding(horizontal, vertical, horizontal, vertical)

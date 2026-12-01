@@ -133,8 +133,6 @@ final class IOSRecoverySession {
   private(set) var phase: Phase
   private(set) var selectedCount = 0
   private(set) var prefixLength = 0
-  private(set) var editingPosition: Int?
-  private(set) var lastEditedPosition: Int?
 
   private let mode: Mode
   private let native: IOSRecoveryNative
@@ -207,10 +205,8 @@ final class IOSRecoverySession {
     try requireInput()
     if prefixLength > 0 {
       prefixLength -= 1; prefix[prefixLength] = 0
-    } else if phase == .entering, editingPosition != nil {
-      return
     } else if phase == .entering, selectedCount > 0 {
-      selectedCount -= 1; indices.setIndex(0, at: selectedCount); lastEditedPosition = nil
+      selectedCount -= 1; indices.setIndex(0, at: selectedCount)
     }
   }
 
@@ -232,16 +228,9 @@ final class IOSRecoverySession {
   func select(_ index: Int) throws {
     try requireInput()
     guard try candidates().contains(index) else { throw IOSVaultFailure.corrupt }
-    if let position = editingPosition {
-      indices.setIndex(index, at: position)
-      editingPosition = nil
-      lastEditedPosition = position
-    } else {
-      guard selectedCount < 24 else { throw IOSVaultFailure.corrupt }
-      indices.setIndex(index, at: selectedCount)
-      selectedCount += 1
-      lastEditedPosition = nil
-    }
+    guard selectedCount < 24 else { throw IOSVaultFailure.corrupt }
+    indices.setIndex(index, at: selectedCount)
+    selectedCount += 1
     erasePrefix()
   }
 
@@ -264,13 +253,13 @@ final class IOSRecoverySession {
 
   var readyForConfirmation: Bool {
     phase == .entering && selectedCount == 24 &&
-      editingPosition == nil && prefixLength == 0
+      prefixLength == 0
   }
 
   func inputPosition() throws -> Int? {
     try requireLive()
     guard phase == .entering else { return nil }
-    return editingPosition ?? (selectedCount < 24 ? selectedCount : nil)
+    return selectedCount < 24 ? selectedCount : nil
   }
 
   func prefixText() throws -> String {
@@ -278,23 +267,12 @@ final class IOSRecoverySession {
     return String(bytes: UnsafeBufferPointer(start: prefix.pointer, count: prefixLength), encoding: .ascii) ?? ""
   }
 
-  func beginEditing(at position: Int) throws {
-    try requireLive()
-    guard phase == .entering else { throw IOSVaultFailure.cancelled }
-    guard token == nil, (0..<selectedCount).contains(position) else {
-      throw IOSVaultFailure.corrupt
-    }
-    editingPosition = position
-    lastEditedPosition = nil
+  func restartRestore() throws {
+    try requireInput()
+    guard readyForConfirmation, token == nil else { throw IOSVaultFailure.cancelled }
+    indices.erase()
+    selectedCount = 0
     erasePrefix()
-  }
-
-  func keepCurrentWord() throws {
-    try requireLive()
-    guard phase == .entering, editingPosition != nil else { throw IOSVaultFailure.cancelled }
-    erasePrefix()
-    editingPosition = nil
-    lastEditedPosition = nil
   }
 
   func drawPrefix(_ draw: (UnsafeBufferPointer<UInt8>) -> Void) throws {
@@ -307,8 +285,6 @@ final class IOSRecoverySession {
     guard mode == .restore, readyForConfirmation else { throw IOSVaultFailure.corrupt }
     try takeDraft(indices.borrow { native.restore($0) })
     erasePrefix()
-    editingPosition = nil
-    lastEditedPosition = nil
     phase = .readyToProtect
   }
 
@@ -467,7 +443,7 @@ final class IOSRecoverySession {
   }
 
   private var canEnter: Bool {
-    phase == .entering && (editingPosition != nil || selectedCount < 24)
+    phase == .entering && selectedCount < 24
   }
   private func requireInput() throws {
     try requireLive()
@@ -485,7 +461,6 @@ final class IOSRecoverySession {
     quizOptions.erase(); quizGeneration = 0; quizIndex = nil
     quizComplete = false; quizWrong = false; quizTriesLeft = 3
     selectedCount = 0; prefixLength = 0
-    editingPosition = nil; lastEditedPosition = nil
   }
   private func takeDraft(_ result: VaultNativeLeaseResult) throws {
     guard result.status == 0 else {

@@ -763,7 +763,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "All 24 words entered"
+            "value": "All 24 words entered."
           }
         }
       }
@@ -918,13 +918,13 @@
         }
       }
     },
-    "native_recovery_fix_to_continue": {
+    "native_recovery_start_over": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fix a word to continue"
+            "value": "Start over"
           }
         }
       }
@@ -946,18 +946,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "These words don't form a valid secret passphrase. Check your paper and tap a word to fix it."
-          }
-        }
-      }
-    },
-    "native_recovery_keep_current_word": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep current word"
+            "value": "These words don't form a valid secret passphrase."
           }
         }
       }
@@ -984,28 +973,6 @@
         }
       }
     },
-    "native_recovery_replace_word": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Replace word %d of 24"
-          }
-        }
-      }
-    },
-    "native_recovery_replace_word_hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Replaces only word %d."
-          }
-        }
-      }
-    },
     "native_recovery_continue": {
       "extractionState": "manual",
       "localizations": {
@@ -1013,39 +980,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Continue"
-          }
-        }
-      }
-    },
-    "native_recovery_restore_wallet": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Restore vault"
-          }
-        }
-      }
-    },
-    "native_recovery_review_body": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compare with your paper, in order. Tap a word to fix it."
-          }
-        }
-      }
-    },
-    "native_recovery_review_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check your 24 words"
           }
         }
       }
@@ -1149,17 +1083,6 @@
         }
       }
     },
-    "native_recovery_word_kept": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Word %d kept"
-          }
-        }
-      }
-    },
     "native_recovery_word_number": {
       "extractionState": "manual",
       "localizations": {
@@ -1167,17 +1090,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Word %d"
-          }
-        }
-      }
-    },
-    "native_recovery_word_replaced": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Word %d replaced"
           }
         }
       }

@@ -6357,7 +6357,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         mainNow {
-            check(recoveryButton(R.id.vault_native_recovery_primary, "Restore vault").performClick())
+            check(recoveryButton(R.id.vault_native_recovery_primary, "Continue").performClick())
         }
         allow(activity)
         await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
@@ -7532,9 +7532,9 @@ class RecoveryInstrumentation : Instrumentation() {
         fun record(id: String) {
             if (polishCaptureIds?.let { id !in it } == true) return
             if (polishNativeCorrections && id !in setOf("create-words", "create-confirm", "create-confirm-partial",
-                    "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "privacy-cover")) return
+                    "restore-entry", "restore-checksum-error", "restore-all-entered", "privacy-cover")) return
             if (polishNativeFollowup && !polishReleased2075 && id !in setOf("create-words", "create-confirm", "create-confirm-partial", "create-confirm-done", "create-save", "create-protecting", "passphrase-space",
-                    "restore-entry", "restore-checksum-error", "restore-review", "restore-keep-current", "restore-keep-current-suggestions", "restore-protecting",
+                    "restore-entry", "restore-checksum-error", "restore-all-entered", "restore-protecting",
                     "restore-wallet-start-none", "restore-wallet-start-month", "restore-wallet-start-back-review", "restore-wallet-start-height",
                     "phrase-unlock", "recovery-words", "remove-native-confirmation", "remove-native-acknowledged",
                     "remove-native-pending", "passphrase-empty-error", "privacy-cover")) return
@@ -7646,11 +7646,11 @@ class RecoveryInstrumentation : Instrumentation() {
                 val insets = view.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars())
                 val headers = JSONArray()
                 val chips = JSONArray()
-                listOf(R.id.vault_native_recovery_keep_word, R.id.vault_native_recovery_suggestion_0,
+                listOf(R.id.vault_native_recovery_suggestion_0,
                     R.id.vault_native_recovery_suggestion_1, R.id.vault_native_recovery_suggestion_2,
                     R.id.vault_native_recovery_suggestion_3, R.id.vault_native_recovery_suggestion_4).forEachIndexed { ordinal, resource ->
                     descendants(view).filterIsInstance<Button>().singleOrNull { it.id == resource && it.isShown }?.let { chip ->
-                        chips.put(JSONObject().put("role", if (ordinal == 0) "keep-current" else "suggestion-$ordinal")
+                        chips.put(JSONObject().put("role", "suggestion-${ordinal + 1}")
                             .put("width_px", chip.width).put("height_px", chip.height).put("font_px", chip.textSize.toDouble()))
                     }
                 }
@@ -7705,7 +7705,7 @@ class RecoveryInstrumentation : Instrumentation() {
             focusObservation?.let { metrics.getJSONObject(metrics.length() - 1).put("focused_input_immediate", it) }
             if (polishReleased2075 && id in setOf("create-confirm", "create-confirm-partial", "create-confirm-done", "create-confirm-mismatch",
                     "restore-entry", "restore-prefix-unique", "restore-prefix-multiple", "restore-keep-current",
-                    "restore-keep-current-suggestions", "passphrase-entry", "passphrase-masked", "passphrase-empty-error", "passphrase-space")) {
+                    "passphrase-entry", "passphrase-masked", "passphrase-empty-error", "passphrase-space")) {
                 recordCatalogIme(id)
             }
         }
@@ -8103,15 +8103,9 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         repeat(21) { enterWord(activity, "abandon") }
         click(activity, R.id.vault_native_recovery_primary); record("restore-checksum-error")
-        mainNow { descendants(recovery()!!).filterIsInstance<NativeSecretWordCell>().last().performClick() }
-        enterWord(activity, "art"); record("restore-review")
-        if (polishNativeFollowup) {
-            mainNow { descendants(recovery()!!).filterIsInstance<NativeSecretWordCell>().first().performClick() }
-            record("restore-keep-current")
-            mainNow { recoveryWordInput(recovery()!!).apply { setText("ab"); setSelection(text.length) } }
-            record("restore-keep-current-suggestions")
-            click(activity, R.id.vault_native_recovery_keep_word)
-        }
+        click(activity, R.id.vault_native_recovery_primary)
+        repeat(23) { enterWord(activity, "abandon") }
+        enterWord(activity, "art"); record("restore-all-entered")
         if (polishFg14) {
             closeRecovery()
             java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
@@ -8704,23 +8698,24 @@ class RecoveryInstrumentation : Instrumentation() {
             captureNativeFile(activity, checkNotNull(report), "restoreBeforeWord24Png")
             enterWord(activity, "abandon")
             mainNow {
-                check(descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24)
-                check(descendants(activity.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == "Check your 24 words" })
+                check(descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 1)
+                check(descendants(activity.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == "All 24 words entered." })
             }
-            verifyAtomicRestoreWordEdits(activity, report)
             click(activity, R.id.vault_native_recovery_primary)
-            await { descendants(activity.window.decorView).filterIsInstance<Button>().any { it.text.toString() == "Fix a word to continue" && !it.isEnabled } }
+            await { descendants(activity.window.decorView).filterIsInstance<Button>().any { it.text.toString() == "Start over" && it.isEnabled } }
             mainNow { check(activity.testAuth.overlay == null) }
             captureNativeFile(activity, checkNotNull(report), "restoreChecksumErrorPng")
-            mainNow { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().last().performClick() }
+            click(activity, R.id.vault_native_recovery_primary)
+            mainNow {
+                val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
+                assertRestoreProgress(overlay, "0 of 24 words entered · Word 1")
+            }
+            repeat(23) { enterWord(activity, "abandon") }
             enterWord(activity, "art")
-            captureNativeFile(activity, checkNotNull(report), "restoreReviewPng")
-            mainNow { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().elementAt(1).performClick() }
-            click(activity, R.id.vault_native_recovery_keep_word)
-            await { descendants(activity.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == "Check your 24 words" } }
+            captureNativeFile(activity, checkNotNull(report), "restoreAllEnteredPng")
         } else enterWord(activity, "art")
         if (nativeAccessibilityPath) {
-            await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
+            await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 1 }
             capture(activity, checkNotNull(report), "confirmPng")
         }
         if (restoreEntryPath) {
@@ -8728,7 +8723,7 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow {
                 val action = descendants(activity.window.decorView).filterIsInstance<Button>()
                     .single { it.id == R.id.vault_native_recovery_primary }
-                check(action.text.toString() == "Restore vault")
+                check(action.text.toString() == "Continue")
                 val visible = android.graphics.Rect()
                 activity.window.decorView.getWindowVisibleDisplayFrame(visible)
                 val actionRect = android.graphics.Rect()
@@ -8809,7 +8804,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun assertRestoreProgress(overlay: AndroidRecoveryOverlay, detail: String) {
         val node = overlay.findViewById<View>(R.id.vault_native_setup_progress).createAccessibilityNodeInfo()
-        check(node.contentDescription == "Step 3 of 4: Back up")
+        check(node.contentDescription == "Step 3 of 3: Back up")
         check(node.stateDescription == detail)
         check(descendants(overlay).filterIsInstance<TextView>().none { it.text.toString() == detail })
     }
@@ -8861,70 +8856,6 @@ class RecoveryInstrumentation : Instrumentation() {
             check(third.text.isEmpty())
             assertRestoreProgress(overlay, "3 of 24 words entered · Word 4")
         }
-    }
-
-    private fun verifyAtomicRestoreWordEdits(activity: E2EMainActivity, report: Bundle) {
-        // Existing words are editable only in the complete review grid.
-        mainNow {
-            descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().first().performClick()
-            val input = recoveryWordInput(activity.window.decorView)
-            input.setText("ab")
-            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
-            check(input.text.toString() == "ab")
-            input.setText("aban")
-            check(input.text.toString() == "aban")
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-            assertRestoreProgress(overlay, "24 of 24 words entered · Word 1")
-        }
-        showRecoveryKeyboard(activity)
-        var inputRect = android.graphics.Rect()
-        var suggestionsRect = android.graphics.Rect()
-        var visibleFrame = android.graphics.Rect()
-        await {
-            val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single()
-            val input = recoveryWordInput(overlay)
-            val suggestions = descendants(overlay).filterIsInstance<android.widget.HorizontalScrollView>().single()
-            activity.window.decorView.getWindowVisibleDisplayFrame(visibleFrame)
-            input.isShown && suggestions.isShown &&
-                input.getGlobalVisibleRect(inputRect) && suggestions.getGlobalVisibleRect(suggestionsRect) &&
-                inputRect.height() == input.height && suggestionsRect.height() == suggestions.height &&
-                inputRect.bottom <= suggestionsRect.top && suggestionsRect.bottom <= visibleFrame.bottom
-        }
-        report.putString("restoreImeGeometry", JSONObject()
-            .put("inputBottom", inputRect.bottom).put("suggestionsTop", suggestionsRect.top)
-            .put("suggestionsBottom", suggestionsRect.bottom).put("imeTop", visibleFrame.bottom)
-            .put("nativeOnly", true).toString())
-        captureNativeFile(activity, report, "restoreUniquePrefixPng")
-        mainNow {
-            val input = recoveryWordInput(activity.window.decorView)
-            input.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT)
-            check(input.text.isEmpty())
-        }
-        await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
-        mainNow {
-            descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().first().performClick()
-            val input = recoveryWordInput(activity.window.decorView)
-            input.setText("aban ")
-            check(input.text.isEmpty())
-        }
-        await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
-        mainNow {
-            check(descendants(activity.window.decorView).filterIsInstance<TextView>().any {
-                it.text.toString() == "Check your 24 words"
-            })
-        }
-        report.putString("restoreWordInputEvidence", JSONObject()
-            .put("schema", "vault.android-restore-word-input.v1")
-            .put("systemImeVisible", true)
-            .put("atomicWordAndSpace", true)
-            .put("uniquePrefixReturn", true)
-            .put("uniquePrefixSpace", true)
-            .put("ambiguousPrefixNotAccepted", true)
-            .put("noAutomaticAdvance", true)
-            .put("invalidCharactersNonterminal", true)
-            .put("invalidSubmittedWordRemainsEditable", true)
-            .put("ninthLetterFiltered", true)
-            .toString())
     }
 
     private fun capture(activity: Activity, report: Bundle, key: String) {
@@ -9024,7 +8955,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     }
                     if (input == null) {
                         val review = descendants(activity.window.decorView).filterIsInstance<TextView>().any {
-                            it.text.toString() == "Check your 24 words"
+                            it.text.toString() == "All 24 words entered."
                         }
                         visibleAboveKeyboard = review && activity.window.decorView.rootWindowInsets
                             ?.isVisible(android.view.WindowInsets.Type.ime()) != true

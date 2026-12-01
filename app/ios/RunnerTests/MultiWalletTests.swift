@@ -3724,7 +3724,7 @@ final class MultiWalletTests: XCTestCase {
     var aborts = 0
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
-      worker: DispatchQueue(label: "multi-wallet-restore-review-back"),
+      worker: DispatchQueue(label: "multi-wallet-restore-entry-back"),
       presentPIN: { purpose, feedback, completion in
         XCTAssertEqual(purpose, .set)
         let controller = IOSWalletPINViewController(

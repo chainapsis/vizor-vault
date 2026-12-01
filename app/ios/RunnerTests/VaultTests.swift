@@ -953,7 +953,7 @@ final class VaultTests: XCTestCase {
     onMain {
       do { try IOSRecoveryStyle.registerFonts() }
       catch { XCTFail("Bundled native fonts unavailable: \(error)"); return }
-      let header = IOSSecretWordHeader(title: "Check your 24 words", closeLabel: "Cancel", close: {})
+      let header = IOSSecretWordHeader(title: "Enter your secret passphrase", closeLabel: "Cancel", close: {})
       XCTAssertEqual(header.titleLabel.font.fontName, "YoungSerif-Medium")
       XCTAssertEqual(header.titleLabel.textAlignment, .center)
       XCTAssertEqual(header.closeButton.accessibilityLabel, "Cancel")
@@ -8234,8 +8234,8 @@ final class VaultTests: XCTestCase {
 
   func testPINFirstSetupRetiresBeforeAndAfterOpeningWordScreens() throws {
     enum Stage: CaseIterable {
-      case setPIN, confirmPIN, masked, revealed, quiz, quizComplete, restoreEntry, restoreReview
-      var restores: Bool { self == .restoreEntry || self == .restoreReview }
+      case setPIN, confirmPIN, masked, revealed, quiz, quizComplete, restoreEntry, restoreComplete
+      var restores: Bool { self == .restoreEntry || self == .restoreComplete }
       var passesPIN: Bool { self != .setPIN && self != .confirmPIN }
     }
 
@@ -8319,7 +8319,7 @@ final class VaultTests: XCTestCase {
               if stage == .quizComplete {
                 for index in 0..<24 { try ui.click(index == 23 ? "art" : "abandon") }
               }
-            case .restoreReview:
+            case .restoreComplete:
               for _ in 0..<23 { try ui.typeAndSubmit("abandon") }
               try ui.typeAndSubmit("art")
             default:

@@ -65,7 +65,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             if (removalPhase == "setup-retirement") {
                 retirementStage = arguments?.getString("stage").also {
                     check(it in setOf("set", "confirm", "masked", "revealed", "quiz", "quiz-complete",
-                        "restore-entry", "restore-review"))
+                        "restore-entry", "restore-all-entered"))
                 }
                 retirementBackground = when (arguments?.getString("retire")) {
                     "background" -> true
@@ -470,10 +470,11 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
                 waitForIdleSync()
             }
-            awaitCondition("setup-public-restore-review") { hasTitle("Check your 24 words") }
+            awaitCondition("setup-public-restore-all-entered") { descendants(activity.window.decorView).filterIsInstance<TextView>()
+                .any { it.text.toString() == "All 24 words entered." } }
         }
         fun testSetupRetirement(stage: String, background: Boolean) {
-            val restoring = stage in setOf("restore-entry", "restore-review")
+            val restoring = stage in setOf("restore-entry", "restore-all-entered")
             val mode = if (restoring) AndroidRecoverySession.Mode.RESTORE else AndroidRecoverySession.Mode.CREATE
             var result: Result<Unit>? = null
             val case = "setup-retire-$stage-${if (background) "background" else "cancel"}"
@@ -529,7 +530,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     }
                     if (restoring) {
                         if (stage != "restore-entry") {
-                            step = "$case-restore-review"
+                            step = "$case-restore-all-entered"
                             fillPublicRestore()
                         }
                     } else {
@@ -767,7 +768,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     editorFailure?.let { throw it }
                     waitForIdleSync()
                 }
-                awaitCondition("actual-keystore-restore-review") {
+                awaitCondition("actual-keystore-restore-all-entered") {
                     descendants(activity.window.decorView).filterIsInstance<Button>().any {
                         it.isShown && it.id == R.id.vault_native_recovery_primary
                     }
@@ -1713,7 +1714,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     }
                     waitForIdleSync()
                 }
-                awaitCondition("coordinator-restore-review") {
+                awaitCondition("coordinator-restore-all-entered") {
                     descendants(activity.window.decorView).filterIsInstance<Button>().any {
                         it.isShown && it.id == R.id.vault_native_recovery_primary
                     }
