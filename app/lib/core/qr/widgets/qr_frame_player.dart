@@ -51,18 +51,41 @@ class QrFramePlayer extends StatefulWidget {
 
 class _QrFramePlayerState extends State<QrFramePlayer> {
   int _index = 0;
+  late int _frameCount;
   bool _playing = true;
   Timer? _timer;
+
   @override
   void initState() {
     super.initState();
-    if (widget.frames.length > 1) {
-      _timer = Timer.periodic(const Duration(milliseconds: 500), (_) {
-        if (_playing && !widget.preparing && mounted && !widget.isClosed()) {
-          setState(() => _index = (_index + 1) % widget.frames.length);
-        }
-      });
+    _restartPlaybackTimer();
+  }
+
+  @override
+  void didUpdateWidget(QrFramePlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.frames, widget.frames) ||
+        _frameCount != widget.frames.length) {
+      _index = 0;
+      _restartPlaybackTimer();
     }
+  }
+
+  void _restartPlaybackTimer() {
+    _timer?.cancel();
+    _timer = null;
+    _frameCount = widget.frames.length;
+    if (_frameCount <= 1 || widget.isClosed()) return;
+    _timer = Timer.periodic(const Duration(milliseconds: 500), (timer) {
+      if (!mounted) return;
+      if (widget.isClosed()) {
+        timer.cancel();
+        _timer = null;
+        setState(() {});
+      } else if (_playing && !widget.preparing) {
+        setState(() => _index = (_index + 1) % _frameCount);
+      }
+    });
   }
 
   @override
@@ -75,7 +98,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
 
   void _showNext() => setState(() {
     _playing = false;
-    _index = (_index + 1) % widget.frames.length;
+    _index = (_index + 1) % _frameCount;
   });
 
   @override
@@ -85,6 +108,16 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final side = math.min(widget.maxSide, constraints.maxWidth);
+        if (widget.isClosed() || (count == 0 && !widget.preparing)) {
+          return Center(
+            heightFactor: 1,
+            child: VaultQrPlate(
+              size: side,
+              padding: widget.platePadding,
+              child: const SizedBox.expand(),
+            ),
+          );
+        }
         final plate = Center(
           heightFactor: 1,
           child: Semantics(
