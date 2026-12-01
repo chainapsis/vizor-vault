@@ -30,6 +30,9 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
+int _setupStepCount(AppController controller) =>
+    controller.setupMode == RecoveryMode.restore ? 6 : 5;
+
 class SetupPreparationScreen extends StatelessWidget {
   const SetupPreparationScreen({
     super.key,
@@ -175,9 +178,9 @@ class _PreparationState extends State<_Preparation>
           : () => unawaited(controller.launchRecovery(controller.setupMode));
       if (!checking) {
         return StepScaffold(
-          progress: const StepPosition(
+          progress: StepPosition(
             index: 0,
-            count: 5,
+            count: _setupStepCount(controller),
             fraction: .5,
             label: 'Prepare',
           ),
@@ -275,7 +278,11 @@ class _PreparationState extends State<_Preparation>
         !pending && (!ready || attention),
       );
       return StepScaffold(
-        progress: const StepPosition(index: 0, count: 5, label: 'Prepare'),
+        progress: StepPosition(
+          index: 0,
+          count: _setupStepCount(controller),
+          label: 'Prepare',
+        ),
         centered: true,
         onBack: () => unawaited(controller.goBack()),
         handlesSystemBack: false,
@@ -565,7 +572,11 @@ class _WalletNamePageState extends State<WalletNamePage> {
     );
     return StepScaffold(
       progress: setup
-          ? const StepPosition(index: 3, count: 5, label: 'Name')
+          ? StepPosition(
+              index: _setupStepCount(widget.controller) - 2,
+              count: _setupStepCount(widget.controller),
+              label: 'Name',
+            )
           : null,
       showBack: !setup,
       onBack: setup
@@ -754,9 +765,9 @@ class ConnectWalletPage extends StatelessWidget {
       container: true,
       child: StepScaffold(
         progress: setup
-            ? const StepPosition(
-                index: 4,
-                count: 5,
+            ? StepPosition(
+                index: _setupStepCount(controller) - 1,
+                count: _setupStepCount(controller),
                 fraction: .34,
                 label: 'Connect',
               )

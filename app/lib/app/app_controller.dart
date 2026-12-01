@@ -714,6 +714,7 @@ class AppController extends ChangeNotifier {
       _expectedCreatedProfile = null;
       _walletContext = WalletContextKind.unavailable;
       _setupCleanupFault = false;
+      _privateOwner.resetCleanupFailure();
       inventory = null;
       _clearUnifiedScanFailure();
       recoveryMessage = null;
