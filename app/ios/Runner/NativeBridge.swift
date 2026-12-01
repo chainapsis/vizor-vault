@@ -962,6 +962,23 @@ final class NativeBridge {
         }
         let controller = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, showsSetupProgress: true,
+          allowsMethodSelection: purpose == .set,
+          setupBiometricAvailable: {
+            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+            return IOSVaultBiometrics.isAvailable() || ProcessInfo.processInfo.arguments.contains(
+              "--vault-setup-biometrics-available-e2e")
+            #else
+            return IOSVaultBiometrics.isAvailable()
+            #endif
+          }(),
+          setupBiometricName: {
+            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+            return ProcessInfo.processInfo.arguments.contains("--vault-setup-biometrics-available-e2e")
+              ? "Face ID" : IOSVaultBiometrics.displayName()
+            #else
+            return IOSVaultBiometrics.displayName()
+            #endif
+          }(),
           completion: completion)
         recovery.present(controller, animated: false)
         return controller
@@ -1028,12 +1045,21 @@ final class NativeBridge {
       completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
     }
     let store = multiWallet
+    let selectedMethod: IOSWalletCredentialMethod
+    do {
+      selectedMethod = kind == .unlock ? .pin : try store.selectedCredentialIdentity().method
+    } catch {
+      use.close(); owner.close()
+      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
+    }
     let revokedSuccessCleanup: (() throws -> Void)? = kind == .unlock
       ? { try store.lock() }
       : nil
     let flow = IOSWalletPINAttemptFlow(
       purpose: purpose,
       walletName: walletName,
+      credentialMethod: selectedMethod,
+      allowsMethodSelection: kind == .unlock,
       worker: rustQueue,
       presenter: { controller in
         guard presenter.viewIfLoaded?.window != nil,
@@ -1098,7 +1124,11 @@ final class NativeBridge {
       completion(.failure(.busy)); return
     }
     let selectedSession: IOSWalletSelectionSession
-    do { selectedSession = try multiWallet.selectionSession() }
+    let credentialMethod: IOSWalletCredentialMethod
+    do {
+      selectedSession = try multiWallet.selectionSession()
+      credentialMethod = try multiWallet.selectedCredentialIdentity().method
+    }
     catch {
       completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
     }
@@ -1130,6 +1160,7 @@ final class NativeBridge {
     let flow = IOSWalletPINAttemptFlow(
       purpose: .authorize,
       authorizationDetail: detail,
+      credentialMethod: credentialMethod,
       worker: rustQueue,
       presenter: { controller in
         guard current(), presenter.viewIfLoaded?.window != nil,
@@ -1197,8 +1228,14 @@ final class NativeBridge {
     } catch {
       completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
     }
+    let oldMethod: IOSWalletCredentialMethod
+    do { oldMethod = try multiWallet.selectedCredentialIdentity().method }
+    catch {
+      use.close(); owner.close()
+      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
+    }
     let flow = IOSWalletPasscodeChangeFlow(
-      store: multiWallet, worker: rustQueue,
+      store: multiWallet, oldMethod: oldMethod, worker: rustQueue,
       presenter: { controller in
         guard use.isCurrent, presenter.viewIfLoaded?.window != nil,
               presenter.presentedViewController == nil, !presenter.isBeingDismissed else {
@@ -2166,6 +2203,122 @@ final class NativeBridge {
         name: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
         build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
         supportedNetworkUpgrade: IOSAppVersionMetadata.supportedUpgrade()))
+    case "readVaultUnlockSettings":
+      guard call.arguments == nil, lifecycleGate.ticketIfActive() != nil,
+            !custodyUnavailable else {
+        result(Self.flutterError(code: "vault_busy", message: "Unlock settings are unavailable now.")); return
+      }
+      do {
+        let identity = try multiWallet.selectedCredentialIdentity()
+        let biometricEnabled = try IOSVaultBiometrics.shared.isEnabled(identity)
+        guard try multiWallet.selectedCredentialIdentity() == identity else {
+          throw IOSVaultFailure.cancelled
+        }
+        result([
+          "version": 1,
+          "method": identity.method == .pin ? "pin" : "password",
+          "biometricName": IOSVaultBiometrics.displayName(),
+          "biometricEnabled": biometricEnabled,
+          "biometricAvailable": IOSVaultBiometrics.isAvailable()
+        ])
+      } catch {
+        result(Self.flutterError(code: "vault_unavailable", message: "The selected vault is unavailable."))
+      }
+    case "configureVaultBiometrics":
+      guard call.arguments == nil,
+            let settingsTicket = lifecycleGate.ticketIfActive(),
+            !custodyUnavailable, walletAttempt == nil, walletPasscodeChange == nil,
+            let presenter = recoveryPresentationSource(),
+            presenter.viewIfLoaded?.window != nil,
+            presenter.presentedViewController == nil else {
+        result(Self.flutterError(code: "vault_busy", message: "Biometric settings are unavailable now.")); return
+      }
+      let identity: IOSWalletCredentialIdentity
+      do { identity = try multiWallet.selectedCredentialIdentity() }
+      catch {
+        result(Self.flutterError(code: "vault_storage", message: "The selected vault is unavailable.")); return
+      }
+      beginWalletAttempt(
+        kind: .oldPasscode, purpose: .authorize, from: presenter
+      ) { outcome in
+        guard case .success(let attempt) = outcome, attempt.outcome == .ok,
+              attempt.continuation.count == 32 else {
+          result(["version": 1, "status": "cancelled"]); return
+        }
+        let settingsOwner: IOSVaultStorageGate.Owner
+        let settingsUse: IOSVaultStorageGate.Use
+        do {
+          settingsOwner = try self.storageGate.reserveOwner()
+          do { settingsUse = try settingsOwner.acquireUse() }
+          catch { settingsOwner.close(); throw error }
+        } catch {
+          self.rustQueue.async {
+            try? self.multiWallet.releasePending(attempt.continuation)
+            DispatchQueue.main.async {
+              result(Self.flutterError(
+                code: "vault_busy", message: "Biometric settings are unavailable now."))
+            }
+          }
+          return
+        }
+        var settingsFinished = false
+        let finishSettings: (Any) -> Void = { reply in
+          guard !settingsFinished else { return }
+          settingsFinished = true
+          settingsUse.close()
+          settingsOwner.close()
+          result(reply)
+        }
+        self.rustQueue.async {
+          do {
+            guard settingsUse.isCurrent else { throw IOSVaultFailure.cancelled }
+            try self.multiWallet.releasePending(attempt.continuation)
+            let enabled = try IOSVaultBiometrics.shared.isEnabled(identity)
+            DispatchQueue.main.async {
+              guard self.lifecycleGate.isCurrent(settingsTicket),
+                    presenter.viewIfLoaded?.window != nil,
+                    presenter.presentedViewController == nil else {
+                finishSettings(["version": 1, "status": "cancelled"]); return
+              }
+              let name = IOSVaultBiometrics.displayName()
+              let action = enabled ? "Turn off" : "Turn on"
+              let confirmation = UIAlertController(
+                title: "\(action) \(name)?",
+                message: enabled
+                  ? "You will no longer be asked for \(name) after your PIN or password."
+                  : "You will be asked for \(name) after your PIN or password.",
+                preferredStyle: .alert)
+              confirmation.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+                finishSettings(["version": 1, "status": "cancelled"])
+              })
+              confirmation.addAction(UIAlertAction(
+                title: action, style: enabled ? .destructive : .default
+              ) { _ in
+                IOSVaultBiometrics.shared.configure(
+                  identity, enable: !enabled,
+                  current: {
+                    self.lifecycleGate.isCurrent(settingsTicket) &&
+                      settingsUse.isCurrent &&
+                      (try? self.multiWallet.selectedCredentialIdentity()) == identity
+                  }
+                ) { configured in
+                  DispatchQueue.main.async {
+                    switch configured {
+                    case .success: finishSettings(["version": 1, "status": "configured"])
+                    case .failure: finishSettings(["version": 1, "status": "cancelled"])
+                    }
+                  }
+                }
+              })
+              presenter.present(confirmation, animated: true)
+            }
+          } catch {
+            DispatchQueue.main.async {
+              finishSettings(Self.flutterError(code: "vault_storage", message: "Biometric settings could not be changed."))
+            }
+          }
+        }
+      }
     case "launchVaultRetirement", "cancelVaultRetirement":
       guard let id = IOSAccountReveal.parse(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet removal request.")); return

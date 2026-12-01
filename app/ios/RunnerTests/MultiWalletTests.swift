@@ -609,6 +609,36 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testPasswordSetupEntrySubmitsBoundedCredentialAndRejectsPaste() throws {
+    onMain {
+      var submitted: IOSWalletPIN?
+      let controller = IOSWalletPINViewController(
+        purpose: .set, credentialMethod: .password
+      ) { result in submitted = try? result.get() }
+      controller.loadViewIfNeeded()
+      let field = descendants(controller.view).first {
+        $0.accessibilityIdentifier == "native.wallet.password.input"
+      } as? UITextField
+      guard let field else { XCTFail("Password field is missing"); return }
+      XCTAssertFalse(controller.textField(
+        field, shouldChangeCharactersIn: NSRange(location: 0, length: 0),
+        replacementString: "Password1!"))
+      field.text = "Password1!"
+      field.sendActions(for: .editingChanged)
+      let button = descendants(controller.view).first {
+        $0.accessibilityIdentifier == "native.wallet.password.continue"
+      } as? UIButton
+      guard let button else { XCTFail("Password Continue is missing"); return }
+      XCTAssertTrue(button.isEnabled)
+      button.sendActions(for: .touchUpInside)
+      guard let credential = submitted else { XCTFail("Password was not submitted"); return }
+      XCTAssertEqual(credential.method, .password)
+      let actual = credential.withBytes { Data(buffer: $0) }
+      XCTAssertEqual(actual, Data("Password1!".utf8))
+      credential.erase()
+    }
+  }
+
   private func onMain<T>(_ body: () -> T) -> T {
     if Thread.isMainThread { return body() }
     return DispatchQueue.main.sync(execute: body)

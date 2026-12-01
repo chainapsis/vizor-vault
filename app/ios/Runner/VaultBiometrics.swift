@@ -1,0 +1,277 @@
+import Foundation
+import LocalAuthentication
+import Security
+
+/// Optional per-vault second factor. Its Keychain items are independent of the
+/// custody root, so enrollment changes can retire biometrics without touching
+/// a credential or the encrypted vault document.
+final class IOSVaultBiometrics {
+  static let shared = IOSVaultBiometrics()
+
+  final class PendingEnrollment {
+    fileprivate let domainState: Data
+    private let lock = NSLock()
+    private var consumed = false
+
+    fileprivate init(domainState: Data) { self.domainState = domainState }
+
+    fileprivate func consume() throws {
+      lock.lock(); defer { lock.unlock() }
+      guard !consumed else { throw IOSVaultFailure.cancelled }
+      consumed = true
+    }
+  }
+
+  private let protectedService = "com.keplr.vizor.vault.biometric.v1"
+  private let markerService = "com.keplr.vizor.vault.biometric.marker.v1"
+
+  private final class ContextWatch {
+    private let lock = NSLock()
+    private var finished = false
+
+    func start(
+      _ context: LAContext,
+      deadline: TimeInterval = IOSMonotonicClock.now() + 120,
+      current: @escaping () -> Bool
+    ) {
+      DispatchQueue.global(qos: .utility).async { [weak self, weak context] in
+        while let self, let context {
+          self.lock.lock(); let done = self.finished; self.lock.unlock()
+          if done { return }
+          if IOSMonotonicClock.now() >= deadline || !current() {
+            context.invalidate(); return
+          }
+          Thread.sleep(forTimeInterval: 0.05)
+        }
+      }
+    }
+
+    func finish() { lock.lock(); finished = true; lock.unlock() }
+  }
+
+  private func account(_ walletID: Data) throws -> String {
+    guard walletID.count == 16 else { throw IOSVaultFailure.storage }
+    return walletID.map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func query(service: String, account: String) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+      kSecAttrSynchronizable as String: kCFBooleanFalse as Any,
+    ]
+  }
+
+  func isEnabled(_ identity: IOSWalletCredentialIdentity) throws -> Bool {
+    try marker(identity) != nil
+  }
+
+  private func marker(_ identity: IOSWalletCredentialIdentity) throws -> Data? {
+    var attributes = query(service: markerService, account: try account(identity.walletID))
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    attributes[kSecMatchLimit as String] = kSecMatchLimitOne
+    attributes[kSecReturnData as String] = true
+    attributes[kSecUseAuthenticationContext as String] = context
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(attributes as CFDictionary, &result)
+    switch status {
+    case errSecSuccess:
+      guard let data = result as? Data, !data.isEmpty else { throw IOSVaultFailure.storage }
+      return data
+    case errSecItemNotFound: return nil
+    default: throw IOSVaultFailure.storage
+    }
+  }
+
+  func authenticateIfEnabled(
+    _ identity: IOSWalletCredentialIdentity,
+    current: @escaping () -> Bool
+  ) throws -> Bool {
+    guard let enrolledState = try marker(identity), current() else {
+      if !current() { throw IOSVaultFailure.cancelled }
+      return false
+    }
+    let context = LAContext()
+    let watch = ContextWatch()
+    watch.start(context, current: current)
+    defer { watch.finish() }
+    context.localizedFallbackTitle = ""
+    context.localizedReason = "Confirm this Vizor Vault action"
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    var policyError: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError) else {
+      if let code = policyError.flatMap({ LAError.Code(rawValue: $0.code) }),
+         code == .biometryNotEnrolled {
+        try retire(identity)
+        return true
+      }
+      throw IOSVaultFailure.cancelled
+    }
+    guard let currentState = context.evaluatedPolicyDomainState else {
+      throw IOSVaultFailure.cancelled
+    }
+    if currentState != enrolledState {
+      try retire(identity)
+      return true
+    }
+    var attributes = query(service: protectedService, account: try account(identity.walletID))
+    attributes[kSecMatchLimit as String] = kSecMatchLimitOne
+    attributes[kSecReturnData as String] = true
+    attributes[kSecUseAuthenticationContext as String] = context
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(attributes as CFDictionary, &result)
+    guard current() else { throw IOSVaultFailure.cancelled }
+    switch status {
+    case errSecSuccess:
+      guard let data = result as? Data, data.count == 32 else { throw IOSVaultFailure.storage }
+      return false
+    case errSecItemNotFound:
+      try retire(identity)
+      return true
+    case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
+      throw IOSVaultFailure.cancelled
+    default:
+      throw IOSVaultFailure.storage
+    }
+  }
+
+  func prepareEnrollment(
+    current: @escaping () -> Bool,
+    completion: @escaping (Result<PendingEnrollment, IOSVaultFailure>) -> Void
+  ) {
+    let context = LAContext()
+    let watch = ContextWatch()
+    watch.start(context, current: current)
+    context.localizedFallbackTitle = ""
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    var error: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+      watch.finish()
+      completion(.failure(.unavailable)); return
+    }
+    context.evaluatePolicy(
+      .deviceOwnerAuthenticationWithBiometrics,
+      localizedReason: "Turn on biometric confirmation for this vault"
+    ) { success, _ in
+      watch.finish()
+      guard success, current(), let state = context.evaluatedPolicyDomainState else {
+        completion(.failure(.cancelled)); return
+      }
+      completion(.success(PendingEnrollment(domainState: state)))
+    }
+  }
+
+  func bind(
+    _ pending: PendingEnrollment,
+    to identity: IOSWalletCredentialIdentity,
+    current: () -> Bool
+  ) throws {
+    guard current() else { throw IOSVaultFailure.cancelled }
+    let context = LAContext()
+    var error: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error),
+          context.evaluatedPolicyDomainState == pending.domainState else {
+      throw IOSVaultFailure.cancelled
+    }
+    try pending.consume()
+    try storeEnrollment(identity, domainState: pending.domainState)
+  }
+
+  func configure(
+    _ identity: IOSWalletCredentialIdentity,
+    enable: Bool,
+    current: @escaping () -> Bool,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    if !enable {
+      guard current() else { completion(.failure(.cancelled)); return }
+      do { try retire(identity); completion(.success(())) }
+      catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)) }
+      return
+    }
+    let context = LAContext()
+    let watch = ContextWatch()
+    watch.start(context, current: current)
+    context.localizedFallbackTitle = ""
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    var error: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+      watch.finish()
+      completion(.failure(.unavailable)); return
+    }
+    context.evaluatePolicy(
+      .deviceOwnerAuthenticationWithBiometrics,
+      localizedReason: "Turn on biometric confirmation for this vault"
+    ) { success, _ in
+      watch.finish()
+      guard success, current() else { completion(.failure(.cancelled)); return }
+      guard let state = context.evaluatedPolicyDomainState else {
+        completion(.failure(.cancelled)); return
+      }
+      do { try self.storeEnrollment(identity, domainState: state); completion(.success(())) }
+      catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)) }
+    }
+  }
+
+  func retire(_ identity: IOSWalletCredentialIdentity) throws {
+    let account = try account(identity.walletID)
+    for service in [protectedService, markerService] {
+      let status = SecItemDelete(query(service: service, account: account) as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else {
+        throw IOSVaultFailure.storage
+      }
+    }
+  }
+
+  private func storeEnrollment(
+    _ identity: IOSWalletCredentialIdentity,
+    domainState: Data
+  ) throws {
+    let account = try account(identity.walletID)
+    try retire(identity)
+    var controlError: Unmanaged<CFError>?
+    guard let access = SecAccessControlCreateWithFlags(
+      nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .biometryCurrentSet, &controlError
+    ) else { throw IOSVaultFailure.storage }
+    var secret = Data(count: 32)
+    let randomStatus = secret.withUnsafeMutableBytes {
+      SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!)
+    }
+    guard randomStatus == errSecSuccess else { throw IOSVaultFailure.storage }
+    defer { secret.resetBytes(in: 0..<secret.count) }
+    var protected = query(service: protectedService, account: account)
+    protected[kSecAttrAccessControl as String] = access
+    protected[kSecValueData as String] = secret
+    guard SecItemAdd(protected as CFDictionary, nil) == errSecSuccess else {
+      throw IOSVaultFailure.storage
+    }
+    var marker = query(service: markerService, account: account)
+    marker[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    marker[kSecValueData as String] = domainState
+    guard SecItemAdd(marker as CFDictionary, nil) == errSecSuccess else {
+      _ = SecItemDelete(query(service: protectedService, account: account) as CFDictionary)
+      throw IOSVaultFailure.storage
+    }
+  }
+
+  static func isAvailable() -> Bool {
+    var error: NSError?
+    return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+  }
+
+  static func displayName() -> String {
+    let context = LAContext()
+    var error: NSError?
+    _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+    switch context.biometryType {
+    case .faceID: return "Face ID"
+    case .touchID: return "Touch ID"
+    #if compiler(>=5.9)
+    case .opticID: return "Optic ID"
+    #endif
+    default: return "Biometrics"
+    }
+  }
+}
