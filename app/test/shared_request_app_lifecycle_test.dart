@@ -1,0 +1,524 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/features/signing/state/request_phase.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+
+import 'support/address_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/phrase_fakes.dart';
+import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
+
+Future<void> _settle() async {
+  await Future<void>.delayed(Duration.zero);
+  await Future<void>.delayed(Duration.zero);
+}
+
+Future<void> _settleUntil(bool Function() condition) async {
+  for (var attempt = 0; attempt < 100 && !condition(); attempt++) {
+    await _settle();
+  }
+  expect(condition(), isTrue);
+}
+
+VaultInventory _lockedInventory() => VaultInventory.fromNative({
+  'version': 1,
+  'state': VaultState.locked.name,
+  'profile': 'android-strongbox',
+  'recoveryEligible': true,
+});
+
+final class _LifecycleRig {
+  _LifecycleRig({bool canonicalRound = false, bool remainingRounds = false}) {
+    late final RecordingSharedSpendService service;
+    service = RecordingSharedSpendService(
+      canonicalRound: canonicalRound,
+      roundReviewBuilder: remainingRounds
+          ? (id) => {
+              ...service.defaultRoundReview(id),
+              'roundCount': 3,
+              'final_round': false,
+            }
+          : null,
+    );
+    request = service;
+    request.installChannel();
+    app = AppController(
+      signer,
+      passphraseService: PassphraseFake(),
+      vaultService: vault,
+      accountService: account,
+      phraseService: phrase,
+      sharedSpendService: request,
+      requestCameraService: RequestCamera(),
+      addressService: address,
+      addressCameraService: RequestCamera(),
+      walletSelectionEvents: walletSelections,
+      waitForHiddenFrame: () => onHiddenFrame?.call() ?? Future<void>.value(),
+    );
+  }
+
+  final signer = VaultController(CustodyObservationNative());
+  final vault = MemoryVaultService(
+    state: VaultState.locked,
+    profile: 'android-strongbox',
+  );
+  final account = RecordingAccountService();
+  final phrase = RecordingPhraseService();
+  final address = RecordingAddressService();
+  final walletSelections = RecordingWalletSelectionEvents();
+  late final RecordingSharedSpendService request;
+  Future<void> Function()? onHiddenFrame;
+  late final AppController app;
+
+  Future<void> openAt(RequestPhase phase) async {
+    await app.openRequestReview();
+    expect(app.requests.phase, RequestPhase.scanning);
+    if (phase == RequestPhase.scanning) return;
+
+    final id = app.requests.operationId!;
+    request.emitScanReady(id);
+    if (phase == RequestPhase.verifying) {
+      await _settleUntil(() => app.requests.awaitingReview);
+      return;
+    }
+    if (request.canonicalRound) {
+      await _settleUntil(() => app.requests.phase == RequestPhase.reviewing);
+    } else {
+      await _settleUntil(() => app.requests.awaitingReview);
+      await request.emitReview(id);
+    }
+    expect(app.requests.phase, RequestPhase.reviewing);
+    if (phase == RequestPhase.reviewing) return;
+
+    await app.requests.approve();
+    expect(app.requests.phase, RequestPhase.responded);
+  }
+
+  Future<void> dispose() async {
+    await app.requests.close();
+    await app.addresses.close();
+    app.dispose();
+    signer.dispose();
+    await account.privacy.close();
+    await address.privacy.close();
+    await request.dispose();
+    await walletSelections.close();
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late _LifecycleRig rig;
+
+  setUp(() async {
+    rig = _LifecycleRig();
+    await rig.app.refreshInventory();
+    expect(rig.app.stage, AppStage.shell);
+  });
+
+  tearDown(() => rig.dispose());
+
+  for (final scenario in [
+    (phase: RequestPhase.scanning, state: AppLifecycleState.hidden),
+    (phase: RequestPhase.verifying, state: AppLifecycleState.hidden),
+    (phase: RequestPhase.reviewing, state: AppLifecycleState.paused),
+    (phase: RequestPhase.responded, state: AppLifecycleState.detached),
+  ]) {
+    test(
+      '${scenario.phase.name} ${scenario.state.name} retires identity before exact cleanup, then opens fresh Home',
+      () async {
+        final phase = scenario.phase;
+        await rig.openAt(phase);
+        final id = rig.app.requests.operationId!;
+        final hiddenFrame = Completer<void>();
+        rig.onHiddenFrame = () => hiddenFrame.future;
+        rig.vault.onEntry = () async => VaultEntryOpened(_lockedInventory());
+
+        rig.walletSelections.retire(1);
+        rig.app.onLifecycle(scenario.state);
+        await _settle();
+
+        expect(rig.app.stage, AppStage.loading);
+        expect(rig.app.hasLockedVault, isFalse);
+        expect(rig.app.homeAccountLabel, isNull);
+        expect(rig.app.requests.phase, RequestPhase.closing);
+        expect(rig.app.requests.hasOwner, isTrue);
+        expect(rig.request.terminated, [id]);
+        expect(rig.request.cancellations, isEmpty);
+        if (phase == RequestPhase.verifying) {
+          await rig.request.emitReview(id);
+          expect(rig.app.requests.review, isNull);
+          expect(rig.app.requests.canApprove, isFalse);
+        }
+        expect(
+          rig.request.channelCalls.map((call) => call.method),
+          isNot(contains('acknowledgeSharedSpendHidden')),
+        );
+
+        rig.app.openAccountReveal();
+        rig.app.openAddressCheck();
+        await rig.app.openRequestReview();
+        expect(rig.app.stage, AppStage.loading);
+        expect(rig.request.starts, [id]);
+        expect(
+          rig.vault.walletLocks,
+          0,
+          reason: 'No wallet owner may open before child cleanup drains',
+        );
+
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await _settle();
+        rig.app.openAccountReveal();
+        rig.app.openAddressCheck();
+        await rig.app.openRequestReview();
+        expect(rig.app.stage, AppStage.loading);
+        expect(rig.app.requests.hasOwner, isTrue);
+        expect(rig.request.starts, [id]);
+        expect(rig.vault.walletLocks, 0);
+
+        hiddenFrame.complete();
+        await _settleUntil(
+          () => rig.app.stage == AppStage.shell && !rig.app.requests.hasOwner,
+        );
+
+        expect(rig.request.terminated, [id]);
+        expect(rig.app.section, AppSection.home);
+        expect(rig.vault.walletLocks, 1);
+        expect(rig.vault.authenticatedInspections, 2);
+        expect(rig.app.requests.hasUnconfirmedResponse, isFalse);
+        expect(
+          rig.app.requests.message,
+          isNull,
+          reason: 'The newly opened wallet cannot inherit old round notices',
+        );
+      },
+    );
+  }
+
+  test(
+    'inactive verifying retains the route and accepts its exact late review',
+    () async {
+      await rig.openAt(RequestPhase.verifying);
+      final id = rig.app.requests.operationId!;
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.phase, RequestPhase.verifying);
+      expect(rig.app.requests.covered, isTrue);
+      await rig.request.emitReview(id);
+      await _settle();
+      expect(rig.app.requests.phase, RequestPhase.verifying);
+      expect(rig.app.requests.review, isNull);
+      expect(rig.app.requests.canApprove, isFalse);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.review, isNotNull);
+      expect(rig.app.requests.canApprove, isTrue);
+      expect(rig.request.terminated, isEmpty);
+      expect(rig.request.cancellations, isEmpty);
+      expect(
+        rig.request.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
+      expect(rig.request.approvals, isEmpty);
+      expect(rig.vault.inspections, 1);
+    },
+  );
+
+  testWidgets(
+    'request close stays on its route through cleanup then shows Home without inventory',
+    (tester) async {
+      await rig.openAt(RequestPhase.scanning);
+      final hiddenFrame = Completer<void>();
+      rig.onHiddenFrame = () => hiddenFrame.future;
+      rig.vault.onInventory = () =>
+          Future.error(const NativeFailure('vault_busy'));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+
+      final closing = rig.app.closeRequestReview();
+      await tester.pump();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.request.terminated, hasLength(1));
+      expect(find.byType(SharedRequestScreen), findsOneWidget);
+      expect(find.byType(StorageScreen), findsNothing);
+
+      hiddenFrame.complete();
+      await closing;
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(StorageScreen), findsNothing);
+      expect(rig.vault.inspections, 1);
+    },
+  );
+
+  test(
+    'Back terminally retires a request while camera startup is pending',
+    () async {
+      final openingReply = Completer<SharedSpendScanSession>();
+      rig.request.onStart = (_) => openingReply.future;
+      final opening = rig.app.openRequestReview();
+      await _settle();
+      final id = rig.request.starts.single;
+      final hiddenFrame = Completer<void>();
+      rig.onHiddenFrame = () => hiddenFrame.future;
+
+      final closing = rig.app.closeRequestReview();
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.request.terminated, [id]);
+      expect(rig.request.cancellations, isEmpty);
+      expect(
+        rig.request.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
+
+      hiddenFrame.complete();
+      await closing;
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.requests.hasOwner, isFalse);
+
+      openingReply.complete(await rig.request.session(id));
+      await opening;
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.requests.hasOwner, isFalse);
+    },
+  );
+
+  test(
+    'background cleanup failure blocks storage instead of returning Home',
+    () async {
+      await rig.openAt(RequestPhase.scanning);
+      final id = rig.app.requests.operationId!;
+      rig.onHiddenFrame = () async {
+        throw StateError('cleanup failed');
+      };
+
+      rig.walletSelections.retire(1);
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await _settleUntil(() => rig.app.stage == AppStage.storageBlocked);
+
+      expect(rig.app.requests.hasOwner, isFalse);
+      expect(rig.app.requests.hasCleanupFault, isTrue);
+      expect(rig.app.hasLockedVault, isFalse);
+      expect(rig.request.terminated, [id]);
+      expect(rig.request.cancellations, isEmpty);
+      expect(
+        rig.request.channelCalls.map((call) => call.method),
+        isNot(contains('acknowledgeSharedSpendHidden')),
+      );
+    },
+  );
+
+  test('inactive camera startup retains its owner and route', () async {
+    final openingReply = Completer<SharedSpendScanSession>();
+    rig.request.onStart = (_) => openingReply.future;
+    final opening = rig.app.openRequestReview();
+    await _settle();
+    final id = rig.request.starts.single;
+
+    expect(rig.app.requests.phase, RequestPhase.authenticating);
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    await _settle();
+
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.requests.covered, isTrue);
+    expect(rig.request.cancellations, isEmpty);
+    expect(
+      rig.request.channelCalls.map((call) => call.method),
+      isNot(contains('acknowledgeSharedSpendHidden')),
+    );
+
+    final session = await rig.request.session(id);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    openingReply.complete(session);
+    await opening;
+
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+    expect(rig.app.requests.operationId, id);
+    expect(rig.request.starts, [id]);
+    expect(rig.request.cancellations, isEmpty);
+    expect(rig.vault.inspections, 1);
+  });
+
+  test('Done retires the round before another custody route opens', () async {
+    await rig.dispose();
+    rig = _LifecycleRig(canonicalRound: true);
+    await rig.app.refreshInventory();
+
+    await rig.app.openRequestReview();
+    final id = rig.app.requests.operationId!;
+    rig.request.emitScanReady(id);
+    await _settleUntil(() => rig.app.requests.phase == RequestPhase.reviewing);
+    await rig.app.requests.approve();
+    await rig.app.hideRequestResponse();
+
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.requests.hasOwner, isFalse);
+    expect(
+      rig.vault.inspections,
+      2,
+      reason: 'terminal exit drains the protected-read observation',
+    );
+    rig.app.openAccountReveal();
+    await _settleUntil(() => rig.app.stage == AppStage.accountReveal);
+
+    expect(rig.request.terminated, [id]);
+    expect(rig.app.requests.hasOwner, isFalse);
+    expect(
+      rig.vault.inspections,
+      2,
+      reason: 'the exact retirement drains one coalesced protected-read observation',
+    );
+  });
+
+  test(
+    'Done waits for exact termination and the hidden-frame barrier',
+    () async {
+      await rig.dispose();
+      rig = _LifecycleRig(canonicalRound: true);
+      await rig.app.refreshInventory();
+      await rig.app.openRequestReview();
+      final id = rig.app.requests.operationId!;
+      rig.request.emitScanReady(id);
+      await _settleUntil(
+        () => rig.app.requests.phase == RequestPhase.reviewing,
+      );
+      await rig.app.requests.approve();
+
+      final terminateBarrier = Completer<void>();
+      final hiddenEntered = Completer<void>();
+      final hiddenBarrier = Completer<void>();
+      rig.request.onTerminate = (_) => terminateBarrier.future;
+      rig.onHiddenFrame = () async {
+        hiddenEntered.complete();
+        await hiddenBarrier.future;
+      };
+
+      final exiting = rig.app.hideRequestResponse();
+      await _settle();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.request.terminated, [id]);
+      expect(rig.request.concealedResponses, [
+        (id: id, displayId: sharedSpendFixtureDisplayId),
+      ]);
+
+      terminateBarrier.complete();
+      await hiddenEntered.future;
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.hasOwner, isTrue);
+
+      hiddenBarrier.complete();
+      await exiting;
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.requests.hasOwner, isFalse);
+      expect(rig.app.hasLockedVault, isTrue);
+      expect(rig.app.hasViewingContext, isTrue);
+      expect(rig.app.canSwitchNetwork, isTrue);
+    },
+  );
+
+  test('actual native retirement clears old remaining-round notice after fresh Lock', () async {
+    await rig.dispose();
+    rig = _LifecycleRig(canonicalRound: true, remainingRounds: true);
+    await rig.app.refreshInventory();
+    await rig.openAt(RequestPhase.responded);
+    rig.vault.onEntry = () async => VaultEntryOpened(_lockedInventory());
+    expect(rig.app.requests.remainingRoundExitFence, isNotNull);
+
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.recoveryMessage, isNull);
+
+    rig.walletSelections.retire(1);
+    rig.app.onLifecycle(AppLifecycleState.hidden);
+    rig.app.onLifecycle(AppLifecycleState.paused);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await _settleUntil(() => rig.app.stage == AppStage.shell);
+
+    expect(rig.app.recoveryMessage, isNull);
+    expect(rig.app.requests.hasOwner, isFalse);
+    expect(rig.vault.walletLocks, 1);
+    expect(rig.vault.authenticatedInspections, 2);
+  });
+
+  test(
+    'credential-style inactive-resumed transition keeps remaining rounds',
+    () async {
+      await rig.dispose();
+      rig = _LifecycleRig(canonicalRound: true, remainingRounds: true);
+      await rig.app.refreshInventory();
+      await rig.openAt(RequestPhase.responded);
+
+      rig.app.onLifecycle(AppLifecycleState.inactive);
+      expect(rig.app.requests.hasOwner, isTrue);
+      expect(rig.app.recoveryMessage, isNull);
+
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await _settle();
+
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.hasOwner, isTrue);
+      expect(rig.app.requests.remainingRoundExitFence, isNotNull);
+      expect(rig.app.recoveryMessage, isNull);
+    },
+  );
+
+  test('Back preserves a canonical response until explicit Done', () async {
+    await rig.dispose();
+    rig = _LifecycleRig(canonicalRound: true);
+    await rig.app.refreshInventory();
+
+    await rig.app.openRequestReview();
+    final id = rig.app.requests.operationId!;
+    rig.request.emitScanReady(id);
+    await _settleUntil(() => rig.app.requests.phase == RequestPhase.reviewing);
+    await rig.app.requests.approve();
+    expect(rig.app.requests.phase, RequestPhase.responded);
+
+    await rig.app.goBack();
+
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.phase, RequestPhase.responded);
+    expect(rig.app.requests.hasOwner, isTrue);
+    expect(rig.app.requests.hasUnconfirmedResponse, isFalse);
+    expect(rig.request.concealedResponses, isEmpty);
+    expect(rig.request.terminated, isEmpty);
+
+    await rig.app.completeRequestResponse();
+
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.requests.phase, RequestPhase.idle);
+    expect(rig.app.requests.hasOwner, isFalse);
+    expect(rig.request.concealedResponses, [
+      (id: id, displayId: sharedSpendFixtureDisplayId),
+    ]);
+    expect(rig.request.terminated, [id]);
+    expect(rig.app.recoveryMessage, isNull);
+    expect(rig.app.pendingHomeAttention, isNull);
+    expect(rig.app.hasLockedVault, isTrue);
+    expect(rig.app.hasViewingContext, isTrue);
+    expect(rig.app.canSwitchNetwork, isTrue);
+  });
+}

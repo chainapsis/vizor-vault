@@ -19,7 +19,5 @@ Regenerate the related presentation fixtures after the coordinated wire pass wit
 hashes, exact producer selectors and the historical schema-1 publication. The
 current schema-2 account display receipt adds nullable `walletStartHeight` and
 changes only the local `protocolVersion`; its QR frame bytes are unchanged.
-`wallet_start_provenance_test.dart` reconstructs the published schema-1 receipt
-and checks its exact length and SHA-256 separately from the active receipt hash.
 No previous-wire decoder is linked into the app; historical pure-UI output-role
 snapshots retain their own provenance.
