@@ -1,9 +1,18 @@
 package com.keplr.vizor.vault
 
+import android.view.accessibility.AccessibilityEvent
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class WalletPasswordOverlayTest {
     @Test fun liveConfirmationReadsCharactersWithoutCreatingPasswordStrings() {
         class SecretText(private val characters: CharArray) : CharSequence {
@@ -24,6 +33,26 @@ class WalletPasswordOverlayTest {
             assertFalse(passwordTextMatches(SecretText(first), SecretText(shorter)))
         } finally {
             first.fill('\u0000'); same.fill('\u0000'); different.fill('\u0000'); shorter.fill('\u0000')
+        }
+    }
+
+    @Test fun revealedPasswordTextChangeIsRedactedAfterFrameworkPopulation() {
+        val field = SecurePasswordEditText(RuntimeEnvironment.getApplication()).apply {
+            transformationMethod = null
+            setText("Secret1!")
+        }
+        val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED).apply {
+            beforeText = "Secret1"
+        }
+
+        try {
+            field.onPopulateAccessibilityEvent(event)
+
+            assertTrue(event.isPassword)
+            assertEquals(listOf("••••••••"), event.text.map { it.toString() })
+            assertNull(event.beforeText)
+        } finally {
+            field.text.clear()
         }
     }
 }

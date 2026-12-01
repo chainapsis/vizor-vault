@@ -517,7 +517,7 @@ internal class WalletPasswordOverlay(
 }
 
 /** Visible-password mode never exports the secret through selection or accessibility. */
-private class SecurePasswordEditText(context: Context) : EditText(context) {
+internal class SecurePasswordEditText(context: Context) : EditText(context) {
     init {
         isLongClickable = false
         setTextIsSelectable(false)
@@ -540,6 +540,14 @@ private class SecurePasswordEditText(context: Context) : EditText(context) {
     override fun onInitializeAccessibilityEvent(event: AccessibilityEvent) {
         super.onInitializeAccessibilityEvent(event)
         event.isPassword = true
+    }
+
+    override fun onPopulateAccessibilityEvent(event: AccessibilityEvent) {
+        super.onPopulateAccessibilityEvent(event)
+        event.isPassword = true
+        event.text.clear()
+        event.text.add("•".repeat(text?.length ?: 0))
+        event.beforeText = null
     }
 
     override fun sendAccessibilityEventUnchecked(event: AccessibilityEvent) {
