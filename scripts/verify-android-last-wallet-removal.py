@@ -15,7 +15,7 @@ ANDROID = runpy.run_path(str(ROOT / "scripts/signing-ui-android.py"))
 PHASES = ("create", "remove", "reopen", "restore", "open-restored",
           "remove-restored", "create-again", "open-created")
 RETIREMENT_STAGES = ("set", "confirm", "masked", "revealed", "quiz", "quiz-complete",
-                     "restore-entry", "restore-review")
+                     "restore-entry", "restore-all-entered")
 EMPTY_PHASES = {"remove", "reopen", "remove-restored"}
 SETUP_PHASES = {"create", "restore", "create-again"}
 COLD_PIN_PHASES = {"remove", "open-restored", "remove-restored", "open-created"}
