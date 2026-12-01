@@ -2528,6 +2528,10 @@ open class MainActivity : FlutterActivity() {
 
     private fun presentationNetwork()=if(VaultNetwork.selected()==VaultNetwork.MAINNET)0 else 1
     private fun configureVaultBiometrics(result: MethodChannel.Result) {
+        if (custodyFault) {
+            result.error("vault_storage", "Biometric configuration cleanup was not confirmed.", null)
+            return
+        }
         if (!isForeground || custodyBusy || biometricConfiguration != null) {
             result.error("vault_busy", "Biometric configuration is unavailable now.", null)
             return
@@ -2572,6 +2576,8 @@ open class MainActivity : FlutterActivity() {
         }
         val completed: (Result<ByteArray?>) -> Unit = { outcome ->
             owner.credentialOverlay = null
+            if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE)
+                latchBiometricCleanupFault()
             if (outcome.isFailure || biometricConfiguration !== owner || !isForeground) {
                 settleBiometricConfiguration(owner, "cancelled")
             } else if (!owner.wasConfigured && !AndroidVaultBiometrics.isAvailable(this)) {
@@ -2586,8 +2592,10 @@ open class MainActivity : FlutterActivity() {
                     } else {
                         val prompt = AndroidVaultBiometrics.enroll(this, owner.binding) { biometricOutcome ->
                             owner.prompt = null
+                            if (biometricOutcome == AndroidVaultBiometrics.Outcome.STORAGE)
+                                latchBiometricCleanupFault()
                             if (biometricConfiguration !== owner || owner.settled.get() || !isForeground) {
-                                AndroidVaultBiometrics.disable(this, owner.binding.walletId)
+                                disableBiometricConfiguration(owner)
                             } else settleBiometricConfiguration(owner,
                                 if (biometricOutcome == AndroidVaultBiometrics.Outcome.SUCCESS)
                                     "configured" else "cancelled")
@@ -2634,7 +2642,7 @@ open class MainActivity : FlutterActivity() {
         credential?.interrupt(VaultFailure(VaultFailureCode.CANCELLED))
         confirmation?.close()
         if (status != "configured" && !owner.wasConfigured)
-            AndroidVaultBiometrics.disable(this, owner.binding.walletId)
+            disableBiometricConfiguration(owner)
         val token = owner.authorization
         owner.authorization = ByteArray(0)
         probeExecutor.execute {
@@ -2647,19 +2655,34 @@ open class MainActivity : FlutterActivity() {
                     val configured = status == "configured" && current
                     val retireEnrollment = if (owner.wasConfigured) configured else !configured
                     if (retireEnrollment)
-                        AndroidVaultBiometrics.disable(this, owner.binding.walletId)
-                    owner.result.success(mapOf(
+                        disableBiometricConfiguration(owner)
+                    if (AndroidVaultStorageGate.process.hasCleanupFault) owner.result.error("vault_storage",
+                        "Biometric configuration cleanup was not confirmed.", null)
+                    else owner.result.success(mapOf(
                         "version" to 1, "status" to if (configured) "configured" else "cancelled"
                     ))
                 } else {
+                    latchBiometricCleanupFault()
                     if (!owner.wasConfigured)
-                        AndroidVaultBiometrics.disable(this, owner.binding.walletId)
+                        disableBiometricConfiguration(owner)
                     owner.result.error("vault_storage",
                         "Biometric configuration cleanup was not confirmed.", null)
                 }
                 owner.binding.close()
             }
         }
+    }
+
+    private fun disableBiometricConfiguration(owner: BiometricConfigurationOwner) {
+        try {
+            AndroidVaultBiometrics.disable(this, owner.binding.walletId)
+        } catch (_: Exception) {
+            latchBiometricCleanupFault()
+        }
+    }
+
+    private fun latchBiometricCleanupFault() {
+        AndroidVaultStorageGate.process.block()
     }
 
     private fun readPresentation(result:MethodChannel.Result) {

@@ -12,6 +12,7 @@ internal class AndroidVaultStorageGate {
     private var observationGeneration = 0L
     val hasCleanupFault: Boolean get() = synchronized(lock) { fault }
     val removalPending: Boolean get() = synchronized(lock) { removal != null }
+    fun block() = synchronized(lock) { fault = true }
     fun observationTicket(): Long? = synchronized(lock) {
         if (fault || removal != null || nativeOwner != null) null else observationGeneration
     }

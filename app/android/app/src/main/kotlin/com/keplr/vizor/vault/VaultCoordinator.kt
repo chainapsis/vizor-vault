@@ -80,6 +80,15 @@ internal interface WalletBiometricPresenter {
     ): AutoCloseable
 }
 
+internal fun biometricOutcomeFailure(outcome: AndroidVaultBiometrics.Outcome): VaultFailure? = when (outcome) {
+    AndroidVaultBiometrics.Outcome.SUCCESS,
+    AndroidVaultBiometrics.Outcome.INVALIDATED,
+    AndroidVaultBiometrics.Outcome.NOT_CONFIGURED -> null
+    AndroidVaultBiometrics.Outcome.CANCELLED -> VaultFailure(VaultFailureCode.CANCELLED)
+    AndroidVaultBiometrics.Outcome.UNAVAILABLE -> VaultFailure(VaultFailureCode.UNAVAILABLE)
+    AndroidVaultBiometrics.Outcome.STORAGE -> VaultFailure(VaultFailureCode.STORAGE)
+}
+
 private class AndroidWalletBiometricPresenter(private val activity: Activity) : WalletBiometricPresenter {
     override fun isConfigured(binding: WalletCredentialBinding) =
         AndroidVaultBiometrics.isConfigured(activity, binding.walletId)
@@ -1809,20 +1818,20 @@ internal class AndroidVaultCoordinator(
                             if (binding == null || !biometricPresenter.isConfigured(binding)) {
                                 commitSelectedCredential(current, attempt, reply)
                             } else {
-                                current.biometricPrompt = biometricPresenter.present(binding) { outcome ->
-                                    scheduler.requireMain()
-                                    if (operation !== current || current.phase != Phase.AUTHENTICATING) return@present
-                                    current.biometricPrompt = null
-                                    when (outcome) {
-                                        AndroidVaultBiometrics.Outcome.SUCCESS,
-                                        AndroidVaultBiometrics.Outcome.INVALIDATED,
-                                        AndroidVaultBiometrics.Outcome.NOT_CONFIGURED ->
-                                            commitSelectedCredential(current, attempt, reply)
-                                        AndroidVaultBiometrics.Outcome.CANCELLED ->
-                                            reply(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
-                                        AndroidVaultBiometrics.Outcome.UNAVAILABLE ->
-                                            reply(Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)))
+                                current.biometricPrompt = try {
+                                    biometricPresenter.present(binding) { outcome ->
+                                        scheduler.requireMain()
+                                        if (operation !== current || current.phase != Phase.AUTHENTICATING) return@present
+                                        current.biometricPrompt = null
+                                        if (outcome == AndroidVaultBiometrics.Outcome.STORAGE)
+                                            latchBiometricStorage(current)
+                                        val failure = biometricOutcomeFailure(outcome)
+                                        if (failure == null) commitSelectedCredential(current, attempt, reply)
+                                        else reply(Result.failure(failure))
                                     }
+                                } catch (failure: Exception) {
+                                    retire(current, stableFailure(failure))
+                                    return@main
                                 }
                             }
                         }
@@ -1942,15 +1951,11 @@ internal class AndroidVaultCoordinator(
                         scheduler.requireMain()
                         if (operation !== current || current.phase != Phase.AUTHENTICATING) return@present
                         current.prompt = null
-                        when (outcome) {
-                            AndroidVaultBiometrics.Outcome.SUCCESS,
-                            AndroidVaultBiometrics.Outcome.INVALIDATED,
-                            AndroidVaultBiometrics.Outcome.NOT_CONFIGURED -> commitCredentialAction(current, attempt)
-                            AndroidVaultBiometrics.Outcome.CANCELLED ->
-                                retire(current, VaultFailure(VaultFailureCode.CANCELLED))
-                            AndroidVaultBiometrics.Outcome.UNAVAILABLE ->
-                                retire(current, VaultFailure(VaultFailureCode.UNAVAILABLE))
-                        }
+                        if (outcome == AndroidVaultBiometrics.Outcome.STORAGE)
+                            latchBiometricStorage(current)
+                        val failure = biometricOutcomeFailure(outcome)
+                        if (failure == null) commitCredentialAction(current, attempt)
+                        else retire(current, failure)
                     }
                 } catch (failure: Exception) {
                     retire(current, stableFailure(failure)); return@main
@@ -1968,6 +1973,12 @@ internal class AndroidVaultCoordinator(
             captureWalletAuthorization(current, result.getOrNull())
             scheduler.main { handleRunResult(current, current.prepared.get(), result) }
         }
+    }
+
+    private fun latchBiometricStorage(current: Operation) {
+        cleanupFault = true
+        current.reservation.use.block()
+        current.reservation.owner.block()
     }
 
     private fun handleRunResult(

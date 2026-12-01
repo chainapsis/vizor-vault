@@ -114,6 +114,9 @@ internal class AndroidMultiWalletStore(
     private val wallet: WalletNativeClient = WalletNative,
     private val clock: () -> ByteArray = { wallet.clock(context) },
     private val lockAdmission: WalletLockAdmission = AndroidWalletLockAdmission.process,
+    private val retireBiometricEnrollment: (WalletCredentialBinding) -> Unit = {
+        AndroidVaultBiometrics.disable(context, it.walletId)
+    },
 ) : VaultProtectedStore {
     private fun acquireUse(): AndroidVaultStorageGate.Use =
         lockAdmission.admit { owner.acquireUse() }
@@ -1317,14 +1320,20 @@ internal class AndroidMultiWalletStore(
                         if (!terminal.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         var documentChanged = false
                         try {
+                            val changesDocument = !document.contentEquals(settledCheckpoint.document)
+                            if (kind == 5 && changesDocument && binding == null)
+                                throw VaultFailure(VaultFailureCode.STORAGE)
                             val stored = lifetime.commit(ticket) {
-                                val changesDocument = !document.contentEquals(settledCheckpoint.document)
                                 files.commit(settledCheckpoint, document, counter) {
                                     owner.isCurrent && lifetime.isActive(ticket)
                                 }.also {
                                     documentChanged = changesDocument
                                     if (changesDocument) afterDocumentCommit()
                                 }
+                            }
+                            if (kind == 5 && documentChanged) {
+                                retireBiometricEnrollment(binding
+                                    ?: throw VaultFailure(VaultFailureCode.BINDING_MISMATCH))
                             }
                             val result = acknowledge(token, stored, lifetime, ticket)
                             result.use {
