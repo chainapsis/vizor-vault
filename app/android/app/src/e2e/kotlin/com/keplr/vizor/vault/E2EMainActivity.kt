@@ -1718,7 +1718,8 @@ class E2EMainActivity : MainActivity() {
                 exactOwner,
                 onAdmission,
                 nativeAccess = native,
-                passcodePresenter = testAuth,
+                passcodePresenter = if (intent.getBooleanExtra("vaultPasswordCustodyCapture", false))
+                    AndroidWalletPasscodePresenter(this) else testAuth,
             )
         }
         return AndroidVaultCoordinator({ storageOwner ->

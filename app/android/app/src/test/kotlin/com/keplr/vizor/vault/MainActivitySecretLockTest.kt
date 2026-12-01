@@ -152,9 +152,20 @@ class MainActivitySecretLockTest {
                         else -> error("Unexpected native call ${method.name}")
                     }
                 } as VaultNativeSessions
-            val presenter = Class.forName("com.keplr.vizor.vault.AndroidWalletPasscodePresenter")
-                .getDeclaredConstructor(android.app.Activity::class.java).apply { isAccessible = true }
-                .newInstance(f.activity) as WalletPasscodePresenter
+            val presenter = object : WalletPasscodePresenter {
+                override fun present(
+                    authorizationDetail: WalletPinAuthorizationDetail,
+                    attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
+                    completed: (Result<ByteArray?>) -> Unit,
+                ): AutoCloseable = WalletPasscodeOverlay(
+                    activity = f.activity,
+                    purpose = WalletPasscodePurpose.REAUTHORIZE,
+                    attempt = attempt,
+                    cancelAccepted = { done -> done(Result.success(Unit)) },
+                    completed = completed,
+                    authorizationDetail = authorizationDetail.text(f.activity),
+                ).also { it.present(f.activity.findViewById(android.R.id.content)) }
+            }
             val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
                 sessions, { owner }, {}, nativeAccess = SyntheticVaultNative(), passcodePresenter = presenter)
             var value: Any? = null
@@ -243,6 +254,7 @@ class MainActivitySecretLockTest {
             coordinator.resume()
             flow.present()
             val content = f.activity.findViewById<ViewGroup>(android.R.id.content)
+            descendants(content).single { it.id == R.id.vault_native_recovery_primary }.performClick()
             val pin = descendants(content).filterIsInstance<WalletPasscodeOverlay>().single()
             for (digit in 1..6) descendants(pin).filterIsInstance<android.widget.Button>()
                 .single { it.text.toString() == digit.toString() }.performClick()

@@ -1,10 +1,55 @@
 package com.keplr.vizor.vault
 
+import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WalletFlowTest {
+    @Test fun rejectedAuthorizationCleanupDispatchErasesAndBlocksCustodyExactlyOnce() {
+        val authorization = ByteArray(32) { 8 }
+        var blocks = 0
+        val results = mutableListOf<Result<Unit>>()
+
+        releaseWalletFlowAuthorization(
+            authorization,
+            worker = Executor { throw IllegalStateException("rejected") },
+            cancelAuthorization = { error("Rejected work must not reach native cancellation") },
+            blockCustody = { blocks++ },
+            completed = results::add,
+        )
+
+        assertTrue(authorization.all { it == 0.toByte() })
+        assertEquals(1, blocks)
+        assertEquals(VaultFailureCode.STORAGE, (results.single().exceptionOrNull() as VaultFailure).code)
+    }
+
+    @Test fun refusedAuthorizationCleanupErasesAndBlocksCustody() {
+        val authorization = ByteArray(32) { 9 }
+        var blocks = 0
+        var result: Result<Unit>? = null
+
+        releaseWalletFlowAuthorization(
+            authorization,
+            worker = Executor { command -> command.run() },
+            cancelAuthorization = { false },
+            blockCustody = { blocks++ },
+            completed = { result = it },
+        )
+
+        assertTrue(authorization.all { it == 0.toByte() })
+        assertEquals(1, blocks)
+        assertEquals(VaultFailureCode.STORAGE, (result?.exceptionOrNull() as VaultFailure).code)
+    }
+
+    @Test fun passcodeChangeRetriesRetainTheOriginalAuthorizationDeadline() {
+        val original = walletFlowAuthorizationDeadline(step = 3, retained = null, now = 1_000L)
+
+        assertEquals(121_000L, original)
+        assertEquals(original, walletFlowAuthorizationDeadline(step = 4, retained = original, now = 2_000L))
+        assertEquals(original, walletFlowAuthorizationDeadline(step = 4, retained = original, now = 120_999L))
+    }
+
     @Test fun completedUnlockStillRequiresAvailableNativeViewingStatus() {
         AndroidViewingBootstrapState.removed()
         try {

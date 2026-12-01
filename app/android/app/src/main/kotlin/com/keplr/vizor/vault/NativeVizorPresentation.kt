@@ -137,16 +137,29 @@ internal class NativeRecoveryTitleBar(
     }
 }
 
+// BEGIN generated setup progress
+internal object SetupProgressModel {
+    const val segmentCount = 3
+    const val lockIndex = 1
+    const val backupIndex = 2
+    const val unlockMethod = 0.25f
+    const val setPin = 0.5f
+    const val confirmPin = 0.75f
+    const val setPassword = 0.6f
+    const val biometrics = 1.0f
+}
+// END generated setup progress
+
 internal class NativeSetupProgress(
     context: Context,
     private val step: Step,
 ) : View(context) {
     enum class Step(val index: Int, val label: Int) {
-        LOCK(1, R.string.native_recovery_step_lock),
-        BACKUP(2, R.string.native_recovery_step_backup),
+        LOCK(SetupProgressModel.lockIndex, R.string.native_recovery_step_lock),
+        BACKUP(SetupProgressModel.backupIndex, R.string.native_recovery_step_backup),
     }
 
-    private val segmentCount = Step.BACKUP.index + 1
+    private val segmentCount = SetupProgressModel.segmentCount
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dark = AppAppearance.isDark(context)
     private val track = if (dark) VaultFoundationTokens.Dark.hairline else VaultFoundationTokens.Light.hairline

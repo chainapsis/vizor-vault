@@ -25,6 +25,7 @@ def expected_permissions(signature_permission):
     return {
         "android.permission.CAMERA",
         "android.permission.HIDE_OVERLAY_WINDOWS",
+        "android.permission.USE_BIOMETRIC",
         signature_permission,
     }
 EXPECTED_LIBRARIES = {
