@@ -1,34 +1,6 @@
 # Vault icons
 
 Each approved vector source is one SVG in this directory. `icons.json`
-declares whether the glyph is used by Flutter, native views or both. For the
-native target, the generator resolves the callers for UIKit and Android
-separately. Keep the original geometry and stroke-width exceptions. Callers
-supply the display size, tint and accessibility label.
-
-Run the inventory check from the repository root with Python 3. The host gate
-runs the same check. It verifies that every declared icon has a production
-caller, every caller has a declaration, and the generated Dart and native
-inventories match. In Swift, spell out `IOSVaultIcon` at the call site so the
-checker can distinguish local template icons from other UIKit cases.
-
-```sh
-python3 scripts/generate-vault-icons.py --check
-```
-
-To regenerate after editing the SVGs, install `requirements.txt` in a local
-development environment and run:
-
-```sh
-python scripts/generate-vault-icons.py
-python scripts/test-generate-vault-icons.py
-```
-
-The generator writes `app/lib/core/design/widgets/vault_icon_paths.g.dart`,
-iOS template SVG image sets and Android tintable VectorDrawables. Remove
-obsolete templates when deleting a glyph or changing its targets. The
-generator verifies the resulting inventory after writing.
-
-The converter normalizes viewBoxes into a 24-unit square with proportional
-centering. It expands strokes and transforms with picosvg and resolves binary
-layer masks into filled paths before generating the platform outputs.
+declares whether the glyph is used by Flutter, native views or both. Keep the
+original geometry and stroke-width exceptions. Callers supply the display
+size, tint and accessibility label.
