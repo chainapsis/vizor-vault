@@ -263,7 +263,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         !controller.accountNames.canBeginEdit) {
       return;
     }
-    unawaited(_push(WalletNamePage(controller: controller, setup: false)));
+    unawaited(_push(WalletNamePage(controller: controller)));
   }
 
   @override
@@ -325,6 +325,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _Section(
               label: 'Vault',
               children: [
+                _Row(
+                  icon: VaultIcons.qrCode,
+                  title: 'Connect Vizor Wallet',
+                  identifier: VaultSemanticIds.settingsConnectWallet,
+                  onPressed: controller.canOpenAccountReveal
+                      ? controller.openAccountReveal
+                      : null,
+                ),
                 _Row(
                   icon: VaultIcons.key,
                   title: 'Show secret passphrase',

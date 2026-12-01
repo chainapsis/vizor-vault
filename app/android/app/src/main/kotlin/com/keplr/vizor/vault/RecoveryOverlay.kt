@@ -96,7 +96,6 @@ internal class AndroidRecoveryOverlay(
     private var setupWordsRevealed = false
     private var passcodeOverlay:WalletPasscodeOverlay?=null
     private val submission by lazy { AndroidRecoverySubmission(session, profile, coordinator, ::retrySetup) }
-    private var editWordTitle: TextView? = null
     private var restoreProgress: NativeSetupProgress? = null
     private var wordInputNumber: TextView? = null
     private var wordInputCard: LinearLayout? = null
@@ -195,7 +194,7 @@ internal class AndroidRecoveryOverlay(
         val secretVisible = !closed && parent != null && recoverySession?.phase in setOf(
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.REVEALING,
             AndroidRecoverySession.Phase.CONFIRMING,
-            AndroidRecoverySession.Phase.RESTORE_REVIEW, AndroidRecoverySession.Phase.READY_TO_PROTECT,
+            AndroidRecoverySession.Phase.READY_TO_PROTECT,
         )
         if (secretVisible) idle?.beginSecret(wakeOwner) else idle?.endSecret(wakeOwner)
     }
@@ -227,7 +226,6 @@ internal class AndroidRecoveryOverlay(
             AndroidRecoverySession.Phase.ENTERING -> renderInput()
             AndroidRecoverySession.Phase.CONFIRMING ->
                 if (session.quizVerified) renderConfirmedBackup() else renderQuiz()
-            AndroidRecoverySession.Phase.RESTORE_REVIEW -> renderRestoreReview()
             AndroidRecoverySession.Phase.READY_TO_PROTECT -> renderReadyToProtect()
             AndroidRecoverySession.Phase.EXHAUSTED -> renderExhaustedBackup()
             AndroidRecoverySession.Phase.COMMITTING -> {
@@ -338,37 +336,11 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderInput() {
-        if (session.selectedCount == 24 && session.editingPosition == null) {
-            renderRestoreReview()
-            return
-        }
-        val editing = session.editingPosition != null
         restoreProgress = mountBackupProgressBar(NativeSetupProgress.backupFraction(session.selectedCount))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
-            id = R.id.vault_native_recovery_title
-            setText(R.string.native_recovery_restore_phrase_title)
-            setTextColor(heading)
-            gravity = Gravity.CENTER
-            isAccessibilityHeading = true
-        }, rowParams(20))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
-            setText(R.string.native_recovery_restore_phrase_instruction)
-            setTextColor(body)
-            gravity = Gravity.CENTER
-        }, rowParams(12))
-        session.editingPosition?.let { position ->
-            editWordTitle = NativeVizorText(context, VaultFoundationTokens.headline).apply {
-                setTextColor(heading)
-                gravity = Gravity.CENTER
-                accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-                isSaveEnabled = false
-            }.also { column.addView(it, rowParams(12)) }
-            column.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
-                text = resources.nativeFormat(R.string.native_recovery_replace_word_hint, position + 1)
-                setTextColor(secondary)
-                gravity = Gravity.CENTER
-                isSaveEnabled = false
-            }, rowParams(4))
+        addRestoreHeader()
+        if (session.readyForConfirmation) {
+            renderCompletedRestore()
+            return
         }
         prefixInput = SecureRecoveryEditText(context).apply {
             id = R.id.vault_native_recovery_word_input
@@ -449,33 +421,14 @@ internal class AndroidRecoveryOverlay(
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             addView(matches, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         }.also { column.addView(it, rowParams(8)) }
-        if (editing) {
-            val keep = button(resources.getString(R.string.native_recovery_keep_current_word), false) {
-                mutate {
-                    val position = session.editingPosition ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-                    session.cancelEdit()
-                    refreshInput()
-                    primary?.announceForAccessibility(
-                        resources.nativeFormat(R.string.native_recovery_word_kept, position + 1),
-                    )
-                }
-            }.apply {
-                id = R.id.vault_native_recovery_keep_word
-                minHeight = dp(50)
-                background = nativeRecoveryControl(base, heading, dp(NativeUiRadii.PILL).toFloat(),
-                    dp(2), outline = style.controlOutline, outlineWidth = kotlin.math.round(1.5f * resources.displayMetrics.density).toInt())
-            }
-            column.addView(keep, rowParams(16))
-        } else {
-            val next = button(resources.getString(R.string.native_recovery_continue), true) {
-                acceptTypedWord(prefixInput?.text?.toString().orEmpty())
-            }.apply {
-                id = R.id.vault_native_recovery_primary
-                minHeight = dp(50)
-            }
-            primary = next
-            column.addView(next, rowParams(16))
+        val next = button(resources.getString(R.string.native_recovery_continue), true) {
+            acceptTypedWord(prefixInput?.text?.toString().orEmpty())
+        }.apply {
+            id = R.id.vault_native_recovery_primary
+            minHeight = dp(50)
         }
+        primary = next
+        column.addView(next, rowParams(16))
         refreshInput()
         prefixInput?.post {
             if (!closed && prefixInput?.isAttachedToWindow == true && prefixInput?.isEnabled == true) {
@@ -505,48 +458,61 @@ internal class AndroidRecoveryOverlay(
         }.also { column.addView(it, rowParams(20)) }
     }
 
-    private fun renderRestoreReview() {
-        val validated = session.phase == AndroidRecoverySession.Phase.RESTORE_REVIEW
-        mountSetupProgressBar(NativeSetupProgress.Step.REVIEW, 0.5f)
-        if (!restoreError) {
-            column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
-                text = resources.getString(R.string.native_recovery_review_body)
-                setTextColor(body)
-                isSaveEnabled = false
-            })
-        } else {
-            column.addView(nativeRecoveryNotice(context,
-                resources.getString(R.string.native_recovery_invalid_phrase),
-                NativeVizorGlyph.WARNING, errorInk).apply {
-                accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-            })
-        }
-        column.addView(NativeSeedPhraseCard(context,
-            resources.getString(R.string.native_recovery_review_title),
-            List(24) { WordView(it, editable = true, inPhraseCard = true) }, editableReview = true), rowParams(16))
-        primary = button(resources.getString(if (!restoreError) R.string.native_recovery_restore_wallet
-            else R.string.native_recovery_fix_to_continue), true) {
-                mutate {
+    private fun addRestoreHeader() {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
+            id = R.id.vault_native_recovery_title
+            setText(R.string.native_recovery_restore_phrase_title)
+            setTextColor(heading)
+            gravity = Gravity.CENTER
+            isAccessibilityHeading = true
+            isSaveEnabled = false
+        }, rowParams(16).apply {
+            width = minOf(dp(256), resources.displayMetrics.widthPixels - dp(32))
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
+        column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
+            setText(R.string.native_recovery_restore_phrase_instruction)
+            setTextColor(body)
+            gravity = Gravity.CENTER
+            isSaveEnabled = false
+        }, rowParams(12))
+    }
+
+    private fun renderCompletedRestore() {
+        val status = if (restoreError) R.string.native_recovery_invalid_phrase
+            else R.string.native_recovery_all_words_entered
+        val message = resources.getString(status)
+        restoreProgress?.update(1f, message)
+        column.addView(WordView(23), rowParams(20))
+        column.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
+            text = message
+            setTextColor(if (restoreError) errorInk else body)
+            gravity = Gravity.CENTER
+            isSaveEnabled = false
+            accessibilityLiveRegion = if (restoreError) ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+                else ACCESSIBILITY_LIVE_REGION_POLITE
+        }, rowParams(12))
+        val action = if (restoreError) R.string.native_recovery_start_over else R.string.native_recovery_continue
+        pinPrimary(button(resources.getString(action), true) {
+            mutate {
+                if (restoreError) {
+                    session.restartRestore()
+                    restoreError = false
+                    render()
+                    scroll.scrollTo(0, 0)
+                } else {
                     try {
-                        if (validated) session.confirmRestoreReview() else session.beginConfirmation()
-                        protectVault()
+                        session.beginConfirmation()
                     } catch (error: VaultFailure) {
-                        if (error.code == VaultFailureCode.CORRUPT &&
-                            session.phase == AndroidRecoverySession.Phase.ENTERING) {
-                            restoreError = true
-                            render()
-                        } else throw error
+                        if (error.code != VaultFailureCode.CORRUPT || !session.readyForConfirmation) throw error
+                        restoreError = true
+                        render()
+                        return@mutate
                     }
+                    protectVault()
                 }
-        }.apply { id = R.id.vault_native_recovery_primary }.also {
-            it.isEnabled = !restoreError
-            it.alpha = 1f
-            addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-                leftMargin = dp(16); rightMargin = dp(16); bottomMargin = dp(16)
-            })
-            it.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
-            updateEntryLayout()
-        }
+            }
+        }.apply { id = R.id.vault_native_recovery_primary })
     }
 
     private fun recoveryInputError() = LinearLayout(context).apply {
@@ -624,16 +590,14 @@ internal class AndroidRecoveryOverlay(
     private fun refreshInput() {
         if (closed) return
         inputError?.visibility = View.GONE
-        if (session.selectedCount == 24 && session.editingPosition == null) {
+        if (session.readyForConfirmation) {
             render()
             scroll.scrollTo(0, 0)
             return
         }
         updateEntryLayout()
         val position = checkNotNull(session.inputPosition())
-        val editing = session.editingPosition != null
         wordInputNumber?.text = (position + 1).toString().padStart(2, '0')
-        if (editing) editWordTitle?.text = resources.nativeFormat(R.string.native_recovery_replace_word, position + 1)
         restoreProgress?.update(NativeSetupProgress.backupFraction(session.selectedCount),
             resources.nativeFormat(R.string.native_recovery_entry_progress, session.selectedCount, position + 1))
         prefixView?.requestLayout()
@@ -644,18 +608,13 @@ internal class AndroidRecoveryOverlay(
         candidates.forEachIndexed { ordinal, index ->
             val suggestion = button(session.dictionary[index], false) {
                 mutate {
-                    val replaced = session.editingPosition
                     session.select(index)
                     restoreError = false
                     updatingPrefixInput = true
                     prefixInput?.setText("")
                     updatingPrefixInput = false
                     refreshInput()
-                    if (replaced != null) {
-                        primary?.announceForAccessibility(
-                            resources.nativeFormat(R.string.native_recovery_word_replaced, replaced + 1),
-                        )
-                    }
+
                 }
             }.apply {
                 typeface = medium
@@ -730,7 +689,7 @@ internal class AndroidRecoveryOverlay(
                 else if(digits!=null)accepted(digits)
                 else if(session.phase==AndroidRecoverySession.Phase.READY_TO_PROTECT) {
                     mutate {
-                        session.returnToRestoreReview()
+                        session.returnToCompletedRestore()
                         render()
                         scroll.scrollTo(0, 0)
                     }
@@ -775,7 +734,6 @@ internal class AndroidRecoveryOverlay(
                 }
             },
             showsSetupProgress = true,
-            restoringSetup = mode == AndroidRecoverySession.Mode.RESTORE,
         )
         passcodeOverlay = pad
         pad.present(parent)
@@ -813,7 +771,8 @@ internal class AndroidRecoveryOverlay(
         clearColumn()
         renderStatus(resources.getString(R.string.native_recovery_backup_confirmed),
             resources.getString(R.string.native_recovery_backup_confirmed_body), NativeVizorGlyph.CHECK,
-            if (dark) VaultFoundationTokens.Dark.ok else VaultFoundationTokens.Light.ok, backupPresentation = true)
+            if (dark) VaultFoundationTokens.Dark.ok else VaultFoundationTokens.Light.ok,
+            backupPresentation = true, backupProgress = 1f)
         pinPrimary(button(resources.getString(R.string.native_recovery_save_wallet), true) {
             mutate { protectVault() }
         }.apply { id = R.id.vault_native_recovery_primary })
@@ -889,7 +848,6 @@ internal class AndroidRecoveryOverlay(
         column.setPadding(dp(16), dp(20), dp(16), dp(32))
         column.gravity = Gravity.TOP
         (column.layoutParams as LayoutParams).height = LayoutParams.WRAP_CONTENT
-        editWordTitle = null
         restoreProgress = null
         inputError = null
         prefixView = null
@@ -1004,7 +962,7 @@ internal class AndroidRecoveryOverlay(
         mountSetupProgressBar(NativeSetupProgress.Step.BACKUP, fraction)
 
     private fun mountSetupProgressBar(step: NativeSetupProgress.Step, fraction: Float): NativeSetupProgress {
-        val progress = NativeSetupProgress(context, step, mode == AndroidRecoverySession.Mode.RESTORE)
+        val progress = NativeSetupProgress(context, step)
         progress.update(fraction)
         val control = nativeSecretWordClose(activity, resources.getString(R.string.native_wallet_back), ground, heading) {
             if (!closed) close()
@@ -1079,32 +1037,12 @@ internal class AndroidRecoveryOverlay(
 
     private inner class WordView(
         private val position: Int,
-        editable: Boolean = false,
         inPhraseCard: Boolean = false,
         readOnlyPhrase: Boolean = false,
     ) :
         NativeSecretWordCell(activity, position, if (inPhraseCard) medium else style.mono, base,
             if (inPhraseCard) style.phraseWord else heading, if (inPhraseCard) style.phraseNumber else secondary,
-            inPhraseCard, readOnlyPhrase, editableReview = editable) {
-        init {
-            if (editable) {
-                isClickable = true
-                isFocusable = true
-                background = nativeRecoveryControl(android.graphics.Color.TRANSPARENT, style.phraseWord,
-                    dp(10).toFloat(), dp(2), rippleAlpha = 0x1F)
-                setOnClickListener {
-                    mutate {
-                        session.beginEdit(position)
-                        updatingPrefixInput = true
-                        prefixInput?.setText("")
-                        updatingPrefixInput = false
-                        render()
-                        prefixInput?.requestFocus()
-                        requestAccessibilityFocus(prefixView, AndroidRecoverySession.Phase.ENTERING)
-                    }
-                }
-            }
-        }
+            inPhraseCard, readOnlyPhrase) {
         override fun word(): String? = runCatching { session.wordIndex(position) }.getOrNull()?.let { session.dictionary[it] }
         override fun wordLabel(): String = resources.nativeFormat(
             R.string.native_recovery_word_number,

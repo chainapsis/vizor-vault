@@ -28,5 +28,4 @@
     <item name="vault_native_recovery_suggestion_2" type="id" />
     <item name="vault_native_recovery_suggestion_3" type="id" />
     <item name="vault_native_recovery_suggestion_4" type="id" />
-    <item name="vault_native_recovery_keep_word" type="id" />
 </resources>

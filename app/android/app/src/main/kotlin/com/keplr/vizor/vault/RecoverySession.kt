@@ -39,7 +39,7 @@ internal class AndroidRecoverySession(
     enum class Mode { CREATE, RESTORE }
     enum class Phase {
         ENTERING, REVEALING, CONFIRMING,
-        RESTORE_REVIEW, READY_TO_PROTECT,
+        READY_TO_PROTECT,
         EXHAUSTED, COMMITTING, CLOSED,
     }
     val dictionary: List<String>
@@ -53,8 +53,6 @@ internal class AndroidRecoverySession(
     var selectedCount = 0
         private set
     var prefixLength = 0
-        private set
-    var editingPosition: Int? = null
         private set
 
     private val indices = ByteArray(48)
@@ -121,10 +119,7 @@ internal class AndroidRecoverySession(
         if (prefixLength > 0) {
             prefix[--prefixLength] = '\u0000'
         }
-        else if (phase == Phase.ENTERING && editingPosition != null) {
-            // The existing word remains intact until a replacement candidate is
-            // selected. An empty-prefix delete must not shorten the phrase.
-        } else if (phase == Phase.ENTERING && selectedCount > 0) {
+        else if (phase == Phase.ENTERING && selectedCount > 0) {
             selectedCount--
             indices[selectedCount * 2] = 0
             indices[selectedCount * 2 + 1] = 0
@@ -144,10 +139,8 @@ internal class AndroidRecoverySession(
     fun select(index: Int) {
         requireInput()
         if (index !in candidates()) throw VaultFailure(VaultFailureCode.CORRUPT)
-        val replacement = editingPosition
-        if (selectedCount >= 24 && replacement == null) throw VaultFailure(VaultFailureCode.CORRUPT)
-        val offset = if (replacement != null) replacement * 2 else selectedCount++ * 2
-        editingPosition = null
+        if (selectedCount >= 24) throw VaultFailure(VaultFailureCode.CORRUPT)
+        val offset = selectedCount++ * 2
         indices[offset] = (index ushr 8).toByte()
         indices[offset + 1] = index.toByte()
         erasePrefix()
@@ -157,7 +150,7 @@ internal class AndroidRecoverySession(
     // never receives the phrase, entropy or a joined recovery string.
     fun wordIndex(position: Int): Int? {
         requireLive()
-        if (phase !in setOf(Phase.ENTERING, Phase.REVEALING, Phase.RESTORE_REVIEW) ||
+        if (phase !in setOf(Phase.ENTERING, Phase.REVEALING) ||
             position !in 0 until selectedCount) return null
         return readIndex(indices, position)
     }
@@ -169,32 +162,19 @@ internal class AndroidRecoverySession(
 
     fun inputPosition(): Int? {
         requireInput()
-        return editingPosition ?: selectedCount.takeIf { it < 24 }
+        return selectedCount.takeIf { it < 24 }
     }
 
     val readyForConfirmation: Boolean
         get() = phase == Phase.ENTERING && selectedCount == 24 &&
-            editingPosition == null && prefixLength == 0
+            prefixLength == 0
 
-    fun beginEdit(position: Int) {
-        requireLive()
-        if (position !in 0 until 24) throw VaultFailure(VaultFailureCode.CORRUPT)
-        if (mode != Mode.RESTORE || phase !in setOf(Phase.ENTERING, Phase.RESTORE_REVIEW) ||
-            position >= selectedCount) {
-            throw VaultFailure(VaultFailureCode.CANCELLED)
-        }
-        if (phase == Phase.RESTORE_REVIEW) abortValidatedDraftForEdit()
+    fun restartRestore() {
+        requireInput()
+        if (!readyForConfirmation || token != null) throw VaultFailure(VaultFailureCode.CANCELLED)
+        indices.fill(0)
+        selectedCount = 0
         erasePrefix()
-        editingPosition = position
-    }
-
-    fun cancelEdit() {
-        requireLive()
-        if (mode != Mode.RESTORE || phase != Phase.ENTERING || editingPosition == null) {
-            throw VaultFailure(VaultFailureCode.CANCELLED)
-        }
-        erasePrefix()
-        editingPosition = null
     }
 
     fun beginConfirmation() {
@@ -202,11 +182,10 @@ internal class AndroidRecoverySession(
         if (mode != Mode.RESTORE || !readyForConfirmation) {
             throw VaultFailure(VaultFailureCode.CORRUPT)
         }
-        // Preserve the user's editable words when Rust rejects a checksum.
+        // Keep the native indices until the user restarts or validation succeeds.
         takeDraft { native.restore(indices) }
         indices.fill(0)
         selectedCount = 0
-        editingPosition = null
         erasePrefix()
         phase = Phase.READY_TO_PROTECT
     }
@@ -314,23 +293,13 @@ internal class AndroidRecoverySession(
     val quizVerified: Boolean
         get() = phase == Phase.CONFIRMING && quizComplete
 
-    fun returnToRestoreReview() {
+    fun returnToCompletedRestore() {
         requireLive()
         if (mode != Mode.RESTORE || phase != Phase.READY_TO_PROTECT) {
             throw VaultFailure(VaultFailureCode.CANCELLED)
         }
         readWords()
-        phase = Phase.RESTORE_REVIEW
-    }
-
-    fun confirmRestoreReview() {
-        requireLive()
-        if (mode != Mode.RESTORE || phase != Phase.RESTORE_REVIEW) {
-            throw VaultFailure(VaultFailureCode.CANCELLED)
-        }
-        indices.fill(0)
-        selectedCount = 0
-        phase = Phase.READY_TO_PROTECT
+        releaseValidatedRestoreDraft()
     }
 
     fun commit(
@@ -388,7 +357,7 @@ internal class AndroidRecoverySession(
         if (phase != Phase.ENTERING) throw VaultFailure(VaultFailureCode.CANCELLED)
     }
 
-    private fun abortValidatedDraftForEdit() {
+    private fun releaseValidatedRestoreDraft() {
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
         val status = runCatching { native.abort(current) }.getOrElse {
             current.fill(0)
@@ -410,7 +379,7 @@ internal class AndroidRecoverySession(
     }
 
     private val canEnter: Boolean
-        get() = phase == Phase.ENTERING && (editingPosition != null || selectedCount < 24)
+        get() = phase == Phase.ENTERING && selectedCount < 24
 
     private fun readWords() {
         val current = token ?: throw VaultFailure(VaultFailureCode.NATIVE)
@@ -456,7 +425,6 @@ internal class AndroidRecoverySession(
         quizComplete = false
         indices.fill(0)
         selectedCount = 0
-        editingPosition = null
         erasePrefix()
     }
 

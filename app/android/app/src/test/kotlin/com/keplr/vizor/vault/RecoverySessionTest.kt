@@ -308,8 +308,6 @@ class RecoverySessionTest {
         f.session.replacePrefix("a")
         f.session.select(0)
         f.clock += 901_000
-        f.session.beginEdit(0)
-        f.session.cancelEdit()
         repeat(22) { f.choose(it + 1) }
         f.choose(23)
         f.session.beginConfirmation()
@@ -318,113 +316,53 @@ class RecoverySessionTest {
         f.session.close()
     }
 
-    @Test fun restoreReviewResumesTheExactValidatedDraft() {
+    @Test fun passcodeCancelReturnsToCompletedEntryAndRetiresTheValidatedDraft() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
         f.enterPhrase()
         f.session.beginConfirmation()
-        f.session.returnToRestoreReview()
-        assertEquals(AndroidRecoverySession.Phase.RESTORE_REVIEW, f.session.phase)
+        f.session.returnToCompletedRestore()
+        assertEquals(AndroidRecoverySession.Phase.ENTERING, f.session.phase)
         assertEquals(24, f.session.selectedCount)
-        f.session.confirmRestoreReview()
+        assertTrue(f.session.readyForConfirmation)
+        assertFalse(f.native.owned)
+        assertEquals(1, f.native.aborts)
+        f.session.beginConfirmation()
         assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
-        assertEquals(1, f.native.restores)
-        assertEquals(0, f.native.aborts)
+        assertEquals(2, f.native.restores)
         assertNull(f.session.wordIndex(0))
         f.session.close()
     }
 
-    @Test fun checksumRejectionAllowsCorrectionWithoutCreatingReplacementDraft() {
+    @Test fun invalidChecksumRetainsIndicesUntilStartOverZeroizesThem() {
         val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
         f.enterPhrase()
         f.native.restoreStatus = 1
         assertCode(VaultFailureCode.CORRUPT) { f.session.beginConfirmation() }
-        assertEquals(AndroidRecoverySession.Phase.ENTERING, f.session.phase)
-        assertEquals(24, f.session.selectedCount)
-        assertEquals(23, f.session.wordIndex(23))
+        assertTrue(f.session.readyForConfirmation)
+        assertEquals((0 until 24).toList(), (0 until 24).map(f.session::wordIndex))
         assertFalse(f.native.owned)
         assertEquals(0, f.native.resets)
-        f.session.beginEdit(3)
-        f.choose(24)
-        assertEquals(0, f.session.wordIndex(0))
-        assertEquals(2, f.session.wordIndex(2))
-        assertEquals(24, f.session.wordIndex(3))
-        assertEquals(4, f.session.wordIndex(4))
-        assertEquals(23, f.session.wordIndex(23))
+        f.session.restartRestore()
+        assertEquals(0, f.session.inputPosition())
+        assertEquals(0, f.session.selectedCount)
+        assertEquals(0, f.session.prefixLength)
+        assertNull(f.session.wordIndex(23))
+        assertTrue(f.native.inputReference!!.all { it == 0.toByte() })
         f.native.restoreStatus = 0
+        f.enterPhrase()
         f.session.beginConfirmation()
         assertEquals(2, f.native.restores)
+        assertCode(VaultFailureCode.CANCELLED) { f.session.restartRestore() }
         f.session.close()
     }
 
-    @Test fun editingOnePositionKeepsTheOtherTwentyThreeWordsAndCount() {
-        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        f.enterPhrase()
-        f.session.beginEdit(12)
-        assertEquals(12, f.session.editingPosition)
-        assertEquals(12, f.session.inputPosition())
-        assertCode(VaultFailureCode.CORRUPT) { f.session.beginConfirmation() }
-        assertEquals(AndroidRecoverySession.Phase.ENTERING, f.session.phase)
-        f.session.eraseLast()
-        assertEquals(24, f.session.selectedCount)
-        assertEquals(12, f.session.wordIndex(12))
-        f.choose(100)
-        assertNull(f.session.editingPosition)
-        assertEquals(24, f.session.selectedCount)
-        for (position in 0 until 24) {
-            assertEquals(if (position == 12) 100 else position, f.session.wordIndex(position))
-        }
-        f.session.beginEdit(12)
-        f.session.type('a')
-        f.session.cancelEdit()
-        assertEquals(100, f.session.wordIndex(12))
-        assertEquals(0, f.session.prefixLength)
-        f.session.close()
-    }
-
-    @Test fun editRejectsInvalidIndexIncompleteEntryAndPostConfirmationReuse() {
-        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        assertCode(VaultFailureCode.CORRUPT) { f.session.beginEdit(-1) }
-        assertCode(VaultFailureCode.CORRUPT) { f.session.beginEdit(24) }
-        assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
-        f.enterPhrase()
-        f.session.beginConfirmation()
-        assertEquals(AndroidRecoverySession.Phase.READY_TO_PROTECT, f.session.phase)
-        assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
-        assertNull(f.session.wordIndex(0))
-        f.session.returnToRestoreReview()
-        assertEquals(AndroidRecoverySession.Phase.RESTORE_REVIEW, f.session.phase)
-        f.session.beginEdit(0)
-        assertEquals(AndroidRecoverySession.Phase.ENTERING, f.session.phase)
-        assertEquals(1, f.native.aborts)
-        assertEquals(0, f.native.resets)
-        assertEquals(0, f.session.wordIndex(0))
-        f.session.close()
-    }
-
-    @Test fun completedQuizRejectsEditingAndCannotReopenTheWords() {
+    @Test fun completedQuizCannotReopenTheWords() {
         val f = Fixture(AndroidRecoverySession.Mode.CREATE)
         f.complete()
-        assertCode(VaultFailureCode.CANCELLED) { f.session.beginEdit(0) }
         assertCode(VaultFailureCode.CORRUPT) { f.session.returnToQuizWords() }
         assertTrue(f.session.quizVerified)
         assertNull(f.session.quizOption(0))
         f.session.close()
-    }
-
-
-    @Test fun cancellationWhileEditingClearsPhrasePrefixAndEditState() {
-        val f = Fixture(AndroidRecoverySession.Mode.RESTORE)
-        f.enterPhrase()
-        f.session.beginEdit(5)
-        f.session.type('a')
-        assertEquals(1, f.session.prefixLength)
-        f.session.close()
-        assertEquals(AndroidRecoverySession.Phase.CLOSED, f.session.phase)
-        assertEquals(0, f.session.selectedCount)
-        assertEquals(0, f.session.prefixLength)
-        assertNull(f.session.editingPosition)
-        assertEquals(0, f.native.restores)
-        assertCode(VaultFailureCode.CANCELLED) { f.session.wordIndex(5) }
     }
 
     @Test fun accessibilityFocusRequiresALiveVisibleForegroundRestoreSurface() {

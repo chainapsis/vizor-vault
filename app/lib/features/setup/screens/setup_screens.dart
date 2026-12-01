@@ -30,8 +30,7 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
-int _setupStepCount(AppController controller) =>
-    controller.setupMode == RecoveryMode.restore ? 6 : 5;
+const _setupStepCount = 3;
 
 class SetupPreparationScreen extends StatelessWidget {
   const SetupPreparationScreen({
@@ -180,7 +179,7 @@ class _PreparationState extends State<_Preparation>
         return StepScaffold(
           progress: StepPosition(
             index: 0,
-            count: _setupStepCount(controller),
+            count: _setupStepCount,
             fraction: .5,
             label: 'Prepare',
           ),
@@ -280,7 +279,7 @@ class _PreparationState extends State<_Preparation>
       return StepScaffold(
         progress: StepPosition(
           index: 0,
-          count: _setupStepCount(controller),
+          count: _setupStepCount,
           label: 'Prepare',
         ),
         centered: true,
@@ -433,13 +432,8 @@ StatusRow _checkRow(
 
 /// Names the already committed wallet in the current native selection.
 class WalletNamePage extends StatefulWidget {
-  const WalletNamePage({
-    super.key,
-    required this.controller,
-    required this.setup,
-  });
+  const WalletNamePage({super.key, required this.controller});
   final AppController controller;
-  final bool setup;
 
   @override
   State<WalletNamePage> createState() => _WalletNamePageState();
@@ -527,7 +521,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
         }
       }
       if (!_current) return;
-      if (!widget.setup && _pictureChanged) {
+      if (_pictureChanged) {
         writingPicture = true;
         final edit = _avatarEdit;
         if (edit == null) throw StateError('The picture edit was not bound');
@@ -535,11 +529,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
       }
       if (!mounted || !_current) return;
       _focus.unfocus();
-      if (widget.setup) {
-        controller.openCompletedVault();
-      } else {
-        Navigator.of(context).pop();
-      }
+      Navigator.of(context).pop();
     } catch (_) {
       if (_current) {
         setState(
@@ -557,7 +547,6 @@ class _WalletNamePageState extends State<WalletNamePage> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
-    final setup = widget.setup;
     final avatars = widget.controller.accountAvatars;
     final canPickPicture =
         _avatarEdit != null &&
@@ -571,20 +560,10 @@ class _WalletNamePageState extends State<WalletNamePage> {
       letterSpacing: -.4,
     );
     return StepScaffold(
-      progress: setup
-          ? StepPosition(
-              index: _setupStepCount(widget.controller) - 2,
-              count: _setupStepCount(widget.controller),
-              label: 'Name',
-            )
-          : null,
-      showBack: !setup,
-      onBack: setup
-          ? null
-          : () {
-              if (!_saving) Navigator.of(context).pop();
-            },
-      title: setup ? 'Name your vault' : 'Name and picture',
+      onBack: () {
+        if (!_saving) Navigator.of(context).pop();
+      },
+      title: 'Name and picture',
       content: [
         GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -640,82 +619,77 @@ class _WalletNamePageState extends State<WalletNamePage> {
             style: t.callout.copyWith(color: c.inkSecondary),
           ),
         ),
-        if (!setup) ...[
-          const SizedBox(height: 32),
-          const SectionLabel('Picture'),
-          if (avatars.replacementRequired)
-            const Note(ScreenCopy.replaceUnavailableProfileMetadata)
-          else if (!avatars.available && !avatars.loading) ...[
-            const Note(ScreenCopy.profileImageReadFailed),
-            VaultButton.plain(
-              label: 'Try again',
-              onPressed: _saving
-                  ? null
-                  : widget.controller.refreshAccountAvatar,
-            ),
-          ],
-          DecoratedBox(
-            decoration: ShapeDecoration(
-              color: c.surface,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: BorderRadius.circular(VaultRadius.card),
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: LayoutBuilder(
-                builder: (context, box) {
-                  final cell = ((box.maxWidth - 32) / 5).floorToDouble();
-                  return Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final (i, picture) in AccountAvatar.values.indexed)
-                        Pressable(
-                          identifier:
-                              VaultSemanticIds.settingsProfileImageOption(
-                                picture.id,
-                              ),
-                          selected:
-                              picture == _avatar &&
-                              (avatars.available || _pictureChosen),
-                          semanticLabel: 'Picture ${i + 1}',
-                          scale: .92,
-                          onPressed: _saving || !canPickPicture
-                              ? null
-                              : () => setState(() {
-                                  _avatar = picture;
-                                  _pictureChosen = true;
-                                  _error = null;
-                                }),
-                          child: Container(
-                            width: cell,
-                            height: cell,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color:
-                                    picture == _avatar &&
-                                        (avatars.available || _pictureChosen)
-                                    ? c.ink
-                                    : c.surface,
-                                width: 3,
-                              ),
-                            ),
-                            child: AccountAvatarImage(
-                              avatar: picture,
-                              size: cell - 12,
-                            ),
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
+        const SizedBox(height: 32),
+        const SectionLabel('Picture'),
+        if (avatars.replacementRequired)
+          const Note(ScreenCopy.replaceUnavailableProfileMetadata)
+        else if (!avatars.available && !avatars.loading) ...[
+          const Note(ScreenCopy.profileImageReadFailed),
+          VaultButton.plain(
+            label: 'Try again',
+            onPressed: _saving ? null : widget.controller.refreshAccountAvatar,
           ),
         ],
+        DecoratedBox(
+          decoration: ShapeDecoration(
+            color: c.surface,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(VaultRadius.card),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final cell = ((box.maxWidth - 32) / 5).floorToDouble();
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (i, picture) in AccountAvatar.values.indexed)
+                      Pressable(
+                        identifier: VaultSemanticIds.settingsProfileImageOption(
+                          picture.id,
+                        ),
+                        selected:
+                            picture == _avatar &&
+                            (avatars.available || _pictureChosen),
+                        semanticLabel: 'Picture ${i + 1}',
+                        scale: .92,
+                        onPressed: _saving || !canPickPicture
+                            ? null
+                            : () => setState(() {
+                                _avatar = picture;
+                                _pictureChosen = true;
+                                _error = null;
+                              }),
+                        child: Container(
+                          width: cell,
+                          height: cell,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color:
+                                  picture == _avatar &&
+                                      (avatars.available || _pictureChosen)
+                                  ? c.ink
+                                  : c.surface,
+                              width: 3,
+                            ),
+                          ),
+                          child: AccountAvatarImage(
+                            avatar: picture,
+                            size: cell - 12,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
         if (_error case final message?)
           Semantics(
             liveRegion: true,
@@ -724,10 +698,8 @@ class _WalletNamePageState extends State<WalletNamePage> {
       ],
       actions: [
         VaultButton(
-          label: setup ? 'Continue' : 'Save',
-          identifier: setup
-              ? VaultSemanticIds.setupOpenVault
-              : VaultSemanticIds.settingsNameSave,
+          label: 'Save',
+          identifier: VaultSemanticIds.settingsNameSave,
           onPressed: _saving || !_valid ? null : _save,
         ),
       ],
@@ -741,7 +713,6 @@ class ConnectWalletPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final setup = controller.setupConnectActive;
     final disclosureInScroll =
         MediaQuery.textScalerOf(context).scale(16) > 20 ||
         MediaQuery.sizeOf(context).height < 700;
@@ -752,31 +723,14 @@ class ConnectWalletPage extends StatelessWidget {
         text: "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
       ),
     );
-    void back() {
-      if (setup) {
-        unawaited(controller.backToSetupName());
-      } else {
-        unawaited(controller.closeAccountReveal());
-      }
-    }
-
     return Semantics(
       identifier: VaultSemanticIds.screenAccountExport,
       container: true,
       child: StepScaffold(
-        progress: setup
-            ? StepPosition(
-                index: _setupStepCount(controller) - 1,
-                count: _setupStepCount(controller),
-                fraction: .34,
-                label: 'Connect',
-              )
-            : null,
-        eyebrow: setup ? 'Last step' : null,
         title: 'Connect Vizor Wallet',
         titleStyle: context.type.displaySmall,
         headingGap: 48,
-        onBack: back,
+        onBack: controller.closeAccountReveal,
         handlesSystemBack: false,
         content: [
           const _ConnectStep(
@@ -819,14 +773,6 @@ class ConnectWalletPage extends StatelessWidget {
                     await controller.revealAccount();
                   },
           ),
-          if (setup)
-            VaultButton.plain(
-              label: 'Later',
-              identifier: VaultSemanticIds.setupConnectLater,
-              onPressed: controller.busy && !controller.accountBusy
-                  ? null
-                  : controller.deferSetupConnection,
-            ),
         ],
       ),
     );

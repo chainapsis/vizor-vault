@@ -2,12 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/theme/design_tokens.dart';
-import '../../../core/design/widgets/step_progress.dart';
-
-// The first segment continues through the native Lock and Back up screens,
-// then Name and Connect.
-StepPosition setupPreparationProgress(double fraction) =>
-    StepPosition(index: 0, count: 5, fraction: fraction, label: 'Prepare');
 
 TextStyle setupBodyStyle(
   BuildContext context, {

@@ -140,15 +140,13 @@ internal class NativeRecoveryTitleBar(
 internal class NativeSetupProgress(
     context: Context,
     private val step: Step,
-    restoring: Boolean = false,
 ) : View(context) {
     enum class Step(val index: Int, val label: Int) {
         LOCK(1, R.string.native_recovery_step_lock),
         BACKUP(2, R.string.native_recovery_step_backup),
-        REVIEW(3, R.string.native_recovery_review_title),
     }
 
-    private val segmentCount = if (restoring) 6 else 5
+    private val segmentCount = Step.BACKUP.index + 1
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dark = AppAppearance.isDark(context)
     private val track = if (dark) VaultFoundationTokens.Dark.hairline else VaultFoundationTokens.Light.hairline

@@ -24,7 +24,6 @@ abstract final class VaultSemanticIds {
   static const setupCreate = 'vault.setup.create';
   static const setupRestore = 'vault.setup.restore';
   static const setupHowContinue = 'vault.setup.how_continue';
-  static const setupOpenVault = 'vault.setup.open_vault';
   static const setupConfirmAirplane = 'vault.setup.confirm_airplane';
   static const setupConfirmUpdate = 'vault.setup.confirm_update';
   static const setupConfirmPaper = 'vault.setup.confirm_paper';
@@ -72,7 +71,6 @@ abstract final class VaultSemanticIds {
   static const homeIgnoreConnectionWarning =
       'vault.home.ignore_connection_warning';
   static const homeCheckReceiveAddress = 'vault.home.check_receive_address';
-  static const setupConnectLater = 'vault.setup.connect_later';
   static const homeConnectionReminder = 'vault.home.connection_reminder';
   static const homeShowMyAddress = 'vault.home.show_my_address';
   static const screenReceiveAddress = 'vault.screen.receive_address';
@@ -80,6 +78,7 @@ abstract final class VaultSemanticIds {
   static const receiveAddressQr = 'vault.receive_address.qr';
   static const receiveAddressValue = 'vault.receive_address.value';
   static const homeConnectWallet = 'vault.home.connect_wallet';
+  static const settingsConnectWallet = 'vault.settings.connect_wallet';
   static const homeDismissIntroduction = 'vault.home.dismiss_introduction';
   static const actionScanRequest = 'vault.action.scan_request';
   static const actionScanNextRequest = 'vault.action.scan_next_request';

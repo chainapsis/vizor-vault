@@ -23,12 +23,10 @@ enum IOSNativeAccessibilityID {
   static let passphraseCancel = "vault.native.passphrase.cancel"
   static let recoveryScreen = "vault.native.recovery.screen"
   static let recoveryWordInput = "vault.native.recovery.word_input"
-  static let recoveryKeepCurrent = "vault.native.recovery.keep_current"
   static let recoveryConfirm = "vault.native.recovery.confirm"
   static let recoveryConfirmationMismatch = "vault.native.recovery.confirmation_mismatch"
   static let recoveryConfirmationExhausted = "vault.native.recovery.confirmation_exhausted"
   static let recoveryCreateNewWallet = "vault.native.recovery.create_new_wallet"
-  static let recoveryRestore = "vault.native.recovery.restore"
   static let recoverySave = "vault.native.recovery.save"
   static let recoveryBackupWritten = "vault.native.recovery.backup_written"
   static let recoveryCancel = "vault.native.recovery.cancel"
@@ -107,7 +105,6 @@ final class IOSRecoveryViewController: UIViewController {
   private var inputError: IOSRecoveryInputErrorView?
   private var updatingPrefixInput = false
   private var matches: UIStackView?
-  private weak var editWordTitle: UILabel?
   private weak var restoreProgress: IOSNativeSetupProgress?
   private weak var suggestionRow: UIScrollView?
   private var entryHeader: UIStackView?
@@ -125,7 +122,6 @@ final class IOSRecoveryViewController: UIViewController {
 
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
-  var testReviewFocus: ((UIView) -> Void)?
   var testScreenFocus: ((UIView) -> Void)?
   var testVoiceOverNotice: IOSRecoveryVoiceOverNotice { voiceOverNotice }
   convenience init(testMode: IOSRecoverySession.Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
@@ -381,7 +377,7 @@ final class IOSRecoveryViewController: UIViewController {
       focusTarget = try renderQuiz(session, index: index)
     case .backupConfirmed:
       focusTarget = addCenteredStatus(IOSNativeCopy.backupConfirmed, body: IOSNativeCopy.backupConfirmedDetail,
-        icon: IOSVaultIcon.check, backupPresentation: true)
+        icon: IOSVaultIcon.check, backupPresentation: true, backupProgress: 1)
       let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { self.mutate { try self.submitRecovery() } }
       save.accessibilityIdentifier = IOSNativeAccessibilityID.recoverySave
     case .confirmationExhausted:
@@ -405,18 +401,19 @@ final class IOSRecoveryViewController: UIViewController {
       finish(.failure(.native))
     case .committing:
       if showingPasscodeDraftWords {
-        if mode == .restore { _ = addRecoveryProgressBar(step: .review, fraction: 0.5) }
-        focusTarget = mode == .restore
-          ? addText(IOSNativeCopy.checkRecoveryWords)
-          : addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
-        addText(
-          mode == .restore
-            ? IOSNativeCopy.checkRecoveryWordsDetail
-            : IOSNativeCopy.writeDownRecoveryWordsDetail)
-        column.addArrangedSubview(wordGrid((0..<24).map {
-          IOSRecoveryWordView(session, $0, passcodeBackDraft: true)
-        }))
-        let actionTitle = mode == .restore ? IOSNativeCopy.restoreWallet : IOSNativeCopy.saveWallet
+        if mode == .restore {
+          _ = addBackupProgressBar(fraction: 1)
+          focusTarget = addRestoreIntro().titleLabel
+          column.addArrangedSubview(IOSRecoveryWordView(session, 23, passcodeBackDraft: true))
+          _ = addCompletedRestoreStatus()
+        } else {
+          focusTarget = addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
+          addText(IOSNativeCopy.writeDownRecoveryWordsDetail)
+          column.addArrangedSubview(wordGrid((0..<24).map {
+            IOSRecoveryWordView(session, $0, passcodeBackDraft: true)
+          }))
+        }
+        let actionTitle = mode == .restore ? IOSNativeCopy.recoveryContinue : IOSNativeCopy.saveWallet
         let action = addPinnedPrimary(actionTitle) { [weak self] in
           guard let self else { return }
           guard self.submission?.resumePasscodeEntry() == true else { return }
@@ -425,7 +422,7 @@ final class IOSRecoveryViewController: UIViewController {
           self.mutate { try self.render() }
         }
         action.accessibilityIdentifier = mode == .restore
-          ? IOSNativeAccessibilityID.recoveryRestore
+          ? IOSNativeAccessibilityID.recoveryConfirm
           : IOSNativeAccessibilityID.recoverySave
       } else {
         focusTarget = addCenteredStatus(
@@ -437,30 +434,13 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func renderInput(_ session: IOSRecoverySession) throws -> UIView {
-    if session.selectedCount == 24, session.editingPosition == nil {
-      return renderRestoreReview(session)
+    restoreProgress = addBackupProgressBar(fraction: IOSNativeSetupProgress.backupFraction(session.selectedCount))
+    let intro = addRestoreIntro()
+    if session.readyForConfirmation {
+      renderCompletedRestore(session)
+      return intro.titleLabel
     }
-    restoreProgress = addBackupProgressBar()
-    let intro = IOSSeedPhraseIntro(title: IOSNativeCopy.restorePhraseTitle, body: IOSNativeCopy.restorePhraseInstruction)
-    column.addArrangedSubview(intro)
-    let heading = intro.titleLabel
-    let editing = session.editingPosition
-    if let editing {
-      let title = IOSNativeTextLabel(role: IOSVaultFoundation.headline)
-      title.textAlignment = .center
-      title.textColor = IOSRecoveryStyle.heading
-      column.addArrangedSubview(title)
-      editWordTitle = title
-      let hint = IOSNativeTextLabel(role: IOSVaultFoundation.callout)
-      hint.text = IOSNativeCopy.replaceWordHint(editing + 1)
-      hint.textAlignment = .center; hint.textColor = IOSRecoveryStyle.secondary
-      column.setCustomSpacing(4, after: title)
-      column.addArrangedSubview(hint)
-      column.setCustomSpacing(20, after: hint)
-    } else {
-      column.setCustomSpacing(20, after: intro)
-    }
-    heading.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
+    column.setCustomSpacing(20, after: intro)
     let input = IOSRecoveryTextField()
     input.borderStyle = .none
     input.font = IOSVaultFoundation.title2.font(compatibleWith: traitCollection)
@@ -508,30 +488,15 @@ final class IOSRecoveryViewController: UIViewController {
     matches = stack()
     matches?.axis = .horizontal; matches?.spacing = 4
     installWordSuggestions()
-    if session.editingPosition != nil {
-      let keep = button(IOSNativeCopy.keepCurrentWord, filled: false, outlined: true) {
-        self.mutate {
-          let position = session.editingPosition
-          try session.keepCurrentWord()
-          try self.refreshInput(postFocus: false)
-          if let position {
-            UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.wordKept(position + 1))
-          }
-        }
-      }
-      keep.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryKeepCurrent
-      column.addArrangedSubview(keep)
-    } else {
-      let control = button(IOSNativeCopy.checkRecoveryWords, filled: true, minimumHeight: 50) {
-        self.acceptTypedWord()
-      }
-      control.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirm
-      primary = control
-      column.addArrangedSubview(control)
+    let control = button(IOSNativeCopy.recoveryContinue, filled: true, minimumHeight: 50) {
+      self.acceptTypedWord()
     }
+    control.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirm
+    primary = control
+    column.addArrangedSubview(control)
     try refreshInput()
     if input.isEnabled { input.becomeFirstResponder() }
-    return heading
+    return intro.titleLabel
   }
 
   private func addWordInputCard(_ input: IOSRecoveryTextField) {
@@ -585,47 +550,49 @@ final class IOSRecoveryViewController: UIViewController {
     column.setCustomSpacing(16, after: bar)
   }
 
-  private func renderRestoreReview(_ session: IOSRecoverySession) -> UIView {
-    _ = addRecoveryProgressBar(step: .review, fraction: 0.5)
-    let heading = addRestoreReviewCard(session)
-    primary = addPinnedPrimary(restoreError == nil ? IOSNativeCopy.restoreWallet : IOSNativeCopy.fixWordToContinue) {
-      self.mutate {
-        do {
-          try session.beginConfirmation()
-          try self.submitRecovery()
-        } catch IOSVaultFailure.corrupt where session.phase == .entering {
-          self.restoreError = IOSNativeCopy.invalidRecoveryPhrase
-          try self.render()
-        }
-      }
-    }
-    primary?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryRestore
-    primary?.isEnabled = restoreError == nil
-    return heading
+  private func addRestoreIntro() -> IOSSeedPhraseIntro {
+    let intro = IOSSeedPhraseIntro(title: IOSNativeCopy.restorePhraseTitle,
+      body: IOSNativeCopy.restorePhraseInstruction)
+    intro.titleLabel.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
+    column.addArrangedSubview(intro)
+    return intro
   }
 
-  private func addRestoreReviewCard(_ session: IOSRecoverySession) -> UIView {
-    if let restoreError {
-      column.addArrangedSubview(IOSNativeNoticeRow(text: restoreError, icon: IOSVaultIcon.warning,
-        ink: IOSRecoveryStyle.error, large: true))
-    } else {
-      let detail = IOSNativeTextLabel(role: IOSVaultFoundation.body)
-      detail.text = IOSNativeCopy.checkRecoveryWordsDetail
-      detail.textColor = IOSRecoveryStyle.body
-      column.addArrangedSubview(detail)
-    }
-    let cells = (0..<24).map { position in
-      IOSRecoveryWordView(session, position, inPhraseCard: true) {
-        self.mutate {
-          try session.beginEditing(at: position)
+  private func addCompletedRestoreStatus() -> String {
+    let status = IOSNativeTextLabel(role: IOSVaultFoundation.callout)
+    let message = restoreError ?? IOSNativeCopy.allWordsEntered
+    status.text = message
+    status.textAlignment = .center
+    status.textColor = restoreError == nil ? IOSRecoveryStyle.body : IOSRecoveryStyle.error
+    column.addArrangedSubview(status)
+    UIAccessibility.post(notification: .announcement, argument: message)
+    return message
+  }
+
+  private func renderCompletedRestore(_ session: IOSRecoverySession) {
+    column.addArrangedSubview(IOSRecoveryWordView(session, 23))
+    restoreProgress?.update(fraction: 1, detail: addCompletedRestoreStatus())
+    let action = restoreError == nil ? IOSNativeCopy.recoveryContinue : IOSNativeCopy.restartRestore
+    let proceed = addPinnedPrimary(action) {
+      self.mutate {
+        if self.restoreError != nil {
+          try session.restartRestore()
+          self.restoreError = nil
           try self.render()
+          self.scroll.setContentOffset(.zero, animated: false)
+          return
         }
+        do {
+          try session.beginConfirmation()
+        } catch IOSVaultFailure.corrupt where session.readyForConfirmation {
+          self.restoreError = IOSNativeCopy.invalidRecoveryPhrase
+          try self.render()
+          return
+        }
+        try self.submitRecovery()
       }
     }
-    let card = IOSSeedPhraseCard(title: IOSNativeCopy.checkRecoveryWords, cells: cells, editableReview: true)
-    column.addArrangedSubview(card)
-    if displayIsSafe() { voiceOverNotice.announceIfNeeded() }
-    return card.arrangedSubviews.first ?? card
+    proceed.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirm
   }
 
   @objc private func prefixChanged(_ sender: UITextField) {
@@ -656,7 +623,6 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func acceptWord(_ index: Int, in session: IOSRecoverySession, announceEntry: Bool) throws {
-    let replaced = session.editingPosition
     let acceptedPosition = try session.inputPosition() ?? 0
     try session.select(index)
     inputError?.hide()
@@ -664,13 +630,8 @@ final class IOSRecoveryViewController: UIViewController {
     updatingPrefixInput = true
     prefixInput?.text = ""
     updatingPrefixInput = false
-    try refreshInput(postFocus: replaced == nil)
-    if let replaced {
-      if let target = column.arrangedSubviews.compactMap({ $0 as? IOSSeedPhraseCard }).first {
-        postReviewFocus(target)
-      }
-      UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.wordReplaced(replaced + 1))
-    } else if announceEntry {
+    try refreshInput()
+    if announceEntry {
       UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.wordAccepted(acceptedPosition + 1))
     }
   }
@@ -761,14 +722,12 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func refreshInput(postFocus: Bool = true) throws {
     guard let session, !closed else { return }
-    if session.selectedCount == 24, session.editingPosition == nil {
+    if session.readyForConfirmation {
       try render(postFocus: postFocus); scroll.setContentOffset(.zero, animated: false); return
     }
     suggestionRow?.isHidden = false
     if let position = try session.inputPosition() {
-      let editing = session.editingPosition != nil
       inputTitle?.text = String(format: "%02d", position + 1)
-      if editing { editWordTitle?.text = IOSNativeCopy.replaceWord(position + 1) }
       restoreProgress?.update(fraction: IOSNativeSetupProgress.backupFraction(session.selectedCount),
         detail: IOSNativeCopy.wordEntryProgress(count: session.selectedCount, next: position + 1))
       (primary as? IOSRecoveryButton)?.updateTitle(IOSNativeCopy.recoveryContinue, chevron: false)
@@ -785,7 +744,6 @@ final class IOSRecoveryViewController: UIViewController {
       }, for: .touchUpInside)
       matches?.addArrangedSubview(suggestion)
     }
-    prefixInput?.isEnabled = session.editingPosition != nil || session.selectedCount < 24
     let exact = prefixInput?.text.map { session.dictionary.contains($0) } ?? false
     primary?.isEnabled = candidates.count == 1 || exact
     keepRecoveryControlVisible(animated: false)
@@ -917,18 +875,6 @@ final class IOSRecoveryViewController: UIViewController {
     do { try session?.requireLive(); try action() }
     catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
-  private func postReviewFocus(_ target: UIView) {
-    DispatchQueue.main.async { [weak self, weak target] in
-      guard let self, let target, !self.closed, let session = self.session,
-            session.phase == .entering,
-            self.viewIfLoaded?.window != nil, target.isDescendant(of: self.view), self.displayIsSafe()
-      else { return }
-      #if DEBUG
-      if let testReviewFocus = self.testReviewFocus { testReviewFocus(target); return }
-      #endif
-      UIAccessibility.post(notification: .layoutChanged, argument: target)
-    }
-  }
   private func postScreenFocus(_ target: UIView) {
     DispatchQueue.main.async { [weak self, weak target] in
       guard let self, let target, !self.closed, let session = self.session,
@@ -968,7 +914,7 @@ final class IOSRecoveryViewController: UIViewController {
     scrollTop = scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
     scrollTop.isActive = true
     scroll.accessibilityElements = nil
-    clear(column); inputTitle = nil; editWordTitle = nil; restoreProgress = nil; inputError = nil; matches = nil
+    clear(column); inputTitle = nil; restoreProgress = nil; inputError = nil; matches = nil
     suggestionRow = nil; primary = nil
   }
   private func clear(_ stack: UIStackView?) { stack?.arrangedSubviews.forEach { stack?.removeArrangedSubview($0); $0.removeFromSuperview() } }
@@ -1045,7 +991,7 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func addRecoveryProgressBar(step: IOSNativeSetupProgress.Step, fraction: CGFloat) -> IOSNativeSetupProgress {
-    let progress = IOSNativeSetupProgress(step: step, restoring: mode == .restore)
+    let progress = IOSNativeSetupProgress(step: step)
     progress.update(fraction: fraction)
     _ = addRecoveryBar("", backLabel: IOSNativeCopy.walletPINBack, progress: progress) {
       [weak self] in self?.close()
@@ -1200,13 +1146,12 @@ final class IOSRecoveryTitleBar: UIStackView {
 
 final class IOSNativeSetupProgress: UIView {
   enum Step {
-    case lock, backup, review
+    case lock, backup
 
     var index: Int {
       switch self {
       case .lock: return 1
       case .backup: return 2
-      case .review: return 3
       }
     }
 
@@ -1214,7 +1159,6 @@ final class IOSNativeSetupProgress: UIView {
       switch self {
       case .lock: return IOSNativeCopy.setupLockStep
       case .backup: return IOSNativeCopy.setupBackupStep
-      case .review: return IOSNativeCopy.checkRecoveryWords
       }
     }
   }
@@ -1231,7 +1175,7 @@ final class IOSNativeSetupProgress: UIView {
 
   init(step: Step, restoring: Bool = false) {
     self.step = step
-    count = restoring ? 6 : 5
+    count = Step.backup.index + 1
     super.init(frame: .zero)
     backgroundColor = .clear
     contentMode = .redraw
@@ -1331,9 +1275,9 @@ final class IOSNativeDashedNotice: UIView {
 }
 
 final class IOSSeedPhraseCard: UIStackView {
-  init(title: String?, cells: [UIView], editableReview: Bool = false, readOnlyPhrase: Bool = false) {
+  init(title: String?, cells: [UIView], readOnlyPhrase: Bool = false) {
     super.init(frame: .zero)
-    let usesFoundation = editableReview || readOnlyPhrase
+    let usesFoundation = readOnlyPhrase
     axis = .vertical; spacing = usesFoundation ? 16 : 24
     isLayoutMarginsRelativeArrangement = true
     directionalLayoutMargins = NSDirectionalEdgeInsets(
@@ -1359,23 +1303,23 @@ final class IOSSeedPhraseCard: UIStackView {
 final class IOSSeedPhraseIntro: UIStackView {
   let titleLabel = IOSNativeTitleLabel(role: IOSVaultFoundation.title)
 
-  init(title heading: String = IOSNativeCopy.phraseTitle, body: String) {
+  init(title heading: String = IOSNativeCopy.phraseTitle, body: String?) {
     super.init(frame: .zero)
     axis = .vertical
     alignment = .fill
     spacing = 12
-    let title = titleLabel
-    title.text = heading
-    title.textAlignment = .center
-    title.accessibilityTraits.insert(.header)
+    titleLabel.text = heading
+    titleLabel.textAlignment = .center
+    addArrangedSubview(titleLabel)
+    guard let body else { return }
     let detail = IOSNativeTextLabel(role: IOSVaultFoundation.body)
     detail.text = body
     detail.textColor = IOSRecoveryStyle.body
     detail.textAlignment = .center
     detail.numberOfLines = 0
-    addArrangedSubview(title)
     addArrangedSubview(detail)
   }
+
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
 }
 
@@ -2267,23 +2211,21 @@ enum IOSRecoveryWordLayout {
 class IOSSecretWordCell: UIControl {
   private let position: Int
   private let readWord: () -> String?
-  private let activation: (() -> Void)?
   private var measuredWidth: CGFloat = 0
   private var currentInput = false
   private let inPhraseCard: Bool
   private let readOnlyPhrase: Bool
   func setCurrentInput(_ active: Bool) {
     currentInput = active
-    layer.borderWidth = inPhraseCard ? (isFocused && activation != nil ? 2 : 0) : (active ? 2 : 1)
+    layer.borderWidth = inPhraseCard ? 0 : (active ? 2 : 1)
     layer.borderColor = (inPhraseCard ? IOSRecoveryStyle.phraseWord : active ? IOSRecoveryStyle.heading : IOSRecoveryStyle.divider)
       .resolvedColor(with: traitCollection).cgColor
   }
   init(position: Int, label: String, inPhraseCard: Bool = false,
-       readOnlyPhrase: Bool = false, readWord: @escaping () -> String?,
-       activation: (() -> Void)? = nil) {
+       readOnlyPhrase: Bool = false, readWord: @escaping () -> String?) {
     self.inPhraseCard = inPhraseCard
     self.readOnlyPhrase = readOnlyPhrase
-    self.position = position; self.readWord = readWord; self.activation = activation
+    self.position = position; self.readWord = readWord
     super.init(frame: .zero)
     backgroundColor = inPhraseCard ? .clear : IOSRecoveryStyle.base
     layer.cornerRadius = 10
@@ -2291,15 +2233,11 @@ class IOSSecretWordCell: UIControl {
     isAccessibilityElement = true
     accessibilityLabel = label
     accessibilityIdentifier = IOSNativeAccessibilityID.recoveryWord(position + 1)
-    if activation != nil {
-      accessibilityTraits.insert(.button)
-      accessibilityHint = IOSNativeCopy.replaceWordHint(position + 1)
-      addAction(UIAction { [weak self] _ in self?.activation?() }, for: .touchUpInside)
-    }
+
   }
   required init?(coder: NSCoder) { nil }
   private var wordFont: UIFont {
-    if readOnlyPhrase || (inPhraseCard && activation != nil) {
+    if readOnlyPhrase {
       return IOSVaultFoundation.word.font(compatibleWith: traitCollection)
     }
     return inPhraseCard ? IOSRecoveryStyle.font(16, "Medium", compatibleWith: traitCollection)
@@ -2309,7 +2247,7 @@ class IOSSecretWordCell: UIControl {
     guard inPhraseCard else {
       return IOSRecoveryStyle.valueFont(12, compatibleWith: traitCollection)
     }
-    let font = (readOnlyPhrase || activation != nil) ? IOSVaultFoundation.caption.font(compatibleWith: traitCollection)
+    let font = readOnlyPhrase ? IOSVaultFoundation.caption.font(compatibleWith: traitCollection)
       : IOSRecoveryStyle.font(14, "Regular", compatibleWith: traitCollection)
     let descriptor = font.fontDescriptor.addingAttributes([.featureSettings: [
       [UIFontDescriptor.FeatureKey.type: kNumberSpacingType,
@@ -2330,7 +2268,7 @@ class IOSSecretWordCell: UIControl {
     return attributes
   }
   override var intrinsicContentSize: CGSize {
-    let minimum: CGFloat = inPhraseCard ? (readOnlyPhrase ? 32 : 46.75) : (activation == nil ? 40 : 44)
+    let minimum: CGFloat = inPhraseCard ? (readOnlyPhrase ? 32 : 46.75) : 40
     guard bounds.width > 0 else { return CGSize(width: UIView.noIntrinsicMetric, height: inPhraseCard ? minimum : 44) }
     if readOnlyPhrase {
       return CGSize(width: UIView.noIntrinsicMetric, height: max(minimum, ceil(wordFont.lineHeight) + 16))
@@ -2352,25 +2290,7 @@ class IOSSecretWordCell: UIControl {
     setCurrentInput(currentInput)
     invalidateIntrinsicContentSize(); setNeedsDisplay()
   }
-  override var isHighlighted: Bool {
-    didSet {
-      if inPhraseCard, activation != nil {
-        backgroundColor = isHighlighted ? IOSRecoveryStyle.phraseWord.withAlphaComponent(0.12) : .clear
-      }
-    }
-  }
-  override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-    super.didUpdateFocus(in: context, with: coordinator)
-    if inPhraseCard, activation != nil {
-      layer.borderColor = IOSRecoveryStyle.phraseWord.cgColor
-      layer.borderWidth = isFocused ? 2 : 0
-    }
-  }
   override var accessibilityValue: String? { get { readWord() } set { } }
-  override func accessibilityActivate() -> Bool {
-    guard let activation else { return false }
-    activation(); return true
-  }
   override func draw(_ rect: CGRect) {
     let word = readWord() ?? ""
     let width = max(1, bounds.width - wordX - sideInset)
@@ -2449,7 +2369,7 @@ final class IOSSecretWordGrid: UIStackView {
 private final class IOSRecoveryWordView: IOSSecretWordCell {
   init(_ session: IOSRecoverySession, _ position: Int,
        passcodeBackDraft: Bool = false, inPhraseCard: Bool = false,
-       readOnlyPhrase: Bool = false, activation: (() -> Void)? = nil) {
+       readOnlyPhrase: Bool = false) {
     super.init(position: position,
       label: IOSNativeCopy.recoveryWord(position + 1),
       inPhraseCard: inPhraseCard, readOnlyPhrase: readOnlyPhrase, readWord: {
@@ -2458,8 +2378,7 @@ private final class IOSRecoveryWordView: IOSSecretWordCell {
           : try? session.wordIndex(at: position)
         guard let index else { return nil }
         return session.dictionary[index]
-      },
-      activation: activation)
+      })
   }
   required init?(coder: NSCoder) { nil }
 }

@@ -75,7 +75,6 @@ internal class WalletPasscodeOverlay(
     private val walletName: String? = null,
     private val oldPasscodeAccepted: (() -> Unit)? = null,
     showsSetupProgress: Boolean = false,
-    restoringSetup: Boolean = false,
     private val authorizationDetail: String? = null,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private val style = NativeVizorStyle(context)
@@ -118,8 +117,7 @@ internal class WalletPasscodeOverlay(
     private val title = promptLabel()
     private var alternatePrompt: TextView? = null
     private var description: FrameLayout? = null
-    private lateinit var headerTitle: NativeVizorText
-    private val setupProgress = if (showsSetupProgress) NativeSetupProgress(context, NativeSetupProgress.Step.LOCK, restoringSetup)
+    private val setupProgress = if (showsSetupProgress) NativeSetupProgress(context, NativeSetupProgress.Step.LOCK)
         else null
     private lateinit var closeControl: ImageButton
     private var setDescription: TextView? = null
@@ -223,14 +221,7 @@ internal class WalletPasscodeOverlay(
             padCanvas,
             style.heading
         ) { navigateBack() }
-        headerTitle = NativeVizorText(context, VaultFoundationTokens.footnote).apply {
-            text = toolbarTitle()
-            gravity = Gravity.CENTER
-            setTextColor(style.secondary)
-            maxLines = 2
-            isAccessibilityHeading = true
-        }
-        val headerRow = NativeVizorHeader(context, headerTitle.takeIf { setupProgress == null }, closeControl).apply {
+        val headerRow = NativeVizorHeader(context, null, closeControl).apply {
             minimumHeight = dp(if (setupProgress == null) 44 else 52)
             setupProgress?.let { addView(it, LayoutParams(dp(148), dp(44), Gravity.CENTER)) }
         }
@@ -280,16 +271,6 @@ internal class WalletPasscodeOverlay(
             description = slot
             body.addView(slot, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
-        if (purpose == WalletPasscodePurpose.DELETE) body.addView(
-            NativeVizorText(context, bodyRole).apply {
-                maxWidth = dp(330)
-                text = resources.getString(
-                    R.string.native_wallet_remove_body,
-                    walletName?.takeIf { it.isNotEmpty() } ?: resources.getString(R.string.native_wallet_default_name)
-                )
-                gravity = Gravity.CENTER
-                setTextColor(style.secondary)
-            }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, -2).apply { topMargin = dp(12) })
         body.addView(purposeDetail, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, -2).apply {
             topMargin = dp(12)
         })
@@ -497,24 +478,22 @@ internal class WalletPasscodeOverlay(
         }
     }
 
-    private fun toolbarTitle(): String = when (purpose) {
-        WalletPasscodePurpose.DELETE -> resources.getString(R.string.native_retirement_title)
-        else -> ""
-    }
-
     private fun updateTitle() {
         setupProgress?.update(if (first == null) 0.5f else 0.75f)
-        val detail = if (purpose == WalletPasscodePurpose.UNLOCK) resources.getString(R.string.native_wallet_unlock_detail)
-            else authorizationDetail
+        val detail = when (purpose) {
+            WalletPasscodePurpose.UNLOCK -> resources.getString(R.string.native_wallet_unlock_detail)
+            WalletPasscodePurpose.DELETE -> resources.getString(
+                R.string.native_wallet_remove_body,
+                walletName?.takeIf { it.isNotEmpty() } ?: resources.getString(R.string.native_wallet_default_name),
+            )
+            else -> authorizationDetail
+        }
         purposeDetail.visibility = if (detail == null) View.GONE else View.VISIBLE
         detail?.let(purposeDetail::setText)
         purposeDetail.setTextColor(style.secondary)
         message.text = if (purpose == WalletPasscodePurpose.UNLOCK)
             resources.getString(R.string.native_wallet_unlock_note) else ""
         message.setTextColor(if (purpose == WalletPasscodePurpose.UNLOCK) style.secondary else danger)
-        headerTitle.text = toolbarTitle()
-        headerTitle.importantForAccessibility = if (headerTitle.text.isEmpty())
-            IMPORTANT_FOR_ACCESSIBILITY_NO else IMPORTANT_FOR_ACCESSIBILITY_YES
         val back = purpose == WalletPasscodePurpose.SET || purpose == WalletPasscodePurpose.DELETE
         val leading = back || purpose == WalletPasscodePurpose.REAUTHORIZE
         closeControl.setImageResource(if (leading) R.drawable.vault_icon_back else R.drawable.vault_icon_close)

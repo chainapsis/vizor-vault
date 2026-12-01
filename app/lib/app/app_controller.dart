@@ -499,14 +499,9 @@ class AppController extends ChangeNotifier {
 
   bool _setupIntroductionPending = false;
   bool get setupIntroductionPending => _setupIntroductionPending;
-  bool _setupReadyPending = false;
-  bool get setupReadyPending => _setupReadyPending;
-  bool _setupConnectActive = false;
-  bool get setupConnectActive => _setupConnectActive;
   bool _connectionReminder = false;
   bool get showConnectionReminder =>
       _connectionReminder && !hasPassphraseWallet;
-  bool _onboardingWriteInFlight = false;
   int _reminderRevision = 0;
   String? _reminderSession;
   ({int number, int count})? _walletSummary;
@@ -810,7 +805,7 @@ class AppController extends ChangeNotifier {
 
   /// Mirrors existing notice priority without consuming a custody/result flag.
   HomeAttention? get pendingHomeAttention {
-    if (homeAccessUnavailable || setupReadyPending) return null;
+    if (homeAccessUnavailable) return null;
     if (_unifiedScanFailureNotice case final failure?) {
       return HomeAttention(
         kind: HomeAttentionKind.scanFailure,
@@ -1521,13 +1516,10 @@ class AppController extends ChangeNotifier {
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
     _preparationSettingsVisit = null;
-    _setupReadyPending = false;
-    _setupConnectActive = false;
     _connectionReminder = false;
     _reminderSession = null;
     _walletSummary = null;
     ++_reminderRevision;
-    _onboardingWriteInFlight = false;
     _additionWelcome = false;
     if (!forAddition) {
       ++_additionIntentEpoch;
@@ -1971,7 +1963,7 @@ class AppController extends ChangeNotifier {
           settledInventory?.state == VaultState.locked &&
           settledInventory?.profile == _expectedCreatedProfile!.wireId) {
         _expectedCreatedProfile = null;
-        _setupReadyPending = true;
+        ++_setupCompletionSerial;
         _homeIntroductionPending = _setupCompletedFirstWallet;
         connectionIntroductionPending = true;
         section = AppSection.home;
@@ -2740,36 +2732,30 @@ class AppController extends ChangeNotifier {
   bool _showReceiveAddress = false;
   bool get showingReceiveAddress => _showReceiveAddress;
 
+  bool get canOpenAccountReveal =>
+      !homeConnectionBlocked &&
+      !busy &&
+      hasLockedVault &&
+      hasViewingContext &&
+      stage == AppStage.shell &&
+      !_setupCleanupFault;
+
   void openAccountReveal() => _openAccountRoute(receiveAddress: false);
 
   void openReceiveAddress() => _openAccountRoute(receiveAddress: true);
 
-  void _openAccountRoute({
-    required bool receiveAddress,
-    bool completingSetup = false,
-  }) {
-    if ((!completingSetup && homeConnectionBlocked) ||
-        busy ||
-        !hasLockedVault ||
-        !hasViewingContext ||
-        stage != AppStage.shell ||
-        _setupCleanupFault) {
-      return;
-    }
+  void _openAccountRoute({required bool receiveAddress}) {
+    if (!canOpenAccountReveal) return;
     if (requests.hasOwner) {
       unawaited(
         _retireSigningOwnerThen(
-          () => _openAccountRoute(
-            receiveAddress: receiveAddress,
-            completingSetup: completingSetup,
-          ),
+          () => _openAccountRoute(receiveAddress: receiveAddress),
         ),
       );
       return;
     }
     _newPrivateRoute();
     _showReceiveAddress = receiveAddress;
-    _setupConnectActive = completingSetup;
     accountAcknowledged = false;
     accountMessage = null;
     _dispatch(AppEvent.openAccount);
@@ -3376,20 +3362,8 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> backToSetupName() async {
-    if (!_setupConnectActive ||
-        stage != AppStage.accountReveal ||
-        accountDisplay != null ||
-        busy ||
-        _accountClosing) {
-      return;
-    }
-    await closeAccountReveal(returnToSetupName: true);
-  }
-
   Future<void> closeAccountReveal({
     bool returnHome = true,
-    bool returnToSetupName = false,
     AppMessage? message,
   }) {
     if (_accountClosing) {
@@ -3449,18 +3423,7 @@ class AppController extends ChangeNotifier {
           if (accountMessage == AppMessage.accountQrPresentationFailed) {
             recoveryMessage = accountMessage;
           }
-          if (_dispatch(AppEvent.closeAccount, from: route) &&
-              _setupConnectActive) {
-            _setupConnectActive = false;
-            if (returnToSetupName &&
-                !_setupCleanupFault &&
-                _active &&
-                hasLockedVault) {
-              _setupReadyPending = true;
-            } else {
-              ++_setupCompletionSerial;
-            }
-          }
+          _dispatch(AppEvent.closeAccount, from: route);
         }
         _blockAfterCleanup();
         if (_setupCleanupFault) {
@@ -3902,19 +3865,6 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void openCompletedVault() {
-    if (_disposed ||
-        !_active ||
-        busy ||
-        stage != AppStage.shell ||
-        !_setupReadyPending ||
-        !hasLockedVault) {
-      return;
-    }
-    _setupReadyPending = false;
-    _openAccountRoute(receiveAddress: false, completingSetup: true);
-  }
-
   Future<void> _refreshConnectionReminder() async {
     final epoch = walletPresentationEpoch;
     final revision = _reminderRevision;
@@ -3930,8 +3880,7 @@ class AppController extends ChangeNotifier {
           _active &&
           epoch == walletPresentationEpoch &&
           session == WalletSelectionController.latest &&
-          revision == _reminderRevision &&
-          !_onboardingWriteInFlight) {
+          revision == _reminderRevision) {
         _reminderSession = session;
         if (_connectionReminder != pending) {
           _connectionReminder = pending;
@@ -3957,53 +3906,6 @@ class AppController extends ChangeNotifier {
       }
     } catch (_) {
       // An unread summary never invents an ordinal or enables setup.
-    }
-  }
-
-  Future<void> deferSetupConnection() async {
-    if (!_setupConnectActive ||
-        !_active ||
-        _onboardingWriteInFlight ||
-        (busy && !accountBusy) ||
-        stage != AppStage.accountReveal ||
-        accountDisplay != null) {
-      return;
-    }
-    final epoch = walletPresentationEpoch;
-    final revision = ++_reminderRevision;
-    _onboardingWriteInFlight = true;
-    _homeIntroductionPending = false;
-    await closeAccountReveal();
-    unawaited(_rememberDeferredConnection(epoch, revision));
-  }
-
-  Future<void> _rememberDeferredConnection(int epoch, int revision) async {
-    bool current() =>
-        !_disposed &&
-        _active &&
-        epoch == walletPresentationEpoch &&
-        revision == _reminderRevision &&
-        hasViewingContext &&
-        !hasPassphraseWallet;
-    try {
-      if (!current()) return;
-      final session = await WalletSelectionController.capture();
-      if (!current()) return;
-      final pending = await _onboarding.update(
-        OnboardingReminderAction.deferConnection,
-        session: session,
-      );
-      if (current() && session == WalletSelectionController.latest) {
-        _reminderSession = session;
-        _connectionReminder = pending;
-        notifyListeners();
-      }
-    } catch (_) {
-      // Unavailable guidance must not block entry after verified setup.
-    } finally {
-      if (!_disposed && epoch == walletPresentationEpoch) {
-        _onboardingWriteInFlight = false;
-      }
     }
   }
 
@@ -4231,11 +4133,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (stage == AppStage.accountReveal) {
-      if (_setupConnectActive && accountDisplay == null) {
-        await backToSetupName();
-      } else {
-        await closeAccountReveal();
-      }
+      await closeAccountReveal();
       return;
     }
     // A pending public probe cannot trap Prepare/How-to navigation. Native

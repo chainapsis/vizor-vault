@@ -6,6 +6,7 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/home/native/wallet_onboarding_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -27,8 +28,6 @@ class _Reminder implements WalletOnboardingClient {
     expect(session, '0500000000000000');
     actions.add(action);
     switch (action) {
-      case OnboardingReminderAction.deferConnection:
-        pending = true;
       case OnboardingReminderAction.signed:
         pending = false;
       case OnboardingReminderAction.read:
@@ -45,7 +44,7 @@ void main() {
   )) {
     for (final mode in [RecoveryMode.create, RecoveryMode.restore]) {
       testWidgets(
-        'verified ${mode.name} ends on Connect and Later opens usable Home ${viewport.name}',
+        'verified ${mode.name} opens usable Home with the default name ${viewport.name}',
         (tester) async {
           configureCaptureViewport(
             tester,
@@ -89,18 +88,6 @@ void main() {
             messenger.setMockMethodCallHandler(channel, null);
           });
           await controller.refreshInventory();
-          await controller.begin();
-          controller.continueSetupIntroduction();
-          await controller.inspectProtection();
-          recovery.onLaunch = () async {
-            vault
-              ..state = VaultState.locked
-              ..profile = RecoveryProfile.androidStrongBox.wireId;
-            return RecoveryOutcome.completed;
-          };
-          await controller.launchRecovery(mode);
-          expect(controller.setupReadyPending, isTrue);
-          controller.openCompletedVault();
           final key = GlobalKey();
           await tester.pumpWidget(
             MaterialApp(
@@ -113,30 +100,49 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(
-            find.text('Connect Vizor Wallet').hitTestable(),
-            findsOneWidget,
-          );
-          expect(find.byType(HomeScreen), findsNothing);
-          final later = vaultControl(VaultSemanticIds.setupConnectLater);
-          expect(later.hitTestable(), findsOneWidget);
-          await captureDesignSurface(
-            tester,
-            boundaryKey: key,
-            scenario: 'setup-final-connect-${mode.name}',
-            viewport: viewport,
-            primaryControls: [VaultSemanticIds.setupConnectLater],
-            devicePixelRatio: 3,
-          );
-          await tester.tap(later);
+          if (mode == RecoveryMode.create) {
+            await controller.begin();
+          } else {
+            await controller.beginRestore();
+          }
+          controller.continueSetupIntroduction();
+          await tester.pumpAndSettle();
+          void assertPrepareProgress() {
+            final position = tester
+                .widget<StepProgress>(find.byType(StepProgress))
+                .position;
+            expect(position.index, 0);
+            expect(position.count, 3);
+          }
+
+          assertPrepareProgress();
+          await controller.inspectProtection();
+          await tester.pumpAndSettle();
+          assertPrepareProgress();
+          recovery.onLaunch = () async {
+            vault
+              ..state = VaultState.locked
+              ..profile = RecoveryProfile.androidStrongBox.wireId;
+            return RecoveryOutcome.completed;
+          };
+          await controller.launchRecovery(mode);
+          expect(controller.stage, AppStage.shell);
+          expect(controller.setupCompletionSerial, 1);
+          expect(controller.accountDisplayName.customLabel, isNull);
           await tester.pumpAndSettle();
           expect(
-            reminder.actions.last,
-            OnboardingReminderAction.deferConnection,
+            vaultControl(VaultSemanticIds.screenAccountExport),
+            findsNothing,
           );
-          expect(controller.setupConnectActive, isFalse);
+          expect(find.text('Name your vault'), findsNothing);
+          expect(reminder.actions, everyElement(OnboardingReminderAction.read));
           expect(find.byType(HomeScreen), findsOneWidget);
-          expect(find.text('Get started'), findsOneWidget);
+          expect(controller.homeWalletName, 'Vault 1');
+          expect(find.byType(StepProgress), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.homeConnectionReminder),
+            findsNothing,
+          );
           if (viewport.textScale == 1) {
             final canvas = tester.getRect(find.byType(Scaffold));
             for (final label in ['Connect Vizor Wallet', 'My address']) {
@@ -157,7 +163,7 @@ void main() {
           await captureDesignSurface(
             tester,
             boundaryKey: key,
-            scenario: 'setup-later-home-${mode.name}',
+            scenario: 'setup-first-home-${mode.name}',
             viewport: viewport,
             primaryControls: [],
             devicePixelRatio: 3,

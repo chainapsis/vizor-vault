@@ -35,14 +35,14 @@ class CreationModeInstrumentation : Instrumentation() {
     private var activity: E2EMainActivity? = null
     private var backupChallengePositions = emptyList<Int>()
     private var accountQrFrameCount = 0
-    private var restoreCaptureTheme: AppAppearance.Theme? = null
+    private var setupCaptureTheme: AppAppearance.Theme? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         phase = arguments?.getString("phase") ?: error("Missing creation-mode phase")
         check(phase in setOf("create", "relaunch", "restore"))
-        restoreCaptureTheme = arguments?.getString("restoreCaptureAppearance")?.let { appearance ->
-            check(phase == "restore" && appearance in setOf("light", "dark"))
+        setupCaptureTheme = arguments?.getString("setupCaptureAppearance")?.let { appearance ->
+            check(phase != "relaunch" && appearance in setOf("light", "dark"))
             checkNotNull(AppAppearance.Theme.parse(appearance))
         }
         start()
@@ -52,7 +52,7 @@ class CreationModeInstrumentation : Instrumentation() {
         val result = Bundle()
         try {
             check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
-            restoreCaptureTheme?.let { AppAppearance.write(targetContext, it) }
+            setupCaptureTheme?.let { AppAppearance.write(targetContext, it) }
             // Attach the accessibility service before the first Flutter frame.
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
@@ -153,9 +153,8 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun runCreate(owned: E2EMainActivity) {
         stage = "create preparation"
-        revealFlutter("Create new wallet")
         clickFlutter(FlutterControlId.SETUP_CREATE)
-        completePreparation(FlutterControlId.SETUP_CREATE)
+        completePreparation(owned, FlutterControlId.SETUP_CREATE)
         clickFlutter(FlutterControlId.SETUP_CREATE)
         awaitOverlay(owned)
         enterPIN(owned, setup = true)
@@ -166,6 +165,8 @@ class CreationModeInstrumentation : Instrumentation() {
         mainValue {
             check(descendants(owned.window.decorView).none { it is NativeSecretWordCell })
         }
+        assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
+        captureSetupSurface(owned, "create-words-hidden")
         click(owned, R.id.vault_native_recovery_show_words)
         mainValue {
             val cells = descendants(owned.window.decorView).filterIsInstance<NativeSecretWordCell>().toList()
@@ -198,26 +199,56 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "restore preparation"
         awaitFlutter("Restore from secret passphrase")
         clickFlutter(FlutterControlId.SETUP_RESTORE)
-        completePreparation(FlutterControlId.SETUP_RESTORE)
+        completePreparation(owned, FlutterControlId.SETUP_RESTORE)
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         awaitOverlay(owned)
         enterPIN(owned, setup = true)
         awaitNativeText(owned, R.id.vault_native_recovery_title, "Enter your secret passphrase")
-        assertNativeProgress(owned, "Step 3 of 6: Back up", 0.08f)
-        captureRestoreSurface(owned, "restore-entry")
+        assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
+        captureSetupSurface(owned, "restore-entry")
+        if (setupCaptureTheme != null) {
+            repeat(24) { enterWord(owned, "abandon") }
+            click(owned, R.id.vault_native_recovery_primary)
+            awaitRestoreStatus(owned, "These words don't form a valid secret passphrase.")
+            captureSetupSurface(owned, "restore-checksum-error")
+            mainNow {
+                val action = currentNativeOverlay(owned).findViewById<Button>(R.id.vault_native_recovery_primary)
+                check(action.text.toString() == "Start over")
+            }
+            click(owned, R.id.vault_native_recovery_primary)
+            assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
+            mainNow {
+                val overlay = currentNativeOverlay(owned)
+                val progress = overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
+                check(progress.stateDescription == "0 of 24 words entered · Word 1")
+                check(overlay.findViewById<EditText>(R.id.vault_native_recovery_word_input).text.isEmpty())
+                check(!overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled)
+            }
+        }
         repeat(23) { enterWord(owned, "abandon") }
         enterWord(owned, "art")
-        assertNativeProgress(owned, "Step 4 of 6: Check your 24 words", 0.5f)
-        captureRestoreSurface(owned, "restore-review")
+        awaitRestoreStatus(owned, "All 24 words entered.")
+        assertNativeProgress(owned, "Step 3 of 3: Back up", 1f)
+        captureSetupSurface(owned, "restore-all-entered")
         click(owned, R.id.vault_native_recovery_primary)
         openCompletedVault(owned)
-        awaitLockedHome(owned)
+        awaitLockedHome(owned, captureSetupHome = true)
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.LOCKED)
             check(!owned.nativeVault.isBusy)
         }
         captureAccountQr(owned)
         verifyRotatedAddressOwnership(owned)
+    }
+
+    private fun awaitRestoreStatus(owned: E2EMainActivity, label: String) {
+        await {
+            currentNativeOverlayOrNull(owned)?.let { overlay ->
+                descendants(overlay).filterIsInstance<TextView>().any { it.isShown && it.text.toString() == label } &&
+                    descendants(overlay).none { it is EditText } &&
+                    overlay.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true
+            } == true
+        }
     }
 
     private fun assertNativeProgress(owned: E2EMainActivity, label: String, fraction: Float) {
@@ -227,9 +258,9 @@ class CreationModeInstrumentation : Instrumentation() {
         }
     }
 
-    // Capture only the public restore fixture in the isolated E2E source set.
-    private fun captureRestoreSurface(owned: E2EMainActivity, name: String) {
-        if (restoreCaptureTheme == null) return
+    // Capture public restore words and non-secret creation screens only.
+    private fun captureSetupSurface(owned: E2EMainActivity, name: String) {
+        if (setupCaptureTheme == null) return
         val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
         mainNow { owned.window.clearFlags(secure) }
         try {
@@ -237,7 +268,7 @@ class CreationModeInstrumentation : Instrumentation() {
             Thread.sleep(250)
             val bitmap = checkNotNull(uiAutomation.takeScreenshot())
             try {
-                owned.filesDir.resolve("restore-progress-$name.png").outputStream().use { output ->
+                owned.filesDir.resolve("setup-progress-$name.png").outputStream().use { output ->
                     check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
                 }
             } finally {
@@ -248,10 +279,11 @@ class CreationModeInstrumentation : Instrumentation() {
         }
     }
 
-    private fun completePreparation(resultAction: FlutterControlId) {
+    private fun completePreparation(owned: E2EMainActivity, resultAction: FlutterControlId) {
         awaitFlutterFromTop("Two phones, one wallet")
         clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
         awaitFlutterFromTop("Prepare this phone")
+        captureSetupSurface(owned, "$phase-prepare")
         for (check in listOf(FlutterControlId.SETUP_CONFIRM_AIRPLANE,
             FlutterControlId.SETUP_CONFIRM_UPDATE, FlutterControlId.SETUP_CONFIRM_PAPER)) {
             clickFlutter(check)
@@ -259,30 +291,13 @@ class CreationModeInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
         awaitFlutterFromTop("Vault checks")
         await { flutterNode(resultAction, action = true) != null }
+        captureSetupSurface(owned, "$phase-readiness")
     }
 
     private fun openCompletedVault(owned: E2EMainActivity) {
         stage = "$phase vault ready"
-        await {
-            flutterNode(FlutterControlId.SETUP_OPEN_VAULT, action = true) != null ||
-                flutterScreenNode(FlutterScreenId.HOME) != null
-        }
-        if (flutterNode(FlutterControlId.SETUP_OPEN_VAULT, action = true) != null) {
-            awaitFlutterFromTop("Name your vault")
-            if (phase == "restore") {
-                awaitFlutter("Step 5 of 6: Name")
-                captureRestoreSurface(owned, "restore-name")
-            }
-            awaitFlutterFromTop("Continue")
-            clickFlutter(FlutterControlId.SETUP_OPEN_VAULT)
-            awaitFlutterFromTop("Connect Vizor Wallet")
-            if (phase == "restore") {
-                awaitFlutter("Step 6 of 6: Connect")
-                captureRestoreSurface(owned, "restore-connect")
-            }
-            clickFlutter(FlutterControlId.SETUP_CONNECT_LATER)
-        }
         await { flutterScreenNode(FlutterScreenId.HOME) != null }
+        check(flutterScreenNode(FlutterScreenId.ACCOUNT_EXPORT) == null)
         mainNow { check(owned.lastInventoryState == VaultInventoryState.LOCKED) }
     }
 
@@ -304,10 +319,12 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun commit(owned: E2EMainActivity) {
         stage = "$phase protect vault"
+        assertNativeProgress(owned, "Step 3 of 3: Back up", 1f)
+        captureSetupSurface(owned, "create-backup-confirmed")
         click(owned, R.id.vault_native_recovery_primary)
         mainNow { owned.clearGeneratedWords() }
         openCompletedVault(owned)
-        awaitLockedHome(owned)
+        awaitLockedHome(owned, captureSetupHome = true)
         mainNow {
             check(owned.lastInventoryState == VaultInventoryState.LOCKED)
             check(!owned.nativeVault.isBusy)
@@ -324,7 +341,7 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         if (phase == "restore") {
             check(WalletPresentation.read().walletStart == WalletStartChoice.None)
-            captureRestoreSurface(owned, "restored-account")
+            captureSetupSurface(owned, "restored-account")
         }
         accountQrFrameCount = awaitAccountQrFrameCount()
         val account = checkNotNull(owned.pairingContextExport).copyOf()
@@ -423,7 +440,7 @@ class CreationModeInstrumentation : Instrumentation() {
     private fun awaitOverlay(owned: E2EMainActivity) =
         await { descendants(owned.window.decorView).any { it is AndroidRecoveryOverlay } }
 
-    private fun awaitLockedHome(owned: E2EMainActivity) {
+    private fun awaitLockedHome(owned: E2EMainActivity, captureSetupHome: Boolean = false) {
         await {
             descendants(owned.window.decorView).none { it is AndroidRecoveryOverlay } &&
                 !owned.nativeVault.isBusy
@@ -433,6 +450,9 @@ class CreationModeInstrumentation : Instrumentation() {
             flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION, action = true) != null ||
                 flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) != null
         }
+        if (captureSetupHome) {
+            captureSetupSurface(owned, "$phase-first-home")
+        }
         if (flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION, action = true) != null) {
             check(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) == null)
             clickFlutter(FlutterControlId.HOME_DISMISS_INTRODUCTION)
@@ -440,6 +460,10 @@ class CreationModeInstrumentation : Instrumentation() {
         await { flutterScreenNode(FlutterScreenId.HOME) != null &&
             flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) != null }
         check(flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION) == null)
+        if (captureSetupHome) {
+            awaitFlutter("Vault 1")
+            captureSetupSurface(owned, "$phase-home")
+        }
         mainNow { check(owned.lastInventoryState == VaultInventoryState.LOCKED && !owned.nativeVault.isBusy) }
         if (NativeBridge.signerNetwork() != 2) {
             check(NativeBridge.signerNetwork() == 1)
@@ -496,6 +520,17 @@ class CreationModeInstrumentation : Instrumentation() {
                     it.isShown && it.text.toString() == title
                 })
             } }
+            if (title != null) {
+                val label = "Step 2 of 3: Lock"
+                mainNow {
+                    val pad = descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>()
+                        .single { it.isShown }
+                    check(pad.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
+                        .contentDescription == label)
+                }
+                val step = if (title == "Set a PIN") "set-pin" else "confirm-pin"
+                captureSetupSurface(owned, "$phase-$step")
+            }
             mainNow {
                 val overlay = descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }
                 for (digit in 1..6) check(descendants(overlay).filterIsInstance<Button>().single {

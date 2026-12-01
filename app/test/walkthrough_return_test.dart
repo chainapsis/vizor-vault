@@ -57,15 +57,9 @@ void main() {
     expect(app.stage, AppStage.shell);
     await tester.pump();
     expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);
-    expect(vaultControl(VaultSemanticIds.setupOpenVault), findsOneWidget);
-    await tester.pumpAndSettle();
-    expect(find.text('Name your vault'), findsOneWidget);
-    expect(find.byType(HomeScreen), findsNothing);
-    await tester.ensureVisible(vaultControl(VaultSemanticIds.setupOpenVault));
-    await tester.tap(vaultControl(VaultSemanticIds.setupOpenVault));
-    await tester.pumpAndSettle();
-    expect(find.text('Last step'), findsOneWidget);
-    await tester.tap(vaultControl(VaultSemanticIds.setupConnectLater));
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.text('Name your vault'), findsNothing);
+    expect(vaultControl(VaultSemanticIds.screenAccountExport), findsNothing);
     await tester.pumpAndSettle();
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);

@@ -88,10 +88,8 @@ void main() {
       return RecoveryOutcome.completed;
     };
     await app.launchRecovery(RecoveryMode.create);
-    expect(app.setupReadyPending, isTrue);
+    expect(app.stage, AppStage.shell);
     expect(app.recoveryMessage, isNull);
-    app.openCompletedVault();
-    if (app.setupConnectActive) await app.deferSetupConnection();
   }
 
   for (final (mode, expectedMessage) in [
@@ -466,10 +464,7 @@ void main() {
         };
 
         await app.launchRecovery(mode);
-        expect(app.setupReadyPending, isTrue);
-        expect(app.setupCompletionSerial, 0);
-        app.openCompletedVault();
-        if (app.setupConnectActive) await app.deferSetupConnection();
+        expect(app.stage, AppStage.shell);
         expect(app.setupCompletionSerial, 1);
         expect(app.stage, AppStage.shell);
 
@@ -498,12 +493,8 @@ void main() {
 
       vault.profile = RecoveryProfile.androidStrongBox.wireId;
       await app.refreshInventory();
-      if (app.setupReadyPending) app.openCompletedVault();
-      if (app.setupConnectActive) await app.deferSetupConnection();
       expect(app.setupCompletionSerial, 1);
       await app.refreshInventory();
-      if (app.setupReadyPending) app.openCompletedVault();
-      if (app.setupConnectActive) await app.deferSetupConnection();
       expect(app.setupCompletionSerial, 1);
     },
   );
@@ -540,13 +531,9 @@ void main() {
         ..profile = RecoveryProfile.androidStrongBox.wireId;
       app.setActive(true);
       await launch;
-      expect(app.setupReadyPending, isTrue);
-      app.openCompletedVault();
-      if (app.setupConnectActive) await app.deferSetupConnection();
+      expect(app.stage, AppStage.shell);
       expect(app.setupCompletionSerial, 1);
       await app.refreshInventory();
-      if (app.setupReadyPending) app.openCompletedVault();
-      if (app.setupConnectActive) await app.deferSetupConnection();
       expect(app.setupCompletionSerial, 1);
     },
   );

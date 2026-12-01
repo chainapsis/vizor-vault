@@ -19,7 +19,6 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart' show DetailRow;
-import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/widgets/vault_components.dart';
@@ -73,7 +72,6 @@ class _AccountScreenState extends State<AccountScreen> {
     final changeDensity = _density < display.coarserFrames.length
         ? () => setState(() => _density++)
         : null;
-    final setup = controller.setupConnectActive;
     final hidden = controller.hasPassphraseWallet;
     final walletName = hidden
         ? ScreenCopy.hiddenWalletQrScope
@@ -132,18 +130,10 @@ class _AccountScreenState extends State<AccountScreen> {
       container: true,
       child: StepScaffold(
         showBack: false,
-        close: !setup,
+        close: true,
         closeIdentifier: VaultSemanticIds.actionClose,
         onClose: controller.closeAccountReveal,
         handlesSystemBack: false,
-        progress: setup
-            ? const StepPosition(
-                index: 4,
-                count: 5,
-                fraction: 1,
-                label: 'Connect',
-              )
-            : null,
         body: LayoutBuilder(
           builder: (context, viewport) {
             final compact =

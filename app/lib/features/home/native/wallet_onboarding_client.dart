@@ -1,7 +1,13 @@
 import '../../../core/native/native_client.dart';
 import '../../../core/wallet/wallet_selection_controller.dart';
 
-enum OnboardingReminderAction { read, deferConnection, signed }
+enum OnboardingReminderAction {
+  read(0),
+  signed(2);
+
+  const OnboardingReminderAction(this.nativeCode);
+  final int nativeCode;
+}
 
 abstract interface class WalletOnboardingClient {
   Future<bool> update(
@@ -24,7 +30,7 @@ class PlatformWalletOnboardingClient implements WalletOnboardingClient {
       {
         'version': 2,
         'session': WalletSelectionController.parse(session),
-        'action': action.index,
+        'action': action.nativeCode,
       },
     );
     if (reply == null ||

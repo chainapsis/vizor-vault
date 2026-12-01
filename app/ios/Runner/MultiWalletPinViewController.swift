@@ -7,12 +7,6 @@ enum IOSWalletPINPurpose: Equatable {
   case delete
   case authorize
 
-  var title: String {
-    switch self {
-    case .unlock, .set, .confirm, .authorize: return ""
-    case .delete: return IOSNativeCopy.walletPINDeleteTitle
-    }
-  }
   var prompt: String {
     switch self {
     case .unlock: return IOSNativeCopy.walletPINUnlockPrompt
@@ -85,7 +79,6 @@ final class IOSWalletPINViewController: UIViewController {
   private var promptMarkHeight: NSLayoutConstraint!
   private let setupProgress: IOSNativeSetupProgress?
   private let back = UIButton(type: .custom)
-  private lazy var titleLabel = IOSNativeTextLabel(role: IOSVaultFoundation.footnote)
   private lazy var promptLabel = IOSNativeTextLabel(role: IOSVaultFoundation.title)
   private lazy var detailLabel = IOSNativeTextLabel(role: IOSVaultFoundation.body)
   private let scroll = IOSNativeOverflowScrollView()
@@ -140,14 +133,13 @@ final class IOSWalletPINViewController: UIViewController {
     feedback: IOSWalletPINFeedback = .none,
     phaseBackAction: (() -> Void)? = nil,
     showsSetupProgress: Bool = false,
-    restoringSetup: Bool = false,
     authorizationDetail: String? = nil,
     completion: @escaping Completion
   ) {
     self.purpose = purpose
     self.walletName = walletName
     self.feedback = feedback
-    setupProgress = showsSetupProgress ? IOSNativeSetupProgress(step: .lock, restoring: restoringSetup) : nil
+    setupProgress = showsSetupProgress ? IOSNativeSetupProgress(step: .lock) : nil
     self.authorizationDetail = authorizationDetail
     self.phaseBackAction = purpose == .confirm ? phaseBackAction : nil
     self.completion = completion
@@ -184,11 +176,6 @@ final class IOSWalletPINViewController: UIViewController {
       for: .touchUpInside)
     back.widthAnchor.constraint(equalToConstant: 44).isActive = true
     back.heightAnchor.constraint(equalToConstant: 44).isActive = true
-    titleLabel.textAlignment = .center
-    titleLabel.textColor = IOSRecoveryStyle.secondary
-    titleLabel.numberOfLines = 2
-    titleLabel.lineBreakMode = .byWordWrapping
-    titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
     let leading = UIView()
     leading.widthAnchor.constraint(equalToConstant: 44).isActive = true
     leading.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -200,8 +187,10 @@ final class IOSWalletPINViewController: UIViewController {
     ])
     let balance = UIView()
     balance.widthAnchor.constraint(equalToConstant: 44).isActive = true
+    let center = setupProgress as UIView? ?? UIView()
+    if setupProgress == nil { center.heightAnchor.constraint(equalToConstant: 0).isActive = true }
     header.addArrangedSubview(leading)
-    header.addArrangedSubview(setupProgress as UIView? ?? titleLabel)
+    header.addArrangedSubview(center)
     header.addArrangedSubview(balance)
     view.addSubview(header)
 
@@ -816,8 +805,6 @@ final class IOSWalletPINViewController: UIViewController {
   private func applyPhaseCopy() {
     setupProgress?.update(fraction: purpose == .confirm ? 0.75 : 0.5)
     refreshIndicators()
-    titleLabel.text = purpose.title
-    titleLabel.isAccessibilityElement = !purpose.title.isEmpty
     promptLabel.text = purpose.prompt
     indicators.accessibilityLabel = purpose.prompt
     let detail = purpose == .delete

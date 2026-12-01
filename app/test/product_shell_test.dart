@@ -588,16 +588,11 @@ void main() {
         await tester.pumpAndSettle();
         if (completed) {
           expect(find.text('Your Vault is Ready'), findsNothing);
-          expect(find.text('Name your vault'), findsOneWidget);
-          await tester.ensureVisible(
-            vaultControl(VaultSemanticIds.setupOpenVault),
+          expect(find.text('Name your vault'), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.screenAccountExport),
+            findsNothing,
           );
-          await tester.pumpAndSettle();
-          await tester.tap(vaultControl(VaultSemanticIds.setupOpenVault));
-          await tester.pumpAndSettle();
-          expect(find.text('Last step'), findsOneWidget);
-          await tester.tap(vaultControl(VaultSemanticIds.setupConnectLater));
-          await tester.pumpAndSettle();
         }
         expect(
           find.byType(HomeScreen),
@@ -668,16 +663,11 @@ void main() {
           await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
           await tester.pumpAndSettle();
           expect(find.text('Your Vault is Ready'), findsNothing);
-          expect(find.text('Name your vault'), findsOneWidget);
-          await tester.ensureVisible(
-            vaultControl(VaultSemanticIds.setupOpenVault),
+          expect(find.text('Name your vault'), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.screenAccountExport),
+            findsNothing,
           );
-          await tester.pumpAndSettle();
-          await tester.tap(vaultControl(VaultSemanticIds.setupOpenVault));
-          await tester.pumpAndSettle();
-          expect(find.text('Last step'), findsOneWidget);
-          await tester.tap(vaultControl(VaultSemanticIds.setupConnectLater));
-          await tester.pumpAndSettle();
           expect(find.byType(HomeScreen), findsOneWidget);
           expect(tester.takeException(), isNull);
         },
@@ -725,16 +715,11 @@ void main() {
         await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
         await tester.pumpAndSettle();
         expect(find.text('Your Vault is Ready'), findsNothing);
-        expect(find.text('Name your vault'), findsOneWidget);
-        await tester.ensureVisible(
-          vaultControl(VaultSemanticIds.setupOpenVault),
+        expect(find.text('Name your vault'), findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.screenAccountExport),
+          findsNothing,
         );
-        await tester.pumpAndSettle();
-        await tester.tap(vaultControl(VaultSemanticIds.setupOpenVault));
-        await tester.pumpAndSettle();
-        expect(find.text('Last step'), findsOneWidget);
-        await tester.tap(vaultControl(VaultSemanticIds.setupConnectLater));
-        await tester.pumpAndSettle();
         expect(native.probeCalls, 1);
         expect(recovery.calls, [(RecoveryMode.restore, profile)]);
         expect(find.text('Prepare this phone'), findsNothing);

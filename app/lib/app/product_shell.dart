@@ -440,7 +440,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Object get _pageIdentity => switch (controller.stage) {
-    AppStage.shell when controller.setupReadyPending => 'setup-ready',
     AppStage.checklist => (
       AppStage.checklist,
       controller.setupIntroductionPending,
@@ -530,10 +529,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           fadePage:
               controller.stage != AppStage.checklist &&
               controller.stage != AppStage.protection,
-          // Ready follows the opened-store proof: the old setup page must
-          // already be gone when the native cover is released.
+          // Home follows the opened-store proof. Remove the setup page
+          // before the native cover is released.
           instant:
-              controller.setupReadyPending ||
+              (controller.stage == AppStage.shell && _entrySerial != 0) ||
               _pageIdentity == 'shared-scan' ||
               _pageIdentity == 'response-exit' ||
               (controller.stage == AppStage.requestReview &&
@@ -609,10 +608,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.walletRemoved => const WalletRemovedScreen(),
             AppStage.walletFull => WalletFullScreen(
               onDone: () => unawaited(controller.closeWalletFull()),
-            ),
-            AppStage.shell when controller.setupReadyPending => WalletNamePage(
-              controller: controller,
-              setup: true,
             ),
             AppStage.shell => VaultEntryTransition(
               completionSerial: _entrySerial,

@@ -257,9 +257,12 @@ empty plate over stationary Home.
 ### Native secret screens
 
 Keep PINs, all 24 words and extra words in the native views. Match the shared
-roles, palette, scale and progress. Restore uses six setup steps. The review of all 24 words is step four, between word entry and Name. Creation uses five steps. Place a static Vault mark above the PIN prompt.
-Use PIN entry for setup, unlock and approval. Show the Lock step while setting
-and confirming a new PIN. Render the PIN as six dots over a round keypad.
+roles, palette, scale and progress. Creation and restoration use the same three
+steps. Place a static Vault mark above the PIN prompt.
+Use the same PIN screen for setup, unlock, approval and removal. Show the
+Lock step while setting and confirming a new PIN. On removal, use
+**Enter this vault’s PIN** as the only heading, with the selected vault in
+the detail. Render the PIN as six dots over a round keypad.
 Show Delete when there is a digit to remove, keep all six dots while a
 submission is checked, and dim the keys while entry is disabled. Give
 headings, status copy and dots room above the keys at large text. Use danger
@@ -279,10 +282,11 @@ Keep the Back up progress during the setup quiz. Each **Select word N**
 prompt offers five rows with chevrons and shows the remaining wrong picks.
 **Check your paper** keeps the same progress and offers to view the words
 again. Restore uses one numbered field with suggestions and a pinned
-continuation. **Check your 24 words** opens the review and lets the person
-edit an individual word. Restore then asks when the vault was first used.
-Offer unknown, month and year, or block height. Require the month to be
-confirmed or the height to be valid before continuing with that choice.
+continuation. After word 24 the keyboard closes. Show **All 24 words entered.**
+on the same screen, with **Continue** to check the checksum and commit. If
+the checksum fails, show the invalid-phrase message in that status line and
+replace Continue with **Start over**, which clears the native word buffer and
+returns to word 1. Restoring does not collect a wallet start.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its native entry has two obscured fields, a dashed warning
@@ -303,16 +307,17 @@ cleanup run independently of animation.
   viewing and sending on the second phone, keeping keys and signing on this
   phone, and the QR-only exchange. The additional-vault introduction instead
   shows the avatar strip, capacity of five and unique-PIN guidance.
-- Follow Prepare, Lock, Back up, Name and Connect. In **Prepare this phone**,
+- Both setup paths follow Prepare, Lock and Back up. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading
   above the observations and completed checklist. Offer **Check again**
   after a result that needs attention. Observed connections and the phone
   passcode check are advisory here. Confirmed key protection enables
   native setup.
-- Set and confirm the PIN before creating or entering words. Complete the
-  native open check before **Name your vault**. Use the dark name card with
-  the avatar over the centred input. Continue to **Connect Vizor Wallet**.
+- Set and confirm the PIN before creating or entering words. After verified
+  backup or validated restore entry, commit the vault in the native flow. Open Home
+  with the default vault name after the native open and inventory checks
+  succeed. The person can rename it later in Settings under **Name and picture**.
 - Home puts the selected vault's picture and name at the top and Settings at
   the trailing edge. Place **Scan request** below the flat lock and keep
   **Connect Vizor Wallet** and **My address** in a two-column row. The faint
@@ -345,8 +350,9 @@ cleanup run independently of animation.
   **This phone now**. Keep the offline update guide under About, with
   platform-specific numbered instructions and a pinned **Done**.
 - Use the selected vault's name and picture on the removal confirmation.
-  Keep the danger badge and recessed slider, then require the selected
-  vault's PIN. **Vault removed** gives the close-and-reopen instruction.
+  State that removal affects this phone and that restoring needs the secret
+  passphrase. Keep the danger badge and recessed slider, then require the
+  selected vault's PIN. **Vault removed** gives the close-and-reopen instruction.
 
 ### Connect and addresses
 
@@ -356,10 +362,9 @@ cleanup run independently of animation.
   started on the second phone. Put the viewing-access disclosure before the
   QR action and move it into the scroll body at large text. The action
   explicitly acknowledges viewing access and opens the QR directly.
-- During setup, Back from the Connect instructions returns to Name and
-  **Later** opens Home. The account QR shows setup progress only when
-  reached during setup. Its **Done** conceals the QR and returns to Home.
-  Completion confirms the local display ended. Keep viewing-QR metadata
+- Open **Connect Vizor Wallet** from Home or Settings. On the account QR,
+  **Done** conceals the QR and returns to the originating section. Completion
+  confirms the local display ended. Keep viewing-QR metadata
   below the plate in the order vault name, network and applicable vault
   start. Show a month only when verified. Otherwise use the applicable
   wallet-start line and omit it for a hidden vault.
