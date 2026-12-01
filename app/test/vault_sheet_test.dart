@@ -1,0 +1,198 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/design_tokens.dart';
+import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+
+import 'support/vault_semantic_finders.dart';
+
+void main() {
+  for (final view in [
+    (size: const Size(390, 844), scale: 1.0, keyboard: 0.0, top: 47.0),
+    (size: const Size(390, 844), scale: 1.0, keyboard: 260.0, top: 47.0),
+    (size: const Size(320, 740), scale: 2.0, keyboard: 0.0, top: 24.0),
+    (size: const Size(320, 740), scale: 2.0, keyboard: 260.0, top: 47.0),
+  ]) {
+    testWidgets('floating sheet keeps fixed close and keyboard gap $view', (
+      t,
+    ) async {
+      t.view.physicalSize = view.size;
+      t.view.devicePixelRatio = 1;
+      t.view.viewPadding = FakeViewPadding(top: view.top, bottom: 34);
+      t.view.padding = FakeViewPadding(
+        top: view.top,
+        bottom: view.keyboard == 0 ? 34 : 0,
+      );
+      t.view.viewInsets = FakeViewPadding(bottom: view.keyboard);
+      t.platformDispatcher.textScaleFactorTestValue = view.scale;
+      addTearDown(t.view.reset);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      bool? result = true;
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: SafeArea(
+              child: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    expect(MediaQuery.viewPaddingOf(context).top, 0);
+                    result = await showVaultDetailsSheet<bool>(
+                      context,
+                      title: 'Details',
+                      closeLabel: 'Keep signing',
+                      child: VaultSurface(
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < 30; i++) Text('Detail $i'),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('Open'));
+      await t.pumpAndSettle();
+      final surface = find.byWidgetPredicate(
+        (w) =>
+            w is Material &&
+            w.shape is RoundedSuperellipseBorder &&
+            (w.shape! as RoundedSuperellipseBorder).borderRadius ==
+                BorderRadius.circular(VaultSheetTokens.radius),
+      );
+      final rect = t.getRect(surface);
+      expect(rect.left, 16);
+      expect(rect.right, view.size.width - 16);
+      expect(rect.bottom, view.size.height - 16 - view.keyboard);
+      expect(rect.top, view.top + 72);
+      expect(
+        t.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
+        isFalse,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(VaultSurface),
+          matching: find.byType(Material),
+        ),
+        findsNothing,
+      );
+      final close = vaultControl(VaultSemanticIds.actionClose);
+      final closeRect = t.getRect(close);
+      expect(closeRect.top, rect.top + 15.5);
+      expect(closeRect.right, rect.right - 20);
+      expect(closeRect.size, const Size.square(32));
+      final topFade = find.byKey(const ValueKey('scroll-top-fade'));
+      final bottomFade = find.byKey(const ValueKey('scroll-bottom-fade'));
+      expect(t.getSize(topFade).height, 20);
+      expect(t.getSize(bottomFade).height, 28);
+      final bottomDecoration =
+          t.widget<DecoratedBox>(bottomFade).decoration as BoxDecoration;
+      final bottomGradient = bottomDecoration.gradient! as LinearGradient;
+      expect(
+        bottomGradient.colors.last,
+        Theme.of(t.element(bottomFade)).colorScheme.surface,
+      );
+      await t.drag(find.byType(SingleChildScrollView), const Offset(0, -500));
+      await t.pumpAndSettle();
+      expect(t.getRect(close), closeRect);
+      await t.tap(close);
+      await t.pump();
+      expect(find.text('Detail 0'), findsNothing);
+      await t.pumpAndSettle();
+      expect(result, isNull); // Closing the prompt keeps the current flow.
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final view in [
+      (size: const Size(390, 844), scale: 1.0),
+      (size: const Size(320, 740), scale: 2.0),
+    ]) {
+      testWidgets(
+        'short sheet fits its content ${view.size}/${view.scale}/$brightness',
+        (t) async {
+          t.view.physicalSize = view.size;
+          t.view.devicePixelRatio = 1;
+          t.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+          t.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+          t.platformDispatcher.textScaleFactorTestValue = view.scale;
+          addTearDown(t.view.reset);
+          addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(brightness),
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => showVaultDetailsSheet<void>(
+                      context,
+                      title: 'Details',
+                      child: const Text(
+                        'Short public detail',
+                        key: ValueKey('short-detail'),
+                      ),
+                    ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await t.tap(find.text('Open'));
+          await t.pumpAndSettle();
+          final floating = t.getRect(find.byType(VaultFloatingSheet));
+          final content = t.getRect(find.byKey(const ValueKey('short-detail')));
+          expect(floating.height, lessThan(view.size.height - 47 - 72));
+          expect(content.left, 16 + 20);
+          expect(content.right, lessThanOrEqualTo(view.size.width - 16 - 20));
+          final scroll = t.state<ScrollableState>(find.byType(Scrollable));
+          expect(scroll.position.maxScrollExtent, 0);
+          expect(t.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  testWidgets('reduced motion opens the same sheet without an animation', (
+    t,
+  ) async {
+    t.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showVaultDetailsSheet<void>(
+                context,
+                title: 'Details',
+                child: const Text('Public fixture'),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('Open'));
+    await t.pump();
+    await t.pump();
+    final route = ModalRoute.of(t.element(find.byType(VaultSheetContents)))!;
+    expect(route.animation!.value, 1);
+    await t.tap(vaultControl(VaultSemanticIds.actionClose));
+    await t.pumpAndSettle();
+    expect(find.byType(VaultSheetContents), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+}
