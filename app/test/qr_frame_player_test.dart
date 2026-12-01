@@ -18,32 +18,36 @@ List<QrFrame> _frames(int count) => List.generate(
   (_) => QrFrame.fromNative({'size': 21, 'modules': '0' * (21 * 21)}),
 );
 
-Widget _host(List<QrFrame> frames, {double maxWidth = 300, double scale = 1}) =>
-    MaterialApp(
-      theme: buildAppTheme(Brightness.light),
-      home: MediaQuery.withClampedTextScaling(
-        minScaleFactor: scale,
-        maxScaleFactor: scale,
-        child: Scaffold(
-          body: ListView(
-            children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: maxWidth),
-                  child: QrFramePlayer(
-                    frames: frames,
-                    isClosed: () => false,
-                    label: 'Signed response QR',
-                    semanticsIdentifierForPosition:
-                        VaultSemanticIds.qrResponseFrame,
-                  ),
-                ),
+Widget _host(
+  List<QrFrame> frames, {
+  double maxWidth = 300,
+  double scale = 1,
+  bool Function()? isClosed,
+}) => MaterialApp(
+  theme: buildAppTheme(Brightness.light),
+  home: MediaQuery.withClampedTextScaling(
+    minScaleFactor: scale,
+    maxScaleFactor: scale,
+    child: Scaffold(
+      body: ListView(
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: QrFramePlayer(
+                frames: frames,
+                isClosed: isClosed ?? () => false,
+                label: 'Signed response QR',
+                semanticsIdentifierForPosition:
+                    VaultSemanticIds.qrResponseFrame,
               ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
-    );
+    ),
+  ),
+);
 
 Widget _pillHost(Brightness brightness, {double scale = 1}) => MaterialApp(
   theme: buildAppTheme(brightness),
@@ -383,6 +387,95 @@ void main() {
     expect(barElements(many), fewCount);
     expect(tester.getSize(_bar).height, fewHeight);
     _expectBarUnderPlate(tester, side: 300);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a closed single-frame owner leaves an unlabelled plate', (
+    tester,
+  ) async {
+    final frames = _frames(1);
+    addTearDown(frames.single.close);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(_host(frames));
+      expect(_plate, findsOneWidget);
+
+      await tester.pumpWidget(_host(frames, isClosed: () => true));
+      expect(_plate, findsNothing);
+      expect(find.byKey(const ValueKey('qr-plate-square')), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(VaultSemanticIds.qrResponseFrame(1)),
+        findsNothing,
+      );
+      expect(find.text('Preparing QR…'), findsNothing);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('a paused multipart QR hides when its owner closes', (
+    tester,
+  ) async {
+    final frames = _frames(3);
+    addTearDown(() {
+      for (final frame in frames) {
+        frame.close();
+      }
+    });
+    var closed = false;
+    await tester.pumpWidget(_host(frames, isClosed: () => closed));
+    expect(_plate, findsOneWidget);
+    await tester.tap(_playPause);
+    await tester.pump();
+    expect(find.text('Play'), findsOneWidget);
+
+    closed = true;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(_plate, findsNothing);
+    expect(find.byKey(const ValueKey('qr-plate-square')), findsOneWidget);
+    expect(_bar, findsNothing);
+    expect(find.text('Preparing QR…'), findsNothing);
+  });
+
+  testWidgets('replacing three frames with one selects the replacement', (
+    tester,
+  ) async {
+    final frames = _frames(3);
+    final replacement = _frames(1);
+    addTearDown(() {
+      for (final frame in [...frames, ...replacement]) {
+        frame.close();
+      }
+    });
+    await tester.pumpWidget(_host(frames));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Part 3 of 3'), findsOneWidget);
+
+    await tester.pumpWidget(_host(replacement));
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+    final painter =
+        tester.widget<CustomPaint>(_plate).painter! as QrMatrixPainter;
+    expect(painter.frame, same(replacement.single));
+    expect(_bar, findsNothing);
+  });
+
+  testWidgets('expanding one frame to three starts automatic playback', (
+    tester,
+  ) async {
+    final frames = _frames(1);
+    addTearDown(() {
+      for (final frame in frames) {
+        frame.close();
+      }
+    });
+    await tester.pumpWidget(_host(frames));
+
+    frames.addAll(_frames(2));
+    await tester.pumpWidget(_host(frames));
+    expect(find.text('Part 1 of 3'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Part 2 of 3'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
