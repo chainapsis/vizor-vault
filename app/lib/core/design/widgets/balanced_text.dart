@@ -140,7 +140,8 @@ class _BalancedState extends State<_Balanced> {
         old.style != widget.style ||
         old.scaler != widget.scaler ||
         old.direction != widget.direction ||
-        old.maxLines != widget.maxLines) {
+        old.maxLines != widget.maxLines ||
+        old.softWrap != widget.softWrap) {
       _shape = null;
     }
   }
