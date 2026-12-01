@@ -1,0 +1,270 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/native/native_outcome.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/copy/app_copy.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/copy/model_copy.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/app/storage/vault_problem.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+
+const _captureMessage =
+    "The passcode pad didn't open because screen recording or mirroring is active. Turn it off, then try again.";
+
+const _locked = <String, Object>{
+  'version': 1,
+  'state': 'locked',
+  'profile': 'ios-keychain-device-passcode',
+  'recoveryEligible': true,
+};
+const _diagnostic = <String, Object>{
+  'version': 1,
+  'phase': 'inventory',
+  'reason': 'native',
+};
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
+  final messenger = binding.defaultBinaryMessenger;
+  setUpAll(loadCaptureFonts);
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test(
+    'the pad entry retains capture refusal and its strict diagnostic',
+    () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'vaultInspect');
+        expect(call.arguments, {'version': 2});
+        throw PlatformException(
+          code: 'vault_screen_capture_active',
+          details: _diagnostic,
+        );
+      });
+      await expectLater(
+        PlatformVaultClient().inspect(),
+        throwsA(
+          isA<NativeFailure>()
+              .having(
+                (failure) => failure.code,
+                'code',
+                'vault_screen_capture_active',
+              )
+              .having(
+                (failure) => failure.diagnostic?.reason,
+                'diagnostic',
+                'native',
+              ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'capture is not a new generic terminal or passive inventory outcome',
+    () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'vaultInventory');
+        throw PlatformException(
+          code: 'vault_screen_capture_active',
+          details: _diagnostic,
+        );
+      });
+      await expectLater(
+        PlatformVaultClient().inventory(),
+        throwsA(
+          isA<NativeFailure>().having(
+            (failure) => failure.code,
+            'passive code',
+            'vault_inventory_unavailable',
+          ),
+        ),
+      );
+      expect(
+        NativeFailureInfo(const NativeFailure('vault_screen_capture_active'))
+            .terminalFor(NativeOperation.inventory),
+        isFalse,
+      );
+    },
+  );
+
+  for (final code in [
+    'vault_inactive',
+    'vault_busy',
+    'vault_storage',
+    'vault_unavailable',
+    'unknown_pad_failure',
+  ]) {
+    test(
+      'other entry refusal keeps its existing channel contract: $code',
+      () async {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          throw PlatformException(code: code);
+        });
+        await expectLater(
+          PlatformVaultClient().inspect(),
+          throwsA(
+            isA<NativeFailure>().having(
+              (failure) => failure.code,
+              'code',
+              code == 'unknown_pad_failure'
+                  ? 'vault_inventory_unavailable'
+                  : code,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  test('existing recovery words capture copy is separate and unchanged', () {
+    expect(
+      AppCopy.message(AppMessage.recoveryScreenCaptureActive),
+      'Your secret passphrase was hidden because screen recording or mirroring is active. Turn it off, then try again.',
+    );
+    expect(
+      AppCopy.message(AppMessage.recoveryScreenCaptureActive),
+      isNot(_captureMessage),
+    );
+  });
+
+  for (final (code, viewport) in [
+    for (final viewport in captureViewports)
+      ('vault_screen_capture_active', viewport),
+    ('vault_inactive', captureViewports[1]),
+    ('vault_inventory_unavailable', captureViewports[1]),
+    ('vault_storage', captureViewports[1]),
+  ]) {
+    testWidgets(
+      'cold entry preserves refusal and wallet state: $code / ${viewport.name}',
+      (tester) async {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final calls = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          switch (call.method) {
+            case 'networkState':
+              return {'version': 1, 'network': 2, 'epoch': 2};
+            case 'vaultInventory':
+              return Map<String, Object>.of(_locked);
+            case 'vaultInspect':
+              throw PlatformException(
+                code: code,
+                details: code == 'vault_inactive'
+                    ? {..._diagnostic, 'reason': 'inactive'}
+                    : _diagnostic,
+              );
+            case 'appVersion':
+              return {
+                'version': 1,
+                'name': '0.1.0',
+                'build': 'public-test',
+                'supportedNetworkUpgrade': 'NU6.3, NU7',
+              };
+            default:
+              throw StateError('Unexpected native command: ${call.method}');
+          }
+        });
+        final signer = VaultController(CustodyObservationNative());
+        final app = AppController(
+          signer,
+          vaultService: PlatformVaultClient(),
+          passphraseService: PassphraseFake(),
+        );
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        await app.refreshInventory();
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              theme: buildAppTheme(viewport.brightness),
+              debugShowCheckedModeBanner: false,
+              home: ListenableBuilder(
+                listenable: app,
+                builder: (_, _) => ProductShell(controller: app),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (code == 'vault_screen_capture_active') {
+          expect(find.text(_captureMessage), findsOneWidget);
+          expect(find.text('Storage could not be checked'), findsNothing);
+          expect(find.text(ScreenCopy.enterWalletPasscode), findsOneWidget);
+          expect(app.storageProblem.entryInspectionCode, code);
+          expect(
+            app.storageProblem.entryInspectionDiagnostic?.reason,
+            'native',
+          );
+          expect(app.storageProblem.requiresRestart, isFalse);
+          expect(find.text('Check again'), findsOneWidget);
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'passcode-capture-refusal',
+            viewport: viewport,
+            primaryControls: const ['Check again'],
+          );
+        } else if (code == 'vault_inactive') {
+          expect(find.text(ScreenCopy.enterWalletPasscode), findsOneWidget);
+          expect(
+            find.text('Return to this app and check wallet access again.'),
+            findsOneWidget,
+          );
+          expect(find.text(_captureMessage), findsNothing);
+          expect(find.text('Check again'), findsOneWidget);
+          expect(app.storageProblem.entryInspectionCode, code);
+          expect(
+            app.storageProblem.entryInspectionDiagnostic?.reason,
+            'inactive',
+          );
+          expect(app.storageProblem.requiresRestart, isFalse);
+        } else {
+          expect(find.text('Storage could not be checked'), findsOneWidget);
+          expect(find.text(_captureMessage), findsNothing);
+          expect(app.storageProblem.requiresRestart, code == 'vault_storage');
+        }
+        expect(app.stage, AppStage.storageBlocked);
+        expect(app.inventory!.state, VaultState.locked);
+        expect(app.inventory!.profile, _locked['profile']);
+        expect(app.inventory!.recoveryEligible, isTrue);
+        expect(app.walletEntryState, WalletEntryState.closed);
+        expect(app.canManageWallet, isFalse);
+        expect(app.hasViewingContext, isFalse);
+        expect(calls, ['networkState', 'vaultInventory', 'vaultInspect']);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  test(
+    'an unrelated later storage problem is not labelled as capture refusal',
+    () {
+      const problem = VaultProblem.observation(
+        VaultProblemKind.unavailable,
+        entryInspectionCode: 'vault_screen_capture_active',
+        inspectionCode: VaultInspectionCode.channelStorage,
+      );
+      expect(problem.title, 'Storage could not be checked');
+      expect(
+        problem.description,
+        'Close this app completely, then reopen it to check your wallet.',
+      );
+    },
+  );
+}

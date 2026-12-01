@@ -1,0 +1,2735 @@
+import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/core/design/widgets/pressable.dart';
+import 'package:vizor_vault/core/design/motion/vault_motion.dart';
+import 'package:vizor_vault/features/scanning/screens/unified_scan_screen.dart';
+import 'package:vizor_vault/core/copy/controller_copy.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/copy/app_copy.dart';
+import 'package:vizor_vault/core/copy/model_copy.dart';
+
+import 'dart:async';
+import 'dart:ui' show SemanticsAction;
+
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart'
+    show UnifiedScanPurpose;
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/app/app.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/features/scanning/state/unified_scan_controller.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
+import 'package:vizor_vault/app/storage/vault_problem.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+
+import 'support/vault_semantic_finders.dart';
+import 'support/custody_fakes.dart';
+import 'support/connection_state_fake.dart';
+import 'support/design_capture.dart';
+import 'support/request_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/unified_scan_fakes.dart';
+
+Map<String, dynamic> _teeObservation() => {
+  'platform': 'android',
+  'status': 'available',
+  'physicalValidation': false,
+  'details': ['A hardware-enforced TEE key was measured.'],
+  'profiles': [
+    {
+      'id': 'android-tee',
+      'status': 'available',
+      'securityLevel': 'trusted_environment',
+      'reason': 'A hardware-enforced TEE key was measured.',
+    },
+  ],
+};
+
+class ProductNative implements CapabilityClient {
+  ProductNative({Map<String, dynamic>? observation})
+    : observation =
+          observation ??
+          {
+            'platform': 'android',
+            'status': 'available',
+            'physicalValidation': false,
+            'details': [
+              'Capability probes do not establish supported custody.',
+            ],
+            'profiles': [
+              {
+                'id': 'android-strongbox',
+                'status': 'available',
+                'securityLevel': 'strongbox',
+                'reason': 'The disposable key matched the requested prototype profile.',
+              },
+            ],
+          };
+
+  final Map<String, dynamic> observation;
+  var probeCalls = 0;
+  Future<Map<String, dynamic>> Function()? onProbe;
+
+  @override
+  Future<Map<String, dynamic>> probe() async {
+    probeCalls++;
+    if (onProbe != null) return onProbe!();
+    return observation;
+  }
+}
+
+VaultController _controller(ProductNative native) => VaultController(native);
+
+Future<void> _reachPreparation(
+  WidgetTester tester, {
+  bool restoring = false,
+}) async {
+  await tester.pumpAndSettle();
+  final action = vaultControl(
+    restoring ? VaultSemanticIds.setupRestore : VaultSemanticIds.setupCreate,
+  );
+  await tester.ensureVisible(action);
+  expect(action.hitTestable(), findsOneWidget);
+  await tester.tap(action);
+  await tester.pumpAndSettle();
+  expect(find.text('Two phones,\none wallet'), findsOneWidget);
+  expect(
+    tester.getTopLeft(find.text('Vizor Wallet shows and sends')).dy,
+    lessThan(tester.getTopLeft(find.text('Vizor Vault holds the keys')).dy),
+  );
+  await tester.tap(find.text('Continue'));
+  await tester.pumpAndSettle();
+  expect(find.text('Prepare this phone'), findsOneWidget);
+}
+
+Future<void> _reachProtection(
+  WidgetTester tester, {
+  bool restoring = false,
+}) async {
+  await _reachPreparation(tester, restoring: restoring);
+  await _confirmAndCheck(tester);
+}
+
+Future<void> _confirmAndCheck(WidgetTester tester) async {
+  final action = vaultControl(VaultSemanticIds.setupCheckProtection);
+  final handle = tester.ensureSemantics();
+  try {
+    expect(
+      tester
+          .getSemantics(action)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isFalse,
+    );
+    for (final id in [
+      VaultSemanticIds.setupConfirmAirplane,
+      VaultSemanticIds.setupConfirmUpdate,
+      VaultSemanticIds.setupConfirmPaper,
+    ]) {
+      final confirmation = vaultControl(id);
+      await tester.ensureVisible(confirmation);
+      await tester.pumpAndSettle();
+      expect(confirmation.hitTestable(), findsOneWidget);
+      await tester.tap(confirmation);
+      await tester.pumpAndSettle();
+    }
+    expect(action.hitTestable(), findsOneWidget);
+    expect(
+      tester
+          .getSemantics(action)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isTrue,
+    );
+    await tester.tap(action);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final readiness = find.byWidgetPredicate(
+      (widget) => widget is SetupPreparationScreen && widget.checking,
+    );
+    expect(readiness, findsOneWidget);
+    expect(find.text('Did you set your phone offline?'), findsNothing);
+    if (find.text('Checking this phone…').evaluate().isEmpty) {
+      await tester.pumpAndSettle();
+      expect(find.text('You confirmed'), findsOneWidget);
+    }
+  } finally {
+    handle.dispose();
+  }
+}
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  _homeEntryRouteTests();
+  testWidgets('wallet loading presentation waits 300ms', (tester) async {
+    final signer = _controller(ProductNative());
+    final vault = MemoryVaultService();
+    final app = AppController(signer, vaultService: vault);
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: StorageScreen(controller: app),
+      ),
+    );
+    expect(find.text('Opening your wallet…'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.pump(const Duration(milliseconds: 299));
+    expect(find.text('Opening your wallet…'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(find.text('Opening your wallet…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsWidgets);
+    expect(vault.authenticatedInspections, 0);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+  });
+
+  testWidgets('wallet loading fast return never publishes stale copy', (
+    tester,
+  ) async {
+    final signer = _controller(ProductNative());
+    final app = AppController(signer, vaultService: MemoryVaultService());
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: StorageScreen(controller: app),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Opening your wallet…'), findsNothing);
+    await tester.pumpWidget(const MaterialApp(home: Text('Home')));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Opening your wallet…'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'wallet loading reduced motion keeps the same delay and static indicator',
+    (tester) async {
+      final signer = _controller(ProductNative());
+      final app = AppController(signer, vaultService: MemoryVaultService());
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: StorageScreen(controller: app),
+        ),
+      );
+      expect(find.text('Opening your wallet…'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Opening your wallet…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+  testWidgets('setup screens hint at more content at narrow large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final controller = _controller(ProductNative());
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      VaultApp(
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        vaultService: MemoryVaultService(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      vaultControl(VaultSemanticIds.setupCreate).hitTestable(),
+      240,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Two phones,\none wallet'), findsOneWidget);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Turn on Airplane mode'), findsOneWidget);
+    expect(
+      find.textContaining('Set a screen lock and keep this phone offline'),
+      findsNothing,
+    );
+    expect(find.byType(ShaderMask), findsWidgets);
+    expect(find.byType(CheckboxListTile), findsNothing);
+    for (final task in ['Update the system', 'Have pen and paper']) {
+      await tester.ensureVisible(find.text(task));
+      await tester.pumpAndSettle();
+      expect(find.text(task).hitTestable(), findsOneWidget);
+    }
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.setupCheckProtection),
+    );
+    await tester.pumpAndSettle();
+    await _confirmAndCheck(tester);
+    expect(find.text('This phone is ready to be a Vault'), findsOneWidget);
+    expect(
+      find.widgetWithIcon(FilledButton, Icons.security_outlined),
+      findsNothing,
+    );
+    await tester.scrollUntilVisible(
+      vaultControl(VaultSemanticIds.setupCreate).hitTestable(),
+      180,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      vaultControl(VaultSemanticIds.setupCreate).hitTestable(),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'observed protection enables setup while signing integration remains disabled',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final native = ProductNative();
+      final controller = _controller(native);
+      addTearDown(() async {
+        controller.dispose();
+      });
+
+      await tester.pumpWidget(
+        VaultApp(
+          connectionStateService: ConnectionFake(),
+          passphraseService: PassphraseFake(),
+          controller: controller,
+          vaultService: MemoryVaultService(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _reachProtection(tester);
+
+      expect(native.probeCalls, 1);
+      expect(find.text('This phone is ready to be a Vault'), findsOneWidget);
+      expect(find.text('Secure chip'), findsNothing);
+      expect(
+        find.widgetWithIcon(FilledButton, Icons.security_outlined),
+        findsNothing,
+      );
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.setupCreate),
+        200,
+      );
+      expect(vaultControl(VaultSemanticIds.setupCreate), findsOneWidget);
+      expect(find.text('Continue').hitTestable(), findsOneWidget);
+      expect(
+        vaultControl(VaultSemanticIds.setupProtectionDetails),
+        findsNothing,
+      );
+      expect(
+        controller.capability!.recoveryProfiles,
+        contains(RecoveryProfile.androidStrongBox),
+      );
+    },
+  );
+
+  testWidgets('malformed native observation is visible and fails closed', (
+    tester,
+  ) async {
+    final native = ProductNative(
+      observation: {
+        'platform': 'android',
+        'status': 'available',
+        'physicalValidation': false,
+        'profiles': <Object>[],
+      },
+    );
+    final controller = _controller(native);
+    addTearDown(() async {
+      controller.dispose();
+    });
+    await tester.pumpWidget(
+      VaultApp(
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        vaultService: MemoryVaultService(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _reachProtection(tester);
+
+    expect(find.text('Protection could not be confirmed'), findsWidgets);
+    expect(controller.capability!.recoveryProfiles, isEmpty);
+    expect(find.text('Create Wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+    final create = vaultControl(VaultSemanticIds.setupCreate);
+    final a11y = tester.ensureSemantics();
+    expect(
+      tester
+          .getSemantics(create)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isFalse,
+    );
+    a11y.dispose();
+    final retry = vaultControl(VaultSemanticIds.actionRetry);
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(native.probeCalls, 2);
+    expect(controller.capability!.recoveryProfiles, isEmpty);
+  });
+
+  testWidgets(
+    'first protection assessment keeps one disabled action while pending',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final pending = Completer<Map<String, dynamic>>();
+      final native = ProductNative()..onProbe = () => pending.future;
+      final controller = _controller(native);
+      addTearDown(() async {
+        controller.dispose();
+      });
+      await tester.pumpWidget(
+        VaultApp(
+          connectionStateService: ConnectionFake(),
+          passphraseService: PassphraseFake(),
+          controller: controller,
+          vaultService: MemoryVaultService(),
+        ),
+      );
+      await _reachProtection(tester);
+      expect(native.probeCalls, 1);
+      expect(controller.busy, isTrue);
+
+      expect(find.text('Checking this phone…'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('protection-heading-mark')),
+        findsNothing,
+      );
+      expect(find.byType(CircularProgressIndicator), findsWidgets);
+      expect(find.text('Other options'), findsNothing);
+      expect(find.text('Check again'), findsNothing);
+      expect(tester.takeException(), isNull);
+      pending.complete(native.observation);
+      await tester.pumpAndSettle();
+      expect(find.text('This phone is ready to be a Vault'), findsOneWidget);
+      expect(native.probeCalls, 1);
+    },
+  );
+
+  for (final tee in [false, true]) {
+    testWidgets(
+      'automatically selects ${tee ? 'TEE' : 'StrongBox'} without a profile picker',
+      (tester) async {
+        final signer = _controller(
+          ProductNative(observation: tee ? _teeObservation() : null),
+        );
+        final recovery = RecordingRecoveryService();
+        addTearDown(signer.dispose);
+        await tester.pumpWidget(
+          VaultApp(
+            connectionStateService: ConnectionFake(),
+            passphraseService: PassphraseFake(),
+            controller: signer,
+            vaultService: MemoryVaultService(),
+            recoveryService: recovery,
+          ),
+        );
+        await _reachProtection(tester);
+        expect(find.byType(ChoiceChip), findsNothing);
+        expect(find.text('This phone is ready to be a Vault'), findsOneWidget);
+        expect(find.text('Secure chip'), findsNothing);
+        expect(
+          signer.capability!.recoveryProfiles.first,
+          tee ? RecoveryProfile.androidTee : RecoveryProfile.androidStrongBox,
+        );
+        expect(
+          vaultControl(VaultSemanticIds.setupProtectionDetails),
+          findsNothing,
+        );
+        await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+        await tester.pumpAndSettle();
+        expect(recovery.calls, [
+          (
+            RecoveryMode.create,
+            tee ? RecoveryProfile.androidTee : RecoveryProfile.androidStrongBox,
+          ),
+        ]);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('setup screens preserve their back path', (tester) async {
+    final controller = _controller(ProductNative());
+    addTearDown(() async {
+      controller.dispose();
+    });
+    await tester.pumpWidget(
+      VaultApp(
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        controller: controller,
+        vaultService: MemoryVaultService(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+    await tester.pumpAndSettle();
+    await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+    await tester.pumpAndSettle();
+    expect(vaultControl(VaultSemanticIds.setupCreate), findsOneWidget);
+
+    await _reachProtection(tester);
+    await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+    await tester.pumpAndSettle();
+    expect(find.text('Prepare this phone'), findsOneWidget);
+    expect(find.text('Prepare this phone'), findsOneWidget);
+  });
+
+  for (final completed in [true, false]) {
+    testWidgets(
+      'native setup keeps prior pages covered until its ${completed ? 'completed' : 'cancelled'} return settles',
+      (tester) async {
+        final signer = _controller(ProductNative());
+        addTearDown(signer.dispose);
+        final nativeResult = Completer<RecoveryOutcome>();
+        final entry = Completer<VaultEntryResult>();
+        var entryRequested = false;
+        final vault = MemoryVaultService();
+        final recovery = RecordingRecoveryService()
+          ..onLaunch = () => nativeResult.future;
+        await tester.pumpWidget(
+          VaultApp(
+            connectionStateService: ConnectionFake(),
+            passphraseService: PassphraseFake(),
+            controller: signer,
+            vaultService: vault,
+            recoveryService: recovery,
+          ),
+        );
+        await _reachProtection(tester);
+        vault.onEntry = () {
+          entryRequested = true;
+          return entry.future;
+        };
+        await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+        await tester.pumpAndSettle();
+        expect(recovery.calls, hasLength(1));
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is SetupPreparationScreen && widget.checking,
+          ),
+          findsNothing,
+        );
+        expect(find.text('Create Wallet'), findsNothing);
+        expect(find.text('Create wallet'), findsNothing);
+        expect(find.text('Opening your wallet…'), findsNothing);
+
+        if (completed) {
+          vault.state = VaultState.locked;
+          vault.profile = RecoveryProfile.androidStrongBox.wireId;
+        }
+        nativeResult.complete(
+          completed ? RecoveryOutcome.completed : RecoveryOutcome.cancelled,
+        );
+        await tester.pump();
+        if (completed) {
+          expect(entryRequested, isTrue);
+          await tester.pump(const Duration(milliseconds: 220));
+          expect(
+            find.byWidgetPredicate(
+              (widget) => widget is SetupPreparationScreen && widget.checking,
+            ),
+            findsNothing,
+          );
+          expect(find.text('Create Wallet'), findsNothing);
+          expect(find.text('Create wallet'), findsNothing);
+          expect(find.byType(HomeScreen), findsNothing);
+          entry.complete(VaultEntryOpened(await vault.inventory()));
+        }
+        await tester.pumpAndSettle();
+        if (completed) {
+          expect(find.text('Your Vault is Ready'), findsNothing);
+          expect(find.text('Name your vault'), findsOneWidget);
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.setupOpenVault),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.setupOpenVault));
+          await tester.pumpAndSettle();
+          expect(find.text('Last step'), findsOneWidget);
+          await tester.tap(vaultControl(VaultSemanticIds.setupConnectLater));
+          await tester.pumpAndSettle();
+        }
+        expect(
+          find.byType(HomeScreen),
+          completed ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is SetupPreparationScreen && widget.checking,
+          ),
+          completed ? findsNothing : findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final code in ['vault_busy', 'vault_inactive']) {
+    for (final atEntry in [false, true]) {
+      testWidgets(
+        'completed setup with $code at ${atEntry ? 'entry' : 'inventory'} shows a retryable problem instead of an endless cover',
+        (tester) async {
+          final signer = _controller(ProductNative());
+          addTearDown(signer.dispose);
+          final result = Completer<RecoveryOutcome>();
+          final vault = MemoryVaultService();
+          final recovery = RecordingRecoveryService()
+            ..onLaunch = () => result.future;
+          await tester.pumpWidget(
+            VaultApp(
+              connectionStateService: ConnectionFake(),
+              passphraseService: PassphraseFake(),
+              controller: signer,
+              vaultService: vault,
+              recoveryService: recovery,
+            ),
+          );
+          await _reachProtection(tester);
+          await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+          await tester.pumpAndSettle();
+          vault.state = VaultState.locked;
+          vault.profile = RecoveryProfile.androidStrongBox.wireId;
+          if (atEntry) {
+            vault.onEntry = () => Future.error(NativeFailure(code));
+          } else {
+            vault.onInventory = () => Future.error(NativeFailure(code));
+          }
+          result.complete(RecoveryOutcome.completed);
+          await tester.pumpAndSettle();
+          expect(find.byType(StorageScreen), findsOneWidget);
+          expect(
+            vaultControl(VaultSemanticIds.settingsRecheck),
+            findsOneWidget,
+          );
+          expect(find.byType(HomeScreen), findsNothing);
+          expect(
+            find.byWidgetPredicate(
+              (widget) => widget is SetupPreparationScreen && widget.checking,
+            ),
+            findsNothing,
+          );
+          final reads = vault.inspections;
+          final entries = vault.authenticatedInspections;
+          await tester.pump(const Duration(seconds: 1));
+          expect(vault.inspections, reads);
+          expect(vault.authenticatedInspections, entries);
+          vault.onInventory = null;
+          vault.onEntry = null;
+          await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
+          await tester.pumpAndSettle();
+          expect(find.text('Your Vault is Ready'), findsNothing);
+          expect(find.text('Name your vault'), findsOneWidget);
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.setupOpenVault),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.setupOpenVault));
+          await tester.pumpAndSettle();
+          expect(find.text('Last step'), findsOneWidget);
+          await tester.tap(vaultControl(VaultSemanticIds.setupConnectLater));
+          await tester.pumpAndSettle();
+          expect(find.byType(HomeScreen), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  for (final profile in [
+    RecoveryProfile.androidStrongBox,
+    RecoveryProfile.androidTee,
+  ]) {
+    testWidgets(
+      'automatic ${profile.name} restore routes to its freshly observed vault',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final native = ProductNative(
+          observation: profile == RecoveryProfile.androidTee
+              ? _teeObservation()
+              : null,
+        );
+        final signer = _controller(native);
+        final vault = MemoryVaultService();
+        final recovery = RecordingRecoveryService()
+          ..onLaunch = () async {
+            vault.state = VaultState.locked;
+            vault.profile = profile.wireId;
+            return RecoveryOutcome.completed;
+          };
+        addTearDown(signer.dispose);
+        await tester.pumpWidget(
+          VaultApp(
+            connectionStateService: ConnectionFake(),
+            passphraseService: PassphraseFake(),
+            controller: signer,
+            vaultService: vault,
+            recoveryService: recovery,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _reachProtection(tester, restoring: true);
+        expect(recovery.calls, isEmpty);
+        await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
+        await tester.pumpAndSettle();
+        expect(find.text('Your Vault is Ready'), findsNothing);
+        expect(find.text('Name your vault'), findsOneWidget);
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.setupOpenVault),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(vaultControl(VaultSemanticIds.setupOpenVault));
+        await tester.pumpAndSettle();
+        expect(find.text('Last step'), findsOneWidget);
+        await tester.tap(vaultControl(VaultSemanticIds.setupConnectLater));
+        await tester.pumpAndSettle();
+        expect(native.probeCalls, 1);
+        expect(recovery.calls, [(RecoveryMode.restore, profile)]);
+        expect(find.text('Prepare this phone'), findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.setupCheckProtection),
+          findsNothing,
+        );
+        expect(find.byType(ChoiceChip), findsNothing);
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is SetupPreparationScreen && widget.checking,
+          ),
+          findsNothing,
+        );
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(
+          tester
+              .widget<ProductShell>(find.byType(ProductShell))
+              .controller
+              .recoveryMessage,
+          isNull,
+        );
+        final intro = find.byKey(const ValueKey('home-introduction-dismiss'));
+        expect(intro, findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+          findsOneWidget,
+        );
+        await tester.tapAt(
+          tester
+              .getRect(vaultControl(VaultSemanticIds.actionScanRequest))
+              .center,
+        );
+        await tester.pumpAndSettle();
+        expect(intro, findsNothing);
+        expect(find.text('Scan request'), findsOneWidget);
+        expect(find.text('Testnet'), findsOneWidget);
+        expect(find.textContaining('Zcash testnet ·'), findsNothing);
+        expect(find.text('Create Wallet'), findsNothing);
+        expect(find.text('Create wallet'), findsNothing);
+      },
+    );
+  }
+
+  testWidgets('existing and failed bootstrap inventories bypass empty setup', (
+    tester,
+  ) async {
+    final native = ProductNative();
+    final signer = _controller(native);
+    addTearDown(signer.dispose);
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: RecoveryProfile.androidStrongBox.wireId,
+    );
+    await tester.pumpWidget(
+      VaultApp(
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        key: const ValueKey('locked'),
+        controller: signer,
+        vaultService: vault,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(
+      tester
+          .widget<Semantics>(vaultControl(VaultSemanticIds.actionScanRequest))
+          .properties
+          .enabled,
+      isTrue,
+    );
+    expect(
+      find.text(
+        'Show a signing request or receiving address from your wallet app.',
+      ),
+      findsNothing,
+    );
+    expect(find.text('Testnet'), findsOneWidget);
+    expect(find.text('Create Wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+    await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pumpAndSettle();
+    expect(find.text('Security'), findsOneWidget);
+    expect(find.text('Vault'), findsOneWidget);
+    expect(find.text('Name and picture'), findsOneWidget);
+    expect(find.text('Secret passphrase'), findsNothing);
+    expect(find.text('Connection'), findsNothing);
+    expect(find.text('Privacy'), findsNothing);
+    expect(vaultControl(VaultSemanticIds.settingsProtection), findsOneWidget);
+
+    vault.profile = null;
+    vault.state = VaultState.inconsistent;
+    await tester.pumpWidget(
+      VaultApp(
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        key: const ValueKey('inconsistent'),
+        controller: signer,
+        vaultService: vault,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Wallet records do not match'), findsOneWidget);
+    expect(find.text('Create Wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create Wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+    vault.state = VaultState.missing;
+    await tester.pumpWidget(
+      VaultApp(
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        key: const ValueKey('missing'),
+        controller: signer,
+        vaultService: vault,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Protected storage is missing'), findsOneWidget);
+    expect(
+      find.textContaining('Your wallet data could not be found'),
+      findsOneWidget,
+    );
+    expect(find.text('Create Wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Create Wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+  });
+
+  testWidgets(
+    'busy Home keeps its actions unavailable during a quiet refresh',
+    (tester) async {
+      final native = ProductNative();
+      final signer = _controller(native);
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: RecoveryProfile.androidStrongBox.wireId,
+      );
+      final app = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        vaultService: vault,
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      final observed = await vault.inventory();
+      final pendingInventory = Completer<VaultInventory>();
+      vault.onInventory = () => pendingInventory.future;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      final refresh = app.refreshInventory();
+      await tester.pump();
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      for (final id in [
+        VaultSemanticIds.actionScanRequest,
+        VaultSemanticIds.homeConnectWallet,
+        VaultSemanticIds.homeShowMyAddress,
+      ]) {
+        expect(
+          tester.widget<Semantics>(vaultControl(id)).properties.enabled,
+          isFalse,
+        );
+      }
+      expect(tester.takeException(), isNull);
+
+      pendingInventory.complete(observed);
+      await refresh;
+      await tester.pump();
+    },
+  );
+
+  testWidgets('storage inspection keeps its fixed code in support details', (
+    tester,
+  ) async {
+    final native = ProductNative();
+    final signer = _controller(native);
+    addTearDown(signer.dispose);
+    final vault = MemoryVaultService()
+      ..onInventory = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'inconsistent',
+        'recoveryEligible': false,
+        'inspectionCode': 'IOS-A04',
+      });
+    await tester.pumpWidget(
+      VaultApp(
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        controller: signer,
+        vaultService: vault,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Code:'), findsNothing);
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.reviewSupportDetails),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      vaultControl(VaultSemanticIds.reviewSupportDetails).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
+    await tester.pumpAndSettle();
+    expect(find.text('Code: IOS-A04'), findsOneWidget);
+    expect(find.text('Create Wallet'), findsNothing);
+    expect(find.text('Create wallet'), findsNothing);
+    expect(find.text('Scan request'), findsNothing);
+    await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+    await tester.pumpAndSettle();
+    await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
+    await tester.pumpAndSettle();
+    expect(vault.inspections, 1);
+    expect(vault.authenticatedInspections, 1);
+    expect(find.text('Details for support'), findsOneWidget);
+  });
+
+  testWidgets('Home shows bounded scan failure and fixed support code', (
+    tester,
+  ) async {
+    final signer = _controller(ProductNative());
+    final unified = RecordingUnifiedScanService();
+    final camera = RequestCamera();
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: RecoveryProfile.androidStrongBox.wireId,
+    );
+    final app = AppController(
+      signer,
+      passphraseService: PassphraseFake(),
+      vaultService: vault,
+      unifiedScanService: unified,
+      unifiedCameraService: camera,
+      waitForHiddenFrame: () async {},
+    );
+    addTearDown(() async {
+      app.dispose();
+      signer.dispose();
+      await unified.dispose();
+    });
+    await app.refreshInventory();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+
+    await app.openUnifiedScan();
+    final session = unified.session;
+    app.unified.acceptCameraResult(session.id, session.handle, {
+      'ok': false,
+      'error': 'camera_unavailable',
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(
+      find.text(
+        controllerMessageText(UnifiedScanController.invalidCameraResultMessage),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Details for support'), findsOneWidget);
+    expect(find.text('Code: camera_unavailable'), findsNothing);
+
+    await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
+    await tester.pumpAndSettle();
+    expect(find.text('Code: camera_unavailable'), findsOneWidget);
+    expect(find.textContaining(session.id), findsNothing);
+    expect(find.textContaining(session.handle), findsNothing);
+  });
+
+  group('automatic TEE protection presentation', () {
+    for (final viewport in captureViewports) {
+      testWidgets('read-only method and enabled setup ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport);
+        final boundary = GlobalKey();
+        final signer = _controller(
+          ProductNative(observation: _teeObservation()),
+        );
+        addTearDown(signer.dispose);
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: VaultApp(
+              connectionStateService: ConnectionFake(),
+              passphraseService: PassphraseFake(),
+              controller: signer,
+              vaultService: MemoryVaultService(),
+              recoveryService: RecordingRecoveryService(),
+            ),
+          ),
+        );
+        await _reachProtection(tester);
+        expect(find.byType(ChoiceChip), findsNothing);
+        expect(find.text('Secure chip'), findsNothing);
+        expect(find.text('Trusted environment'), findsNothing);
+        final create = vaultControl(VaultSemanticIds.setupCreate);
+        final handle = tester.ensureSemantics();
+        expect(
+          tester
+              .getSemantics(create)
+              .getSemanticsData()
+              .hasAction(SemanticsAction.tap),
+          isTrue,
+        );
+        handle.dispose();
+        expect(create.hitTestable(), findsOneWidget);
+
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'automatic-tee-protection',
+          viewport: viewport,
+          primaryControls: ['Create wallet'],
+          evidence: {'selectedProfile': 'android-tee', 'profilePicker': false},
+        );
+      });
+    }
+  });
+
+  group('startup storage fault guidance', () {
+    test('temporary storage unavailability still permits an in-app retry', () {
+      const problem = VaultProblem.observation(
+        VaultProblemKind.unavailable,
+        inspectionCode: VaultInspectionCode.channelBusy,
+      );
+      expect(problem.description, contains('Return to this app'));
+      expect(problem.description, isNot(contains('Close this app')));
+    });
+
+    for (final viewport in captureViewports) {
+      testWidgets('restart advice and support code ${viewport.name}', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport);
+        final boundary = GlobalKey();
+        final native = ProductNative();
+        final signer = _controller(native);
+        addTearDown(signer.dispose);
+        final vault = MemoryVaultService()
+          ..onInventory = () async =>
+              throw const NativeFailure('vault_storage');
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: VaultApp(
+              connectionStateService: ConnectionFake(),
+              passphraseService: PassphraseFake(),
+              controller: signer,
+              vaultService: vault,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final advice = find.text(
+          'Close this app completely, then reopen it to check your wallet.',
+        );
+        expect(find.text('Storage could not be checked'), findsOneWidget);
+        expect(advice, findsOneWidget);
+        expect(find.textContaining('APP-I03'), findsNothing);
+        expect(find.textContaining('Return to this app'), findsNothing);
+        await tester.ensureVisible(advice);
+        await tester.pumpAndSettle();
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'startup-storage-restart',
+          viewport: viewport,
+          primaryControls: const [],
+        );
+        expect(find.text('Check again'), findsNothing);
+        expect(vault.inspections, 1);
+        expect(advice, findsOneWidget);
+        expect(find.text('Scan request'), findsNothing);
+        await tester.scrollUntilVisible(
+          vaultControl(VaultSemanticIds.reviewSupportDetails),
+          180,
+        );
+        await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
+        await tester.pumpAndSettle();
+        expect(find.text('Code: APP-I03'), findsOneWidget);
+        await tester.ensureVisible(find.text('Code: APP-I03'));
+        await tester.pumpAndSettle();
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'startup-storage-support',
+          viewport: viewport,
+          primaryControls: ['Details for support'],
+        );
+      });
+    }
+  });
+
+  testWidgets(
+    'an iOS keychain failure offers explicit storage recheck without an OS unlock action',
+    (tester) async {
+      final native = ProductNative();
+      final signer = _controller(native);
+      addTearDown(signer.dispose);
+      final vault = MemoryVaultService();
+      vault.onInventory = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'unavailable',
+        'recoveryEligible': false,
+        'inspectionCode': 'IOS-K03',
+      });
+      vault.onInspect = () async => VaultInventory.fromNative({
+        'version': 1,
+        'state': 'locked',
+        'profile': 'ios-keychain-device-passcode',
+        'recoveryEligible': true,
+      });
+      await tester.pumpWidget(
+        VaultApp(
+          connectionStateService: ConnectionFake(),
+          passphraseService: PassphraseFake(),
+          controller: signer,
+          vaultService: vault,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Storage could not be checked'), findsOneWidget);
+      expect(find.text('Enter this vault’s passcode'), findsNothing);
+      expect(find.text('Unlock wallet'), findsNothing);
+      expect(find.text('Vault setup could not be confirmed'), findsNothing);
+      expect(find.textContaining('Code:'), findsNothing);
+      expect(vault.authenticatedInspections, 0);
+      await tester.tap(vaultControl(VaultSemanticIds.settingsRecheck));
+      await tester.pumpAndSettle();
+      expect(vault.authenticatedInspections, 1);
+      expect(find.byType(HomeScreen), findsOneWidget);
+    },
+  );
+
+  testWidgets('basic Home and Settings stay readable at narrow large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final signer = _controller(ProductNative());
+    addTearDown(signer.dispose);
+    await tester.pumpWidget(
+      VaultApp(
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        controller: signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel(RegExp('Scan request')), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.actionScanRequest), findsOneWidget);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Scan request').hitTestable(),
+      160,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Scan request').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    // This test deliberately scrolled down to the large caption. Return to
+    // the page's header before opening Settings; initial visibility is pinned above.
+    await tester.drag(
+      find
+          .descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+      const Offset(0, 5000),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pumpAndSettle();
+    expect(find.text('Security'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Show secret passphrase'), 180);
+    expect(find.text('Show secret passphrase'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('About & update guide'), 180);
+    expect(find.text('About'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Settings recovery rows retain decorative icons at large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final signer = _controller(ProductNative());
+    addTearDown(signer.dispose);
+    await tester.pumpWidget(
+      VaultApp(
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        controller: signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pumpAndSettle();
+    final title = find.text('Show secret passphrase');
+    await tester.scrollUntilVisible(
+      vaultControl(VaultSemanticIds.phraseEntry),
+      160,
+    );
+    expect(find.text('My recovery words may be exposed'), findsNothing);
+    final row = vaultControl(VaultSemanticIds.phraseEntry);
+    final icon = find.descendant(
+      of: row,
+      matching: find.byIcon(VaultIcons.key),
+    );
+    expect(icon, findsOneWidget);
+    expect(tester.getSize(row).height, greaterThanOrEqualTo(52));
+    expect(tester.widget<Icon>(icon).size, 24);
+    final titleRect = tester.getRect(title);
+    final chevron = tester.getRect(
+      find.descendant(of: row, matching: find.byIcon(VaultIcons.chevronRight)),
+    );
+    expect(chevron.center.dy, closeTo(titleRect.center.dy, 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  group('Vizor Vault Home', () {
+    Future<VaultController> pumpLockedHome(
+      WidgetTester tester, {
+      Size size = const Size(390, 844),
+      double textScale = 1,
+      Brightness brightness = Brightness.light,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      tester.platformDispatcher.platformBrightnessTestValue = brightness;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      final signer = _controller(ProductNative());
+      addTearDown(signer.dispose);
+      final app = VaultApp(
+        accountService: RecordingAccountService(),
+        connectionStateService: ConnectionFake(),
+        passphraseService: PassphraseFake(),
+        controller: signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        ),
+      );
+      await tester.pumpWidget(app);
+      await tester.pumpAndSettle();
+      expect(
+        vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
+        findsOneWidget,
+        reason: 'Initial Home exposes Settings without scrolling.',
+      );
+      expect(find.text('Scan request'), findsOneWidget);
+      return signer;
+    }
+
+    ScrollPosition homeScroll(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+
+    testWidgets('iOS edge back returns Settings to Home after threshold', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+        expect(app.section, AppSection.settings);
+
+        await tester.dragFrom(const Offset(10, 300), const Offset(150, 0));
+        await tester.pumpAndSettle();
+        expect(app.section, AppSection.home);
+        expect(find.byType(HomeScreen), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('iOS edge back uses the account close action', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        await tester.tap(vaultControl(VaultSemanticIds.homeConnectWallet));
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.accountReveal);
+
+        await tester.dragFrom(const Offset(10, 300), const Offset(180, 0));
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.shell);
+        expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
+        expect(find.byType(HomeScreen), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    for (final brightness in Brightness.values) {
+      for (final compact in [false, true]) {
+        for (final origin in VaultSetupOrigin.values) {
+          testWidgets(
+            'draft Home replaces the introductory card and ring: ${brightness.name} $compact ${origin.name}',
+            (tester) async {
+              tester.platformDispatcher.accessibilityFeaturesTestValue =
+                  const FakeAccessibilityFeatures(disableAnimations: true);
+              addTearDown(
+                tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+              );
+              final size = compact
+                  ? const Size(320, 693)
+                  : const Size(390, 844);
+              await pumpLockedHome(
+                tester,
+                size: size,
+                textScale: compact ? 2 : 1,
+                brightness: brightness,
+              );
+              final app = tester
+                  .widget<ProductShell>(find.byType(ProductShell))
+                  .controller;
+              final tile = vaultControl(VaultSemanticIds.homeConnectWallet);
+              app
+                ..connectionIntroductionPending = true
+                ..setupMetadata = VaultSetupMetadata(
+                  origin: origin,
+                  month: '2026-10',
+                );
+              app.notifyListeners();
+              await tester.pump();
+              expect(tester.widget<Semantics>(tile).properties.enabled, isTrue);
+              expect(
+                find.byKey(const ValueKey('home-guidance-introduction')),
+                findsNothing,
+              );
+              await tester.ensureVisible(tile);
+              await tester.pumpAndSettle();
+              final plate = tester.widget<AnimatedContainer>(
+                find.descendant(
+                  of: tile,
+                  matching: find.byWidgetPredicate(
+                    (widget) =>
+                        widget is AnimatedContainer &&
+                        widget.decoration is ShapeDecoration,
+                  ),
+                ),
+              );
+              final shape = (plate.decoration! as ShapeDecoration).shape;
+              expect(shape, isA<RoundedSuperellipseBorder>());
+              expect(
+                (shape as RoundedSuperellipseBorder).side,
+                BorderSide.none,
+              );
+              expect(tester.getRect(tile).top, greaterThanOrEqualTo(47));
+              expect(
+                tester.getRect(tile).bottom,
+                lessThanOrEqualTo(size.height),
+              );
+              expect(tester.takeException(), isNull);
+            },
+          );
+        }
+      }
+    }
+
+    testWidgets(
+      'setup-completed copy stays off Home because Ready replaces it',
+      (tester) async {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        app
+          ..connectionIntroductionPending = true
+          ..recoveryMessage = AppMessage.setupCompleted
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('home-guidance-introduction')),
+          findsNothing,
+        );
+        expect(
+          find.text('Vault setup completed. Keep your secret passphrase safe.'),
+          findsNothing,
+        );
+
+        app
+          ..connectionIntroductionPending = false
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Vault setup completed. Keep your secret passphrase safe.'),
+          findsNothing,
+        );
+
+        app.dismissRecoveryMessage();
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Vault setup completed. Keep your secret passphrase safe.'),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'additional-wallet Welcome hides Home guidance until Back returns Home',
+      (tester) async {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+        final guidance = AppCopy.message(AppMessage.phraseInterrupted);
+        app
+          ..recoveryMessage = AppMessage.phraseInterrupted
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+        expect(find.text(guidance), findsNothing);
+        await tester.scrollUntilVisible(
+          vaultControl(VaultSemanticIds.settingsAddWallet),
+          240,
+          scrollable: find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.settingsAddWallet),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          vaultControl(VaultSemanticIds.settingsAddWallet).hitTestable(),
+          findsOneWidget,
+        );
+        // Exercise the pre-transfer Welcome. The Settings shortcut enters the
+        // introduction immediately and retires this selection through D42.
+        await app.addWallet();
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.welcome);
+        expect(app.recoveryMessage, AppMessage.phraseInterrupted);
+        expect(find.text(guidance), findsNothing);
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+        await tester.pumpAndSettle();
+        expect(app.stage, AppStage.shell);
+        expect(app.section, AppSection.settings);
+        expect(app.recoveryMessage, AppMessage.phraseInterrupted);
+        expect(find.text(guidance), findsNothing);
+
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+        await tester.pumpAndSettle();
+        expect(app.section, AppSection.home);
+        expect(find.text(guidance), findsOneWidget);
+      },
+    );
+
+    testWidgets('initial Welcome keeps its setup interruption notice', (
+      tester,
+    ) async {
+      final signer = _controller(ProductNative());
+      addTearDown(signer.dispose);
+      await tester.pumpWidget(
+        VaultApp(
+          connectionStateService: ConnectionFake(),
+          passphraseService: PassphraseFake(),
+          controller: signer,
+          vaultService: MemoryVaultService(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      app
+        ..recoveryMessage = AppMessage.recoveryInterrupted
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+
+      expect(app.stage, AppStage.welcome);
+      expect(app.hasWalletAdditionRoute, isFalse);
+      expect(
+        find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+      'interrupted viewing notice remains without an introductory card',
+      (tester) async {
+        await pumpLockedHome(tester);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        app
+          ..connectionIntroductionPending = true
+          ..recoveryMessage = AppMessage.phraseInterrupted
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('home-guidance-introduction')),
+          findsNothing,
+        );
+        expect(
+          find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+          findsOneWidget,
+        );
+
+        app
+          ..connectionIntroductionPending = false
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+        expect(
+          find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets('presents the actual account above its signing hero', (
+      tester,
+    ) async {
+      await pumpLockedHome(tester);
+      expect(find.byType(VaultLockup), findsNothing);
+      expect(vaultControl(VaultSemanticIds.settingsEntry), findsOneWidget);
+      final account = vaultControl(VaultSemanticIds.homeWalletName);
+      final network = find.text('Testnet');
+      expect(
+        tester.getRect(account).bottom,
+        lessThan(
+          tester.getRect(find.byKey(const ValueKey('home-lock-artwork'))).top,
+        ),
+      );
+      expect(
+        tester.getRect(network).bottom,
+        lessThan(
+          tester.getRect(find.byKey(const ValueKey('home-lock-artwork'))).top,
+        ),
+      );
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      var reveals = 0;
+      var previousStage = app.stage;
+      void observeRoute() {
+        if (app.stage == AppStage.accountReveal && previousStage != app.stage) {
+          reveals++;
+        }
+        previousStage = app.stage;
+      }
+
+      app.addListener(observeRoute);
+      addTearDown(() => app.removeListener(observeRoute));
+      final semantics = tester.ensureSemantics();
+      try {
+        for (final target in ['icon', 'row', 'padding']) {
+          final card = vaultControl(VaultSemanticIds.homeConnectWallet);
+          final icon = find.descendant(
+            of: card,
+            matching: find.byIcon(VaultIcons.qrCode),
+          );
+          final label = find.descendant(
+            of: card,
+            matching: find.text('Connect Vizor Wallet'),
+          );
+          expect(
+            tester
+                .getSemantics(card)
+                .getSemanticsData()
+                .hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+          final iconBounds = tester.getRect(icon);
+          final labelBounds = tester.getRect(label);
+          expect(iconBounds.size, const Size.square(24));
+          expect(iconBounds.bottom, lessThan(labelBounds.top));
+          expect(iconBounds.center.dx, greaterThan(labelBounds.center.dx));
+          final point = switch (target) {
+            'icon' => iconBounds.center,
+            'row' => labelBounds.center,
+            _ => tester.getRect(card).centerLeft + const Offset(4, 0),
+          };
+          final before = reveals;
+          await tester.tapAt(point);
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.accountReveal);
+          expect(reveals, before + 1);
+          final closing = app.closeAccountReveal();
+          await tester.pumpAndSettle();
+          await closing;
+          expect(app.stage, AppStage.shell);
+        }
+      } finally {
+        semantics.dispose();
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'Home receive and request actions reach both unified scan purposes',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          await pumpLockedHome(tester);
+          final app = tester
+              .widget<ProductShell>(find.byType(ProductShell))
+              .controller;
+          final receive = vaultControl(VaultSemanticIds.homeShowMyAddress);
+          final scan = tester.widget<Pressable>(
+            vaultControlAncestor<Pressable>(VaultSemanticIds.actionScanRequest),
+          );
+          await tester.ensureVisible(receive);
+          await tester.pumpAndSettle();
+          expect(receive.hitTestable(), findsOneWidget);
+          await tester.tap(receive);
+          await tester.pumpAndSettle();
+          expect(app.stage, AppStage.accountReveal);
+          final check = vaultControl(VaultSemanticIds.homeCheckReceiveAddress);
+          expect(check.hitTestable(), findsOneWidget);
+          await tester.tap(check);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 220));
+          expect(app.stage, AppStage.unifiedScan);
+          expect(app.unified.purpose, UnifiedScanPurpose.address);
+          await app.closeUnifiedScan();
+          await tester.pumpAndSettle();
+
+          expect(scan.onPressed, isNotNull);
+          scan.onPressed!();
+          await tester.pump();
+          expect(app.stage, AppStage.unifiedScan);
+          expect(app.unified.purpose, UnifiedScanPurpose.any);
+          expect(find.byType(HomeScreen), findsAtLeastNWidgets(1));
+          expect(
+            vaultSemanticsControl(VaultSemanticIds.screenHome),
+            findsNothing,
+          );
+          expect(tester.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets('keeps the account header above the hero at large text', (
+      tester,
+    ) async {
+      await pumpLockedHome(tester, size: const Size(320, 740), textScale: 2);
+      expect(
+        vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
+        findsOneWidget,
+      );
+      final account = tester.getRect(
+        vaultControl(VaultSemanticIds.homeWalletName),
+      );
+      final network = tester.getRect(find.text('Testnet'));
+      final hero = tester.getRect(
+        find.byKey(const ValueKey('home-lock-artwork')),
+      );
+      expect(network.top, greaterThanOrEqualTo(account.bottom + 4));
+      expect(network.bottom, lessThanOrEqualTo(hero.top));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'keeps the receive address reachable by scrolling at large text',
+      (tester) async {
+        await pumpLockedHome(tester, size: const Size(320, 620), textScale: 2);
+        expect(homeScroll(tester).pixels, 0);
+        expect(
+          tester
+              .getSize(find.byKey(const ValueKey('home-lock-artwork')))
+              .height,
+          286,
+        );
+        final connect = tester.getRect(
+          vaultControl(VaultSemanticIds.homeConnectWallet),
+        );
+        final receive = tester.getRect(
+          vaultControl(VaultSemanticIds.homeShowMyAddress),
+        );
+        expect(receive.top, connect.top);
+        expect(receive.left, greaterThan(connect.right));
+        expect(receive.width, connect.width);
+        expect(
+          vaultControl(VaultSemanticIds.actionScanRequest),
+          findsOneWidget,
+        );
+        expect(receive.bottom, greaterThan(620));
+        await tester.scrollUntilVisible(
+          vaultControl(VaultSemanticIds.homeShowMyAddress),
+          200,
+          scrollable: find.descendant(
+            of: find.byType(HomeScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(homeScroll(tester).pixels, greaterThan(0));
+        expect(
+          tester
+              .getRect(vaultControl(VaultSemanticIds.homeShowMyAddress))
+              .bottom,
+          lessThanOrEqualTo(620),
+        );
+        expect(find.byType(Scrollbar), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'keeps the flat lock and two shortcuts in ${brightness.name}',
+        (tester) async {
+          await pumpLockedHome(tester, brightness: brightness);
+          final dial = vaultControl(VaultSemanticIds.actionScanRequest);
+          expect(tester.getSize(dial).width, 243);
+          expect(
+            tester.getCenter(dial).dx,
+            closeTo(
+              tester
+                  .getRect(find.byKey(const ValueKey('home-lock-artwork')))
+                  .center
+                  .dx,
+              .01,
+            ),
+          );
+          expect(tester.getRect(dial).top, greaterThan(200));
+          final panel = tester.getRect(
+            vaultControl(VaultSemanticIds.homeConnectWallet),
+          );
+          expect(panel.top, greaterThan(tester.getRect(dial).bottom));
+          expect(panel.height, 134);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+    testWidgets('retains the hero and reachable scan at larger text', (
+      tester,
+    ) async {
+      await pumpLockedHome(tester, textScale: 1.3);
+      await tester.scrollUntilVisible(
+        vaultControl(VaultSemanticIds.actionScanRequest),
+        200,
+        scrollable: find.descendant(
+          of: find.byType(HomeScreen),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('home-lock-artwork')), findsOneWidget);
+      expect(
+        vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Settings has no appearance override or image picker', (
+      tester,
+    ) async {
+      await pumpLockedHome(tester);
+      await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+      await tester.pumpAndSettle();
+      expect(vaultControl(VaultSemanticIds.settingsTheme), findsNothing);
+      expect(find.text('Theme'), findsNothing);
+      expect(find.text('Home image'), findsNothing);
+      expect(vaultControl('vault.settings.home_image'), findsNothing);
+      expect(vaultControl(VaultSemanticIds.settingsName), findsOneWidget);
+    });
+
+    testWidgets('Settings group titles are headings for screen readers', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await pumpLockedHome(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+        for (final title in [
+          'Vault',
+          'Security',
+          'Experimental',
+          'Network',
+          'About',
+        ]) {
+          await tester.scrollUntilVisible(
+            find.text(title),
+            120,
+            scrollable: find.byType(Scrollable).first,
+          );
+          expect(
+            tester.getSemantics(find.text(title)).flagsCollection.isHeader,
+            isTrue,
+            reason: title,
+          );
+        }
+        expect(
+          tester
+              .getSemantics(vaultControl(VaultSemanticIds.settingsName))
+              .flagsCollection
+              .isHeader,
+          isFalse,
+        );
+      } finally {
+        semantics.dispose();
+      }
+    });
+
+    testWidgets('keeps merged Settings facts and removal reachable', (
+      tester,
+    ) async {
+      await pumpLockedHome(tester);
+      await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+      await tester.pumpAndSettle();
+      final profile = vaultControl(VaultSemanticIds.settingsName);
+      final network = vaultControl(VaultSemanticIds.settingsNetwork);
+      final about = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
+      final experimental = vaultControl(
+        VaultSemanticIds.settingsOneTimeAddressVerification,
+      );
+      expect(profile.hitTestable(), findsOneWidget);
+      expect(
+        find.descendant(of: profile, matching: find.text('Name and picture')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Semantics>(
+              vaultControl(VaultSemanticIds.settingsNetworkTestnetOption),
+            )
+            .properties
+            .selected,
+        isTrue,
+      );
+      expect(
+        tester.getRect(network).bottom,
+        lessThan(tester.getRect(about).top),
+      );
+      await tester.ensureVisible(experimental);
+      expect(
+        tester.widget<Semantics>(experimental).properties.toggled,
+        isFalse,
+      );
+      expect(
+        tester.widget<Semantics>(experimental).properties.label,
+        'One-time address signing',
+      );
+      expect(find.text('For small amounts only.'), findsOneWidget);
+      final remove = vaultControl(VaultSemanticIds.retirementEntry);
+      await tester.ensureVisible(remove);
+      await tester.pumpAndSettle();
+      expect(remove.hitTestable(), findsOneWidget);
+      expect(tester.getSize(remove).height, greaterThanOrEqualTo(48));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'experimental toggle is disabled while native read is pending',
+      (tester) async {
+        await pumpLockedHome(tester);
+        const channel = MethodChannel('com.keplr.vizor.vault/native');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final read = Completer<Object?>();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          return switch (call.method) {
+            'oneTimeAddressVerificationRead' => read.future,
+            'qrAutoCloseRead' => {
+              'version': 1,
+              'enabled': true,
+              'revision': 1,
+              'retryRequired': false,
+            },
+            'appVersion' => {
+              'version': 1,
+              'name': 'host test',
+              'build': 'd9',
+              'supportedNetworkUpgrade': 'public upgrade',
+            },
+            _ => null,
+          };
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump();
+        await tester.scrollUntilVisible(
+          vaultControl(VaultSemanticIds.settingsOneTimeAddressVerification),
+          200,
+          scrollable: find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 220));
+        final toggle = tester
+            .widget<Semantics>(
+              vaultControl(VaultSemanticIds.settingsOneTimeAddressVerification),
+            )
+            .properties;
+        expect(toggle.toggled, isFalse);
+        expect(toggle.onTap, isNull);
+
+        read.complete({'version': 1, 'enabled': false});
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'experimental toggle stays closed after a failed read and offers a recheck',
+      (tester) async {
+        const channel = MethodChannel('com.keplr.vizor.vault/native');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        var reads = 0, writes = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'oneTimeAddressVerificationRead':
+              if (++reads == 1) throw PlatformException(code: 'vault_busy');
+              return {'version': 1, 'enabled': false};
+            case 'oneTimeAddressVerificationSet':
+              writes++;
+              return {'version': 1, 'enabled': true};
+            case 'qrAutoCloseRead':
+              return {
+                'version': 1,
+                'enabled': true,
+                'revision': 1,
+                'retryRequired': false,
+              };
+            case 'appVersion':
+              return {
+                'version': 1,
+                'name': 'host test',
+                'build': 'd9',
+                'supportedNetworkUpgrade': 'public upgrade',
+              };
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await pumpLockedHome(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pumpAndSettle();
+        final key = vaultControl(
+          VaultSemanticIds.settingsOneTimeAddressVerification,
+        );
+        await tester.scrollUntilVisible(
+          key,
+          200,
+          scrollable: find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(reads, 1);
+        expect(
+          find.text('This setting could not be checked. Try again.'),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<Semantics>(key).properties.onTap,
+          isNull,
+          reason: 'An unread setting drawn as off must not accept a write.',
+        );
+        final recheck = find.byKey(
+          const ValueKey('one-time-address-verification-recheck'),
+        );
+        await tester.scrollUntilVisible(
+          recheck,
+          120,
+          scrollable: find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(
+          find.descendant(
+            of: recheck,
+            matching: find.text('Check setting again'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(recheck);
+        await tester.pumpAndSettle();
+        expect(reads, 2);
+        expect(writes, 0);
+        expect(recheck, findsNothing);
+        expect(tester.widget<Semantics>(key).properties.onTap, isNotNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+  group('connection-state advisory', () {
+    Future<MemoryVaultService> mount(
+      WidgetTester tester,
+      ConnectionFake service, {
+      bool locked = true,
+      double scale = 1,
+      Size size = const Size(390, 844),
+      Brightness brightness = Brightness.light,
+      GlobalKey? boundaryKey,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      tester.platformDispatcher.platformBrightnessTestValue = brightness;
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final signer = _controller(ProductNative());
+      addTearDown(signer.dispose);
+      final vault = MemoryVaultService(
+        state: locked ? VaultState.locked : VaultState.empty,
+        profile: locked ? RecoveryProfile.androidStrongBox.wireId : null,
+      );
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundaryKey,
+          child: VaultApp(
+            controller: signer,
+            connectionStateService: service,
+            vaultService: vault,
+            passphraseService: PassphraseFake(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return vault;
+    }
+
+    StatusRow checkRow(WidgetTester tester, String label) =>
+        tester.widget<StatusRow>(
+          find.byWidgetPredicate(
+            (widget) => widget is StatusRow && widget.label == label,
+          ),
+        );
+
+    void expectCompleteRadioLabels(WidgetTester tester) {
+      for (final label in [
+        'Set a phone passcode',
+        'Disconnect from all networks',
+        'Turn off Location Services & Bluetooth',
+      ]) {
+        expect(
+          tester.getSize(find.byWidget(checkRow(tester, label))).height,
+          greaterThanOrEqualTo(50),
+        );
+      }
+    }
+
+    testWidgets(
+      'connection advice cannot hide the interrupted viewing notice',
+      (tester) async {
+        final warning = ConnectionObservation.fromNative({
+          'version': 2,
+          'locationServices': 'off',
+          'support': 'observed',
+          'airplaneMode': 'off',
+          'wifi': 'on',
+          'bluetooth': 'off',
+          'usbDebugging': 'unknown',
+        });
+        await mount(tester, ConnectionFake()..result = warning);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        app
+          ..recoveryMessage = AppMessage.phraseInterrupted
+          ..notifyListeners();
+        await tester.pumpAndSettle();
+
+        expect(find.text(warning.warning!), findsNothing);
+        expect(
+          find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Android preparation opens individual settings without gating setup',
+      (tester) async {
+        final service = ConnectionFake()
+          ..result = const ConnectionObservation(
+            support: ConnectionSupport.observed,
+            airplaneMode: ConnectionSetting.off,
+            wifi: ConnectionSetting.on,
+            bluetooth: ConnectionSetting.unknown,
+            usbDebugging: UsbDebuggingSetting.unknown,
+          );
+        await mount(tester, service, locked: false, scale: 2);
+        await _reachPreparation(tester);
+        expectCompleteRadioLabels(tester);
+        expect(checkRow(tester, 'Disconnect from all networks').value, 'Wi-Fi');
+        expect(
+          checkRow(tester, 'Turn off Location Services & Bluetooth').value,
+          'Check manually',
+        );
+        final settings = vaultControl(VaultSemanticIds.actionOpenSettings);
+        await tester.ensureVisible(settings);
+        await tester.pumpAndSettle();
+        await tester.tap(settings);
+        await tester.pumpAndSettle();
+        expect(service.targets, [ConnectionSettingsTarget.connections]);
+        await _confirmAndCheck(tester);
+        expect(find.text('Continue anyway'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+    for (final brightness in Brightness.values) {
+      for (final observation in [
+        quietConnections,
+        const ConnectionObservation.unknown(ConnectionSupport.observed),
+        ConnectionObservation.fromNative({
+          'version': 2,
+          'locationServices': 'off',
+          'support': 'observed',
+          'airplaneMode': 'off',
+          'wifi': 'on',
+          'bluetooth': 'on',
+          'usbDebugging': 'on',
+        }),
+      ]) {
+        testWidgets(
+          'preparation distinguishes observed and unknown ${brightness.name}/${observation.airplaneMode.name}',
+          (tester) async {
+            final semantics = tester.ensureSemantics();
+            try {
+              await mount(
+                tester,
+                ConnectionFake()..result = observation,
+                locked: false,
+                brightness: brightness,
+              );
+              await _reachPreparation(tester);
+              expectCompleteRadioLabels(tester);
+              final network = checkRow(tester, 'Disconnect from all networks');
+              final sensors = checkRow(
+                tester,
+                'Turn off Location Services & Bluetooth',
+              );
+              expect(network.value, switch (observation.wifi) {
+                ConnectionSetting.on => 'Wi-Fi',
+                ConnectionSetting.off => 'Off',
+                ConnectionSetting.unknown => 'Check manually',
+              });
+              expect(
+                sensors.value,
+                observation.bluetooth == ConnectionSetting.on
+                    ? 'On'
+                    : observation.bluetooth == ConnectionSetting.off &&
+                          observation.locationServices == ConnectionSetting.off
+                    ? 'Off'
+                    : 'Check manually',
+              );
+              expect(
+                find.text('Turn off USB debugging before signing.'),
+                findsNothing,
+              );
+              expect(tester.takeException(), isNull);
+            } finally {
+              semantics.dispose();
+            }
+          },
+        );
+      }
+    }
+    testWidgets(
+      'iOS preparation makes no observed radio claim and offers Control Center advice',
+      (tester) async {
+        final service = ConnectionFake()
+          ..support = ConnectionSupport.staticOnly;
+        await mount(tester, service, locked: false);
+        await _reachPreparation(tester);
+        expectCompleteRadioLabels(tester);
+        expect(find.text('On'), findsNothing);
+        expect(find.text('Off'), findsNothing);
+        expect(
+          checkRow(tester, 'Disconnect from all networks').value,
+          'Check manually',
+        );
+        expect(
+          checkRow(tester, 'Turn off Location Services & Bluetooth').value,
+          'Check manually',
+        );
+        expect(vaultControl(VaultSemanticIds.actionOpenSettings), findsNothing);
+        expect(service.opens, 0);
+        expect(service.reads, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+    for (final brightness in Brightness.values) {
+      for (final size in [const Size(390, 844), const Size(375, 667)]) {
+        testWidgets(
+          'preparation keeps draft spacing and a fixed dock $size/$brightness',
+          (tester) async {
+            tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+            tester.view.viewPadding = const FakeViewPadding(
+              top: 47,
+              bottom: 34,
+            );
+            addTearDown(tester.view.resetPadding);
+            addTearDown(tester.view.resetViewPadding);
+            await mount(
+              tester,
+              ConnectionFake()..result = quietConnections,
+              locked: false,
+              size: size,
+              brightness: brightness,
+            );
+            await _reachPreparation(tester);
+            final action = vaultControl(VaultSemanticIds.setupCheckProtection);
+            final before = tester.getRect(action);
+            expect(before.height, greaterThanOrEqualTo(50));
+            expectCompleteRadioLabels(tester);
+            final scroll = find.byType(Scrollable).first;
+            final heading = tester.getRect(find.text('Prepare this phone'));
+            final firstLabel = find.text('Set a phone passcode');
+            final firstSemantics = find.bySemanticsLabel(
+              'Set a phone passcode',
+            );
+            expect(firstSemantics, findsOneWidget);
+            expect(
+              tester.getSemantics(firstSemantics).label,
+              'Set a phone passcode',
+            );
+            expect(
+              tester.getRect(firstLabel).top,
+              greaterThan(heading.bottom + 24),
+            );
+            final paper = find.text('Have pen and paper');
+            await tester.scrollUntilVisible(paper, 200, scrollable: scroll);
+            await tester.pumpAndSettle();
+            expect(paper.hitTestable(), findsOneWidget);
+            expect(tester.getRect(action), before);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+
+    testWidgets(
+      'late settings result updates Home without D22 inventory or owner replacement',
+      (tester) async {
+        final pending = Completer<ConnectionObservation>();
+        final service = ConnectionFake()..onRead = () => pending.future;
+        final vault = await mount(tester, service);
+        final inspections = vault.inspections;
+        final app = tester
+            .widget<HomeScreen>(find.byType(HomeScreen))
+            .controller;
+        final requests = app.requests;
+        expect(
+          find.text('Some connection settings could not be checked.'),
+          findsNothing,
+        );
+        pending.complete(quietConnections);
+        await tester.pumpAndSettle();
+        expect(find.text('Open connection settings'), findsNothing);
+        expect(vault.inspections, inspections);
+        expect(vault.authenticatedInspections, 1);
+        expect(app.requests, same(requests));
+        expect(service.reads, 1);
+        expect(app.stage, AppStage.shell);
+      },
+    );
+
+    for (final viewport in captureViewports) {
+      for (final scenario in [
+        'connection-home',
+        'connection-prepare-android',
+        'connection-prepare-android-neutral',
+        'connection-prepare-ios',
+      ]) {
+        testWidgets('$scenario fits ${viewport.name}', (tester) async {
+          final service = ConnectionFake()
+            ..result = ConnectionObservation.fromNative({
+              'version': 2,
+              'locationServices': 'off',
+              'support': 'observed',
+              'airplaneMode': 'off',
+              'wifi': 'on',
+              'bluetooth': 'on',
+              'usbDebugging': 'on',
+            });
+          if (scenario.endsWith('ios')) {
+            service.support = ConnectionSupport.staticOnly;
+          } else if (scenario.endsWith('neutral')) {
+            service.result = quietConnections;
+          }
+          final boundary = GlobalKey();
+          final home = scenario == 'connection-home';
+          await mount(
+            tester,
+            service,
+            locked: home,
+            size: viewport.size,
+            scale: viewport.textScale,
+            brightness: viewport.brightness,
+            boundaryKey: boundary,
+          );
+          if (!home) {
+            await tester.scrollUntilVisible(
+              vaultControl(VaultSemanticIds.setupCreate).hitTestable(),
+              160,
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Continue'));
+            await tester.pumpAndSettle();
+          }
+          final action = home ? 'Scan request' : 'Check this phone';
+          if (home) {
+            await tester.ensureVisible(
+              vaultControl(VaultSemanticIds.actionScanRequest),
+            );
+            await tester.pumpAndSettle();
+          }
+          expect(find.text(action).hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          if (const bool.fromEnvironment('VAULT_CONNECTION_CAPTURES')) {
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: scenario,
+              viewport: viewport,
+              primaryControls: [action],
+            );
+            if (!home && !scenario.endsWith('ios')) {
+              await tester.scrollUntilVisible(
+                find.bySemanticsLabel('Wi-Fi').hitTestable(),
+                180,
+              );
+              await tester.pumpAndSettle();
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario: '$scenario-settings',
+                viewport: viewport,
+                primaryControls: [action],
+              );
+            }
+          }
+        });
+      }
+    }
+  });
+}
+
+void _homeEntryRouteTests() {
+  group('Home private entry motion', () {
+    Future<
+      ({
+        AppController app,
+        RecordingUnifiedScanService service,
+        List<String> mounts,
+      })
+    >
+    mount(
+      WidgetTester tester, {
+      bool reduced = false,
+      RequestCamera? camera,
+    }) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          FakeAccessibilityFeatures(disableAnimations: reduced);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final signer = _controller(ProductNative());
+      final service = RecordingUnifiedScanService(timed: false);
+      final mounts = <String>[];
+      await tester.pumpWidget(
+        VaultApp(
+          controller: signer,
+          accountService: RecordingAccountService(),
+          connectionStateService: ConnectionFake(),
+          passphraseService: PassphraseFake(),
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+          unifiedScanService: service,
+          unifiedCameraService: camera ?? RequestCamera(),
+          cameraBuilder: (handle, _) {
+            mounts.add(handle);
+            return const ColoredBox(
+              key: ValueKey('mounted-test-camera'),
+              color: Colors.blueGrey,
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      final app = tester
+          .widget<ProductShell>(find.byType(ProductShell))
+          .controller;
+      expect(app.stage, AppStage.shell);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        signer.dispose();
+        await service.dispose();
+      });
+      return (app: app, service: service, mounts: mounts);
+    }
+
+    for (final action in [
+      VaultSemanticIds.actionScanRequest,
+      VaultSemanticIds.homeShowMyAddress,
+    ]) {
+      testWidgets(
+        '$action delays camera only until the scan card entry finishes',
+        (tester) async {
+          final fixture = await mount(tester);
+          final control = vaultControl(action);
+          await tester.ensureVisible(control);
+          await tester.pumpAndSettle();
+          await tester.tap(control);
+          if (action == VaultSemanticIds.homeShowMyAddress) {
+            await tester.pumpAndSettle();
+            await tester.tap(
+              vaultControl(VaultSemanticIds.homeCheckReceiveAddress),
+            );
+          }
+          await tester.pump();
+          await tester.pump();
+          expect(fixture.app.stage, AppStage.unifiedScan);
+          expect(fixture.service.starts, hasLength(1));
+          expect(fixture.mounts, isEmpty);
+          expect(
+            find.byKey(const ValueKey('scan-entry-camera-placeholder')),
+            findsOneWidget,
+          );
+          final page = tester.getRect(find.byType(UnifiedScanScreen));
+          final frame = find.byKey(const ValueKey('scan-modal-card'));
+          final initial = tester.getTopLeft(frame);
+          await tester.pump(const Duration(milliseconds: 110));
+          expect(tester.getTopLeft(frame).dx, initial.dx);
+          expect(tester.getTopLeft(frame).dy, lessThan(initial.dy));
+          expect(tester.getRect(find.byType(UnifiedScanScreen)), page);
+          expect(fixture.mounts, isEmpty);
+          fixture.app.notifyListeners();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 110));
+          expect(fixture.mounts, hasLength(1));
+          expect(
+            find.byKey(const ValueKey('mounted-test-camera')),
+            findsOneWidget,
+          );
+          final opacity = tester.widget<Opacity>(
+            find
+                .ancestor(
+                  of: find.byKey(const ValueKey('mounted-test-camera')),
+                  matching: find.byType(Opacity),
+                )
+                .first,
+          );
+          expect(opacity.opacity, 1);
+          final closing = fixture.app.closeUnifiedScan();
+          await tester.pumpAndSettle();
+          await closing;
+          expect(fixture.app.stage, AppStage.shell);
+          expect(fixture.service.cancellations, hasLength(1));
+        },
+      );
+    }
+
+    for (final input in [
+      'close',
+      'iOS edge',
+      'Android Back',
+      'Android predictive',
+    ]) {
+      testWidgets(
+        '$input retires the exact admitted scan before returning Home',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = input == 'iOS edge'
+              ? TargetPlatform.iOS
+              : TargetPlatform.android;
+          try {
+            final fixture = await mount(tester);
+            await fixture.app.openUnifiedScan();
+            await tester.pumpAndSettle();
+            expect(fixture.service.starts, hasLength(1));
+            expect(fixture.mounts, hasLength(1));
+            switch (input) {
+              case 'close':
+                await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+              case 'iOS edge':
+                await tester.dragFrom(
+                  const Offset(6, 300),
+                  const Offset(180, 0),
+                );
+              case 'Android Back':
+                await tester.binding.handlePopRoute();
+              case 'Android predictive':
+                await tester.binding.defaultBinaryMessenger
+                    .handlePlatformMessage(
+                      SystemChannels.backGesture.name,
+                      const StandardMethodCodec().encodeMethodCall(
+                        const MethodCall('commitBackGesture'),
+                      ),
+                      null,
+                    );
+            }
+            await tester.pumpAndSettle();
+            expect(fixture.service.cancellations, hasLength(1));
+            expect(fixture.app.stage, AppStage.shell);
+            expect(find.byType(UnifiedScanScreen), findsNothing);
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        },
+      );
+    }
+
+    testWidgets('Connect enters without translating its consent or QR area', (
+      tester,
+    ) async {
+      final fixture = await mount(tester);
+      final control = vaultControl(VaultSemanticIds.homeConnectWallet);
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pump();
+      expect(fixture.app.stage, AppStage.accountReveal);
+      final target = vaultControl(VaultSemanticIds.accountExportApprove);
+      final start = tester.getTopLeft(target);
+      expect(find.byType(QrFramePlayer), findsNothing);
+      expect(fixture.app.accountDisplay, isNull);
+      await tester.pump(const Duration(milliseconds: 110));
+      expect(tester.getTopLeft(target), start);
+      await tester.pump(const Duration(milliseconds: 110));
+      expect(tester.getTopLeft(target), start);
+      expect(fixture.mounts, isEmpty);
+    });
+
+    testWidgets(
+      'quick X before220ms closes the admitted owner without mounting a camera',
+      (tester) async {
+        final fixture = await mount(tester);
+        await fixture.app.openUnifiedScan();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+        await tester.pumpAndSettle();
+        expect(fixture.app.stage, AppStage.shell);
+        expect(fixture.service.cancellations, hasLength(1));
+        expect(fixture.mounts, isEmpty);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(fixture.mounts, isEmpty);
+        expect(find.byType(UnifiedScanScreen), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'pending permission keeps the entry card static and cancels without a view',
+      (tester) async {
+        final permission = Completer<bool>();
+        final camera = RequestCamera()..onPermission = () => permission.future;
+        final fixture = await mount(tester, camera: camera);
+        final opening = fixture.app.openUnifiedScan();
+        await tester.pump();
+        final card = find.byKey(
+          const ValueKey('scan-entry-camera-placeholder'),
+        );
+        expect(tester.widget<ColoredBox>(card).color, Colors.black);
+        await tester.pump(const Duration(milliseconds: 110));
+        expect(card, findsOneWidget);
+        expect(fixture.service.starts, isEmpty);
+        await fixture.app.closeUnifiedScan();
+        permission.complete(true);
+        await opening;
+        await tester.pumpAndSettle();
+        expect(fixture.app.stage, AppStage.shell);
+        expect(fixture.service.starts, isEmpty);
+        expect(fixture.mounts, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'reduced motion fades the card without travel before mounting',
+      (tester) async {
+        final fixture = await mount(tester, reduced: true);
+        await fixture.app.openUnifiedScan();
+        await tester.pump();
+        await tester.pump();
+        final card = find.byKey(const ValueKey('scan-modal-card'));
+        final rectangle = tester.getRect(card);
+        expect(fixture.mounts, isEmpty);
+        expect(
+          find.byKey(const ValueKey('scan-entry-camera-placeholder')),
+          findsOneWidget,
+        );
+        await tester.pump(const Duration(milliseconds: 110));
+        expect(tester.getRect(card), rectangle);
+        expect(fixture.mounts, isEmpty);
+        await tester.pump(const Duration(milliseconds: 110));
+        expect(tester.getRect(card), rectangle);
+        expect(fixture.mounts, hasLength(1));
+        expect(
+          VaultPageTransition.entryCompleteOf(
+            tester.element(find.byType(UnifiedScanScreen)),
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'background during entry cannot later mount the cancelled camera',
+      (tester) async {
+        final fixture = await mount(tester);
+        await fixture.app.openUnifiedScan();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 70));
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump();
+        expect(fixture.mounts, isEmpty);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(fixture.mounts, isEmpty);
+        expect(fixture.app.stage, AppStage.shell);
+        expect(fixture.service.cancellations, hasLength(1));
+      },
+    );
+  });
+}
