@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Host regressions for the fail-closed signing UI execution gate."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+
+ROOT = Path(__file__).resolve().parents[1]
+GATE = runpy.run_path(str(ROOT / "scripts/verify-signing-ui-gate.py"))
+GateError = GATE["GateError"]
+
+
+class SigningUiGateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        _, cls.cases = GATE["load_manifest"](ROOT / "scripts/signing-ui-cases.json")
+        cls.case = cls.cases["ios-ordinary-completion"]
+        cls.invocation = cls.case["invocations"][0]
+
+    def setUp(self):
+        self.identity = {"head": "1" * 40, "tree": "2" * 40,
+                         "filesSha256": "3" * 64, "dirty": False}
+        self.result = {
+            "schema": "vizor.signing-ui-result.v1", "caseId": self.case["id"],
+            "invocationId": self.invocation["id"], "platform": self.case["platform"],
+            "flow": self.case["flow"], "testId": self.invocation["testId"],
+            "source": copy.deepcopy(self.identity),
+            "build": {"source": copy.deepcopy(self.identity), "appSha256": "4" * 64,
+                      "testArtifactSha256": "5" * 64},
+            "execution": {
+                "phase": "ui-test", "selectedTestId": self.invocation["testId"],
+                "result": "Passed", "counts": {
+                    "total": 1, "executed": 1, "passed": 1, "failed": 0,
+                    "skipped": 0, "notRun": 0, "expectedFailures": 0,
+                },
+            },
+            "completion": {"observed": True, "label": self.invocation["completion"],
+                           "evidenceSha256": "6" * 64, "installedArtifactsSha256": "8" * 64,
+                           "nativeFinalHome": {
+                               "source": "NativeBridge.signingRounds.hasOwner",
+                               "witness": "post-done-home", "canonicalOwnerPresent": False,
+                               "observations": 1, "unifiedOwnerPresent": False, "unifiedPassivePresent": False}},
+            "originalPczt": {"required": True, "verified": True,
+                             "verifier": "existing-original-pczt-verifier",
+                             "receiptSha256": "7" * 64},
+        }
+
+    def assert_result_fails(self, mutate):
+        result = copy.deepcopy(self.result)
+        mutate(result)
+        with self.assertRaises(GateError):
+            GATE["validate_result"](result, self.case, self.invocation, self.identity)
+
+    def ios_adapter_receipt(self, case, output=Path("/tmp/output")):
+        return {
+            "schema": "vizor.signing-ui-adapter-receipt.v1", "caseId": case["id"],
+            "source": copy.deepcopy(self.identity), "manifestSha256": "8" * 64,
+            "resourceManifestSha256": "9" * 64,
+            "resourceOwner": "expected-owner", "runId": "run-id",
+            "build": {
+                "source": copy.deepcopy(self.identity), "command": ["xcodebuild"],
+                "exitCode": 0, "startedNs": 1, "finishedNs": 2,
+                "logSha256": "4" * 64, "appSha256": "5" * 64,
+                "testArtifactSha256": "6" * 64, "xctestrunSha256": "7" * 64,
+                "verifierSha256": "8" * 64,
+                "signatures": {
+                    "app": {"bundleSha256": "5" * 64, "verifySha256": "1" * 64,
+                            "displaySha256": "2" * 64, "entitlements": {"state": "present", "plistSha256": "3" * 64,
+                                "fileExtractionExitCode": 0, "fileExtractionLogSha256": "4" * 64}},
+                    "uiRunner": {"bundleSha256": "6" * 64, "verifySha256": "1" * 64,
+                                 "displaySha256": "2" * 64, "entitlements": {"state": "present", "plistSha256": "3" * 64,
+                                "fileExtractionExitCode": 0, "fileExtractionLogSha256": "4" * 64}},
+                    "uiTest": {"bundleSha256": "4" * 64, "verifySha256": "1" * 64,
+                               "displaySha256": "2" * 64, "entitlements": {"state": "present", "plistSha256": "3" * 64,
+                                "fileExtractionExitCode": 0, "fileExtractionLogSha256": "4" * 64}},
+                },
+            },
+            "invocations": [{
+                "id": item["id"], "nonce": "nonce", "command": ["xcodebuild"],
+                "exitCode": 0, "startedNs": 3, "finishedNs": 4,
+                "xctestrunSha256": "9" * 64, "testLogSha256": "a" * 64,
+                "installedArtifactsSha256": "b" * 64,
+                "resultPath": str((output / item["id"] / "result.json").absolute()),
+                "resultSha256": "b" * 64,
+            } for item in case["invocations"]],
+        }
+
+    def adapter_arguments(self, case):
+        if case["platform"] == "ios":
+            return ["--destination", "platform=iOS Simulator,id=simulator",
+                    "--resource-manifest", "/tmp/resources.json",
+                    "--resource-owner", "expected-owner",
+                    "--derived-data", "/tmp/derived"]
+        return ["--resource-manifest", "/tmp/resources.json",
+                "--resource-owner", "expected-owner",
+                "--serial", "emulator-5582", "--avd", "owned-avd"]
+
+    def test_manifest_has_six_semantic_cases_and_eight_invocations(self):
+        self.assertEqual(set(self.cases), GATE["CASE_IDS"])
+        self.assertEqual(sum(len(case["invocations"]) for case in self.cases.values()), 8)
+        for platform in ("android", "ios"):
+            ids = {item["id"] for item in self.cases[f"{platform}-voting-completion"]["invocations"]}
+            self.assertEqual(ids, {"voting-single", "voting-multi"})
+
+    def test_run_case_cli_delimiter_does_not_reach_the_fixed_adapter(self):
+        observed = []
+
+        def capture(args, case):
+            command = GATE["adapter_command"](case, args.adapter_output, args.adapter_arguments)
+            observed.append(command)
+
+        arguments = [
+            "verify-signing-ui-gate.py", "run-case", "--case", self.case["id"],
+            "--adapter-output", "/tmp/unused-adapter", "--output", "/tmp/unused-receipts",
+            "--", *self.adapter_arguments(self.case),
+        ]
+        with mock.patch.object(sys, "argv", arguments), mock.patch.dict(
+            GATE["main"].__globals__, {"run_case": capture}
+        ):
+            self.assertEqual(GATE["main"](), 0)
+        self.assertEqual(len(observed), 1)
+        self.assertNotIn("--", observed[0])
+
+    def test_ios_batch_selects_the_terminal_continuation_case(self):
+        batch = self.cases["ios-batch-completion"]
+        self.assertIs(batch["implemented"], True)
+        self.assertEqual(batch["invocations"][0]["id"], "continuation")
+        self.assertEqual(
+            batch["invocations"][0]["testId"],
+            "RunnerAppUITests/AppFlowUITests/testCanonicalSigningRoundTwoRoundContinuation",
+        )
+
+    def test_valid_exact_result_passes(self):
+        GATE["validate_result"](self.result, self.case, self.invocation, self.identity)
+
+    def test_wrong_source_and_build_binding_fail(self):
+        self.assert_result_fails(lambda result: result["source"].update(head="8" * 40))
+        self.assert_result_fails(lambda result: result["build"]["source"].update(tree="9" * 40))
+
+    def test_wrong_id_and_build_only_result_fail(self):
+        self.assert_result_fails(lambda result: result.update(invocationId="other"))
+        self.assert_result_fails(lambda result: result["execution"].update(selectedTestId="RunnerTests/meta"))
+        self.assert_result_fails(lambda result: result["execution"].update(phase="build"))
+
+    def test_missing_skipped_not_run_and_failed_stats_fail(self):
+        for field in ("skipped", "notRun", "failed"):
+            def mutate(result, field=field):
+                result["execution"]["counts"].update({field: 1, "passed": 0})
+            self.assert_result_fails(mutate)
+        self.assert_result_fails(lambda result: result["execution"]["counts"].update(total=0, executed=0, passed=0))
+        self.assert_result_fails(lambda result: result["execution"].update(result="Failed"))
+
+    def test_expected_failure_completion_and_pczt_fail_closed(self):
+        self.assert_result_fails(lambda result: result["execution"]["counts"].update(expectedFailures=1, passed=0))
+        self.assert_result_fails(lambda result: result["completion"].update(observed=False))
+        self.assert_result_fails(lambda result: result["originalPczt"].update(verified=False))
+
+    def test_ios_completion_rejects_missing_retained_or_noncanonical_owner_evidence(self):
+        self.assert_result_fails(lambda result: result["completion"].pop("nativeFinalHome"))
+        for key, values in {"canonicalOwnerPresent": [True, 0, "false", None],
+                            "unifiedOwnerPresent": [True, 0, "false", None],
+                            "unifiedPassivePresent": [True, 0, "false", None],
+                            "witness": ["setup"], "source": ["sharedSpends.hasOwner"],
+                            "observations": [0, 2, True]}.items():
+            for value in values:
+                self.assert_result_fails(
+                    lambda result, key=key, value=value:
+                    result["completion"]["nativeFinalHome"].update({key: value}))
+
+    def test_command_is_the_fixed_repository_adapter(self):
+        command = GATE["adapter_command"](
+            self.case, Path("/tmp/ios-output"), self.adapter_arguments(self.case))
+        self.assertEqual(command[1], str(ROOT / "scripts/signing-ui-ios.py"))
+        self.assertEqual(command[2:6], ["--case-id", self.case["id"],
+                                       "--output", "/tmp/ios-output"])
+
+    def test_run_arguments_cannot_override_or_nest_adapter_execution(self):
+        for arguments in (["--case-id", "other"], ["--case-id=other"],
+                          ["--output", "/tmp/other"], ["--output=/tmp/other"],
+                          ["--", "echo", "Passed"]):
+            with self.assertRaises(GateError):
+                GATE["adapter_command"](
+                    self.case, Path("/tmp/output"),
+                    self.adapter_arguments(self.case) + arguments)
+
+    def test_nonzero_build_and_test_execution_records_fail(self):
+        for label in ("build", "test"):
+            with self.assertRaises(GateError):
+                GATE["validate_execution_record"](
+                    {"exitCode": 1, "startedNs": 1, "finishedNs": 2}, label)
+
+    def test_signature_entitlements_require_explicit_observed_absence(self):
+        case = self.cases["ios-ordinary-completion"]
+        receipt = self.ios_adapter_receipt(case)
+        entitlements = {"state": "absent", "fileExtractionExitCode": 0,
+                        "fileExtractionLogSha256": "1" * 64, "stdoutExtractionExitCode": 0,
+                        "stdoutSha256": hashlib.sha256(b"").hexdigest(), "stdoutLogSha256": "2" * 64}
+        receipt["build"]["signatures"]["app"]["entitlements"] = entitlements
+        GATE["validate_adapter_receipt"](receipt, case, self.identity, Path("/tmp/output"))
+        for key, bad in (("state", "unknown"), ("stdoutSha256", "3" * 64),
+                         ("fileExtractionExitCode", 1), ("stdoutExtractionExitCode", False)):
+            changed = copy.deepcopy(receipt)
+            changed["build"]["signatures"]["app"]["entitlements"][key] = bad
+            with self.subTest(key=key), self.assertRaises(GateError):
+                GATE["validate_adapter_receipt"](changed, case, self.identity, Path("/tmp/output"))
+        changed = copy.deepcopy(receipt)
+        changed["build"]["signatures"]["app"]["entitlements"].pop("stdoutExtractionExitCode")
+        with self.assertRaises(GateError):
+            GATE["validate_adapter_receipt"](changed, case, self.identity, Path("/tmp/output"))
+
+    def test_receipt_rejects_missing_second_voting_invocation(self):
+        case = self.cases["ios-voting-completion"]
+        adapter_receipt = self.ios_adapter_receipt(case)
+        receipt = {
+            "schema": "vizor.signing-ui-execution-receipt.v1", "caseId": case["id"],
+            "source": self.identity, "manifestSha256": "8" * 64,
+            "adapter": {
+                "command": GATE["adapter_command"](
+                    case, Path("/tmp/output"), self.adapter_arguments(case)),
+                "exitCode": 0, "startedNs": 1, "finishedNs": 2,
+                "receiptSha256": hashlib.sha256(GATE["canonical"](adapter_receipt)).hexdigest(),
+                "receipt": adapter_receipt,
+            },
+            "invocations": [],
+        }
+        with self.assertRaises(GateError):
+            GATE["validate_receipt"](receipt, case, "8" * 64, self.identity)
+
+    def test_adapter_receipt_rejects_wrong_source_and_missing_invocation(self):
+        case = self.cases["ios-voting-completion"]
+        receipt = self.ios_adapter_receipt(case)
+        GATE["validate_adapter_receipt"](receipt, case, self.identity, Path("/tmp/output"))
+        wrong = copy.deepcopy(receipt)
+        wrong["source"]["head"] = "9" * 40
+        with self.assertRaises(GateError):
+            GATE["validate_adapter_receipt"](
+                wrong, case, self.identity, Path("/tmp/output"))
+        receipt["invocations"].pop()
+        with self.assertRaises(GateError):
+            GATE["validate_adapter_receipt"](
+                receipt, case, self.identity, Path("/tmp/output"))
+
+    def test_run_config_requires_exactly_six_distinct_cases(self):
+        configured = [
+            {"id": case_id, "adapterOutput": f"/tmp/{case_id}",
+             "arguments": self.adapter_arguments(self.cases[case_id])}
+            for case_id in sorted(self.cases)
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(json.dumps({"schema": "vizor.signing-ui-run-config.v1",
+                                        "cases": configured}))
+            self.assertEqual(len(GATE["load_run_config"](path, self.cases)), 6)
+            configured.pop()
+            path.write_text(json.dumps({"schema": "vizor.signing-ui-run-config.v1",
+                                        "cases": configured}))
+            with self.assertRaises(GateError):
+                GATE["load_run_config"](path, self.cases)
+
+    def test_manifest_rejects_a_missing_case(self):
+        manifest = json.loads((ROOT / "scripts/signing-ui-cases.json").read_text())
+        manifest["cases"].pop()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "manifest.json"
+            path.write_text(json.dumps(manifest))
+            with self.assertRaises(GateError):
+                GATE["load_manifest"](path)
+
+
+if __name__ == "__main__":
+    unittest.main()

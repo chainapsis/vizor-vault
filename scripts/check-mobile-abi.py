@@ -1,0 +1,725 @@
+#!/usr/bin/env python3
+"""Exercise the real host-built mobile C ABI with frozen synthetic bytes."""
+
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+CAP = 256 * 1024
+
+
+def canonical_cbor_head(data, offset, major):
+    if offset >= len(data):
+        raise AssertionError("truncated CBOR")
+    initial = data[offset]
+    if initial >> 5 != major:
+        raise AssertionError("unexpected CBOR major type")
+    additional = initial & 31
+    if additional < 24:
+        return additional, offset + 1
+    widths = {24: 1, 25: 2, 26: 4, 27: 8}
+    width = widths.get(additional)
+    if width is None or offset + 1 + width > len(data):
+        raise AssertionError("unsupported or truncated CBOR head")
+    value = int.from_bytes(data[offset + 1:offset + 1 + width], "big")
+    minimum = {1: 24, 2: 256, 4: 65536, 8: 4294967296}[width]
+    if value < minimum:
+        raise AssertionError("noncanonical CBOR integer")
+    return value, offset + 1 + width
+
+
+def decode_account_export(data):
+    length, offset = canonical_cbor_head(data, 0, 5)
+    assert 5 <= length <= 6
+    fields = {}
+    offsets = []
+    previous = 0
+    for _ in range(length):
+        key, offset = canonical_cbor_head(data, offset, 0)
+        assert key > previous and key in (2, 3, 4, 5, 6, 21)
+        previous = key
+        start = offset
+        major = {2: 0, 3: 0, 4: 2, 5: 3, 6: 2, 21: 3}[key]
+        value, offset = canonical_cbor_head(data, offset, major)
+        if major in (2, 3):
+            end = offset + value
+            if end > len(data):
+                raise AssertionError("truncated AccountExport field")
+            raw = data[offset:end]
+            value = raw.decode("utf-8") if major == 3 else raw
+            offset = end
+        fields[key] = value
+        offsets.append((start, offset))
+    assert offset == len(data)
+    assert set(range(2, 7)) <= fields.keys()
+    assert fields[2] in (1, 2) and fields[3] == 0
+    assert len(fields[4]) == 32 and len(fields[5].encode()) <= 1024
+    assert len(fields[6]) == 32
+    assert 21 not in fields or len(fields[21].encode()) <= 64
+    return fields, offsets
+
+
+class Buffer(ctypes.Structure):
+    _fields_ = [("data", ctypes.POINTER(ctypes.c_uint8)), ("len", ctypes.c_size_t)]
+
+
+class Token(ctypes.Structure):
+    _fields_ = [("bytes", ctypes.c_uint8 * 32)]
+
+
+class LeaseResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("lease", Token)]
+
+
+class QrLifetimeLeaseResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("lease", Token),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+
+
+class RoundScanResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("scan", Token),
+                ("unique_fragments", ctypes.c_uint32),
+                ("expected_fragments", ctypes.c_uint32),
+                ("lifetime_kind", ctypes.c_uint32),
+                ("remaining_ms", ctypes.c_uint32),
+                ("frame_state", ctypes.c_uint32)]
+
+
+class RoundHiddenResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("hidden", Token),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+
+
+class RoundResponseHandle(ctypes.Structure):
+    _fields_ = [("display", Token), ("acknowledgement", Token)]
+
+
+class RoundHiddenAckResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("outcome", ctypes.c_uint32),
+                ("review", Token), ("request_retire", Token), ("terminal_cancel", Token),
+                ("response", RoundResponseHandle), ("lifetime_kind", ctypes.c_uint32),
+                ("remaining_ms", ctypes.c_uint32)]
+
+
+class RoundReviewResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("review", Token),
+                ("review_binding", ctypes.c_uint8 * 32), ("review_json", Buffer),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+
+
+class RoundResponseResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("response", RoundResponseHandle),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+
+
+class RoundFrameResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("modules", Buffer),
+                ("index", ctypes.c_uint32), ("frame_count", ctypes.c_uint32),
+                ("side", ctypes.c_uint32), ("lifetime_kind", ctypes.c_uint32),
+                ("remaining_ms", ctypes.c_uint32)]
+
+
+class PhraseBeginResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("handle", Token)]
+
+
+class QrLifetimePolicyResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("lifetime_kind", ctypes.c_uint32),
+                ("revision", ctypes.c_uint64)]
+
+
+class ViewingInstallResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("install", Token)]
+
+
+class NetworkStateResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("network", ctypes.c_uint32),
+                ("epoch", ctypes.c_uint64)]
+
+
+class NetworkSwitchResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("token", Token),
+                ("requires_read", ctypes.c_uint32)]
+
+
+class FinishResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("response", Buffer)]
+
+
+class DisplayResult(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_uint32), ("display", Buffer),
+                ("lifetime_kind", ctypes.c_uint32), ("remaining_ms", ctypes.c_uint32)]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--library", type=Path)
+    parser.add_argument("--target-dir", type=Path)
+    parser.add_argument("--round-fixtures", type=Path, required=True)
+    args = parser.parse_args()
+    if args.library is not None and args.target_dir is not None:
+        parser.error("use either --library or --target-dir")
+    for name in ("mobile-abi.json", "mobile-response.cbor", "mobile-response-display.json"):
+        (ROOT / "artifacts" / name).unlink(missing_ok=True)
+    suffix = ".dylib" if sys.platform == "darwin" else ".so"
+    target_dir = args.target_dir
+    if target_dir is None and args.library is None:
+        configured = os.environ.get("CARGO_TARGET_DIR")
+        target_dir = Path(configured) if configured else ROOT / "target"
+    if target_dir is not None and not target_dir.is_absolute():
+        target_dir = ROOT / target_dir
+    library_path = args.library or target_dir / "debug" / ("libvault_mobile" + suffix)
+    library = ctypes.CDLL(str(library_path))
+    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
+    public_symbols = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
+    assert public_symbols
+    for symbol in sorted(public_symbols):
+        assert hasattr(library, symbol), f"declared native ABI missing: {symbol}"
+    for retired in ('vault_custody_challenge', 'vault_custody_check_confirmation', 'vault_custody_confirm'):
+        assert retired not in public_symbols and not hasattr(library, retired), retired
+    library.vault_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_mobile_call.restype = Buffer
+    library.vault_mobile_free.argtypes = [Buffer]
+    library.vault_mobile_free.restype = None
+    library.vault_qr_lifetime_policy.argtypes = []
+    library.vault_qr_lifetime_policy.restype = QrLifetimePolicyResult
+    library.vault_qr_lifetime_policy_set.argtypes = [ctypes.c_uint32]
+    library.vault_qr_lifetime_policy_set.restype = QrLifetimePolicyResult
+    assert ctypes.sizeof(QrLifetimePolicyResult) == 16
+    assert QrLifetimePolicyResult.revision.offset == 8
+    policy = library.vault_qr_lifetime_policy()
+    assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 1)
+    timed_policy = library.vault_qr_lifetime_policy_set(1)
+    assert (timed_policy.status, timed_policy.lifetime_kind, timed_policy.revision) == (0, 1, 2)
+    unchanged_policy = library.vault_qr_lifetime_policy_set(1)
+    assert unchanged_policy.revision == timed_policy.revision
+    invalid_policy = library.vault_qr_lifetime_policy_set(0)
+    assert (invalid_policy.status, invalid_policy.lifetime_kind, invalid_policy.revision) == (1, 0, 0)
+    policy = library.vault_qr_lifetime_policy_set(2)
+    assert (policy.status, policy.lifetime_kind, policy.revision) == (0, 2, 3)
+    library.vault_native_cancel_handle.argtypes = [Token]
+    library.vault_native_cancel_handle.restype = ctypes.c_uint32
+    for name in ("vault_custody_dictionary",):
+        getattr(library, name).argtypes = []
+        getattr(library, name).restype = FinishResult
+    library.vault_custody_create.argtypes = []
+    library.vault_custody_create.restype = LeaseResult
+    library.vault_custody_restore.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_custody_restore.restype = LeaseResult
+    library.vault_custody_complete_restore.argtypes = [Token]
+    library.vault_custody_complete_restore.restype = FinishResult
+    for name in ("vault_custody_words", "vault_custody_quiz_begin", "vault_custody_complete_creation"):
+        getattr(library, name).argtypes = [Token]
+        getattr(library, name).restype = FinishResult
+    library.vault_custody_quiz_choose.argtypes = [Token, ctypes.c_uint64, ctypes.c_uint8]
+    library.vault_custody_quiz_choose.restype = FinishResult
+    library.vault_custody_quiz_return.argtypes = [Token]
+    library.vault_custody_quiz_return.restype = ctypes.c_uint32
+    library.vault_custody_abort.argtypes = [Token]
+    library.vault_custody_abort.restype = ctypes.c_uint32
+    library.vault_custody_export_begin.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_custody_export_begin.restype = QrLifetimeLeaseResult
+    assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
+    assert QrLifetimeLeaseResult.lifetime_kind.offset == 36
+    assert ctypes.sizeof(RoundScanResult) == 56
+    assert RoundScanResult.frame_state.offset == 52
+    library.vault_unified_scan_begin.argtypes = []
+    library.vault_unified_scan_begin.restype = QrLifetimeLeaseResult
+    library.vault_unified_scan_adopt_address.argtypes = [
+        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_unified_scan_adopt_address.restype = QrLifetimeLeaseResult
+    library.vault_unified_scan_adopt_round.argtypes = [
+        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_unified_scan_adopt_round.restype = RoundScanResult
+    library.vault_custody_export_finish.argtypes = [Token]
+    library.vault_custody_export_finish.restype = FinishResult
+    library.vault_custody_export_cancel.argtypes = [Token]
+    library.vault_custody_export_cancel.restype = ctypes.c_uint32
+    library.vault_custody_validate.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_custody_validate.restype = ctypes.c_uint32
+    library.vault_viewing_install_begin.argtypes = []
+    library.vault_viewing_install_begin.restype = ViewingInstallResult
+    library.vault_custody_viewing_install_prepare.argtypes = [
+        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_custody_viewing_install_prepare.restype = ctypes.c_uint32
+    library.vault_viewing_install_commit.argtypes = [Token]
+    library.vault_viewing_install_commit.restype = ctypes.c_uint32
+    library.vault_viewing_install_cancel.argtypes = [Token]
+    library.vault_viewing_install_cancel.restype = ctypes.c_uint32
+    library.vault_viewing_invalidate.argtypes = []
+    library.vault_viewing_invalidate.restype = ctypes.c_uint32
+    library.vault_viewing_status.argtypes = []
+    library.vault_viewing_status.restype = ctypes.c_uint32
+    library.vault_network_state.argtypes = []
+    library.vault_network_state.restype = NetworkStateResult
+    library.vault_network_bind_current.argtypes = [
+        ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_network_bind_current.restype = ctypes.c_uint32
+    library.vault_network_switch_begin.argtypes = [
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_network_switch_begin.restype = NetworkSwitchResult
+    library.vault_network_switch_prepare.argtypes = [
+        Token, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
+    ]
+    library.vault_network_switch_prepare.restype = ctypes.c_uint32
+    library.vault_network_switch_commit.argtypes = [Token]
+    library.vault_network_switch_commit.restype = ctypes.c_uint32
+    assert ctypes.sizeof(NetworkStateResult) == 16
+    assert NetworkStateResult.epoch.offset == 8
+    assert ctypes.sizeof(NetworkSwitchResult) == 40
+    assert NetworkSwitchResult.requires_read.offset == 36
+    library.vault_address_scan_begin.argtypes = []
+    library.vault_address_scan_begin.restype = QrLifetimeLeaseResult
+    pointer = ctypes.POINTER(ctypes.c_uint8)
+    round_functions = {
+        "vault_custody_round_scan_begin": ([], RoundScanResult),
+        "vault_round_scan_frame": ([Token, pointer, ctypes.c_size_t], RoundScanResult),
+        "vault_round_camera_stopped": ([Token], RoundHiddenResult),
+        "vault_round_acknowledge_hidden": ([Token], RoundHiddenAckResult),
+        "vault_round_cancel_intake": ([Token], ctypes.c_uint32),
+        "vault_custody_round_review": ([Token], RoundReviewResult),
+        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
+        "vault_custody_round_finish": ([Token, pointer, ctypes.c_size_t], RoundResponseResult),
+        "vault_round_redisplay": ([RoundResponseHandle], DisplayResult),
+        "vault_round_response_frame": ([RoundResponseHandle, ctypes.c_uint32], RoundFrameResult),
+        "vault_round_terminal_cancel": ([Token], ctypes.c_uint32),
+    }
+    for name, (arguments, result) in round_functions.items():
+        function = getattr(library, name)
+        function.argtypes, function.restype = arguments, result
+    for retired in ("vault_native_begin", "vault_native_finish", "vault_spend_scan_begin",
+                    "vault_custody_begin_review_scan", "vault_unified_scan_adopt_spend"):
+        assert not hasattr(library, retired), retired
+    frames = json.loads((args.round_fixtures / "base-ordinary-ironwood/rounds/000-request-frames.json").read_text())["frames"]
+    assert 1 < len(frames) <= 180
+
+    def feed_round(scan):
+        result = None
+        for frame in frames:
+            source = (ctypes.c_uint8 * len(frame)).from_buffer_copy(frame.encode("ascii"))
+            result = library.vault_round_scan_frame(scan, source, len(source))
+        assert result is not None
+        return result
+
+    def take(result):
+        try:
+            if result.status == 0:
+                assert result.response.data and 0 < result.response.len <= CAP
+                return result.status, ctypes.string_at(result.response.data, result.response.len)
+            assert not result.response.data and result.response.len == 0
+            return result.status, b""
+        finally:
+            library.vault_mobile_free(result.response)
+
+    def secret_call(function, data, *prefix):
+        source = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+        try:
+            return function(*prefix, source, len(data))
+        finally:
+            ctypes.memset(source, 0, ctypes.sizeof(source))
+
+    def prepare_viewing(install, data):
+        # Model the native platform boundary: protected plaintext is erased
+        # before the staged viewing identity can be committed as process Ready.
+        source = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+        try:
+            return library.vault_custody_viewing_install_prepare(
+                install, source, len(data),
+            )
+        finally:
+            ctypes.memset(source, 0, ctypes.sizeof(source))
+
+    def call(command):
+        encoded = json.dumps(command, separators=(",", ":")).encode()
+        payload = (ctypes.c_uint8 * len(encoded)).from_buffer_copy(encoded)
+        response = library.vault_mobile_call(payload, len(encoded))
+        try:
+            assert response.data and 0 < response.len <= CAP
+            return json.loads(ctypes.string_at(response.data, response.len))
+        finally:
+            library.vault_mobile_free(response)
+
+    fixture = ROOT / "fixtures/native-vault"
+    command = {"op": "open", "account": (fixture / "account-export.cbor").read_bytes().hex(),
+               "request": (fixture / "request.cbor").read_bytes().hex()}
+    assert call({"op": "reset"}) == {"ok": True}
+    initial_network = library.vault_network_state()
+    assert (initial_network.status, initial_network.network, initial_network.epoch) == (0, 1, 1)
+    # Removed JSON admission commands must remain unreachable, even with
+    # otherwise valid public fixture data. Network admission is checked below
+    # through the real vault-derived viewing identity and native scan entry.
+    removed_commands = [command, {"op": "scanbegin", "account": command["account"]},
+                        {"op": "displayaccount", "account": command["account"]}]
+    for removed in removed_commands:
+        assert call(removed) == {"ok": False, "error": "invalid_json"}
+    word_bytes = bytes(46) + (102).to_bytes(2, "big")
+    status, dictionary = take(library.vault_custody_dictionary())
+    assert status == 0 and len(dictionary.splitlines()) == 2048
+    assert dictionary.splitlines()[0] == b"abandon" and dictionary.splitlines()[102] == b"art"
+    for data in (word_bytes[:47], word_bytes + b"\x00", b"\x08\x00" + word_bytes[2:], bytes(48)):
+        rejected = secret_call(library.vault_custody_restore, data)
+        assert rejected.status == 1 and bytes(rejected.lease.bytes) == bytes(32)
+    assert library.vault_custody_restore(None, 48).status == 1
+
+    def quiz(result, expected_outcome, expected_index, expected_attempts):
+        status, packet = take(result)
+        assert status == 0 and len(packet) == 22
+        assert tuple(packet[:4]) == (1, expected_outcome, expected_index, expected_attempts)
+        generation = int.from_bytes(packet[4:12], "big")
+        assert generation > 0
+        options = tuple(int.from_bytes(packet[12 + slot * 2:14 + slot * 2], "big") for slot in range(5))
+        if expected_outcome < 3:
+            assert all(0 <= word < 2048 for word in options)
+            assert len({dictionary.splitlines()[word][0] for word in options}) == 5
+        else:
+            assert not any(options)
+        return generation, options
+
+    def correct(words, index, options):
+        return options.index(int.from_bytes(words[index * 2:index * 2 + 2], "big"))
+
+    def confirmed_payload(generate=False):
+        result = library.vault_custody_create() if generate else secret_call(library.vault_custody_restore, word_bytes)
+        assert result.status == 0
+        token = result.lease
+        assert library.vault_custody_create().status == 4
+        pending_scan = library.vault_address_scan_begin()
+        assert pending_scan.status == 4 and not any(pending_scan.lease.bytes)
+        status, words = take(library.vault_custody_words(token))
+        assert status == 0 and len(words) == 48
+        if not generate:
+            assert words == word_bytes
+            assert take(library.vault_custody_quiz_begin(token)) == (3, b"")
+            status, payload = take(library.vault_custody_complete_restore(token))
+            assert status == 0 and len(payload) == 80
+            assert take(library.vault_custody_complete_restore(token)) == (6, b"")
+            return payload
+        assert take(library.vault_custody_complete_creation(token)) == (3, b"")
+        step, options = quiz(library.vault_custody_quiz_begin(token), 0, 0, 3)
+        assert take(library.vault_custody_quiz_begin(token)) == (3, b"")
+        assert take(library.vault_custody_quiz_choose(token, step, 5)) == (3, b"")
+        for remaining in (2, 1):
+            wrong_slot = (correct(words, 0, options) + 1) % 5
+            next_step, new_options = quiz(library.vault_custody_quiz_choose(token, step, wrong_slot), 2, 0, remaining)
+            assert next_step > step and len(set(options).intersection(new_options)) == 1
+            assert take(library.vault_custody_quiz_choose(token, step, wrong_slot)) == (3, b"")
+            step, options = next_step, new_options
+        for index in range(24):
+            assert take(library.vault_custody_complete_creation(token)) == (3, b"")
+            next_step, options = quiz(
+                library.vault_custody_quiz_choose(token, step, correct(words, index, options)),
+                4 if index == 23 else 1, min(23, index + 1), 1,
+            )
+            assert next_step > step
+            step = next_step
+        status, payload = take(library.vault_custody_complete_creation(token))
+        assert status == 0 and len(payload) == 80
+        assert take(library.vault_custody_words(token)) == (6, b"")
+        assert take(library.vault_custody_complete_creation(token)) == (6, b"")
+        return payload
+
+    payload = confirmed_payload()
+    original_payload = bytes(payload)
+    wrong_account_payload = confirmed_payload(generate=True)
+    exhausted = library.vault_custody_create()
+    assert exhausted.status == 0
+    token = exhausted.lease
+    status, words = take(library.vault_custody_words(token))
+    assert status == 0
+    step, options = quiz(library.vault_custody_quiz_begin(token), 0, 0, 3)
+    for remaining in (2, 1, 0):
+        slot = (correct(words, 0, options) + 1) % 5
+        step, options = quiz(
+            library.vault_custody_quiz_choose(token, step, slot),
+            2 if remaining else 3, 0, remaining,
+        )
+    assert take(library.vault_custody_quiz_choose(token, step, 0)) == (3, b"")
+    assert take(library.vault_custody_complete_creation(token)) == (3, b"")
+    assert take(library.vault_custody_quiz_begin(token)) == (3, b"")
+    assert library.vault_custody_quiz_return(token) == 0
+    assert take(library.vault_custody_words(token)) == (0, words)
+    replacement_step, _ = quiz(library.vault_custody_quiz_begin(token), 0, 0, 3)
+    assert replacement_step > step
+    assert take(library.vault_custody_quiz_choose(token, step, 0)) == (3, b"")
+    assert library.vault_custody_abort(token) == 0
+    replacement = library.vault_custody_create()
+    assert replacement.status == 0
+    assert take(library.vault_custody_quiz_choose(token, replacement_step, 0)) == (6, b"")
+    assert take(library.vault_custody_words(replacement.lease))[0] == 0
+    assert library.vault_custody_abort(replacement.lease) == 0
+    assert secret_call(library.vault_custody_validate, payload) == 0
+    assert library.vault_custody_validate(None, 80) == 1
+    for length in (0, 32, 64, 79, 81):
+        assert secret_call(library.vault_custody_validate, (payload + bytes(81))[:length]) == 1
+    fixture_export = (fixture / "account-export.cbor").read_bytes()
+    # Both synced sources use the current O+S+T export for this public seed.
+    assert hashlib.sha256(fixture_export).hexdigest() == (
+        "1f3a3f71eb50048c0ed641027d9b9a6d5d2924c3882122bf072605b16db43c4c"
+    )
+    expected_mobile_export = (
+        ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor"
+    ).read_bytes()
+    assert fixture_export == expected_mobile_export
+    export_intent = bytes([0xA5]) * 32
+    unavailable_export = secret_call(library.vault_custody_export_begin, export_intent, 1)
+    assert unavailable_export.status == 14 and bytes(unavailable_export.lease.bytes) == bytes(32)
+    export_viewing = library.vault_viewing_install_begin()
+    assert export_viewing.status == 0
+    assert prepare_viewing(export_viewing.install, payload) == 0
+    assert library.vault_viewing_install_commit(export_viewing.install) == 0
+    initial_network = library.vault_network_state()
+    assert (initial_network.status, initial_network.network) == (0, 1)
+    # Untrusted Testnet QR bytes cannot change the installed Mainnet selection.
+    wrong_network_scan = library.vault_custody_round_scan_begin()
+    assert wrong_network_scan.status == 0 and any(wrong_network_scan.scan.bytes)
+    assert feed_round(wrong_network_scan.scan).status == 11
+    after_rejection = library.vault_network_state()
+    assert (after_rejection.status, after_rejection.network, after_rejection.epoch) == (
+        initial_network.status, initial_network.network, initial_network.epoch,
+    )
+    generation = (ctypes.c_uint8 * 32).from_buffer_copy(bytes([1]) * 32)
+    assert library.vault_network_bind_current(generation, 32) == 0
+    switch = library.vault_network_switch_begin(2, generation, 32)
+    assert switch.status == 0 and switch.requires_read == 1
+    assert library.vault_network_switch_commit(switch.token) == 4
+    assert library.vault_network_state().network == 1
+    assert library.vault_network_state().epoch == initial_network.epoch
+    assert secret_call(library.vault_network_switch_prepare, payload, switch.token) == 0
+    assert library.vault_network_state().network == 1
+    assert library.vault_network_state().epoch == initial_network.epoch
+    assert library.vault_network_switch_commit(switch.token) == 0
+    assert library.vault_network_switch_commit(switch.token) == 6
+    selected_network = library.vault_network_state()
+    assert selected_network.status == 0 and selected_network.network == 2
+    assert selected_network.epoch == initial_network.epoch + 1
+    ctypes.memset(generation, 0, ctypes.sizeof(generation))
+
+    neutral = library.vault_unified_scan_begin()
+    assert neutral.status == 0 and any(neutral.lease.bytes)
+    rejected_round = library.vault_unified_scan_adopt_round(neutral.lease, None, 1)
+    assert rejected_round.status == 1 and not any(rejected_round.scan.bytes)
+    assert rejected_round.unique_fragments == rejected_round.expected_fragments == 0
+    assert rejected_round.lifetime_kind == rejected_round.remaining_ms == 0
+    assert rejected_round.frame_state == 0
+    assert library.vault_native_cancel_handle(neutral.lease) == 0
+
+    assert call({"op": "reset", "unexpected": True}) == {"ok": False, "error": "invalid_json"}
+    for operation in ("review", "scanframe", "cancel", "sign", "authorize", "seed", "recover"):
+        assert call({"op": operation}) == {"ok": False, "error": "invalid_json"}
+
+    def export_once():
+        reserved = secret_call(library.vault_custody_export_begin, export_intent, 1)
+        assert reserved.status == 0 and bytes(reserved.lease.bytes) != bytes(32)
+        assert (reserved.lifetime_kind, reserved.remaining_ms) == (2, 0)
+        try:
+            result = take(library.vault_custody_export_finish(reserved.lease))
+            assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
+            return result
+        finally:
+            assert library.vault_custody_export_cancel(reserved.lease) in (0, 5, 6)
+
+    export_status, mobile_export = export_once()
+    assert export_status == 0 and mobile_export == expected_mobile_export
+    mobile_fields, _ = decode_account_export(mobile_export)
+    expected_fields, _ = decode_account_export(expected_mobile_export)
+    assert mobile_fields == expected_fields
+    assert 1 not in mobile_fields and 20 not in mobile_fields
+    assert payload == original_payload
+    for index in (0, 8, 10, 11, 15, 16, 48, 79):
+        corrupted = bytearray(payload)
+        corrupted[index] ^= 1
+        assert secret_call(library.vault_custody_validate, corrupted) == 1
+        # Export no longer accepts protected bytes. Exercise their real admission
+        # boundary and prove a rejected replacement cannot alter the valid view.
+        rejected_install = library.vault_viewing_install_begin()
+        assert rejected_install.status == 0
+        assert prepare_viewing(rejected_install.install, corrupted) == 1
+        assert library.vault_viewing_install_cancel(rejected_install.install) == 0
+        assert library.vault_viewing_status() == 0
+        assert export_once() == (0, expected_mobile_export)
+        corrupted[:] = bytes(len(corrupted))
+    assert library.vault_viewing_invalidate() == 0
+    draft = secret_call(library.vault_custody_restore, word_bytes).lease
+    assert take(library.vault_custody_complete_creation(draft)) == (3, b"")
+    assert take(library.vault_custody_words(draft)) == (0, word_bytes)
+    status, restored = take(library.vault_custody_complete_restore(draft))
+    assert status == 0 and len(restored) == 80
+    assert take(library.vault_custody_words(draft)) == (6, b"")
+    draft = library.vault_custody_create().lease
+    assert call({"op":"reset"}) == {"ok":True}
+    newer = library.vault_custody_create().lease
+    assert library.vault_custody_abort(draft) == 6
+    assert take(library.vault_custody_words(newer))[0] == 0
+    assert library.vault_custody_abort(newer) == 0
+
+    assert library.vault_viewing_status() == 14
+    unavailable = library.vault_custody_round_scan_begin()
+    assert unavailable.status == 14 and bytes(unavailable.scan.bytes) == bytes(32)
+
+    staged = library.vault_viewing_install_begin()
+    assert staged.status == 0 and bytes(staged.install.bytes) != bytes(32)
+    assert library.vault_viewing_status() == 4
+    # A staged or prepared viewing install is a pending selection mutation;
+    # unlike the initial absent view above, request admission must stay pending.
+    unavailable = library.vault_custody_round_scan_begin()
+    assert unavailable.status == 4 and bytes(unavailable.scan.bytes) == bytes(32)
+    assert library.vault_custody_viewing_install_prepare(staged.install, None, 80) == 1
+    assert prepare_viewing(staged.install, payload[:79]) == 1
+    assert prepare_viewing(staged.install, payload) == 0
+    assert library.vault_viewing_status() == 4
+    unavailable = library.vault_custody_round_scan_begin()
+    assert unavailable.status == 4 and bytes(unavailable.scan.bytes) == bytes(32)
+    assert library.vault_viewing_install_commit(staged.install) == 0
+    assert library.vault_viewing_status() == 0
+    assert library.vault_viewing_install_commit(staged.install) == 15
+
+    cancelled = library.vault_viewing_install_begin()
+    assert cancelled.status == 0
+    assert prepare_viewing(cancelled.install, payload) == 0
+    assert library.vault_viewing_install_cancel(cancelled.install) == 0
+    assert library.vault_viewing_install_commit(cancelled.install) == 15
+    assert library.vault_viewing_install_cancel(cancelled.install) == 15
+    assert library.vault_viewing_status() == 0
+
+    invalidated = library.vault_viewing_install_begin()
+    assert invalidated.status == 0
+    assert prepare_viewing(invalidated.install, payload) == 0
+    assert library.vault_viewing_invalidate() == 0
+    assert library.vault_viewing_install_commit(invalidated.install) == 15
+    assert library.vault_viewing_status() == 14
+    unavailable = library.vault_custody_round_scan_begin()
+    assert unavailable.status == 14 and bytes(unavailable.scan.bytes) == bytes(32)
+
+    replacement = library.vault_viewing_install_begin()
+    assert replacement.status == 0
+    assert prepare_viewing(replacement.install, payload) == 0
+    assert library.vault_viewing_install_commit(replacement.install) == 0
+    assert library.vault_viewing_status() == 0
+
+    first = library.vault_custody_round_scan_begin()
+    assert first.status == 0 and any(first.scan.bytes)
+    rejected = library.vault_custody_round_scan_begin()
+    assert rejected.status == 4 and not any(rejected.scan.bytes)
+    assert library.vault_custody_create().status == 4
+    assert call({"op": "reset"}) == {"ok": False, "error": "session_pending"}
+    assert library.vault_round_cancel_intake(first.scan) == 0
+    second = library.vault_custody_round_scan_begin()
+    assert second.status == 0 and bytes(second.scan.bytes) != bytes(first.scan.bytes)
+    assert library.vault_round_cancel_intake(first.scan) == 2
+    assert library.vault_round_cancel_intake(second.scan) == 0
+
+    def review_round():
+        scan = library.vault_custody_round_scan_begin()
+        assert scan.status == 0
+        ready = feed_round(scan.scan)
+        assert ready.status == 0 and ready.frame_state == 3
+        stopped = library.vault_round_camera_stopped(scan.scan)
+        assert stopped.status == 0
+        acknowledged = library.vault_round_acknowledge_hidden(stopped.hidden)
+        assert acknowledged.status == 0 and acknowledged.outcome == 1
+        review = library.vault_custody_round_review(acknowledged.review)
+        try:
+            assert review.status == 0 and review.review_json.data and 0 < review.review_json.len <= CAP
+            value = json.loads(ctypes.string_at(review.review_json.data, review.review_json.len))
+            binding = bytes(review.review_binding)
+            assert value["review_binding"] == binding.hex()
+            assert value["profile"] == "signing_round_v1"
+        finally:
+            library.vault_mobile_free(review.review_json)
+        return acknowledged, binding
+
+    # The same native round ABI used on both platforms replaces the retired
+    # flat owner. Original-PCZT signature verification is also exercised by the
+    # round ABI Rust tests and the mandatory native signing-UI lane.
+    active, binding = review_round()
+    try:
+        wrong = bytearray(binding)
+        wrong[0] ^= 1
+        denied = secret_call(library.vault_round_approve, wrong, active.review)
+        assert denied.status == 3 and not any(denied.lease.bytes)
+        approved = secret_call(library.vault_round_approve, binding, active.review)
+        assert approved.status == 0 and any(approved.lease.bytes)
+        assert library.vault_custody_round_scan_begin().status == 4
+        wrong_lease = Token.from_buffer_copy(approved.lease)
+        wrong_lease.bytes[0] ^= 1
+        assert secret_call(library.vault_custody_round_finish, payload, wrong_lease).status == 6
+        for length in (0, 79, 81):
+            source = (ctypes.c_uint8 * max(80, length)).from_buffer_copy(payload + bytes(max(0, length - 80)))
+            try:
+                assert library.vault_custody_round_finish(approved.lease, source, length).status == 1
+            finally:
+                ctypes.memset(source, 0, len(source))
+        finished = secret_call(library.vault_custody_round_finish, payload, approved.lease)
+        assert finished.status == 0
+        assert secret_call(library.vault_custody_round_finish, payload, approved.lease).status == 6
+        displayed = library.vault_round_redisplay(finished.response)
+        try:
+            assert displayed.status == 0 and displayed.display.data and 0 < displayed.display.len <= CAP
+            metadata = json.loads(ctypes.string_at(displayed.display.data, displayed.display.len))
+            count = metadata["frameCount"]
+            assert 1 <= count <= 32 and metadata["maxSide"] <= 117
+            assert "frames" not in metadata
+        finally:
+            library.vault_mobile_free(displayed.display)
+        cycle_counts = [count]
+        for piece_size in (200, 100):
+            coarse = (metadata["canonicalBytes"] + piece_size - 1) // piece_size
+            if coarse > 128:
+                break
+            if coarse > cycle_counts[-1]:
+                cycle_counts.append(coarse)
+        assert len(cycle_counts) == 3
+        index = 0
+        for count in cycle_counts:
+            for _ in range(count):
+                frame = library.vault_round_response_frame(finished.response, index)
+                try:
+                    assert frame.status == 0 and frame.index == index and frame.frame_count == count
+                    assert 21 <= frame.side <= 117 and frame.side % 4 == 1
+                    assert frame.modules.data and frame.modules.len == frame.side ** 2
+                    assert set(ctypes.string_at(frame.modules.data, frame.modules.len)) <= {48, 49}
+                finally:
+                    library.vault_mobile_free(frame.modules)
+                index += 1
+        rejected = library.vault_round_response_frame(finished.response, index)
+        assert rejected.status == 1 and not rejected.modules.data and rejected.modules.len == 0
+    finally:
+        assert library.vault_round_terminal_cancel(active.terminal_cancel) == 0
+    assert library.vault_viewing_invalidate() == 0
+    assert library.vault_viewing_status() == 14
+
+    destination = ROOT / "artifacts/mobile-abi.json"
+    destination.parent.mkdir(exist_ok=True)
+    destination.write_text(json.dumps({
+        "result": "passed",
+        "librarySha256": hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),
+        "networkSetup": {"cold": "mainnet", "selected": "testnet", "requiresRead": 1,
+                         "epochBefore": initial_network.epoch, "epochAfter": selected_network.epoch},
+        "scope": "actual host C ABI, public BIP39 vault, canonical signing-round intake/approval/finish/frames; no OS storage or device execution",
+        "checks": ["retired flat exports absent and JSON commands rejected", "shared reset preserves live round",
+                   "selected network and exact epoch", "24-word checksum/range/length",
+                   "draft exclusion and exact challenge generations", "all 24 choices and cumulative misses with explicit retry",
+                   "canonical exact account export", "corrupt protected payload rejected",
+                   "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
+                   "camera stop then hidden ACK before review", "round exact binding and one-use finish",
+                   "bounded response metadata and native mutable frames with paired free"],
+    }, indent=2) + "\n")
+    print("Mobile C ABI: BIP39 custody, viewing/network boundaries and canonical round signing passed.")
+
+
+if __name__ == "__main__":
+    main()

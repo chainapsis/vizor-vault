@@ -70,7 +70,7 @@ The mandatory signing UI boundary is a separate six-case gate: Android and iOS
 ordinary, ordered-batch, and voting completion. A build, the signed Simulator
 `RunnerTests` suite, a catalog entry, a wrapper test, or a missing/skipped test
 does not satisfy it. Run it with `VAULT_SIGNING_UI_CONFIG=<run-config.json>
-VAULT_SIGNING_UI_RECEIPTS=<new-output-directory> bash scripts/verify-g2.sh
+VAULT_SIGNING_UI_RECEIPTS=<new-output-directory> bash scripts/verify.sh
 signing-ui`; this command executes the fixed adapters before evaluating their
 fresh receipts. A documented command is not evidence of a successful run.
 
