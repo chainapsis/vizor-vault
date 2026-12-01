@@ -6249,6 +6249,18 @@ final class AppFlowUITests: XCTestCase {
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
     if identifier == "vault.screen.review" { attachFirstScanProbe(reviewVisible: false) }
+    if identifier == "vault.screen.review", name.contains("testCanonicalSigningRound") {
+      // These tests restore the fixed public signing corpus. Keep the actual
+      // stalled surface without inferring a scan, policy or accessibility fault.
+      let screenshot = XCTAttachment(screenshot: app.screenshot())
+      screenshot.name = "missing-public-signing-review.png"
+      screenshot.lifetime = .keepAlways
+      add(screenshot)
+      let hierarchy = XCTAttachment(string: app.debugDescription)
+      hierarchy.name = "missing-public-signing-review.txt"
+      hierarchy.lifetime = .keepAlways
+      add(hierarchy)
+    }
     XCTFail("Missing UI identifier: \(identifier)")
   }
   private func showSettingsTopForCapture() {
