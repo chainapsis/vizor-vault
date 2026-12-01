@@ -172,7 +172,7 @@ def validate_fixture_root(root):
 
 def staged_fixture_root(value):
     root = require_real_directory(Path(value).absolute(), "Protocol-v1 staged root")
-    document = strict_json(regular_bytes(root / "protocol-v1-manifest.json", 512 * 1024))
+    document = json.loads(regular_bytes(root / "protocol-v1-manifest.json", 512 * 1024))
     runtime = document.get("families", {}).get("runtimeInputs") \
         if isinstance(document, dict) else None
     if (not isinstance(document, dict)
