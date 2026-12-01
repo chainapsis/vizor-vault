@@ -32,7 +32,7 @@ internal class E2EIntakeBudgetInput private constructor(
             check(manifest.getString("schema") == "seal.intake-budget-fixtures.v1")
             check(manifest.getBoolean("syntheticOnly"))
             check(manifest.getString("sourceCase") == "test-immediate-17")
-            check(manifest.getString("requestSha256") == "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3")
+            check(manifest.getString("requestSha256") == "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500")
             val cases = manifest.getJSONArray("failureCases")
             check((0 until cases.length()).map { cases.getJSONObject(it).getString("id") } == failureIds)
             val expected = if (recovery) manifest.getJSONObject("recovery") else
@@ -49,8 +49,10 @@ internal class E2EIntakeBudgetInput private constructor(
             val fragments = List(seeds.length()) { index ->
                 seeds.getString(index).also { frame ->
                     check(frame.isNotEmpty() && frame.all { it.code < 128 })
-                    if (!recovery && failureId == "decoded-ascii-limit") check(frame == "x".repeat(4097))
-                    else check(frame.length <= 4096 && CameraFramePolicy.fragmentError(frame) == null)
+                    if (!recovery && failureId == "decoded-ascii-limit") {
+                        val prefix = "ur:vv-sign-request/"
+                        check(frame == prefix + "x".repeat(4097 - prefix.length))
+                    } else check(frame.length <= 4096 && CameraFramePolicy.fragmentError(frame) == null)
                 }
             }
             val indexes = carrier.getJSONArray("schedule")
