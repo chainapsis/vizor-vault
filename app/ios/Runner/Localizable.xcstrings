@@ -1,0 +1,1473 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "native_multi_wallet_pin_wait_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From the 6th wrong PIN, the wait grows: 1, 5, 15, then 60 minutes. Vault never erases itself."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_unlock_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each PIN opens its own vault (up to 5)."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_numbered_wallet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault %ld"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_named_phrase_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To show the secret passphrase for %@."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_sign_payment_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To sign %@ to %@."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_phrase_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To show the secret passphrase for this vault."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_sign_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To sign this request."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_authorize_prompt": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter your PIN"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_unlock_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a vault’s PIN"
+          }
+        }
+      }
+    },
+    "native_recovery_step_backup": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back up"
+          }
+        }
+      }
+    },
+    "native_recovery_step_lock": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock"
+          }
+        }
+      }
+    },
+    "native_recovery_step_progress": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Step %d of %d: %@"
+          }
+        }
+      }
+    },
+    "native_recovery_setup_show_words": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show words"
+          }
+        }
+      }
+    },
+    "native_recovery_setup_phrase_notice": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never type these words into another phone or app."
+          }
+        }
+      }
+    },
+    "native_recovery_restore_phrase_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter your secret passphrase"
+          }
+        }
+      }
+    },
+    "native_recovery_restore_phrase_instruction": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter your 24 words in order."
+          }
+        }
+      }
+    },
+    "native_recovery_setup_phrase_paper": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write these 24 words on paper, in order."
+          }
+        }
+      }
+    },
+    "native_recovery_setup_phrase_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Secret Passphrase"
+          }
+        }
+      }
+    },
+    "native_recovery_quiz_select": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select word %d"
+          }
+        }
+      }
+    },
+    "native_recovery_quiz_instructions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find it on your paper.\nAfter 3 wrong picks, the check restarts."
+          }
+        }
+      }
+    },
+    "native_recovery_quiz_one_try": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 wrong pick left"
+          }
+        }
+      }
+    },
+    "native_recovery_quiz_tries": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d wrong picks left"
+          }
+        }
+      }
+    },
+    "native_recovery_quiz_check_paper": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your paper"
+          }
+        }
+      }
+    },
+    "native_recovery_quiz_check_paper_body": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1."
+          }
+        }
+      }
+    },
+    "native_recovery_quiz_show_words": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show my words"
+          }
+        }
+      }
+    },
+    "native_cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
+    "native_wallet_lock_unconfirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close and reopen this app before another protected action."
+          }
+        }
+      }
+    },
+    "native_cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
+    "native_wallet_lock_unconfirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close and reopen this app before another protected action."
+          }
+        }
+      }
+    },
+    "native_close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        }
+      }
+    },
+    "native_common_checked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checked"
+          }
+        }
+      }
+    },
+    "native_common_unchecked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not checked"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_confirm_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the same 6 digits again."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_confirm_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm PIN"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_default_wallet_name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Account 0"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_delete_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This removes %@ from this phone. Other passcodes won’t work here."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_delete_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter this vault’s passcode"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_delete_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove vault"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_duplicate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another vault on this phone opens with this PIN. Choose different digits."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_mismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That passcode didn’t open a vault."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_new_wallet_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New vault"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d of 6 digits entered"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_retry_countdown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again in %d:%02d"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_set_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter 6 digits for this vault."
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_set_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a PIN"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_unlock_prompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vizor Vault"
+          }
+        }
+      }
+    },
+    "native_multi_wallet_pin_unlock_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vizor Vault"
+          }
+        }
+      }
+    },
+    "native_passphrase_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your secret passphrase plus an extra word opens a separate hidden vault. This is a BIP39 passphrase, sometimes called the 25th word. Vizor Vault doesn't store the extra word."
+          }
+        }
+      }
+    },
+    "native_passphrase_confirmation_field": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter it again"
+          }
+        }
+      }
+    },
+    "native_passphrase_confirmation_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter it again"
+          }
+        }
+      }
+    },
+    "native_passphrase_field": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extra word"
+          }
+        }
+      }
+    },
+    "native_passphrase_finish_both": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish entering the extra word in both fields before continuing."
+          }
+        }
+      }
+    },
+    "native_passphrase_finish_typing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish typing before continuing."
+          }
+        }
+      }
+    },
+    "native_passphrase_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extra word"
+          }
+        }
+      }
+    },
+    "native_passphrase_invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This extra word cannot be used. Enter it again."
+          }
+        }
+      }
+    },
+    "native_passphrase_mismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The entries do not match. Enter the extra word again."
+          }
+        }
+      }
+    },
+    "native_passphrase_open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        }
+      }
+    },
+    "native_passphrase_required": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter an extra word."
+          }
+        }
+      }
+    },
+    "native_passphrase_space_warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The extra word has a space at the start or end, or two spaces in a row. Spaces are part of the extra word."
+          }
+        }
+      }
+    },
+    "native_passphrase_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open hidden vault"
+          }
+        }
+      }
+    },
+    "native_passphrase_too_long": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This extra word is too long. Enter a shorter one."
+          }
+        }
+      }
+    },
+    "native_passphrase_too_long_retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This extra word is too long. Enter a shorter one."
+          }
+        }
+      }
+    },
+    "native_passphrase_typo_note": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Any extra word opens a vault. A typo opens an empty one."
+          }
+        }
+      }
+    },
+    "native_passphrase_unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The extra word could not be read."
+          }
+        }
+      }
+    },
+    "native_phrase_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done viewing"
+          }
+        }
+      }
+    },
+    "native_phrase_expiry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This screen closes automatically."
+          }
+        }
+      }
+    },
+    "native_phrase_hide": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide secret passphrase"
+          }
+        }
+      }
+    },
+    "native_phrase_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Secret Passphrase"
+          }
+        }
+      }
+    },
+    "native_phrase_voiceover_warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VoiceOver can read your secret passphrase aloud. Use a private space."
+          }
+        }
+      }
+    },
+    "native_phrase_warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anyone with these words can spend your funds. Keep them private and in order. Do not photograph or share this screen."
+          }
+        }
+      }
+    },
+    "native_recovery_all_words_entered": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All 24 words entered"
+          }
+        }
+      }
+    },
+    "native_recovery_backup_confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup confirmed"
+          }
+        }
+      }
+    },
+    "native_recovery_backup_confirmed_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Protect your vault on this device to finish setup. Keep your written backup somewhere safe."
+          }
+        }
+      }
+    },
+    "native_recovery_backup_not_confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backup not confirmed"
+          }
+        }
+      }
+    },
+    "native_recovery_confirm_backup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm backup"
+          }
+        }
+      }
+    },
+    "native_recovery_confirm_heading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter words"
+          }
+        }
+      }
+    },
+    "native_recovery_confirm_saved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "to confirm you’ve saved your Seed\u00a0Phrase"
+          }
+        }
+      }
+    },
+    "native_recovery_next_word": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next word — %@"
+          }
+        }
+      }
+    },
+    "native_recovery_seed_phrase_card": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret passphrase"
+          }
+        }
+      }
+    },
+    "native_recovery_confirm_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm backup"
+          }
+        }
+      }
+    },
+    "native_recovery_confirmation_exhausted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The words didn’t match after three attempts. This vault was not saved. Create a new vault to try again."
+          }
+        }
+      }
+    },
+    "native_recovery_confirmation_mismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The words don't match. Check your written words and try again."
+          }
+        }
+      }
+    },
+    "native_recovery_create_new_wallet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a new vault"
+          }
+        }
+      }
+    },
+    "native_recovery_enter_word": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter word %d"
+          }
+        }
+      }
+    },
+    "native_recovery_entry_progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%d of 24 words entered · Word %d"
+          }
+        }
+      }
+    },
+    "native_recovery_fix_to_continue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix a word to continue"
+          }
+        }
+      }
+    },
+    "native_recovery_input_error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type a full word, or choose a suggestion."
+          }
+        }
+      }
+    },
+    "native_recovery_invalid_phrase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These words don't form a valid secret passphrase. Check your paper and tap a word to fix it."
+          }
+        }
+      }
+    },
+    "native_recovery_keep_current_word": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep current word"
+          }
+        }
+      }
+    },
+    "native_recovery_protecting_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep this app open while your secret passphrase is protected on this device."
+          }
+        }
+      }
+    },
+    "native_recovery_protecting_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Protecting your vault"
+          }
+        }
+      }
+    },
+    "native_recovery_replace_word": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace word %d of 24"
+          }
+        }
+      }
+    },
+    "native_recovery_replace_word_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replaces only word %d."
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_block_height": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Block height"
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your wallet app looks for funds from this point on. Earlier is safe and only slower. Later can miss funds."
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_continue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_height_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use the number saved with your secret passphrase."
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_month": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Month"
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_month_and_year": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Month and year"
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_month_help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sure? Pick an earlier month."
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When was this vault first used?"
+          }
+        }
+      }
+    },
+    "native_recovery_wallet_start_unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I don’t know"
+          }
+        }
+      }
+    },
+    "native_recovery_restore_wallet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore vault"
+          }
+        }
+      }
+    },
+    "native_recovery_review_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare with your paper, in order. Tap a word to fix it."
+          }
+        }
+      }
+    },
+    "native_recovery_review_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your 24 words"
+          }
+        }
+      }
+    },
+    "native_recovery_save_wallet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save vault"
+          }
+        }
+      }
+    },
+    "native_recovery_setup_pane": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault setup"
+          }
+        }
+      }
+    },
+    "native_recovery_show_words_again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show words again"
+          }
+        }
+      }
+    },
+    "native_recovery_starting_word_number": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting word %d"
+          }
+        }
+      }
+    },
+    "native_recovery_three_words_entered": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Three words entered"
+          }
+        }
+      }
+    },
+    "native_recovery_time_remaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time remaining %d:%02d"
+          }
+        }
+      }
+    },
+    "native_recovery_type_word": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type a word"
+          }
+        }
+      }
+    },
+    "native_recovery_word_accepted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word %d accepted"
+          }
+        }
+      }
+    },
+    "native_recovery_word_input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word input"
+          }
+        }
+      }
+    },
+    "native_recovery_word_kept": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word %d kept"
+          }
+        }
+      }
+    },
+    "native_recovery_word_number": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word %d"
+          }
+        }
+      }
+    },
+    "native_recovery_word_replaced": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word %d replaced"
+          }
+        }
+      }
+    },
+    "native_recovery_word_suggestion_number": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word suggestion %d"
+          }
+        }
+      }
+    },
+    "native_recovery_write_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep all 24 words in order on paper. Anyone with them can spend your funds. Do not photograph or share this screen."
+          }
+        }
+      }
+    },
+    "native_recovery_write_done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I wrote them down"
+          }
+        }
+      }
+    },
+    "native_recovery_write_paper": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep all 24 words in order on paper."
+          }
+        }
+      }
+    },
+    "native_recovery_write_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Secret passphrase"
+          }
+        }
+      }
+    },
+    "native_recovery_write_warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anyone with them can spend your funds. Do not photograph or share this screen."
+          }
+        }
+      }
+    },
+    "native_retirement_acknowledgment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I have a recovery copy or have verified that my funds moved"
+          }
+        }
+      }
+    },
+    "native_retirement_body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This phone will stop signing for this vault. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing."
+          }
+        }
+      }
+    },
+    "native_retirement_exposure_warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If your secret passphrase may be exposed, move your funds to a wallet with a new secret passphrase first. Removal does not make an exposed secret passphrase secret again."
+          }
+        }
+      }
+    },
+    "native_retirement_keep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep vault"
+          }
+        }
+      }
+    },
+    "native_retirement_not_completed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removal not completed. Nothing was removed. Try again or keep this vault."
+          }
+        }
+      }
+    },
+    "native_retirement_pane": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove vault"
+          }
+        }
+      }
+    },
+    "native_retirement_remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove vault"
+          }
+        }
+      }
+    },
+    "native_retirement_scope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only this phone’s copy is removed. Any other copies are unchanged. Restoring a hidden vault also needs its exact extra word."
+          }
+        }
+      }
+    },
+    "native_retirement_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove vault from this phone"
+          }
+        }
+      }
+    },
+    "native_wallet_finishing_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finishing on this phone…"
+          }
+        }
+      }
+    },
+    "native_wallet_finishing_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finishing this step"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
