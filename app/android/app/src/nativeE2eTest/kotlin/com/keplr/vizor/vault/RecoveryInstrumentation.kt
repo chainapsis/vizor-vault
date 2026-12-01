@@ -133,12 +133,19 @@ class RecoveryInstrumentation : Instrumentation() {
     private var currentPairedProfile: String? = null
     private var currentPairedImmediateNoteCount: Int? = null
     private var accountQrFailureDiagnostic: String? = null
+    private var nativeSetupDesignArguments: Bundle? = null
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
         if (lane == "security-log") {
             securityLogTheme = checkNotNull(AppAppearance.Theme.parse(arguments.getString("appearance")))
             check(securityLogTheme != AppAppearance.Theme.SYSTEM)
+        }
+        if (lane == "native-setup-design") {
+            nativeSetupDesignArguments = Bundle(arguments)
+            start()
+            return
         }
         if (lane == "vault-unlock-capture") {
             unlockCaptureTheme = checkNotNull(AppAppearance.Theme.parse(arguments.getString("appearance")))
@@ -324,6 +331,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
+        nativeSetupDesignArguments?.let { NativeSetupDesignFixture(this).run(it); return }
         val report = Bundle()
         check(!byteBoundaryPath && !intakeBudgetPath && !sharedSpendPath && currentPairedNamespace == null) {
             "Retired flat intake actors cannot exercise the current product; select the canonical round lane."

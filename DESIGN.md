@@ -159,6 +159,9 @@ fixed-width treatment. Shorten an address only in a summary with the full
 verified address available in the flow. Preserve verified amount precision.
 Allow display titles to wrap at word boundaries and leave room for the full
 glyph height. Keep words, controls and explanations readable at large text.
+Balanced public copy must not narrow a line below its widest word. Native
+tracking uses logical points, including at enlarged system text sizes; convert
+to Android em units using the final rendered font size.
 
 ## Layout
 
@@ -319,7 +322,13 @@ Keep the Back up progress during the setup quiz. Each **Select word N**
 prompt offers five rows with chevrons and shows the remaining wrong picks.
 **Check your paper** keeps the same progress and offers to view the words
 again. Restore uses one numbered field with suggestions and a pinned
-continuation. After word 24 the keyboard closes. Show **All 24 words entered.**
+continuation. Frame it as a 68-point front card over two 15-point peeks, with
+20-point corners and a fixed 3-point focus ring. Animate the public stack
+position with a critically damped 0.5-second spring; keep the native word owner
+and mandatory concealment independent of that motion. Display only the typed
+prefix in the field. Previous uses the existing native previous-selection
+operation, and **View entered** opens the native indexed review sheet.
+After word 24 the keyboard closes. Show **All 24 words entered.**
 on the same screen, with **Continue** to check the checksum and commit. If
 the checksum fails, show the invalid-phrase message in that status line and
 replace Continue with **Start over**, which clears the native word buffer and

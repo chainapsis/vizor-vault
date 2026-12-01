@@ -1,6 +1,86 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "native_recovery_word_placeholder" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "word %ld"
+          }
+        }
+      }
+    },
+    "native_recovery_word_position" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word %ld of 24"
+          }
+        }
+      }
+    },
+    "native_recovery_entered_count" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%ld of 24"
+          }
+        }
+      }
+    },
+    "native_recovery_card_range" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Words 1\u201324"
+          }
+        }
+      }
+    },
+    "native_recovery_card_total" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "of 24"
+          }
+        }
+      }
+    },
+    "native_recovery_previous_word" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous word"
+          }
+        }
+      }
+    },
+    "native_recovery_view_entered" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View entered"
+          }
+        }
+      }
+    },
+    "native_recovery_entered_words" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entered words"
+          }
+        }
+      }
+    },
     "native_multi_wallet_pin_wait_note": {
       "localizations": {
         "en": {

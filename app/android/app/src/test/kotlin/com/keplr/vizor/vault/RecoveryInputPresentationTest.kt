@@ -61,6 +61,11 @@ class RecoveryInputPresentationTest {
             ) {
                 override fun word() = "squirrel"
             }
+            val cellType = NativeSecretWordCell::class.java
+            val wordPaint = cellType.getDeclaredField("wordPaint").apply { isAccessible = true }.get(cell) as android.graphics.Paint
+            val numberPaint = cellType.getDeclaredField("numberPaint").apply { isAccessible = true }.get(cell) as android.graphics.Paint
+            assertEquals(-0.2f / 17f, wordPaint.letterSpacing, 0.0001f)
+            assertEquals(-0.31f / 16f, numberPaint.letterSpacing, 0.0001f)
             fun height(width: Int): Int {
                 cell.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
@@ -1291,7 +1296,8 @@ class RecoveryInputPresentationTest {
             })
             assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             if (mode == AndroidRecoverySession.Mode.CREATE && !confirmed) {
-                assertTrue(descendants(overlay).none { it is NativeSecretWordCell })
+                assertEquals(24, descendants(overlay).filterIsInstance<NativeSecretWordCell>().size)
+                assertTrue(descendants(overlay).filterIsInstance<NativeSecretWordCell>().all { it.isCovered })
                 assertNull(overlay.findViewById<Button>(R.id.vault_native_recovery_primary))
                 val progress = overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
                 assertEquals("Step 3 of 3: Back up", progress.createAccessibilityNodeInfo().contentDescription)
@@ -1315,10 +1321,21 @@ class RecoveryInputPresentationTest {
                     val option = if (backupFailure != null) 2 else 1
                     val choice = quizButtons(overlay).single { it.tag == "backup-option-$option" }
                     assertTrue(choice.isEnabled)
-                    assertFalse(descendants(overlay).filterIsInstance<TextView>().any { it.text == "Backup confirmed" })
+                    assertFalse(descendants(overlay).filterIsInstance<TextView>().any { it.text.toString() == "Backup confirmed" })
                     choice.performClick()
                     choice.performClick()
                     assertEquals(step + 1, native.quizChoices)
+                    assertFalse(choice.isClickable)
+                    if (exhaustedExit == "during-feedback") {
+                        overlay.close()
+                        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600))
+                        assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
+                        assertNull(overlay.parent)
+                        assertEquals(1, native.quizChoices)
+                        assertEquals(1, native.aborts)
+                        return
+                    }
+                    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(if (backupFailure != null) 521 else 261))
                 }
             }
             val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
@@ -1397,8 +1414,9 @@ class RecoveryInputPresentationTest {
                 .single { it.text.contains(sharingWarning) }
             val grid = descendants(overlay).filterIsInstance<NativeSecretWordGrid>().single()
             val card = grid.parent as NativeSeedPhraseCard
-            assertEquals(VaultFoundationTokens.raisedRadius, (card.background as android.graphics.drawable.GradientDrawable).cornerRadius, 0.01f)
-            assertEquals(20, card.paddingLeft)
+            assertEquals(28f, (card.background as android.graphics.drawable.GradientDrawable).cornerRadius, 0.01f)
+            assertEquals(18, card.paddingLeft)
+            assertEquals(24, card.paddingTop)
             val parent = card.parent as ViewGroup
             val warningBlock = warning.parent as ViewGroup
             assertSame(parent, warningBlock.parent)
@@ -1433,14 +1451,24 @@ class RecoveryInputPresentationTest {
         })
     }
 
+    @Test fun quizFeedbackCannotReopenAfterClose() {
+        checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true,
+            backupFailure = 24, exhaustedExit = "during-feedback")
+    }
+
     private fun assertRestoreEntry(overlay: AndroidRecoveryOverlay, position: String, enabled: Boolean) {
+        val departing = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
+        assertTrue(departing.size <= 1)
+        assertTrue(departing.all { it.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS })
+        // Cosmetic index-only departure is bounded; the authoritative count below is already advanced.
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(900))
         assertTrue(descendants(overlay).none { it is NativeSecretWordCell })
         val input = overlay.findViewById<EditText>(R.id.vault_native_recovery_word_input)
         assertEquals(VaultFoundationTokens.title2.typeface(), input.typeface)
         assertEquals(1, descendants(overlay).filterIsInstance<EditText>().size)
         val positions = descendants(overlay).filterIsInstance<TextView>()
-            .map { it.text.toString() }.filter { it.length == 2 && it.all(Char::isDigit) }
-        assertEquals(listOf(position), positions)
+            .map { it.text.toString() }.filter { it.isNotEmpty() && it.all(Char::isDigit) }
+        assertEquals(listOf(position.toInt().toString()), positions)
         val word = position.toInt()
         val detail = "${word - 1} of 24 words entered · Word $word"
         val progress = overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
@@ -1522,9 +1550,10 @@ class RecoveryInputPresentationTest {
                             overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress).fraction, 0.001f)
                         assertFalse(session.quizVerified)
                         quizButtons(overlay).first().performClick()
+                        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600))
                     }
                     assertTrue(session.quizVerified)
-                    assertTrue(descendants(overlay).filterIsInstance<TextView>().any { it.text == "Backup confirmed" })
+                    assertTrue(descendants(overlay).filterIsInstance<TextView>().any { it.text.toString() == "Backup confirmed" })
                     assertEquals(24, native.quizChoices)
                 } else {
                     choices.elementAt(1).performClick()
@@ -1540,14 +1569,11 @@ class RecoveryInputPresentationTest {
             assertEquals(VaultFoundationTokens.title2.typeface(), input.typeface)
             assertEquals("lnum", input.fontFeatureSettings)
             if (fontScale >= 1.3f) {
-                val hint = input.hint as? android.text.Spanned
-                assertNotNull("The placeholder must use the reading role independently of the word font", hint)
-                val span = hint!!.getSpans(0, hint.length, android.text.style.AbsoluteSizeSpan::class.java).single()
-                val readingPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, input.resources.displayMetrics)
-                assertEquals(readingPx.roundToInt(), span.size)
-                assertEquals("Type a word", hint.toString())
+                assertEquals("word 1", input.hint.toString())
+                // The source scales the font, not its logical tracking.
+                assertEquals(-0.3f, input.letterSpacing * input.textSize / input.resources.displayMetrics.density, 0.0001f)
                 val available = input.width - input.compoundPaddingLeft - input.compoundPaddingRight
-                assertTrue(android.text.Layout.getDesiredWidth(hint, input.paint) <= available + 1f)
+                assertTrue(android.text.Layout.getDesiredWidth(input.hint, input.paint) <= available + 1f)
             }
             assertEquals(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO,
                 activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
@@ -1572,9 +1598,9 @@ class RecoveryInputPresentationTest {
             assertEquals(ordinal, progress.stateDescription)
             val message = descendants(overlay).filterIsInstance<TextView>().single { it.text.toString() == errorCopy }
             assertEquals(View.VISIBLE, message.parent.let { it as View }.visibility)
-            assertEquals(Color.parseColor(if (displayedDark) "#ED9FA7" else "#963E49"), message.currentTextColor)
+            assertEquals(Color.parseColor(if (displayedDark) "#C06ECE" else "#AB40BF"), message.currentTextColor)
             val row = message.parent as ViewGroup
-            val inputContainer = input.parent as View
+            val inputContainer = (input.parent as View).parent as View
             val form = inputContainer.parent as ViewGroup
             assertSame(form, row.parent)
             assertEquals(form.indexOfChild(inputContainer) + 1, form.indexOfChild(row))
