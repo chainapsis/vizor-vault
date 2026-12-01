@@ -1,0 +1,564 @@
+import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
+import 'package:vizor_vault/features/home/state/home_attention.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/features/signing/state/request_phase.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/request_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/retirement_fakes.dart';
+import 'support/unified_scan_fakes.dart';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
+import 'package:vizor_vault/core/copy/app_copy.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
+import 'package:vizor_vault/core/design/widgets/result_badge.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+
+import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/connection_state_fake.dart';
+import 'support/design_capture.dart';
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+  Future<void> mount(
+    WidgetTester tester,
+    RetirementRig rig, {
+    ConnectionStateController? connections,
+  }) async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app, connectionState: connections),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  test(
+    'an ACK cannot consume a later occurrence of the same recovery message',
+    () async {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      final old = rig.app.pendingHomeAttention!;
+      rig.app.recoveryMessage = null;
+      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      final next = rig.app.pendingHomeAttention!;
+      expect(next.occurrence, isNot(same(old.occurrence)));
+      rig.app.acknowledgeHomeAttention(old);
+      expect(rig.app.pendingHomeAttention!.occurrence, same(next.occurrence));
+      rig.app.acknowledgeHomeAttention(next);
+      expect(rig.app.pendingHomeAttention, isNull);
+      // The cause is retained for its other existing consumers.
+      expect(rig.app.recoveryMessage, AppMessage.phraseInterrupted);
+    },
+  );
+  testWidgets(
+    'scan failure and support precede recovery; unconfirmed ACK keeps the safety flag',
+    (tester) async {
+      final signer = VaultController(CustodyObservationNative());
+      final requests = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      final unified = RecordingUnifiedScanService();
+      final app = AppController(
+        signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        passphraseService: PassphraseFake(),
+        networkService: RemovalNetworkService(),
+        sharedSpendService: requests,
+        requestCameraService: RequestCamera(),
+        unifiedScanService: unified,
+        unifiedCameraService: RequestCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(() async {
+        app.dispose();
+        signer.dispose();
+        await requests.dispose();
+        await unified.dispose();
+      });
+      await app.refreshInventory();
+      await app.openRequestReview();
+      requests.emitScanReady(app.requests.operationId!);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump();
+      }
+      await tester.runAsync(() async {
+        for (var i = 0; i < 8; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      });
+      expect(app.requests.phase, RequestPhase.reviewing);
+      final approval = app.requests.approve();
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      await approval;
+      expect(app.requests.phase, RequestPhase.responded);
+      final hiding = app.hideRequestResponse(completedNormally: false);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      await hiding;
+      expect(app.requests.hasUnconfirmedResponse, isTrue);
+      final unconfirmed = app.pendingHomeAttention!;
+      expect(unconfirmed.kind, HomeAttentionKind.unconfirmed);
+      app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+      expect(
+        app.pendingHomeAttention!.appMessage,
+        AppMessage.phraseScreenshotExposure,
+      );
+      await app.openUnifiedScan();
+      final session = unified.session;
+      unified.eventsController.add(
+        UnifiedScanEvent.fromNative({
+          'version': 1,
+          'id': session.id,
+          'handle': session.handle,
+          'generation': session.generation,
+          'phase': 'error',
+          'result': {'code': 'unsupported_request'},
+        }),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.pump();
+      }
+      expect(app.stage, AppStage.shell);
+      expect(app.pendingHomeAttention!.kind, HomeAttentionKind.scanFailure);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(
+        tester
+            .getSize(
+              find.bySemanticsIdentifier(VaultSemanticIds.reviewSupportDetails),
+            )
+            .height,
+        greaterThanOrEqualTo(48),
+      );
+      await tester.tap(find.text('Details for support'));
+      await tester.pumpAndSettle();
+      expect(find.text('Code: unsupported_request'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Secret passphrase may be exposed'), findsOneWidget);
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
+      expect(app.pendingHomeAttention!.kind, HomeAttentionKind.unconfirmed);
+      expect(app.requests.hasUnconfirmedResponse, isTrue);
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(app.pendingHomeAttention, isNull);
+      expect(app.requests.hasUnconfirmedResponse, isTrue);
+      expect(app.requests.protectedReadSerial, 1);
+    },
+  );
+  testWidgets(
+    'leaving Home retires only its sheets without acknowledging the notice',
+    (tester) async {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      await mount(tester, rig);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      rig.app.selectSection(AppSection.settings);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(rig.app.pendingHomeAttention, isNotNull);
+      rig.app.selectSection(AppSection.home);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await mount(tester, rig);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
+      expect(rig.app.pendingHomeAttention, isNull);
+    },
+  );
+  testWidgets(
+    'a new event while another sheet is open is not consumed by the old Close',
+    (tester) async {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      await mount(tester, rig);
+      rig.app.recoveryMessage = AppMessage.accountQrPresentationFailed;
+      rig.app.selectSection(AppSection.home);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(AppCopy.message(AppMessage.accountQrPresentationFailed)),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+    },
+  );
+  testWidgets('Home is absent from modal semantics until the notice closes', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      await mount(tester, rig);
+      Set<String> identifiers() {
+        final result = <String>{};
+        void visit(SemanticsNode node) {
+          final id = node.getSemanticsData().identifier;
+          if (id.isNotEmpty) result.add(id);
+          node.visitChildren((child) {
+            visit(child);
+            return true;
+          });
+        }
+
+        visit(
+          tester
+              .binding
+              .renderViews
+              .single
+              .owner!
+              .semanticsOwner!
+              .rootSemanticsNode!,
+        );
+        return result;
+      }
+
+      expect(identifiers(), contains(VaultSemanticIds.actionClose));
+      expect(identifiers(), isNot(contains(VaultSemanticIds.screenHome)));
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
+      expect(identifiers(), contains(VaultSemanticIds.screenHome));
+      expect(identifiers(), contains(VaultSemanticIds.actionScanRequest));
+    } finally {
+      semantics.dispose();
+    }
+  });
+  for (final viewport in captureViewports) {
+    for (final (scenario, code, title, tone) in [
+      (
+        'other-wallet',
+        'binding_mismatch',
+        ScreenCopy.otherWalletRefusal,
+        ResultTone.danger,
+      ),
+      (
+        'wrong-network',
+        'network_mismatch',
+        ScreenCopy.wrongNetwork,
+        ResultTone.danger,
+      ),
+      (
+        'unsupported-version',
+        'unsupported_version',
+        ScreenCopy.updateRequestRefusal,
+        ResultTone.danger,
+      ),
+      (
+        'one-time-off',
+        'one_time_address_verification_disabled',
+        ScreenCopy.oneTimeOffRefusal,
+        ResultTone.warn,
+      ),
+      (
+        'unreadable-qr',
+        'invalid_input',
+        ScreenCopy.unreadableQrRefusal,
+        ResultTone.danger,
+      ),
+      (
+        'request-size',
+        'resource_limit',
+        ScreenCopy.requestSizeRefusal,
+        ResultTone.danger,
+      ),
+      (
+        'sapling',
+        'unsupported_address',
+        ScreenCopy.saplingRefusal,
+        ResultTone.warn,
+      ),
+      (
+        'upgrade-expiry',
+        'consensus_branch_expiry',
+        ScreenCopy.upgradeExpiryRefusal,
+        ResultTone.warn,
+      ),
+    ]) {
+      testWidgets(
+        'Home preserves the typed scan refusal $code ${viewport.name}',
+        (tester) async {
+          final signer = VaultController(CustodyObservationNative());
+          final requests = RecordingSharedSpendService()..installChannel();
+          final unified = RecordingUnifiedScanService();
+          final app = AppController(
+            signer,
+            vaultService: MemoryVaultService(
+              state: VaultState.locked,
+              profile: 'android-strongbox',
+            ),
+            passphraseService: PassphraseFake(),
+            networkService: RemovalNetworkService(),
+            sharedSpendService: requests,
+            requestCameraService: RequestCamera(),
+            unifiedScanService: unified,
+            unifiedCameraService: RequestCamera(),
+            waitForHiddenFrame: () async {},
+          );
+          addTearDown(() async {
+            app.dispose();
+            signer.dispose();
+            await requests.dispose();
+            await unified.dispose();
+          });
+          await app.refreshInventory();
+          await app.openUnifiedScan();
+          final session = unified.session;
+          unified.eventsController.add(
+            UnifiedScanEvent.fromNative({
+              'version': 1,
+              'id': session.id,
+              'handle': session.handle,
+              'generation': session.generation,
+              'phase': 'error',
+              'result': {'code': code},
+            }),
+          );
+          for (var i = 0; i < 10; i++) {
+            await tester.pump();
+          }
+          expect(app.pendingHomeAttention?.supportCode, code);
+          expect(app.stage, AppStage.shell);
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          final boundary = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(viewport.brightness),
+                home: ProductShell(controller: app),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final heading = find.text(title);
+          expect(heading, findsOneWidget);
+          expect(tester.widget<Text>(heading).style!.fontFamily, 'Roboto');
+          expect(find.byType(BottomSheet), findsNothing);
+          expect(
+            find.text(ScreenCopy.backToHome).hitTestable(),
+            findsOneWidget,
+          );
+          expect(
+            find.bySemanticsIdentifier(VaultSemanticIds.actionScanRequest),
+            findsNothing,
+          );
+          if (code == 'unsupported_version') {
+            expect(find.byType(VaultLogoMetal), findsOneWidget);
+            expect(find.byType(ResultBadge), findsNothing);
+          } else {
+            expect(
+              tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
+              tone,
+            );
+          }
+          expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
+          expect(requests.approvals, isEmpty);
+          Future<void> capture(String suffix) => captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: '$scenario-home$suffix',
+            viewport: viewport,
+            primaryControls: [
+              ScreenCopy.backToHome,
+              ScreenCopy.detailsForSupport,
+              if (code == 'invalid_input') ScreenCopy.scanAgain,
+              if (code == 'binding_mismatch') ScreenCopy.lockVault,
+              if (code == 'network_mismatch' ||
+                  code == 'one_time_address_verification_disabled')
+                ScreenCopy.refusalOpenSettings,
+              if (code == 'unsupported_version') ScreenCopy.howToUpdate,
+            ],
+            evidence: {
+              'failureCode': code,
+              'approvalAttempts': app.requests.approvalAttempt,
+              'ownershipReleased': app.stage == AppStage.shell,
+            },
+          );
+          await capture('');
+          if (viewport.textScale > 1) {
+            final support = find.bySemanticsIdentifier(
+              VaultSemanticIds.reviewSupportDetails,
+            );
+            await tester.ensureVisible(support);
+            await tester.pumpAndSettle();
+            expect(support.hitTestable(), findsOneWidget);
+            await capture('-end');
+          }
+          final support = find.bySemanticsIdentifier(
+            VaultSemanticIds.reviewSupportDetails,
+          );
+          expect(find.text(ShellCopy.supportCode(code)), findsNothing);
+          await tester.ensureVisible(support);
+          await tester.pumpAndSettle();
+          await tester.tap(support);
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text(ShellCopy.supportCode(code)));
+          expect(
+            find.text(ShellCopy.supportCode(code)).hitTestable(),
+            findsOneWidget,
+          );
+          await tester.tap(find.byTooltip('Close').last);
+          await tester.pumpAndSettle();
+          expect(find.text(ShellCopy.supportCode(code)), findsNothing);
+          final action = find.bySemanticsIdentifier(
+            VaultSemanticIds.actionRetry,
+          );
+          if (code == 'invalid_input') {
+            expect(find.text(ScreenCopy.scanAgain), findsOneWidget);
+            await tester.ensureVisible(action);
+            await tester.pumpAndSettle();
+            await tester.tap(action);
+            await tester.pumpAndSettle();
+            expect(app.stage, AppStage.unifiedScan);
+            expect(unified.session.id, isNot(session.id));
+            expect(requests.approvals, isEmpty);
+            await app.closeUnifiedScan();
+            await tester.pumpAndSettle();
+          } else {
+            expect(find.text(ScreenCopy.scanAgain), findsNothing);
+            await tester.tap(find.text(ScreenCopy.backToHome));
+            await tester.pumpAndSettle();
+          }
+          expect(app.pendingHomeAttention, isNull);
+          expect(find.byType(ResultBadge), findsNothing);
+        },
+      );
+    }
+  }
+  testWidgets(
+    'Home event uses a one-time sheet and survives ordinary rebuilds until closed',
+    (tester) async {
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      await mount(tester, rig);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(
+        find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+        findsOneWidget,
+      );
+      final dial = find.bySemanticsIdentifier(
+        VaultSemanticIds.actionScanRequest,
+      );
+      expect(dial.hitTestable(), findsNothing);
+      await mount(tester, rig);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.tap(find.byTooltip('Close').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(dial.hitTestable(), findsOneWidget);
+      // The same event must not reappear after a new Home widget is mounted.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await mount(tester, rig);
+      expect(find.byType(BottomSheet), findsNothing);
+      rig.app.recoveryMessage = null;
+      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.selectSection(AppSection.home);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+    },
+  );
+  testWidgets('connection advice and settings failures stay off Home', (
+    tester,
+  ) async {
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    final service = ConnectionFake()
+      ..result = const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.off,
+        wifi: ConnectionSetting.on,
+        bluetooth: ConnectionSetting.on,
+        usbDebugging: UsbDebuggingSetting.on,
+      )
+      ..onOpen = () async => throw StateError('public fixture');
+    final connection = ConnectionStateController(service)
+      ..onLifecycle(AppLifecycleState.resumed);
+    addTearDown(connection.dispose);
+    await connection.openSettings();
+    await mount(tester, rig, connections: connection);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.textContaining('Airplane Mode is off.'), findsNothing);
+    expect(find.text('Open connection settings'), findsNothing);
+    expect(
+      find.textContaining('Connection settings could not be opened.'),
+      findsNothing,
+    );
+    expect(find.text('Connect Vizor Wallet').hitTestable(), findsOneWidget);
+    expect(find.text('My address').hitTestable(), findsOneWidget);
+  });
+  testWidgets('exposure action keeps its existing recovery destination', (
+    tester,
+  ) async {
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    rig.app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+    await mount(tester, rig);
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.tap(find.text('Secret passphrase may be exposed'));
+    await tester.pumpAndSettle();
+    expect(rig.app.stage, AppStage.recoveryGuide);
+    expect(find.byType(BottomSheet), findsNothing);
+    await rig.app.closeRecoveryGuide();
+    await tester.pumpAndSettle();
+    expect(rig.app.stage, AppStage.shell);
+    expect(find.byType(BottomSheet), findsNothing);
+  });
+}

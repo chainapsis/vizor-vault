@@ -1,0 +1,296 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/app/app.dart';
+import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
+import 'package:vizor_vault/core/design/widgets/pressable.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+
+import 'support/vault_semantic_finders.dart';
+import 'support/custody_fakes.dart';
+import 'support/visual_capture_helpers.dart' show loadCaptureFonts;
+import 'support/passphrase_fakes.dart';
+
+final class ProductAccountDisplayNameStore implements AccountDisplayNameClient {
+  ProductAccountDisplayNameStore({this.stored});
+
+  AccountDisplayName? stored;
+  bool failLoads = false;
+  bool failSavesAfterApplying = false;
+  int loads = 0;
+  int saves = 0;
+  int clears = 0;
+  AccountDisplayName? lastSaved;
+
+  @override
+  Future<AccountDisplayName?> load() async {
+    loads++;
+    if (failLoads) throw const NativeFailure('private_read_detail');
+    return stored;
+  }
+
+  @override
+  Future<void> save(AccountDisplayName name) async {
+    saves++;
+    lastSaved = name;
+    stored = name;
+    if (failSavesAfterApplying) {
+      throw const NativeFailure('private_write_detail');
+    }
+  }
+
+  @override
+  Future<void> clear() async {
+    clears++;
+    stored = null;
+  }
+}
+
+Future<void> pumpLockedProduct(
+  WidgetTester tester,
+  ProductAccountDisplayNameStore names, {
+  PassphraseFake? passphrase,
+}) async {
+  final signer = VaultController(CustodyObservationNative());
+  addTearDown(signer.dispose);
+  await tester.pumpWidget(
+    VaultApp(
+      passphraseService: passphrase ?? PassphraseFake(),
+      controller: signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: RecoveryProfile.androidStrongBox.wireId,
+      ),
+      accountDisplayNameStore: names,
+    ),
+  );
+  await pumpProductFrames(tester);
+}
+
+Future<void> pumpProductFrames(WidgetTester tester) async {
+  for (var frame = 0; frame < 8; frame++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+final _nameInput = vaultControlDescendant<TextField>(
+  VaultSemanticIds.settingsNameInput,
+);
+final _saveName = vaultControl(VaultSemanticIds.settingsNameSave);
+final _settingsProfile = vaultControl(VaultSemanticIds.settingsName);
+
+Future<void> openAccountNameEditor(WidgetTester tester) async {
+  await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+  await pumpProductFrames(tester);
+  await tester.ensureVisible(_settingsProfile);
+  await tester.tap(vaultControl(VaultSemanticIds.settingsName));
+  await pumpProductFrames(tester);
+  expect(find.byType(WalletNamePage), findsOneWidget);
+}
+
+Future<void> closeEditorAndReturnHome(WidgetTester tester) async {
+  await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+  await pumpProductFrames(tester);
+  await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+  await pumpProductFrames(tester);
+}
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(
+    () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+  );
+
+  testWidgets('Home renders only the saved local alias', (tester) async {
+    final names = ProductAccountDisplayNameStore(
+      stored: AccountDisplayName.fromLocalInput('Main'),
+    );
+
+    await pumpLockedProduct(tester, names);
+
+    expect(find.text('Main'), findsOneWidget);
+    expect(names.loads, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hidden vault name is fixed and cannot retry the base alias', (
+    tester,
+  ) async {
+    final names = ProductAccountDisplayNameStore(
+      stored: AccountDisplayName.fromLocalInput('Base alias'),
+    );
+    final native = PassphraseFake()..selected = WalletContextKind.passphrase;
+    await pumpLockedProduct(tester, names, passphrase: native);
+    await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await pumpProductFrames(tester);
+    await tester.ensureVisible(_settingsProfile);
+    expect(find.text('Hidden vault'), findsOneWidget);
+    expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
+    expect(find.text('Base alias'), findsNothing);
+    final row = tester.widget<Pressable>(
+      vaultControlAncestor<Pressable>(VaultSemanticIds.settingsName),
+    );
+    expect(row.onPressed, isNull);
+    final loads = names.loads;
+    await tester.tap(vaultControl(VaultSemanticIds.settingsName));
+    await pumpProductFrames(tester);
+    expect(names.loads, loads);
+    expect(find.byType(WalletNamePage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Settings saves a custom alias and Home uses it', (tester) async {
+    final names = ProductAccountDisplayNameStore();
+    await pumpLockedProduct(tester, names);
+    await openAccountNameEditor(tester);
+
+    await tester.enterText(_nameInput, 'Main');
+    await tester.tap(_saveName);
+    await pumpProductFrames(tester);
+
+    expect(find.byType(WalletNamePage), findsNothing);
+    expect(names.saves, 1);
+    expect(names.clears, 0);
+    expect(names.lastSaved?.customLabel, 'Main');
+    expect(find.text('Main'), findsOneWidget);
+
+    await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+    await pumpProductFrames(tester);
+    expect(find.text('Main'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'failed read shows fallback and retries before showing an alias',
+    (tester) async {
+      final names = ProductAccountDisplayNameStore(
+        stored: AccountDisplayName.fromLocalInput('Main'),
+      )..failLoads = true;
+
+      await pumpLockedProduct(tester, names);
+
+      expect(find.text('Wallet'), findsOneWidget);
+      expect(find.text('Main'), findsNothing);
+      await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+      await pumpProductFrames(tester);
+      expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
+      expect(find.text('Main'), findsNothing);
+
+      names.failLoads = false;
+      await tester.ensureVisible(_settingsProfile);
+      await tester.tap(vaultControl(VaultSemanticIds.settingsName));
+      await pumpProductFrames(tester);
+
+      expect(names.loads, 2);
+      expect(find.byType(WalletNamePage), findsOneWidget);
+      expect(tester.widget<TextField>(_nameInput).controller!.text, 'Main');
+      await closeEditorAndReturnHome(tester);
+      expect(find.text('Main'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'failed write keeps input and confirmed Home paint until a fresh read',
+    (tester) async {
+      final names = ProductAccountDisplayNameStore(
+        stored: AccountDisplayName.fromLocalInput('Main'),
+      )..failSavesAfterApplying = true;
+      await pumpLockedProduct(tester, names);
+      await openAccountNameEditor(tester);
+
+      const attempted = 'Updated locally';
+      final input = _nameInput;
+      await tester.enterText(input, attempted);
+      await tester.tap(_saveName);
+      await pumpProductFrames(tester);
+
+      expect(find.byType(WalletNamePage), findsOneWidget);
+      expect(find.text('Name or picture could not be saved.'), findsOneWidget);
+      expect(tester.widget<TextField>(input).controller!.text, attempted);
+      expect(find.textContaining('private_write_detail'), findsNothing);
+
+      await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+      await pumpProductFrames(tester);
+      expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
+      await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+      await pumpProductFrames(tester);
+      expect(
+        find.text('Wallet'),
+        findsNothing,
+        reason: 'an unknown write must not invent a default account label',
+      );
+      expect(find.text('Main'), findsOneWidget);
+      expect(find.textContaining(attempted), findsNothing);
+
+      names.failSavesAfterApplying = false;
+      await openAccountNameEditor(tester);
+      expect(names.loads, 2);
+      expect(tester.widget<TextField>(_nameInput).controller!.text, attempted);
+      await closeEditorAndReturnHome(tester);
+      expect(find.text(attempted), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('successful save retry restores the authoritative home alias', (
+    tester,
+  ) async {
+    final names = ProductAccountDisplayNameStore(
+      stored: AccountDisplayName.fromLocalInput('Main'),
+    )..failSavesAfterApplying = true;
+    await pumpLockedProduct(tester, names);
+    await openAccountNameEditor(tester);
+    await tester.enterText(_nameInput, 'Travel');
+    await tester.tap(_saveName);
+    await pumpProductFrames(tester);
+    expect(find.byType(WalletNamePage), findsOneWidget);
+
+    names.failSavesAfterApplying = false;
+    await tester.tap(_saveName);
+    await pumpProductFrames(tester);
+    expect(find.byType(WalletNamePage), findsNothing);
+    expect(names.loads, 2);
+    await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+    await pumpProductFrames(tester);
+    expect(find.text('Travel'), findsOneWidget);
+    expect(find.text('Wallet'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'account name controls remain reachable with compact large text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final names = ProductAccountDisplayNameStore();
+      await pumpLockedProduct(tester, names);
+      await openAccountNameEditor(tester);
+
+      expect(tester.takeException(), isNull);
+
+      for (final control in [
+        _saveName,
+        vaultControl(VaultSemanticIds.actionBack),
+      ]) {
+        await tester.ensureVisible(control);
+        await tester.pump();
+        expect(control.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+}
