@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# The validators rely on assert; optimization would strip them and report a pass.
+unset PYTHONOPTIMIZE
 
 task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
