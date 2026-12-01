@@ -1,0 +1,523 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+import 'package:vizor_vault/core/design/appearance/app_appearance_client.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
+import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/app/appearance/app_appearance_controller.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/core/design/widgets/pressable.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+
+import 'support/account_avatar_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
+
+class _Names implements AccountDisplayNameClient {
+  @override
+  Future<AccountDisplayName?> load() async => null;
+  @override
+  Future<void> save(AccountDisplayName name) async {}
+  @override
+  Future<void> clear() async {}
+}
+
+class _Appearance implements AppAppearanceClient {
+  @override
+  Future<AppAppearance> read() async => AppAppearance.system;
+  @override
+  Future<void> write(AppAppearance appearance) async {}
+}
+
+class _Qr implements QrAutoCloseClient {
+  _Qr(this.fail);
+  final bool fail;
+  @override
+  Future<QrAutoClosePreference> read() async {
+    if (fail) throw const NativeFailure('qr_preference_unavailable');
+    return const QrAutoClosePreference(
+      enabled: false,
+      revision: 1,
+      retryRequired: false,
+    );
+  }
+
+  @override
+  Future<QrAutoCloseResult> set(
+    String id, {
+    required bool enabled,
+    required int expectedRevision,
+  }) async => QrAutoCloseResult(
+    QrAutoClosePreference(
+      enabled: enabled,
+      revision: expectedRevision + 1,
+      retryRequired: false,
+    ),
+    QrAutoCloseOutcome.committed,
+  );
+  @override
+  Future<void> cancel(String id) async {}
+}
+
+class _Verification implements OneTimeAddressVerificationClient {
+  _Verification(this.fail);
+  final bool fail;
+  @override
+  Future<OneTimeAddressVerificationPreference> read() async {
+    if (fail) {
+      throw const NativeFailure(
+        'one_time_address_verification_setting_unavailable',
+      );
+    }
+    return const OneTimeAddressVerificationPreference(enabled: false);
+  }
+
+  @override
+  Future<OneTimeAddressVerificationPreference> set({
+    required bool enabled,
+  }) async => OneTimeAddressVerificationPreference(enabled: enabled);
+}
+
+const _groups = <String, List<(String, String, IconData?)>>{
+  'Vault': [
+    ('Show secret passphrase', VaultSemanticIds.phraseEntry, VaultIcons.key),
+    ('Open hidden vault', VaultSemanticIds.passphraseEntry, VaultIcons.layers),
+    ('Add more vaults', VaultSemanticIds.settingsAddWallet, VaultIcons.add),
+    ('Lock Vault', VaultSemanticIds.settingsLockWallet, VaultIcons.lock),
+  ],
+  'Security': [
+    ('Offline check', VaultSemanticIds.settingsProtection, VaultIcons.airplane),
+    (
+      'Auto-close QR screens',
+      VaultSemanticIds.settingsQrAutoClose,
+      VaultIcons.timer,
+    ),
+  ],
+  'Experimental': [
+    (
+      'One-time address signing',
+      VaultSemanticIds.settingsOneTimeAddressVerification,
+      VaultIcons.experimental,
+    ),
+  ],
+  'Network': [
+    ('Mainnet', VaultSemanticIds.settingsNetworkMainnet, null),
+    ('Testnet', VaultSemanticIds.settingsNetworkTestnetOption, null),
+  ],
+  'About': [
+    (
+      'About & update guide',
+      VaultSemanticIds.settingsOfflineUpdate,
+      VaultIcons.info,
+    ),
+  ],
+};
+
+Finder _section(String title) =>
+    find.ancestor(of: find.text(title), matching: find.byType(Column)).first;
+
+Future<GlobalKey> _mount(
+  WidgetTester tester,
+  CaptureViewport viewport, {
+  bool fail = false,
+  bool hidden = false,
+}) async {
+  configureCaptureViewport(tester, viewport, safeArea: true);
+  final signer = VaultController(CustodyObservationNative());
+  final app = AppController(
+    signer,
+    vaultService: MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    ),
+    accountDisplayNameStore: _Names(),
+    accountAvatarStore: MemoryAvatarStore(),
+    passphraseService: PassphraseFake()
+      ..selected = hidden
+          ? WalletContextKind.passphrase
+          : WalletContextKind.base,
+    qrAutoCloseService: _Qr(fail),
+    oneTimeAddressVerificationService: _Verification(fail),
+  );
+  final appearance = AppAppearanceController(_Appearance());
+  addTearDown(() {
+    app.dispose();
+    signer.dispose();
+    appearance.dispose();
+  });
+  await app.refreshInventory();
+  app.selectSection(AppSection.settings);
+  final boundary = GlobalKey();
+  await tester.pumpWidget(
+    RepaintBoundary(
+      key: boundary,
+      child: AppAppearanceScope(
+        controller: appearance,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(viewport.brightness),
+          home: ProductShell(controller: app),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return boundary;
+}
+
+Future<void> _show(WidgetTester tester, String label) async {
+  await tester.scrollUntilVisible(
+    find.text(label),
+    180,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.ensureVisible(find.text(label));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
+  setUp(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'appVersion') {
+            return {
+              'version': 1,
+              'name': '0.1.0',
+              'build': '2026102109',
+              'supportedNetworkUpgrade': 'NU6.3, NU7',
+            };
+          }
+          throw MissingPluginException();
+        }),
+  );
+  tearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null),
+  );
+
+  test(
+    'Settings value, description and destructive role pairs meet 4.5 to 1',
+    () {
+      double ratio(Color ink, Color ground) {
+        final a = ink.computeLuminance(), b = ground.computeLuminance();
+        return ((a > b ? a : b) + .05) / ((a < b ? a : b) + .05);
+      }
+
+      for (final brightness in Brightness.values) {
+        final theme = buildAppTheme(brightness);
+        final dark = brightness == Brightness.dark;
+        for (final ink in [
+          theme.colorScheme.onSurface,
+          dark ? AppColors.darkSecondary : AppColors.lightSecondary,
+          dark ? AppColors.darkPlumForeground : AppColors.lightPlumForeground,
+        ]) {
+          expect(
+            ratio(ink, theme.colorScheme.surface),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'Settings groups and rows follow the prototype order, role and glyph',
+    (tester) async {
+      await _mount(tester, captureViewports[1]);
+      final profile = vaultControl(VaultSemanticIds.settingsName);
+      expect(profile, findsOneWidget);
+      for (final retired in [
+        'Account',
+        'Appearance',
+        'Protection',
+        'Theme',
+        'Change passcode',
+      ]) {
+        expect(find.text(retired), findsNothing);
+      }
+      double previousBottom = tester.getRect(profile).bottom;
+      for (final entry in _groups.entries) {
+        final section = _section(entry.key);
+        final plate = find.descendant(
+          of: section,
+          matching: find.byType(ClipRSuperellipse),
+        );
+        expect(plate, findsOneWidget);
+        final heading = find.text(entry.key);
+        expect(
+          tester.getRect(heading).top,
+          greaterThanOrEqualTo(previousBottom),
+        );
+        expect(
+          tester.getRect(plate).top,
+          greaterThan(tester.getRect(heading).bottom),
+        );
+        expect(
+          tester.widget<ClipRSuperellipse>(plate).clipBehavior,
+          Clip.antiAlias,
+        );
+        var bottom = tester.getTopLeft(plate).dy;
+        for (final (label, id, glyph) in entry.value) {
+          final control = find.descendant(
+            of: plate,
+            matching: vaultControl(id),
+          );
+          expect(control, findsOneWidget);
+          expect(
+            find.descendant(of: control, matching: find.text(label)),
+            findsOneWidget,
+          );
+          expect(tester.getTopLeft(control).dy, greaterThanOrEqualTo(bottom));
+          bottom = tester.getBottomLeft(control).dy;
+          if (glyph != null) {
+            expect(
+              find.descendant(of: control, matching: find.byIcon(glyph)),
+              findsOneWidget,
+            );
+          }
+        }
+        previousBottom = tester.getBottomLeft(plate).dy;
+        expect(
+          tester.widget<Text>(heading).style!.fontSize,
+          tester.element(heading).type.callout.fontSize,
+        );
+        expect(
+          find.ancestor(
+            of: heading,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics && widget.properties.header == true,
+            ),
+          ),
+          findsOneWidget,
+        );
+      }
+      await _show(tester, 'Remove this vault');
+      final remove = vaultControl(VaultSemanticIds.retirementEntry);
+      expect(
+        find.descendant(of: remove, matching: find.byIcon(VaultIcons.delete)),
+        findsOneWidget,
+      );
+      final label = tester.widget<Text>(
+        find.descendant(of: remove, matching: find.text('Remove this vault')),
+      );
+      expect(label.style!.color, tester.element(remove).colors.danger);
+      expect(remove.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'Settings value wraps below its label in primary ink $brightness',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: 'row',
+          size: const Size(320, 740),
+          textScale: 2,
+          brightness: brightness,
+        ));
+        final theme = buildAppTheme(brightness);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: Padding(
+                padding: const EdgeInsets.all(36),
+                child: VaultListRow(
+                  settingsStyle: true,
+                  label: 'Supported network upgrade',
+                  value: 'NU6.3, NU7',
+                  leading: const VaultIcon(VaultGlyph.retry),
+                  showChevron: true,
+                ),
+              ),
+            ),
+          ),
+        );
+        final label = tester.getRect(find.text('Supported network upgrade'));
+        final value = tester.getRect(find.text('NU6.3, NU7'));
+        expect(value.top, greaterThanOrEqualTo(label.bottom));
+        expect(value.left, closeTo(label.left, .01));
+        for (final text in ['Supported network upgrade', 'NU6.3, NU7']) {
+          final widget = tester.widget<Text>(find.text(text));
+          expect(widget.style!.color, theme.colorScheme.onSurface);
+          expect(widget.style!.fontSize, 16);
+          expect(widget.style!.fontWeight, FontWeight.w500);
+          expect(widget.maxLines, isNull);
+          expect(widget.overflow, isNull);
+        }
+        expect(
+          tester.getSize(find.byType(VaultIcon).first),
+          const Size.square(20),
+        );
+        final chevron = tester.widget<VaultIcon>(find.byType(VaultIcon).last);
+        expect(chevron.glyph, VaultGlyph.chevronForward);
+        expect(chevron.size, 20);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final (size, scale, name) in [
+    (const Size(393, 852), 1.0, '393'),
+    (const Size(375, 812), 1.05, '375-105'),
+    (const Size(320, 740), 2.0, '320-200'),
+  ]) {
+    for (final brightness in Brightness.values) {
+      final viewport = (
+        name: '$name-${brightness.name}',
+        size: size,
+        textScale: scale,
+        brightness: brightness,
+      );
+      testWidgets(
+        'Settings combined profile routes and cancel ${viewport.name}',
+        (tester) async {
+          final boundary = await _mount(tester, viewport);
+          Future<void> capture(String position) => captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'settings-profile-$position',
+            viewport: viewport,
+            primaryControls: const [],
+            evidence: {'fixture': 'public synthetic presentation'},
+          );
+          final profile = vaultControl(VaultSemanticIds.settingsName);
+          final input = vaultControl(VaultSemanticIds.settingsNameInput);
+          final picture = vaultControl(
+            VaultSemanticIds.settingsProfileImageOption('01'),
+          );
+          await tester.ensureVisible(profile);
+          await tester.tap(profile);
+          await tester.pumpAndSettle();
+          expect(input, findsOneWidget);
+          await capture('name');
+          await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+          await tester.pumpAndSettle();
+          expect(input, findsNothing);
+          await tester.tap(profile);
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(picture);
+          expect(picture.hitTestable(), findsOneWidget);
+          expect(
+            vaultControl(VaultSemanticIds.settingsNameSave),
+            findsOneWidget,
+          );
+          await capture('photo');
+          await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+          await tester.pumpAndSettle();
+          expect(picture, findsNothing);
+          expect(profile.hitTestable(), findsOneWidget);
+        },
+      );
+      for (final state in ['normal', 'unchecked', 'passphrase']) {
+        testWidgets('Settings cards $state ${viewport.name}', (tester) async {
+          final boundary = await _mount(
+            tester,
+            viewport,
+            fail: state == 'unchecked',
+            hidden: state == 'passphrase',
+          );
+          Future<void> capture(String position) => captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'settings-$state-$position',
+            viewport: viewport,
+            primaryControls: const ['Settings'],
+            evidence: {'fixture': 'public synthetic presentation'},
+          );
+          await capture('top');
+          for (final title
+              in state == 'passphrase'
+                  ? ['Vault']
+                  : ['Security', 'Experimental']) {
+            await _show(tester, title);
+            await capture(title.toLowerCase());
+            if (state == 'unchecked') {
+              final card = _section(title);
+              expect(
+                find.descendant(
+                  of: card,
+                  matching: find.text('Check setting again'),
+                ),
+                findsOneWidget,
+              );
+              final retryLabel = find.descendant(
+                of: card,
+                matching: find.text('Check setting again'),
+              );
+              final retry = tester.widget<Pressable>(
+                find
+                    .ancestor(of: retryLabel, matching: find.byType(Pressable))
+                    .first,
+              );
+              expect(retry.onPressed, isNotNull);
+              expect(
+                find.descendant(
+                  of: find.byWidget(retry),
+                  matching: find.byIcon(VaultIcons.rotate),
+                ),
+                findsOneWidget,
+              );
+              final message = find.descendant(
+                of: card,
+                matching: find.text(
+                  title == 'Security'
+                      ? 'The setting could not be checked. Try again.'
+                      : 'This setting could not be checked. Try again.',
+                ),
+              );
+              expect(message, findsOneWidget);
+              expect(
+                tester.widget<Text>(message).style!.fontSize,
+                tester.element(message).type.callout.fontSize,
+              );
+              await Scrollable.ensureVisible(
+                tester.element(message),
+                alignment: .12,
+              );
+              await tester.pumpAndSettle();
+              await capture('${title.toLowerCase()}-retry');
+            }
+            if (state == 'passphrase') {
+              final passphrase = vaultControl(VaultSemanticIds.passphraseEntry);
+              await tester.ensureVisible(passphrase);
+              await tester.tap(passphrase);
+              await tester.pumpAndSettle();
+              expect(find.text('Close now'), findsOneWidget);
+              await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+              await tester.pumpAndSettle();
+            }
+          }
+          await _show(
+            tester,
+            state == 'passphrase' ? 'About' : 'Remove this vault',
+          );
+          final position = tester
+              .state<ScrollableState>(find.byType(Scrollable).first)
+              .position;
+          position.jumpTo(position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          await capture('bottom');
+        });
+      }
+    }
+  }
+}

@@ -1,0 +1,72 @@
+// Adapted from Nikita’s Vault UI: lib/core/widgets/badge_note.dart.
+// Source SHA-256: 822860ea585c6e173704ed5cd8ed6f093e90d7d8aa3e5b05242b0ed58478ea7d.
+import 'package:material_ui/material_ui.dart';
+
+import '../theme/theme.dart';
+import 'dashed_outline.dart';
+
+/// A dashed, low-key note with a symbol sitting on its top edge.
+///
+/// Sits on the page canvas: the symbol covers the outline behind it with the
+/// canvas colour.
+class BadgeNote extends StatelessWidget {
+  const BadgeNote({
+    super.key,
+    required this.icon,
+    required this.text,
+    this.color,
+  });
+
+  final IconData icon;
+  final String text;
+
+  /// The symbol's colour; the brand accent unless set.
+  final Color? color;
+
+  static const _badge = 28.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.only(top: _badge / 2),
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.topCenter,
+        children: [
+          CustomPaint(
+            painter: DashedOutlinePainter(
+              color: c.surfacePressed,
+              radius: 24,
+              dash: 5,
+              gap: 7,
+              strokeWidth: 2,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 22, 22, 16),
+              child: SizedBox(
+                width: double.infinity,
+                child: Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  style: context.type.callout.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: c.inkSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: -_badge / 2,
+            child: Container(
+              color: c.canvas,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Icon(icon, size: _badge, color: color ?? c.accent),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

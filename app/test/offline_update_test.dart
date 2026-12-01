@@ -1,0 +1,168 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
+
+void main() {
+  setUpAll(() async {
+    await loadCaptureFonts();
+    await loadIosCaptureFonts();
+  });
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final viewport in remainingScreenViewports.where(
+      (item) => !item.name.startsWith('375'),
+    )) {
+      testWidgets(
+        'offline update instructions and back for ${platform.name} ${viewport.name}',
+        (tester) async {
+          configureCaptureViewport(
+            tester,
+            viewport,
+            safeArea: true,
+            devicePixelRatio: 3,
+          );
+          final signer = VaultController(CustodyObservationNative());
+          final controller = AppController(
+            signer,
+            vaultService: MemoryVaultService(
+              state: VaultState.locked,
+              profile: 'android-strongbox',
+            ),
+            passphraseService: PassphraseFake(),
+          );
+          addTearDown(() async {
+            await tester.pumpWidget(const SizedBox.shrink());
+            controller.dispose();
+            signer.dispose();
+          });
+          await controller.refreshInventory();
+          controller.selectSection(AppSection.settings);
+          final boundary = GlobalKey();
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(viewport.brightness, platform: platform),
+              debugShowCheckedModeBanner: false,
+              home: RepaintBoundary(
+                key: boundary,
+                child: ProductShell(controller: controller),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final row = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
+          await tester.scrollUntilVisible(
+            row,
+            260,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+          await tester.pumpAndSettle();
+          expect(row.hitTestable(), findsOneWidget);
+          await tester.tap(row);
+          await tester.pumpAndSettle();
+
+          final ios = platform == TargetPlatform.iOS;
+          final screen = vaultControl(VaultSemanticIds.screenOfflineUpdate);
+          final done = vaultControl(VaultSemanticIds.offlineUpdateDone);
+          expect(screen.hitTestable(), findsOneWidget);
+          expect(done.hitTestable(), findsOneWidget);
+          expect(find.text(ScreenCopy.offlineUpdate), findsOneWidget);
+          expect(
+            find.text(
+              ios
+                  ? ScreenCopy.iosOfflineUpdateSource
+                  : ScreenCopy.androidOfflineUpdateSource,
+            ),
+            findsOneWidget,
+          );
+          final expected = ios
+              ? ScreenCopy.iosOfflineUpdateSteps
+              : ScreenCopy.androidOfflineUpdateSteps;
+          final other = ios
+              ? ScreenCopy.androidOfflineUpdateSteps
+              : ScreenCopy.iosOfflineUpdateSteps;
+          for (final step in expected) {
+            expect(find.text(step.title), findsOneWidget);
+            expect(find.text(step.detail), findsOneWidget);
+          }
+          for (final step in other) {
+            expect(find.text(step.title), findsNothing);
+          }
+          final semantics = tester.ensureSemantics();
+          try {
+            for (final (index, step) in expected.indexed) {
+              await Scrollable.ensureVisible(
+                tester.element(find.text(step.title)),
+              );
+              await tester.pumpAndSettle();
+              expect(
+                find.bySemanticsLabel(RegExp('^Step ${index + 1}\\b')),
+                findsOneWidget,
+              );
+            }
+          } finally {
+            semantics.dispose();
+          }
+          final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+          scroll.position.jumpTo(0);
+          await tester.pumpAndSettle();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: '${platform.name}-offline-update',
+            viewport: viewport,
+            primaryControls: [VaultSemanticIds.offlineUpdateDone],
+            devicePixelRatio: 3,
+          );
+          await tester.ensureVisible(find.text(expected.last.detail));
+          await tester.pumpAndSettle();
+          expect(find.text(expected.last.detail).hitTestable(), findsOneWidget);
+          expect(done.hitTestable(), findsOneWidget);
+          if (viewport.name.contains('200')) {
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: '${platform.name}-offline-update-end',
+              viewport: viewport,
+              primaryControls: [VaultSemanticIds.offlineUpdateDone],
+              devicePixelRatio: 3,
+            );
+          }
+          if (viewport.name.endsWith('light')) {
+            await tester.tap(done);
+          } else if (ios && viewport.name.contains('200')) {
+            await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+          } else if (ios) {
+            await tester.dragFrom(const Offset(3, 190), const Offset(185, 0));
+          } else {
+            await tester.binding.handlePopRoute();
+          }
+          await tester.pumpAndSettle();
+          expect(screen, findsNothing);
+          expect(controller.stage, AppStage.shell);
+          expect(controller.section, AppSection.settings);
+
+          controller.openOfflineUpdate();
+          await tester.pumpAndSettle();
+          expect(screen.hitTestable(), findsOneWidget);
+          controller.onLifecycle(AppLifecycleState.paused);
+          await tester.pumpAndSettle();
+          expect(screen, findsNothing);
+          expect(controller.stage, AppStage.loading);
+          controller.closeOfflineUpdate();
+          expect(controller.stage, AppStage.loading);
+        },
+      );
+    }
+  }
+}

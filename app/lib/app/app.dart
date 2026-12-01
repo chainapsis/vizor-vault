@@ -1,0 +1,169 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../core/copy/shell_copy.dart';
+import '../features/account/native/account_client.dart';
+import '../core/design/appearance/app_appearance_client.dart';
+import '../features/wallet/state/account_display_name_controller.dart';
+import '../features/address_check/native/address_check_client.dart';
+import '../features/scanning/native/camera_permission_client.dart';
+import '../features/connectivity/native/connection_state_client.dart';
+import '../features/setup/native/recovery_client.dart';
+import '../features/wallet/native/retirement_client.dart';
+import '../features/recovery/native/phrase_view_client.dart';
+import '../features/wallet/native/passphrase_client.dart';
+import '../features/signing/native/signing_round_client.dart';
+import '../features/scanning/native/unified_scan_client.dart';
+import '../features/wallet/native/vault_client.dart';
+import '../core/wallet/signer_network_client.dart';
+import '../core/wallet/setup_metadata_client.dart';
+import 'app_controller.dart';
+import 'appearance/app_appearance_controller.dart';
+import '../features/connectivity/state/connection_state_controller.dart';
+import '../core/design/theme/app_theme.dart';
+import 'product_shell.dart';
+import 'navigation/presentation_activity_observer.dart';
+import '../features/scanning/widgets/qr_camera.dart';
+import '../core/design/widgets/scroll_affordance.dart';
+import 'vault_controller.dart';
+
+class VaultApp extends StatefulWidget {
+  const VaultApp({
+    super.key,
+    required this.controller,
+    this.cameraBuilder,
+    this.appearance,
+    this.vaultService,
+    this.networkService,
+    this.recoveryService,
+    this.phraseService,
+    this.passphraseService,
+    this.retirementService,
+    this.accountService,
+    this.accountDisplayNameStore,
+    this.setupMetadataService,
+    this.sharedSpendService,
+    this.requestCameraService,
+    this.addressService,
+    this.addressCameraService,
+    this.unifiedScanService,
+    this.unifiedCameraService,
+    this.connectionStateService,
+  });
+
+  final VaultController controller;
+
+  /// A supplied controller remains owned by the caller.
+  final AppAppearanceController? appearance;
+  final CameraBuilder? cameraBuilder;
+  final VaultClient? vaultService;
+  final SignerNetworkClient? networkService;
+  final RecoveryClient? recoveryService;
+  final PhraseViewClient? phraseService;
+  final PassphraseClient? passphraseService;
+  final RetirementClient? retirementService;
+  final AccountClient? accountService;
+  final AccountDisplayNameClient? accountDisplayNameStore;
+
+  final SetupMetadataClient? setupMetadataService;
+  final SigningRoundClient? sharedSpendService;
+  final CameraPermissionClient? requestCameraService;
+  final AddressCheckClient? addressService;
+  final CameraPermissionClient? addressCameraService;
+  final UnifiedScanClient? unifiedScanService;
+  final CameraPermissionClient? unifiedCameraService;
+  final ConnectionStateClient? connectionStateService;
+
+  @override
+  State<VaultApp> createState() => _VaultAppState();
+}
+
+class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
+  late final bool _ownsAppearance;
+  late final _appearance =
+      widget.appearance ??
+      AppAppearanceController(PlatformAppAppearanceClient());
+  late final _connectionState = ConnectionStateController(
+    widget.connectionStateService ?? const PlatformConnectionStateClient(),
+  );
+  late final AppController _appController = AppController(
+    widget.controller,
+    connections: _connectionState,
+    vaultService: widget.vaultService,
+    networkService: widget.networkService,
+    recoveryService: widget.recoveryService,
+    phraseService: widget.phraseService,
+    passphraseService: widget.passphraseService,
+    retirementService: widget.retirementService,
+    accountService: widget.accountService,
+    accountDisplayNameStore: widget.accountDisplayNameStore,
+    setupMetadataService: widget.setupMetadataService,
+    sharedSpendService: widget.sharedSpendService,
+    requestCameraService: widget.requestCameraService,
+    addressService: widget.addressService,
+    addressCameraService: widget.addressCameraService,
+    unifiedScanService: widget.unifiedScanService,
+    unifiedCameraService: widget.unifiedCameraService,
+    waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
+    initialStage: AppStage.loading,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _ownsAppearance = widget.appearance == null;
+    if (!_appearance.loaded) unawaited(_appearance.load());
+    WidgetsBinding.instance.addObserver(this);
+    _connectionState.onLifecycle(
+      WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.detached,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _appController.onLifecycle(
+          WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.detached,
+        );
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _connectionState.onLifecycle(state);
+    _appController.onLifecycle(state);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _connectionState.dispose();
+    if (_ownsAppearance) _appearance.dispose();
+    _appController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _appearance,
+      builder: (context, _) => AppAppearanceScope(
+        controller: _appearance,
+        child: MaterialApp(
+          title: ShellCopy.vizorVault,
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(Brightness.light),
+          darkTheme: buildAppTheme(Brightness.dark),
+          themeMode: _appearance.themeMode,
+          scrollBehavior: const VaultScrollBehavior(),
+          builder: (context, child) =>
+              PresentationActivityObserver(child: child!),
+          home: ProductShell(
+            controller: _appController,
+            connectionState: _connectionState,
+            cameraBuilder: widget.cameraBuilder,
+          ),
+        ),
+      ),
+    );
+  }
+}

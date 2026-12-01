@@ -1,0 +1,102 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final service = PlatformRetirementClient();
+  const id = 'abababababababababababababababababababababababababababababababab';
+  Matcher fails(String code) =>
+      throwsA(isA<NativeFailure>().having((e) => e.code, 'code', code));
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test(
+    'only exact terminal receipts cross the native intent channel',
+    () async {
+      for (final status in RetirementStatus.values) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.arguments, {'version': 1, 'id': id});
+          return {'version': 1, 'id': id, 'status': status.name};
+        });
+        expect(await service.cancel(id), status);
+        if (status == RetirementStatus.absent) {
+          await expectLater(
+            service.launch(id),
+            fails('invalid_retirement_response'),
+          );
+        } else {
+          expect(await service.launch(id), status);
+        }
+      }
+    },
+  );
+
+  test(
+    'mismatched, expanded and ambiguous replies cannot authorize clearing',
+    () async {
+      for (final reply in [
+        null,
+        {},
+        {'version': 1.0, 'id': id, 'status': 'removed'},
+        {'version': 1, 'id': 'ff' * 32, 'status': 'removed'},
+        {'version': 1, 'id': id, 'status': true},
+        {'version': 1, 'id': id, 'status': 'empty'},
+        {'version': 1, 'id': id, 'status': 'removed', 'approved': true},
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => reply);
+        await expectLater(
+          service.launch(id),
+          fails('invalid_retirement_response'),
+        );
+        await expectLater(
+          service.cancel(id),
+          fails('invalid_retirement_response'),
+        );
+      }
+    },
+  );
+
+  test('invalid ids never dispatch native removal', () async {
+    var calls = 0;
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      calls++;
+      return null;
+    });
+    for (final value in ['', 'a' * 63, 'A' * 64, 'z' * 64]) {
+      await expectLater(service.launch(value), fails('invalid_retirement_id'));
+      await expectLater(service.cancel(value), fails('invalid_retirement_id'));
+    }
+    expect(calls, 0);
+  });
+
+  test(
+    'stable failure codes preserve cleanup uncertainty without provider text',
+    () async {
+      for (final code in [
+        'vault_storage',
+        'vault_busy',
+        'vault_inactive',
+        'private-detail',
+      ]) {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) async =>
+              throw PlatformException(code: code, message: 'never disclose'),
+        );
+        await expectLater(
+          service.launch(id),
+          fails(code == 'private-detail' ? 'retirement_unconfirmed' : code),
+        );
+      }
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => throw MissingPluginException(),
+      );
+      await expectLater(service.cancel(id), fails('retirement_unconfirmed'));
+    },
+  );
+}

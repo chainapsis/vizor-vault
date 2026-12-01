@@ -1,0 +1,260 @@
+import 'package:vizor_vault/core/design/widgets/metal_knob.dart';
+import 'package:vizor_vault/core/design/widgets/liquid_metal.dart';
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/features/wallet/screens/retirement_screen.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/retirement_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
+
+import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/core/design/widgets/result_badge.dart';
+
+void main() {
+  setUpAll(() async {
+    final geist = FontLoader('Geist')
+      ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'))
+      ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
+    final icons = FontLoader('MaterialIcons')
+      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await Future.wait([geist.load(), icons.load()]);
+  });
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'danger removal mark keeps the fixed slide fill in ${brightness.name}',
+      (t) async {
+        final signer = VaultController(CustodyObservationNative());
+        final app = AppController(
+          signer,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          ),
+          passphraseService: PassphraseFake(),
+          retirementService: RecordingRetirementService(),
+        );
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        await app.refreshInventory();
+        app.openRetirement();
+        expect(app.stage, AppStage.retirement);
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: RetirementScreen(
+              controller: app,
+              accountName: AccountDisplayName.defaultAccount0,
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        final badge = find.byType(ResultBadge);
+        expect(t.widget<ResultBadge>(badge).tone, ResultTone.danger);
+        final mark = find.descendant(
+          of: badge,
+          matching: find.byIcon(VaultIcons.close),
+        );
+        expect(t.widget<Icon>(mark).color, t.element(badge).colors.danger);
+        final track = find.byKey(const ValueKey('slide-to-approve-control'));
+        final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
+        final colors = t.element(track).colors;
+        expect(
+          (t.widget<DecoratedBox>(track).decoration as BoxDecoration).color,
+          colors.surfaceSunken,
+        );
+        expect(t.widget<MetalKnob>(knob).destructive, isTrue);
+        final ring = find.descendant(
+          of: knob,
+          matching: find.byType(LiquidMetal),
+        );
+        expect(
+          t.widget<LiquidMetal>(ring).image,
+          const AssetImage(MetalKnob.ringTexture),
+        );
+        expect(find.text('Remove this vault?'), findsOneWidget);
+        expect(t.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final compact in [false, true]) {
+      testWidgets(
+        'retirement native handoff in ${brightness.name}, compact=$compact',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = compact
+              ? const Size(320, 720)
+              : const Size(390, 844);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.view.resetPhysicalSize);
+          final signer = VaultController(CustodyObservationNative());
+          final service = RecordingRetirementService();
+          final app = AppController(
+            signer,
+            passphraseService: PassphraseFake(),
+            retirementService: service,
+            networkService: RemovalNetworkService(),
+            vaultService: MemoryVaultService(
+              state: VaultState.locked,
+              profile: 'android-strongbox',
+            ),
+          );
+          addTearDown(() {
+            app.dispose();
+            signer.dispose();
+          });
+          await app.refreshInventory();
+          app.selectSection(AppSection.settings);
+          final boundary = GlobalKey();
+          final semantics = tester.ensureSemantics();
+          try {
+            await tester.pumpWidget(
+              RepaintBoundary(
+                key: boundary,
+                child: MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: buildAppTheme(brightness),
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(compact ? 2 : 1)),
+                    child: child!,
+                  ),
+                  home: ProductShell(controller: app),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            await tester.scrollUntilVisible(
+              find.text('Remove this vault'),
+              200,
+              scrollable: find.descendant(
+                of: find.byType(SettingsScreen),
+                matching: find.byType(Scrollable),
+              ),
+            );
+            await tester.ensureVisible(
+              vaultControl(VaultSemanticIds.retirementEntry),
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(vaultControl(VaultSemanticIds.retirementEntry));
+            await tester.pumpAndSettle();
+            expect(find.text('Remove this vault?'), findsOneWidget);
+            expect(find.bySemanticsLabel('Keep vault'), findsOneWidget);
+            expect(find.byType(CheckboxListTile), findsNothing);
+            final dock = find.byKey(
+              const ValueKey('retirement-primary-action-dock'),
+            );
+            expect(
+              tester.getRect(dock).bottom,
+              lessThanOrEqualTo(compact ? 720 : 844),
+            );
+            expect(
+              find.bySemanticsLabel('Slide to remove').hitTestable(),
+              findsOneWidget,
+            );
+            expect(tester.takeException(), isNull);
+            if (const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
+              final rendered =
+                  boundary.currentContext!.findRenderObject()
+                      as RenderRepaintBoundary;
+              await tester.runAsync(() async {
+                final image = await rendered.toImage();
+                final bytes = await image.toByteData(
+                  format: ui.ImageByteFormat.png,
+                );
+                image.dispose();
+                const directory = String.fromEnvironment(
+                  'VAULT_CAPTURE_DIRECTORY',
+                  defaultValue: '../artifacts/flutter-retirement',
+                );
+                final output = File(
+                  '$directory/retirement-${brightness.name}-${compact ? 'narrow-large-text' : 'phone'}.png',
+                );
+                await output.parent.create(recursive: true);
+                await output.writeAsBytes(bytes!.buffer.asUint8List());
+              });
+            }
+            final receipt = Completer<RetirementStatus>();
+            service.onLaunch = (_) => receipt.future;
+            tester.semantics.tap(
+              vaultSemanticsControl(VaultSemanticIds.retirementApprove),
+            );
+            await tester.pump();
+            expect(service.launches, hasLength(1));
+            expect(app.retirementBusy, isTrue);
+            expect(find.text('Removing wallet…'), findsOneWidget);
+            expect(find.text('Remove this vault?'), findsNothing);
+            expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+            expect(
+              vaultControlAncestor<VaultButton>(
+                VaultSemanticIds.actionPageClose,
+              ),
+              findsNothing,
+            );
+            expect(find.text('Close'), findsNothing);
+            expect(
+              tester
+                  .widget<LinearProgressIndicator>(
+                    find.byType(LinearProgressIndicator),
+                  )
+                  .color,
+              tester.element(find.byType(RetirementScreen)).plumForeground,
+            );
+            final progressContext = tester.element(
+              find.byType(LinearProgressIndicator),
+            );
+            final track = ProgressIndicatorTheme.of(progressContext)
+                .linearTrackColor;
+            expect(track, progressContext.raisedSurface);
+            expect(track, isNot(progressContext.seal));
+            receipt.complete(RetirementStatus.cancelled);
+            await tester.pumpAndSettle();
+            expect(find.text('Removal cancelled'), findsOneWidget);
+            expect(
+              find.text('Your wallet remains on this phone.'),
+              findsOneWidget,
+            );
+            expect(
+              find.ancestor(
+                of: find.text('Removal cancelled'),
+                matching: find.byType(VaultSurface),
+              ),
+              findsOneWidget,
+            );
+            expect(app.custodyFault, isNull);
+            expect(app.inventory!.state, VaultState.locked);
+            expect(tester.takeException(), isNull);
+          } finally {
+            semantics.dispose();
+          }
+        },
+      );
+    }
+  }
+}

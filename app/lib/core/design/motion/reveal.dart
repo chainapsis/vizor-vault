@@ -1,0 +1,98 @@
+// Adapted from Nikita's Vault UI: lib/core/widgets/reveal.dart.
+// Source SHA-256: d89b94ed5a6083b7a5b5adb069095865672ebf263a330f57e7aba5b6ed4fc0e6.
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../theme/design_tokens.dart';
+
+/// Staggers visual entry without moving the layout, blocking input or
+/// retaining the preceding page.
+class Reveal extends StatefulWidget {
+  const Reveal({
+    super.key,
+    required this.child,
+    this.index = 0,
+    this.offset = 10,
+    this.enabled = true,
+  });
+
+  final Widget child;
+  final int index;
+  final double offset;
+  final bool enabled;
+
+  @override
+  State<Reveal> createState() => _RevealState();
+}
+
+class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(vsync: this, value: 1);
+  Timer? _delay;
+  bool? _reduced;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = VaultMotion.reduced(context);
+    if (_reduced == null) {
+      _reduced = reduced;
+      if (widget.enabled) _start();
+    } else if (_reduced != reduced) {
+      _reduced = reduced;
+      _finish();
+    }
+  }
+
+  @override
+  void didUpdateWidget(Reveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.enabled == widget.enabled) return;
+    if (widget.enabled) {
+      _start();
+    } else {
+      _finish();
+    }
+  }
+
+  void _start() {
+    _delay?.cancel();
+    final reduced = _reduced ?? false;
+    _controller
+      ..duration = reduced ? VaultMotion.quick : VaultMotion.entrance
+      ..value = 0;
+    final delay = reduced ? Duration.zero : VaultMotion.stagger * widget.index;
+    if (delay == Duration.zero) {
+      unawaited(_controller.forward());
+    } else {
+      _delay = Timer(delay, () => unawaited(_controller.forward()));
+    }
+  }
+
+  void _finish() {
+    _delay?.cancel();
+    _controller.value = 1;
+  }
+
+  @override
+  void dispose() {
+    _delay?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _controller,
+    child: widget.child,
+    builder: (context, child) {
+      final progress = VaultMotion.easeOut.transform(_controller.value);
+      final dy = (_reduced ?? false) ? 0.0 : (1 - progress) * widget.offset;
+      return Opacity(
+        opacity: progress,
+        alwaysIncludeSemantics: true,
+        child: Transform.translate(offset: Offset(0, dy), child: child),
+      );
+    },
+  );
+}

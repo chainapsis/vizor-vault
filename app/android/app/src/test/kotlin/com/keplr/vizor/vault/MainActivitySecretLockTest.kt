@@ -1,0 +1,383 @@
+package com.keplr.vizor.vault
+
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import java.io.File
+import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.crypto.Cipher
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.util.ReflectionHelpers
+
+/** Public synthetic views/packets; no JNI, credential UI or physical lock evidence. */
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35], shadows = [LockTestDictionaryBridge::class])
+class MainActivitySecretLockTest {
+    private fun set(activity: MainActivity, field: String, value: Any) {
+        MainActivity::class.java.getDeclaredField(field).apply { isAccessible = true }.set(activity, value)
+    }
+    private fun descendants(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+
+    private class Fixture {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
+        val parent = FrameLayout(activity)
+        val scheduler = RoundScheduler()
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            scheduler, Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
+                    if (method.name == "beginPassphraseClose") ByteBuffer.allocate(36).putInt(15).array()
+                    else error("No native session")
+                } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        init {
+            val fonts = File.createTempFile("vault-lock-test-fonts-", ".apk")
+            ZipOutputStream(fonts.outputStream()).use { zip ->
+                for (name in listOf("Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf",
+                    "GeistMono-Regular.ttf", "YoungSerif-Medium.ttf")) {
+                    zip.putNextEntry(ZipEntry("assets/flutter_assets/assets/fonts/$name"))
+                    File("../../assets/fonts/$name").inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                }
+            }
+            check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+                .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+            activity.setContentView(parent)
+            MainActivity::class.java.getDeclaredField("nativeVault\$delegate")
+                .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
+        }
+        fun lock() {
+            val receiver = MainActivity::class.java.getDeclaredField("screenOffReceiver")
+                .apply { isAccessible = true }.get(activity) as BroadcastReceiver
+            receiver.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
+        }
+    }
+
+    @Test fun phrasePinEntryDoesNotClaimThatAnOsAuthenticationPromptIsOpen() {
+        val f = Fixture()
+        val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-pin-test", f.coordinator, { true }) { Unit }
+        f.parent.addView(overlay)
+        val visibleCopy = descendants(overlay).filterIsInstance<android.widget.TextView>()
+            .filter { it.visibility == View.VISIBLE }.map { it.text.toString() }
+        assertFalse(visibleCopy.contains("Complete the system key-access prompt on this device."))
+        assertFalse(visibleCopy.contains("Unlock to view recovery words"))
+        assertTrue(descendants(overlay).any { it.contentDescription == "Cancel" })
+    }
+
+    @Test fun acceptedPinBlocksSystemBackButStillConcealsForForcedCleanup() {
+        val f = Fixture()
+        var cancellations = 0
+        var terminal = 0
+        val overlay = WalletPasscodeOverlay(f.activity, WalletPasscodePurpose.REAUTHORIZE,
+            attempt = { _, _ -> Unit },
+            cancelAccepted = { cancellations++; it(Result.success(Unit)) },
+            completed = { terminal++ })
+        overlay.present(f.parent)
+        for (digit in 1..6) descendants(overlay).filterIsInstance<android.widget.Button>()
+            .single { it.text.toString() == digit.toString() }.performClick()
+        assertTrue(overlay.blocksUserBack)
+        f.activity.onBackPressed()
+        assertEquals(0, cancellations)
+        assertEquals(f.parent, overlay.parent)
+        overlay.close()
+        assertEquals(View.INVISIBLE, overlay.visibility)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(1, cancellations)
+        assertEquals(1, terminal)
+        assertNull(overlay.parent)
+    }
+
+    @Test fun explicitPhraseBackAndProgrammaticCloseKeepDistinctCancellationOrigins() {
+        for (user in listOf(false, true)) {
+            val f = Fixture()
+            var result: Result<Unit>? = null
+            val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-origin", f.coordinator, { true }) {
+                result = it
+            }
+            f.parent.addView(overlay)
+            if (user) descendants(overlay).single { it.contentDescription == "Cancel" }.performClick()
+            else overlay.close()
+            f.scheduler.drain()
+            val failure = result!!.exceptionOrNull() as VaultFailure
+            assertEquals(VaultFailureCode.CANCELLED, failure.code)
+            assertEquals(user, failure.cancelledByUser)
+            assertNull(overlay.parent)
+        }
+    }
+
+    @Test fun phrasePinCancellationTravelsThroughConcealOverlayAndChannelResult() {
+        for (origin in listOf("pin-x", "programmatic", "background")) {
+            val f = Fixture()
+            val gate = AndroidVaultStorageGate()
+            val owner = gate.reserveOwner()
+            var reads = 0
+            var preparedClosed = 0
+            var nativeCancels = 0
+            var foreground = true
+            val prepared = object : VaultSelectedRead {
+                override val cipher: Cipher get() = error("PIN cancellation cannot access a cipher")
+                override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No secret read without PIN")
+                override fun finishWithPasscode(passcode: ByteArray, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                    reads++
+                    error("This test never submits a PIN")
+                }
+                override fun close() { preparedClosed++ }
+            }
+            val store = Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
+                arrayOf(VaultProtectedStore::class.java)) { _, method, _ ->
+                    check(method.name == "preparePhraseReveal")
+                    prepared
+                } as VaultProtectedStore
+            val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
+                    when (method.name) {
+                        "beginPhrase" -> ByteArray(32) { 23 }
+                        "beginPassphraseClose" -> ByteBuffer.allocate(36).putInt(15).array()
+                        "cancelHandle" -> { nativeCancels++; 0 }
+                        else -> error("Unexpected native call ${method.name}")
+                    }
+                } as VaultNativeSessions
+            val presenter = Class.forName("com.keplr.vizor.vault.AndroidWalletPasscodePresenter")
+                .getDeclaredConstructor(android.app.Activity::class.java).apply { isAccessible = true }
+                .newInstance(f.activity) as WalletPasscodePresenter
+            val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
+                sessions, { owner }, {}, nativeAccess = SyntheticVaultNative(), passcodePresenter = presenter)
+            var value: Any? = null
+            var code: String? = null
+            var replies = 0
+            val reply = object : io.flutter.plugin.common.MethodChannel.Result {
+                override fun success(result: Any?) { value = result; replies++ }
+                override fun error(error: String, message: String?, details: Any?) { code = error; replies++ }
+                override fun notImplemented() { fail("Phrase channel must exist") }
+            }
+            val id = "23".repeat(32)
+            val content = f.activity.findViewById<ViewGroup>(android.R.id.content)
+            val overlay = AndroidPhraseOverlay(f.activity, id, coordinator, { foreground }) {
+                deliverPhraseViewResult(id, it, reply)
+            }
+            try {
+                f.scheduler.clock = android.os.SystemClock.elapsedRealtime()
+                coordinator.resume()
+                overlay.present(f.parent)
+                f.scheduler.drain()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                f.scheduler.drain()
+                val pins = descendants(content).filterIsInstance<WalletPasscodeOverlay>()
+                assertEquals("Expected PIN before cancellation; code=$code value=$value", 1, pins.size)
+                val pin = pins.single()
+                when (origin) {
+                    "pin-x" -> descendants(pin).single { it.contentDescription == "Cancel" }.performClick()
+                    "programmatic" -> pin.close()
+                    else -> { foreground = false; coordinator.stop() }
+                }
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                f.scheduler.drain()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                f.scheduler.drain()
+                assertEquals(1, replies)
+                if (origin == "pin-x") {
+                    assertNull(code)
+                    assertEquals(mapOf("version" to 1, "id" to id, "status" to "cancelled"), value)
+                } else {
+                    assertNull(value)
+                    assertEquals(if (origin == "background") "vault_phrase_interrupted" else "vault_cancelled", code)
+                }
+                assertEquals(0, reads)
+                assertEquals(1, preparedClosed)
+                assertEquals(1, nativeCancels)
+                assertFalse(coordinator.isBusy)
+                assertFalse(coordinator.hasCleanupFault)
+                assertNull(overlay.parent)
+                assertTrue(descendants(content).filterIsInstance<WalletPasscodeOverlay>().isEmpty())
+            } finally { overlay.close(); owner.close() }
+        }
+    }
+
+    @Test fun walletFlowExpiryConcealsTheRealPinBeforeAStalledWorkerCanDrain() {
+        val f = Fixture()
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
+        var preparedClosed = 0
+        var completions = 0
+        var outcome: Result<Unit>? = null
+        var latePacket: ByteArray? = null
+        val store = Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
+            arrayOf(VaultProtectedStore::class.java)) { _, method, _ ->
+            check(method.name == "prepareWalletAction")
+            object : VaultProtectedRead {
+                override val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket): ByteArray =
+                    ByteBuffer.allocate(44).putInt(0).putLong(0).put(ByteArray(32)).array()
+                        .also { latePacket = it }
+                override fun close() { preparedClosed++ }
+            }
+        } as VaultProtectedStore
+        val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+            arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
+            check(method.name == "beginPassphraseClose")
+            ByteBuffer.allocate(36).putInt(15).array()
+        } as VaultNativeSessions
+        val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
+            sessions, { owner }, {}, nativeAccess = SyntheticVaultNative())
+        val flow = AndroidWalletFlow(f.activity, coordinator, java.util.concurrent.Executor { it.run() }, 1) {
+            outcome = it
+            completions++
+        }
+        try {
+            coordinator.resume()
+            flow.present()
+            val content = f.activity.findViewById<ViewGroup>(android.R.id.content)
+            val pin = descendants(content).filterIsInstance<WalletPasscodeOverlay>().single()
+            for (digit in 1..6) descendants(pin).filterIsInstance<android.widget.Button>()
+                .single { it.text.toString() == digit.toString() }.performClick()
+            assertTrue(pin.blocksUserBack)
+            // Finish preparation, then deliberately leave the read queued behind a stalled worker.
+            f.scheduler.workers.removeFirst()()
+            while (f.scheduler.mains.isNotEmpty()) f.scheduler.mains.removeFirst()()
+            assertEquals(1, f.scheduler.workers.size)
+            val timeout = f.scheduler.timers.single { !it.closed }
+            f.scheduler.clock = timeout.due
+            timeout.close()
+            timeout.body()
+
+            assertEquals("Expiry must conceal on main without waiting for the worker", View.INVISIBLE, pin.visibility)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, pin.importantForAccessibility)
+            assertEquals(0, preparedClosed)
+            assertEquals(0, completions)
+            assertTrue(coordinator.isBusy)
+            assertNull(gate.observationTicket())
+
+            // Only the exact queued worker and its cleanup may release custody and deliver a terminal result.
+            repeat(4) {
+                f.scheduler.drain()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+            assertEquals(1, preparedClosed)
+            assertEquals(1, completions)
+            assertEquals(VaultFailureCode.EXPIRED, (outcome!!.exceptionOrNull() as VaultFailure).code)
+            assertTrue(checkNotNull(latePacket).all { it == 0.toByte() })
+            assertNull(pin.parent)
+            assertFalse(coordinator.isBusy)
+            assertFalse(coordinator.hasCleanupFault)
+        } finally { flow.close(); owner.close() }
+    }
+
+    @Test fun screenOffRetiresSelectedContextEvenWithoutAnActiveCredentialTicket() {
+        val f = Fixture()
+        assertFalse(f.coordinator.isBusy)
+        f.lock()
+        assertTrue(f.coordinator.isBusy)
+        f.scheduler.drain()
+        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.coordinator.hasCleanupFault)
+    }
+
+    @Test fun screenOffRevokesCredentialThenClearsRecoveryWithoutActivityPause() {
+        val f = Fixture()
+        val native = SyntheticRecoveryNative()
+        val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE)
+        var completions = 0
+        val overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator) {
+            assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
+            completions++
+        }
+        overlay.present(f.parent)
+        set(f.activity, "recoveryOverlay", overlay)
+        val input = descendants(overlay).filterIsInstance<EditText>().single()
+        input.setText("aaaa")
+        f.lock()
+        assertEquals("", input.text.toString())
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
+        assertNull(overlay.parent)
+        f.lock()
+        assertEquals(1, completions)
+    }
+
+    @Test fun screenOffClearsBothPassphraseFieldsWithoutActivityPause() {
+        val f = Fixture()
+        var completions = 0
+        val overlay = AndroidPassphraseOverlay(f.activity, "public-lock-test", f.coordinator, { true }) {
+            completions++
+        }
+        f.parent.addView(overlay)
+        set(f.activity, "passphraseOverlay", overlay)
+        val inputs = descendants(overlay).filterIsInstance<EditText>()
+        assertEquals(2, inputs.size)
+        inputs.forEach { it.setText("public synthetic input") }
+        f.lock()
+        assertTrue(inputs.all { it.text.isEmpty() })
+        f.scheduler.drain()
+        assertNull(overlay.parent)
+        f.lock()
+        assertEquals(1, completions)
+    }
+
+    @Test @Config(sdk = [30, 35]) fun screenOffConcealsAndErasesDisplayedWordsWithoutActivityPause() {
+        val f = Fixture()
+        val overlay = AndroidPhraseOverlay(f.activity, "public-phrase-test", f.coordinator, { true }) {
+            Unit
+        }
+        val packet = ByteArray(52).also { it[51] = 102 }
+        AndroidPhraseOverlay::class.java.getDeclaredField("words").apply { isAccessible = true }
+            .set(overlay, AndroidPhraseWords(packet))
+        AndroidPhraseOverlay::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(overlay)
+        f.parent.addView(overlay)
+        set(f.activity, "phraseOverlay", overlay)
+        f.parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
+        f.parent.layout(0, 0, 375, 812)
+        val cells = descendants(overlay).filterIsInstance<NativeSecretWordCell>()
+        assertEquals((1..24).map { "Word $it" },
+            cells.map { it.createAccessibilityNodeInfo().contentDescription.toString() })
+        val grid = descendants(overlay).filterIsInstance<NativeSecretWordGrid>().single()
+        assertEquals(8, grid.childCount)
+        cells.forEach { cell ->
+            assertNull(cell.createAccessibilityNodeInfo().text)
+            assertFalse(cell.isSaveEnabled)
+            assertFalse(cell.isSaveFromParentEnabled)
+        }
+        assertEquals("Hide secret passphrase", overlay.findViewById<View>(R.id.vault_native_phrase_close).contentDescription)
+        assertTrue(descendants(overlay).filterIsInstance<android.widget.TextView>().any {
+            it.text.toString() == "Keep all 24 words in order on paper."
+        })
+        assertEquals("Done viewing", overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_done).text)
+        f.lock()
+        assertTrue(packet.all { it == 0.toByte() })
+        f.scheduler.drain()
+        assertNull(overlay.parent)
+        f.lock()
+    }
+}
+
+/** Replaces only the native dictionary in this isolated view test. */
+@Implements(value = NativeBridge::class, isInAndroidSdk = false)
+class LockTestDictionaryBridge {
+    @Implementation fun walletCall(command:Int,input:ByteBuffer,length:Int):ByteArray {
+        check(command==6 && input.isDirect && length==32)
+        return ByteBuffer.allocate(60).putInt(0).putInt(0).putLong(0).put(ByteArray(32)).putInt(0).putInt(0).putInt(0).array()
+    }
+
+    @Implementation fun vaultDictionary(): ByteArray = SyntheticRecoveryNative().dictionary()
+    companion object {
+        @JvmStatic @Implementation fun __staticInitializer__() {
+            val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }
+            ReflectionHelpers.setStaticField(NativeBridge::class.java, "INSTANCE", constructor.newInstance())
+        }
+    }
+}

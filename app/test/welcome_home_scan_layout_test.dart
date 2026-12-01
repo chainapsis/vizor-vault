@@ -1,0 +1,436 @@
+import 'support/vault_semantic_finders.dart';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:flutter/rendering.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/features/home/widgets/home_presentation.dart';
+import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
+import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
+import 'package:vizor_vault/core/design/widgets/scroll_affordance.dart';
+
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/features/scanning/widgets/scan_progress_bar.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+
+import 'account_name_editor_test.dart' show EditorStore;
+import 'support/account_avatar_fakes.dart';
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/retirement_fakes.dart';
+
+import 'support/design_capture.dart';
+
+class _IntroductionApp extends AppController {
+  _IntroductionApp(
+    super.signer, {
+    required super.vaultService,
+    required super.passphraseService,
+    required super.networkService,
+    required super.accountDisplayNameStore,
+    required super.accountAvatarStore,
+  });
+  int completedSetups = 0;
+  @override
+  int get setupCompletionSerial => completedSetups;
+  @override
+  bool get setupCompletedFirstWallet => completedSetups == 1;
+  void completePublicSetupEvent() {
+    completedSetups++;
+    recoveryMessage = AppMessage.setupCompleted;
+    notifyListeners();
+  }
+}
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  testWidgets('permission card has a primary action with a full tap target', (
+    t,
+  ) async {
+    var opens = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SharedScanPresentation(
+          camera: const ColoredBox(color: Colors.grey),
+          message: 'Allow camera access to scan.',
+          permissionRequired: true,
+          bottomNavigationBar: ScanPermissionAction(
+            label: 'Open Settings',
+            identifier: 'settings',
+            onPressed: () => opens++,
+          ),
+          onCancel: () async {},
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final button = find.byKey(const ValueKey('settings'));
+    expect(t.getSize(button).height, greaterThanOrEqualTo(48));
+    expect(t.getSize(button).width, greaterThanOrEqualTo(48));
+    expect(find.text('Open Settings').hitTestable(), findsOneWidget);
+    await t.tap(button);
+    expect(opens, 1);
+    expect(find.text('Camera access needed'), findsOneWidget);
+    expect(t.getSize(find.byType(ScrollAffordance)).height, 276);
+  });
+
+  testWidgets('large Home tiles stack without splitting control words', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(320, 740);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: HomePresentation(
+            header: const SizedBox(height: 48),
+            network: const Text('Zcash mainnet'),
+            connect: HomeActionTile(
+              label: 'Connect wallet',
+              icon: VaultGlyph.link,
+              onTap: () {},
+              identifier: 'connect',
+            ),
+            receive: HomeActionTile(
+              label: 'Check address',
+              icon: VaultGlyph.shieldCheck,
+              onTap: () {},
+              identifier: 'receive',
+            ),
+            scan: HomeDialButton(
+              label: 'Scan Request',
+              identifier: 'scan',
+              onTap: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(
+      t.getRect(find.byKey(const ValueKey('receive'))).top,
+      greaterThanOrEqualTo(
+        t.getRect(find.byKey(const ValueKey('connect'))).bottom + 10,
+      ),
+    );
+    for (final title in ['Connect wallet', 'Check address']) {
+      final paragraph = t.renderObject<RenderParagraph>(find.text(title));
+      for (final match in RegExp(r'\S+').allMatches(title)) {
+        expect(
+          paragraph.getBoxesForSelection(
+            TextSelection(baseOffset: match.start, extentOffset: match.end),
+          ),
+          hasLength(1),
+          reason: 'Whole control word ${match.group(0)}',
+        );
+      }
+    }
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('large draft headings keep every word on one line', (t) async {
+    t.view.physicalSize = const Size(320, 740);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final (screen, title) in <(Widget, String)>[
+      (WelcomeScreen(onCreate: () {}, onRestore: () {}), 'Vizor Vault'),
+      (
+        Scaffold(
+          body: HomePresentation(
+            header: const SizedBox(height: 48),
+            network: const Text('Zcash mainnet'),
+            connect: const Text('Connect wallet'),
+            receive: const Text('Check address'),
+            firstRun: true,
+            onDismissIntroduction: () {},
+            scan: HomeDialButton(
+              label: 'Scan Request',
+              identifier: 'scan',
+              onTap: () {},
+            ),
+          ),
+        ),
+        'Welcome\nto the Vizor Vault',
+      ),
+      (
+        SharedScanPresentation(
+          camera: const ColoredBox(color: Colors.grey),
+          message: 'Existing status',
+          onCancel: () async {},
+        ),
+        'Scan Request',
+      ),
+    ]) {
+      await t.pumpWidget(
+        MaterialApp(theme: buildAppTheme(Brightness.light), home: screen),
+      );
+      await t.pumpAndSettle();
+      final paragraph = t.renderObject<RenderParagraph>(find.text(title));
+      for (final match in RegExp(r'\S+').allMatches(title)) {
+        final boxes = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: match.start, extentOffset: match.end),
+        );
+        expect(
+          boxes,
+          hasLength(1),
+          reason: 'Whole word ${match.group(0)} in $title',
+        );
+      }
+      expect(t.takeException(), isNull);
+    }
+  });
+
+  testWidgets(
+    'setup event shows the introduction once without the replaced notice',
+    (t) async {
+      t.view.physicalSize = const Size(393, 852);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final signer = VaultController(CustodyObservationNative());
+      final app = _IntroductionApp(
+        signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        passphraseService: PassphraseFake(),
+        networkService: RemovalNetworkService(),
+        accountDisplayNameStore: EditorStore(),
+        accountAvatarStore: MemoryAvatarStore(),
+      );
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(app.stage, AppStage.shell);
+      final intro = find.textContaining('Welcome\nto the Vizor Vault');
+      expect(intro, findsNothing);
+      app.completePublicSetupEvent();
+      await t.pumpAndSettle();
+      expect(intro, findsNothing);
+      final scan = vaultControl(VaultSemanticIds.actionScanRequest);
+      expect(scan.hitTestable(), findsOneWidget);
+      expect(intro, findsNothing);
+      expect(
+        app.stage,
+        AppStage.shell,
+        reason: 'Setup completion does not start a scan.',
+      );
+      expect(
+        find.text('Vault setup completed. Keep your secret passphrase safe.'),
+        findsNothing,
+      );
+      await t.tap(vaultControl(VaultSemanticIds.settingsEntry));
+      await t.pumpAndSettle();
+      expect(app.section, AppSection.settings);
+      app.selectSection(AppSection.home);
+      await t.pumpAndSettle();
+      expect(intro, findsNothing);
+      app.completePublicSetupEvent();
+      await t.pumpAndSettle();
+      expect(
+        intro,
+        findsNothing,
+        reason: 'Adding another wallet is not the first app introduction.',
+      );
+    },
+  );
+  testWidgets('attention defers the introduction and focus cannot reach Home', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(393, 852);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final signer = VaultController(CustodyObservationNative());
+    final app = _IntroductionApp(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      passphraseService: PassphraseFake(),
+      networkService: RemovalNetworkService(),
+      accountDisplayNameStore: EditorStore(),
+      accountAvatarStore: MemoryAvatarStore(),
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    final semantics = t.ensureSemantics();
+    try {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await t.pumpAndSettle();
+      app.completePublicSetupEvent();
+      app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+      app.notifyListeners();
+      await t.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('home-introduction-dismiss')),
+        findsNothing,
+      );
+      expect(find.text('Secret passphrase may be exposed'), findsOneWidget);
+      final scan = vaultControl(VaultSemanticIds.actionScanRequest);
+      expect(scan.hitTestable(), findsNothing);
+      expect(t.widget<Semantics>(scan).properties.enabled, isFalse);
+      await t.tap(find.byTooltip('Close').last);
+      await t.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('home-introduction-dismiss')),
+        findsNothing,
+      );
+      expect(scan.hitTestable(), findsOneWidget);
+      expect(app.stage, AppStage.shell);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('completion pulse changes the bar without repeating completion', (
+    t,
+  ) async {
+    var completions = 0;
+    Widget subject(double stroke) => MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      home: SharedScanPresentation(
+        camera: const ColoredBox(color: Colors.grey),
+        message: 'Receiving request',
+        progress: 1,
+        progressStrokeWidth: stroke,
+        onProgressComplete: () => completions++,
+        onCancel: () async {},
+      ),
+    );
+    for (final (stroke, height) in [(5.0, 5.0), (7.0, 7.0), (5.0, 5.0)]) {
+      await t.pumpWidget(subject(stroke));
+      await t.pump(const Duration(milliseconds: 121));
+      await t.pump();
+      expect(t.getSize(find.byType(ScanProgressBar)).height, height);
+      expect(completions, 1);
+      expect(t.takeException(), isNull);
+    }
+  });
+  testWidgets('the live Home behind Scan exposes no semantics or tap', (
+    t,
+  ) async {
+    var homeTaps = 0;
+    final semantics = t.ensureSemantics();
+
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ScanCardBackdrop(
+          builder: (_) => TextButton(
+            onPressed: () => homeTaps++,
+            child: const Text('Background Home action'),
+          ),
+          child: SharedScanPresentation(
+            camera: const ColoredBox(color: Colors.grey),
+            message: 'Existing scan status',
+            onCancel: () async {},
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.bySemanticsLabel('Background Home action'), findsNothing);
+    await t.tapAt(const Offset(4, 300));
+    expect(homeTaps, 0);
+    semantics.dispose();
+  });
+  testWidgets('draft Welcome keeps create and restore destinations', (
+    tester,
+  ) async {
+    var creates = 0, restores = 0;
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: WelcomeScreen(
+          onCreate: () => creates++,
+          onRestore: () => restores++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Vizor Vault'), findsOneWidget);
+    expect(find.text('Your Zcash, under seal.'), findsNothing);
+    final create = vaultControl(VaultSemanticIds.setupCreate);
+    final restore = vaultControl(VaultSemanticIds.setupRestore);
+    expect(tester.getSize(create).width, 345);
+    expect(tester.getSize(create).height, greaterThanOrEqualTo(48));
+    expect(
+      tester.getRect(restore).top,
+      greaterThan(tester.getRect(create).bottom),
+    );
+    await tester.tap(create);
+    await tester.tap(restore);
+    expect((creates, restores), (1, 1));
+  });
+  testWidgets('scan close is inside the card and keeps its existing action', (
+    tester,
+  ) async {
+    var closes = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SharedScanPresentation(
+          camera: const ColoredBox(color: Colors.grey),
+          message: 'Existing scan status',
+          onCancel: () async {
+            closes++;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('scan-modal-card'));
+    expect(card, findsOneWidget);
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.byKey(const ValueKey(VaultSemanticIds.requestCancel)),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(AppBar), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey(VaultSemanticIds.requestCancel)),
+    );
+    expect(closes, 1);
+  });
+}
