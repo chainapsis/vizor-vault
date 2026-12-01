@@ -441,10 +441,7 @@ void main() {
               ),
               findsOneWidget,
             );
-            expect(
-              find.text(ScreenCopy.addressNotFrom('Vault 1')),
-              findsNothing,
-            );
+            expect(find.text(ScreenCopy.addressNotFromVault), findsNothing);
           }
           expect(tester.takeException(), isNull);
           final dock = find.byKey(
@@ -455,7 +452,7 @@ void main() {
             final decision = find.text(ScreenCopy.done).hitTestable();
             expect(decision, findsOneWidget);
             final buttonRect = tester.getRect(
-              find.ancestor(of: decision, matching: find.byType(FilledButton)),
+              vaultControl(VaultSemanticIds.responseHideHome),
             );
             expect(buttonRect.bottom, lessThanOrEqualTo(viewportHeight - 34));
             final fade = find.byKey(const ValueKey('scroll-bottom-fade'));
@@ -489,10 +486,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           final clearDecision = tester.getRect(
-            find.ancestor(
-              of: find.text(ScreenCopy.done),
-              matching: find.byType(FilledButton),
-            ),
+            vaultControl(VaultSemanticIds.responseHideHome),
           );
           expect(clearDecision.top, greaterThanOrEqualTo(47));
           expect(clearDecision.bottom, lessThanOrEqualTo(viewportHeight - 34));
@@ -602,10 +596,7 @@ void main() {
         boundaryKey: boundary,
       );
       expect(find.text(_externalTitle), findsOneWidget);
-      expect(
-        find.widgetWithText(VaultFactRow, ScreenCopy.addressResultShielded),
-        findsOneWidget,
-      );
+      expect(find.text(ScreenCopy.addressResultShielded), findsOneWidget);
       expect(_chunkedAddress(address), findsOneWidget);
       expect(find.text(ScreenCopy.addressNotConfirmed), findsNothing);
       await captureDesignSurface(
@@ -621,6 +612,35 @@ void main() {
       expect(controller.verification, isNull);
     });
   }
+
+  testWidgets(
+    'proven foreign Sapling result uses the purple exclusion verdict',
+    (tester) async {
+      final controller = await _showVerification(
+        tester,
+        result: (id, handle) => _verification(
+          id,
+          handle,
+          verdict: 'foreign',
+          addressKind: 'Sapling',
+          receiverMask: 4,
+          orchardState: 'absent',
+          saplingState: 'foreign',
+        ),
+      );
+      expect(find.text(ScreenCopy.addressNotFromVault), findsOneWidget);
+      expect(
+        find.text(ScreenCopy.doNotReceiveAtForeignAddress),
+        findsOneWidget,
+      );
+      final badge = tester.widget<ResultBadge>(find.byType(ResultBadge));
+      expect(badge.tone, ResultTone.danger);
+      expect(badge.size, 72);
+      expect(find.text(ScreenCopy.addressNotConfirmed), findsNothing);
+      await controller.close();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('Orchard-only no-match stays truthfully unconfirmed', (
     tester,
@@ -645,7 +665,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text(ScreenCopy.addressNotFrom('Travel vault')), findsNothing);
+    expect(find.text(ScreenCopy.addressNotFromVault), findsNothing);
     await controller.close();
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -844,13 +864,20 @@ void main() {
     },
   );
 
-  for (final (width, inset) in [(390.0, 16.0), (320.0, 16.0)]) {
+  for (final (width, inset) in [(390.0, 24.0), (320.0, 24.0), (1024.0, 24.0)]) {
     testWidgets(
       'receive result cards share the decision dock gutter at $width wide',
       (tester) async {
         final controller = await _externalResult(
           tester,
-          size: Size(width, width == 390 ? 844 : 568),
+          size: Size(
+            width,
+            width == 1024
+                ? 1366
+                : width == 390
+                ? 844
+                : 568,
+          ),
         );
         expect(find.text(ScreenCopy.checkReceiveAddress), findsNothing);
         expect(
@@ -862,12 +889,7 @@ void main() {
               .getTopLeft(find.byKey(const ValueKey('address-verified-facts')))
               .dx,
           'decision dock': tester
-              .getTopLeft(
-                find.ancestor(
-                  of: find.text(ScreenCopy.done),
-                  matching: find.byType(FilledButton),
-                ),
-              )
+              .getTopLeft(vaultControl(VaultSemanticIds.responseHideHome))
               .dx,
         };
         for (final MapEntry(:key, :value) in edges.entries) {
@@ -877,11 +899,8 @@ void main() {
           find.byKey(const ValueKey('address-account-network')),
           findsNothing,
         );
-        expect(
-          find.widgetWithText(VaultFactRow, ScreenCopy.addressResultShielded),
-          findsOneWidget,
-        );
-        expect(find.widgetWithText(VaultFactRow, 'Vault 1'), findsOneWidget);
+        expect(find.text(ScreenCopy.addressResultShielded), findsOneWidget);
+        expect(find.text('Vault 1'), findsOneWidget);
         expect(find.text('Orchard'), findsNothing);
         await controller.close();
         await tester.pumpAndSettle();
@@ -935,7 +954,10 @@ void main() {
       await tester.tap(
         vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 801));
+      await tester.pump();
       expect(find.text('Injected camera'), findsOneWidget);
       expect(service.verifications, isEmpty);
       final visibleWalletName = app.homeWalletName;
@@ -1004,7 +1026,12 @@ void main() {
       service.onAcknowledge = (_) async =>
           throw const NativeFailure('vault_storage');
       await app.closeAddressCheck();
-      await tester.pumpWidget(MaterialApp(home: ProductShell(controller: app)));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
       await tester.pump();
       expect(app.stage, AppStage.storageBlocked);
       expect(vault.inspections, 1);

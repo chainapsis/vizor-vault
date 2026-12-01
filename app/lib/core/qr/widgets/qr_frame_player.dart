@@ -356,12 +356,15 @@ class QrTimeLeftPill extends StatelessWidget {
                     color: colorScheme.onSurface,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    text,
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: colorScheme.onSurface,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                      fontWeight: FontWeight.w500,
+                  Flexible(
+                    child: Text(
+                      text,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                        color: colorScheme.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ],

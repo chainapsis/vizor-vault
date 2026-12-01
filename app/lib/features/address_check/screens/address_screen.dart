@@ -6,7 +6,9 @@ import '../native/address_check_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
 import '../state/address_controller.dart';
 import '../../../core/native/widgets/scan_presentation_commit.dart';
-import '../../../core/design/widgets/action_dock.dart';
+import '../../../core/design/widgets/step_scaffold.dart' show Dock;
+import '../../../core/design/widgets/vault_button.dart' as foundation;
+import '../../../core/design/widgets/pool_badge.dart';
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/widgets/balanced_title.dart';
 import '../../../core/copy/controller_copy.dart';
@@ -15,7 +17,8 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
-import '../../../core/design/widgets/review_parts.dart' show AddressBlock;
+import '../../../core/design/widgets/review_parts.dart'
+    show AddressBlock, DetailRow;
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/widgets/vault_components.dart';
@@ -83,8 +86,11 @@ class AddressScreen extends StatelessWidget {
               absorbing: controller.presentationPending,
               child: SafeArea(
                 child: VaultPage(
+                  maxWidth: result == null
+                      ? VaultSizing.contentWidth
+                      : double.infinity,
                   verticalInset: result != null
-                      ? 20
+                      ? 32
                       : unavailable
                       ? 0
                       : VaultSpacing.lg,
@@ -136,10 +142,20 @@ class AddressScreen extends StatelessWidget {
                                       child: Text(line),
                                     ),
                                 ],
-                                const SizedBox(height: 20),
+                                const SizedBox(height: 28),
                                 _AddressWell(
                                   address: result.address,
                                   kind: _addressKindLabel(result),
+                                  shielded: switch (result.kind) {
+                                    AddressKind.ua
+                                        when result.receiverMask & ~0x05 == 0 =>
+                                      true,
+                                    AddressKind.sapling => true,
+                                    AddressKind.p2pkh ||
+                                    AddressKind.p2sh ||
+                                    AddressKind.tex => false,
+                                    _ => null,
+                                  },
                                   wallet:
                                       result.verdict ==
                                           AddressVerdict.ownedReceive
@@ -191,32 +207,34 @@ class AddressScreen extends StatelessWidget {
                 ),
               ),
             ),
-            bottomNavigationBar: VaultActionDock(
+            bottomNavigationBar: Dock(
               key: ValueKey(
                 result != null
                     ? 'address-result-decision-dock'
                     : 'address-check-action-dock',
               ),
-              child: result != null
-                  ? VaultButton(
-                      label: ScreenCopy.done,
-                      onPressed: controller.presentationPending ? null : onExit,
-                      semanticsIdentifier: VaultSemanticIds.responseHideHome,
-                    )
-                  : verifying
-                  ? const SizedBox(height: VaultSizing.primaryAction)
-                  : controller.busy
-                  ? VaultButton(
-                      label: ScreenCopy.cancel,
-                      kind: VaultButtonKind.secondary,
-                      onPressed: onExit,
-                      semanticsIdentifier: VaultSemanticIds.actionCancel,
-                    )
-                  : VaultButton(
-                      label: ScreenCopy.close,
-                      onPressed: onExit,
-                      semanticsIdentifier: VaultSemanticIds.actionPageClose,
-                    ),
+              children: [
+                if (result != null)
+                  foundation.VaultButton(
+                    label: ScreenCopy.done,
+                    onPressed: controller.presentationPending ? null : onExit,
+                    identifier: VaultSemanticIds.responseHideHome,
+                  )
+                else if (verifying)
+                  const SizedBox(height: VaultSizing.primaryAction)
+                else if (controller.busy)
+                  foundation.VaultButton.secondary(
+                    label: ScreenCopy.cancel,
+                    onPressed: onExit,
+                    identifier: VaultSemanticIds.actionCancel,
+                  )
+                else
+                  foundation.VaultButton(
+                    label: ScreenCopy.close,
+                    onPressed: onExit,
+                    identifier: VaultSemanticIds.actionPageClose,
+                  ),
+              ],
             ),
           ),
         ),
@@ -311,21 +329,18 @@ class _AddressVerdictHeading extends StatelessWidget {
       AddressVerdict.ownedReceive => ResultTone.ok,
       AddressVerdict.ownedChange ||
       AddressVerdict.ownedMixed => ResultTone.neutral,
+      AddressVerdict.foreign when !_shieldedOwnershipUnconfirmed(result) =>
+        ResultTone.danger,
       _ => ResultTone.warn,
     };
     final body = _verdictBody(result, account);
-    final narrowLargeText =
-        MediaQuery.sizeOf(context).width <= 360 &&
-        MediaQuery.textScalerOf(context).scale(1) > 1.5;
     return Semantics(
       container: true,
       liveRegion: true,
       child: Column(
         children: [
-          ExcludeSemantics(
-            child: ResultBadge(tone: tone, size: narrowLargeText ? 44 : 68),
-          ),
-          SizedBox(height: narrowLargeText ? 12 : 16),
+          ExcludeSemantics(child: ResultBadge(tone: tone)),
+          const SizedBox(height: 24),
           LayoutBuilder(
             builder: (context, bounds) {
               final title = _verdictTitle(result, account);
@@ -334,9 +349,8 @@ class _AddressVerdictHeading extends StatelessWidget {
               final locale = Localizations.maybeLocaleOf(context);
               final layout = balancedTitleLayout(
                 title: title,
-                style: DefaultTextStyle.of(context).style.merge(
-                  narrowLargeText ? context.type.headline : context.type.title,
-                ),
+                style: DefaultTextStyle.of(context).style
+                    .merge(context.type.title),
                 scaler: scaler,
                 direction: direction,
                 locale: locale,
@@ -357,11 +371,24 @@ class _AddressVerdictHeading extends StatelessWidget {
             },
           ),
           if (body != null) ...[
-            const SizedBox(height: VaultSpacing.xs),
+            SizedBox(
+              height:
+                  result.verdict == AddressVerdict.foreign &&
+                      !_shieldedOwnershipUnconfirmed(result)
+                  ? 20
+                  : VaultSpacing.xs,
+            ),
             Text(
               body,
               textAlign: TextAlign.center,
-              style: context.type.body.copyWith(color: context.secondaryText),
+              style:
+                  result.verdict == AddressVerdict.foreign &&
+                      !_shieldedOwnershipUnconfirmed(result)
+                  ? context.type.lead.copyWith(
+                      color: context.colors.ink,
+                      fontWeight: FontWeight.w500,
+                    )
+                  : context.type.body.copyWith(color: context.secondaryText),
             ),
           ],
         ],
@@ -377,7 +404,7 @@ String _verdictTitle(AddressVerification result, String account) =>
         AddressVerdict.ownedReceive => ScreenCopy.addressBelongsTo(account),
         AddressVerdict.ownedChange => ScreenCopy.changeAddress,
         AddressVerdict.ownedMixed => ScreenCopy.checkReceivingAddress,
-        AddressVerdict.foreign => ScreenCopy.addressNotFrom(account),
+        AddressVerdict.foreign => ScreenCopy.addressNotFromVault,
         AddressVerdict.inconclusive => ScreenCopy.addressNotConfirmed,
         AddressVerdict.partial => ScreenCopy.addressPartlyChecked,
         AddressVerdict.mixedMismatch => ScreenCopy.addressDoesNotFullyMatch,
@@ -393,7 +420,7 @@ String? _verdictBody(AddressVerification result, String account) =>
         AddressVerdict.ownedReceive => null,
         AddressVerdict.ownedChange => ScreenCopy.useReceivingAddressInstead,
         AddressVerdict.ownedMixed => ScreenCopy.addressOwnedMixedBody,
-        AddressVerdict.foreign => ScreenCopy.checkSelectedAccount,
+        AddressVerdict.foreign => ScreenCopy.doNotReceiveAtForeignAddress,
         AddressVerdict.inconclusive when result.unsupportedMask != 0 =>
           ScreenCopy.addressInconclusiveWithUnsupportedBody,
         AddressVerdict.inconclusive => ScreenCopy.addressInconclusiveBody,
@@ -466,29 +493,34 @@ String _addressKindLabel(AddressVerification result) => switch (result.kind) {
 };
 
 class _AddressWell extends StatelessWidget {
-  const _AddressWell({required this.address, required this.kind, this.wallet});
+  const _AddressWell({
+    required this.address,
+    required this.kind,
+    this.wallet,
+    this.shielded,
+  });
   final String address;
   final String kind;
   final String? wallet;
+  final bool? shielded;
 
   @override
   Widget build(BuildContext context) {
     final text = AddressBlock(address);
     if (wallet case final owner?) {
-      Widget fact(String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        child: VaultFactRow(label: label, value: value),
-      );
       return GroupCard(
         key: const ValueKey('address-verified-facts'),
         dividerIndent: 16,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            child: text,
+          Padding(padding: const EdgeInsets.all(16), child: text),
+          DetailRow(
+            label: ScreenCopy.addressResultType,
+            value: kind,
+            valueLeading: shielded == null
+                ? null
+                : PoolIcon(shielded: shielded!),
           ),
-          fact(ScreenCopy.addressResultType, kind),
-          fact(ScreenCopy.addressResultWallet, owner),
+          DetailRow(label: ScreenCopy.addressResultWallet, value: owner),
         ],
       );
     }

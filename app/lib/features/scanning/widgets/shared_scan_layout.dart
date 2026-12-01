@@ -8,6 +8,9 @@ import 'qr_camera.dart';
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/balanced_title.dart';
+import '../../../core/design/widgets/balanced_text.dart';
+import '../../../core/design/widgets/pressable.dart';
+import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
@@ -196,6 +199,7 @@ class SharedScanPresentation extends StatelessWidget {
                             identifier: cancelIdentifier,
                             onPressed: cancelEnabled ? onCancel : null,
                             showCancelPill: !addressViewfinder,
+                            roundSurface: addressViewfinder,
                           ),
                     ),
                   ),
@@ -373,8 +377,260 @@ class SharedScanViewport extends StatelessWidget {
     return h;
   }
 
+  Widget _buildAddressViewport(BuildContext context) {
+    final width = maxSide.isFinite ? maxSide : MediaQuery.sizeOf(context).width;
+    final height = maxHeight.isFinite
+        ? maxHeight
+        : MediaQuery.sizeOf(context).height;
+    final type = context.type;
+    final heading = type.title2.copyWith(color: Colors.white);
+    final status = type.headline.copyWith(color: Colors.white);
+    final safety = type.callout.copyWith(
+      color: Colors.white.withValues(alpha: .6),
+    );
+    return _RequestViewfinderMotion(
+      enabled: true,
+      address: true,
+      reading: effectiveProgress != null || completionVisual?.received == true,
+      builder: (motion) => SizedBox(
+        key: const ValueKey('scan-modal-card'),
+        width: width,
+        height: height,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const ColoredBox(
+              key: ValueKey('shared-scan-black-backing'),
+              color: Colors.black,
+            ),
+            // The camera stays fixed while only the source chrome scrolls.
+            ExcludeSemantics(child: ExcludeFocus(child: camera)),
+            SafeArea(
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: 52,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: closeControl,
+                      ),
+                    ),
+                  ),
+                  if (connectionWarningIgnored)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 4, 24, 12),
+                      child: _ViewfinderConnectionNote(
+                        style: type.callout.copyWith(color: Colors.white),
+                      ),
+                    ),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, room) {
+                        final side = math.min(
+                          math.min(width * .68, 300.0),
+                          room.maxHeight * .55,
+                        );
+                        return EdgeFade.whenScrollable(
+                          child: SingleChildScrollView(
+                            key: const ValueKey('address-viewfinder-scroll'),
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                minHeight: room.maxHeight,
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Semantics(
+                                    identifier:
+                                        VaultSemanticIds.scanViewfinderHeading,
+                                    header: true,
+                                    child: BalancedText(
+                                      title,
+                                      textAlign: TextAlign.center,
+                                      style: heading,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 28),
+                                  SizedBox.square(
+                                    key: const ValueKey('scan-viewport-square'),
+                                    dimension: side,
+                                    child: Stack(
+                                      alignment: Alignment.center,
+                                      children: [
+                                        Positioned.fill(
+                                          child: IgnorePointer(
+                                            child: motion.brackets(
+                                              CustomPaint(
+                                                key: const ValueKey(
+                                                  'scan-completion-corners',
+                                                ),
+                                                painter: _ScanCardCorners(
+                                                  Rect.fromLTWH(
+                                                    0,
+                                                    0,
+                                                    side,
+                                                    side,
+                                                  ),
+                                                  color: Colors.white,
+                                                  address: true,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: EdgeInsets.all(
+                                            math.min(
+                                              side * .16,
+                                              math.max(
+                                                12.0,
+                                                side * .16 -
+                                                    (MediaQuery.textScalerOf(
+                                                          context,
+                                                        ).scale(17) -
+                                                        17),
+                                              ),
+                                            ),
+                                          ),
+                                          child: Semantics(
+                                            container: true,
+                                            liveRegion: true,
+                                            label: contextLabel == null
+                                                ? semanticsMessage
+                                                : ScreenCopy.scanSemantics(
+                                                    contextLabel!,
+                                                    semanticsMessage,
+                                                  ),
+                                            child: ExcludeSemantics(
+                                              child: SingleChildScrollView(
+                                                key: const ValueKey(
+                                                  'scan-status-scroll',
+                                                ),
+                                                child: Column(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    if (contextLabel !=
+                                                        null) ...[
+                                                      Text(
+                                                        contextLabel!,
+                                                        textAlign:
+                                                            TextAlign.center,
+                                                        style: safety,
+                                                      ),
+                                                      const SizedBox(
+                                                        height: 12,
+                                                      ),
+                                                    ],
+                                                    if (verifying ||
+                                                        completionVisual
+                                                                ?.verifyingOverlay ==
+                                                            true) ...[
+                                                      SizedBox.square(
+                                                        key: const ValueKey(
+                                                          'shared-scan-verifying-indicator',
+                                                        ),
+                                                        dimension: 28,
+                                                        child:
+                                                            VaultMotion.reduced(
+                                                              context,
+                                                            )
+                                                            ? const VaultIcon(
+                                                                VaultGlyph
+                                                                    .hourglass,
+                                                                size: 28,
+                                                                color: Colors
+                                                                    .white,
+                                                              )
+                                                            : const CircularProgressIndicator(
+                                                                strokeWidth:
+                                                                    2.4,
+                                                                color: Colors
+                                                                    .white,
+                                                              ),
+                                                      ),
+                                                      const SizedBox(
+                                                        height: 14,
+                                                      ),
+                                                      BalancedText(
+                                                        ScreenCopy
+                                                            .checkingAddress,
+                                                        textAlign:
+                                                            TextAlign.center,
+                                                        style: status,
+                                                      ),
+                                                    ] else if (viewfinderNotice)
+                                                      BalancedText(
+                                                        message,
+                                                        textAlign:
+                                                            TextAlign.center,
+                                                        style: status,
+                                                      )
+                                                    else if (fragmentCounts
+                                                        case final count?)
+                                                      Text(
+                                                        '${count.received} of ${count.expected} parts',
+                                                        textAlign:
+                                                            TextAlign.center,
+                                                        style: status,
+                                                      ),
+                                                    if (effectiveProgress !=
+                                                        null) ...[
+                                                      const SizedBox(
+                                                        height: 12,
+                                                      ),
+                                                      ScanProgressBar(
+                                                        key: const ValueKey(
+                                                          'scan-progress-follower',
+                                                        ),
+                                                        progress:
+                                                            effectiveProgress!,
+                                                        strokeWidth:
+                                                            progressStrokeWidth,
+                                                        onProgressComplete:
+                                                            onProgressComplete,
+                                                      ),
+                                                    ],
+                                                    ?extraActions,
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 28),
+                                  BalancedText(
+                                    ScreenCopy.addressQrOnly,
+                                    textAlign: TextAlign.center,
+                                    style: safety,
+                                  ),
+                                  const SizedBox(height: 24),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (fullScreen && addressViewfinder) return _buildAddressViewport(context);
     final width = maxSide.isFinite ? maxSide : MediaQuery.sizeOf(context).width;
     final availableHeight = maxHeight.isFinite
         ? maxHeight
@@ -441,7 +697,11 @@ class SharedScanViewport extends StatelessWidget {
       height * .29,
       math.max(88.0, scaler.scale(22) * 3),
     );
-    final safetyStyle = context.type.callout.copyWith(color: Colors.white70);
+    final safetyStyle = context.type.callout.copyWith(
+      color: addressViewfinder
+          ? Colors.white.withValues(alpha: .6)
+          : Colors.white70,
+    );
     final viewfinderStatusStyle = safetyStyle.copyWith(
       fontWeight: FontWeight.w500,
     );
@@ -509,7 +769,8 @@ class SharedScanViewport extends StatelessWidget {
         ? semanticsMessage
         : ScreenCopy.scanSemantics(contextLabel!, semanticsMessage);
     return _RequestViewfinderMotion(
-      enabled: fullScreen && !addressViewfinder,
+      enabled: fullScreen,
+      address: addressViewfinder,
       reading:
           progress != null ||
           verifying ||
@@ -567,11 +828,17 @@ class SharedScanViewport extends StatelessWidget {
                   label: title,
                   excludeSemantics: true,
                   header: true,
-                  child: Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    style: heading,
-                  ),
+                  child: addressViewfinder
+                      ? BalancedText(
+                          title,
+                          textAlign: TextAlign.center,
+                          style: heading,
+                        )
+                      : Text(
+                          title,
+                          textAlign: TextAlign.center,
+                          style: heading,
+                        ),
                 ),
               ),
             ),
@@ -786,9 +1053,9 @@ class SharedScanViewport extends StatelessWidget {
               ),
             if (closeControl != null)
               Positioned(
-                top: addressViewfinder ? insets.top + 4 : controlsTop,
+                top: addressViewfinder ? insets.top + 2 : controlsTop,
                 left: addressViewfinder
-                    ? 12
+                    ? 10
                     : fullScreen
                     ? window.left
                     : width < 340
@@ -837,10 +1104,11 @@ class _RequestViewfinderMotion extends StatefulWidget {
   const _RequestViewfinderMotion({
     required this.enabled,
     required this.reading,
+    required this.address,
     required this.builder,
   });
 
-  final bool enabled, reading;
+  final bool enabled, reading, address;
   final Widget Function(_RequestViewfinderMotionState motion) builder;
 
   @override
@@ -850,7 +1118,8 @@ class _RequestViewfinderMotion extends StatefulWidget {
 
 class _RequestViewfinderMotionState extends State<_RequestViewfinderMotion>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  static const _entranceDuration = Duration(milliseconds: 800);
+  Duration get _entranceDuration =>
+      Duration(milliseconds: widget.address ? 360 : 800);
   static const _brackets = Interval(.1, .72, curve: VaultMotion.easeOut);
   late final _entry = AnimationController(
     vsync: this,
@@ -889,7 +1158,11 @@ class _RequestViewfinderMotionState extends State<_RequestViewfinderMotion>
   @override
   void didUpdateWidget(covariant _RequestViewfinderMotion oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.address != oldWidget.address) {
+      _entry.duration = _entranceDuration;
+    }
     if (widget.enabled != oldWidget.enabled ||
+        widget.address != oldWidget.address ||
         widget.reading != oldWidget.reading) {
       _sync();
     }
@@ -927,7 +1200,7 @@ class _RequestViewfinderMotionState extends State<_RequestViewfinderMotion>
       if (_breathe.value > 0 && !_breathe.isAnimating) {
         _breathe.animateBack(
           0,
-          duration: VaultMotion.base,
+          duration: widget.address ? VaultMotion.quick : VaultMotion.base,
           curve: VaultMotion.easeOut,
         );
       }
@@ -968,14 +1241,19 @@ class _RequestViewfinderMotionState extends State<_RequestViewfinderMotion>
             animation: Listenable.merge([_entry, _breathe, _lock]),
             child: child,
             builder: (context, child) {
-              final entry = _brackets.transform(_entry.value);
-              final settle = _still ? 1.0 : 1.15 - .15 * entry;
+              final entry = widget.address
+                  ? VaultMotion.easeOut.transform(_entry.value)
+                  : _brackets.transform(_entry.value);
+              final arrivalScale = widget.address ? .08 : .15;
+              final settle = _still ? 1.0 : 1 + arrivalScale * (1 - entry);
               final pulse = _still
                   ? 1.0
                   : 1 + .02 * Curves.easeInOut.transform(_breathe.value);
               final closeIn = _still
                   ? 1.0
-                  : 1 - .05 * VaultMotion.easeOut.transform(_lock.value);
+                  : 1 -
+                        (widget.address ? .06 : .05) *
+                            VaultMotion.easeOut.transform(_lock.value);
               return Opacity(
                 key: const ValueKey('scan-viewfinder-bracket-opacity'),
                 opacity: entry,
@@ -989,10 +1267,11 @@ class _RequestViewfinderMotionState extends State<_RequestViewfinderMotion>
           ),
         );
 
-  Widget prompt(Widget child) => _fade(child, delay: 260, length: 380, rise: 6);
+  Widget prompt(Widget child) =>
+      widget.address ? child : _fade(child, delay: 260, length: 380, rise: 6);
 
   Widget footer(Widget child) =>
-      _fade(child, delay: 320, length: 400, rise: 12);
+      widget.address ? child : _fade(child, delay: 320, length: 400, rise: 12);
 
   Widget _fade(
     Widget child, {
@@ -1081,22 +1360,28 @@ class _ScanCardShade extends CustomPainter {
 }
 
 class _ScanCardCorners extends CustomPainter {
-  const _ScanCardCorners(this.window, {required this.color});
+  const _ScanCardCorners(
+    this.window, {
+    required this.color,
+    this.address = false,
+  });
   final Rect window;
   final Color color;
+  final bool address;
   @override
   void paint(Canvas canvas, Size size) {
     final p = Paint()
       ..color = color
       ..strokeWidth = 4
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
+      ..strokeCap = address ? StrokeCap.butt : StrokeCap.round;
     canvas.save();
     canvas.translate(window.center.dx, window.center.dy);
     for (var i = 0; i < 4; i++) {
       final half = window.width / 2 - p.strokeWidth / 2;
-      final radius = window.width * .18;
-      final arm = window.width * .31;
+      final inset = address ? p.strokeWidth / 2 : 0.0;
+      final radius = window.width * .18 - inset;
+      final arm = window.width * .31 - inset;
       canvas.drawPath(
         Path()
           ..moveTo(-half + arm, -half)
@@ -1116,7 +1401,9 @@ class _ScanCardCorners extends CustomPainter {
 
   @override
   bool shouldRepaint(_ScanCardCorners oldDelegate) =>
-      window != oldDelegate.window || color != oldDelegate.color;
+      window != oldDelegate.window ||
+      color != oldDelegate.color ||
+      address != oldDelegate.address;
 }
 
 class _ScanTorchControl extends StatelessWidget {
@@ -1173,13 +1460,14 @@ class _ScanCloseControl extends StatelessWidget {
     required this.onPressed,
     this.icon = const VaultIcon(VaultGlyph.close, size: 20),
     this.showCancelPill = false,
+    this.roundSurface = false,
     this.foreground = Colors.white,
   });
   final String label, identifier;
   final VoidCallback? onPressed;
   final Widget icon;
   final Color foreground;
-  final bool showCancelPill;
+  final bool showCancelPill, roundSurface;
   @override
   Widget build(BuildContext context) => Semantics(
     key: ValueKey(identifier),
@@ -1189,7 +1477,36 @@ class _ScanCloseControl extends StatelessWidget {
     enabled: onPressed != null,
     onTap: onPressed,
     excludeSemantics: true,
-    child: showCancelPill
+    child: roundSurface
+        ? Pressable(
+            onPressed: onPressed,
+            scale: .92,
+            builder: (context, pressed) => SizedBox.square(
+              dimension: 48,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: VaultMotion.reduced(context)
+                      ? Duration.zero
+                      : VaultMotion.press,
+                  curve: VaultMotion.easeOut,
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: pressed ? .26 : .16),
+                  ),
+                  child: IconTheme(
+                    data: IconThemeData(color: foreground),
+                    child: Opacity(
+                      opacity: onPressed == null ? .38 : 1,
+                      child: icon,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : showCancelPill
         ? Tooltip(
             message: label,
             excludeFromSemantics: true,

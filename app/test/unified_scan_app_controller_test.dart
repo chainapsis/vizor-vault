@@ -616,8 +616,11 @@ void main() {
       find.byKey(const ValueKey('scan-entry-camera-placeholder')),
       findsOneWidget,
     );
-    // The live entry scope admits the camera only after its 220ms page entrance.
+    // The simultaneous entry fade keeps the camera concealed through450ms.
     await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump();
+    expect(_StableCameraProbe.initializations, 0);
+    await tester.pump(const Duration(milliseconds: 231));
     await tester.pump();
     expect(_StableCameraProbe.initializations, 1);
     expect(_StableCameraProbe.disposals, 0);

@@ -493,13 +493,39 @@ cleanup run independently of animation.
   confirms the local display ended. Keep viewing-QR metadata
   below the plate in the order vault name, network and applicable vault
   start. Show a month only when verified. Otherwise use the applicable
-  wallet-start line and omit it for a hidden vault.
+  wallet-start line and omit it for a hidden vault. Use the17/22 navigation
+  title,272pt preferred QR plate,20pt gap before13pt metadata rows,and12pt
+  before the dashed warning. Keep the timer8pt below the QR/control card and
+  retain density controls; narrow screens scroll instead of compressing facts.
+  The timer pill wraps its complete caption at full system scale when needed.
 - **My address** shows the receive QR with the full address and offers
   rotation where authorized. **Check an address** opens the scanner for
   address verification. Results lead with the verdict, then show the
   checked address and verified facts. Keep owned, foreign, partial and
   unconfirmed results distinct. **Done** conceals the checked address and
-  returns from the task.
+  returns from the task. The200pt receive QR is followed by the pool sign and
+  owner,24pt before the full-address card with16pt padding,and a separate
+  centered Rotate address action8pt below. Put Check an address above Done.
+  Rotation conceals and releases the old native presentation first; only a
+  confirmed new address receives the incoming6pt/240ms text motion,.96 QR
+  scale settle and300ms half-turn icon. Never retain an old private frame for
+  an outgoing animation. Reduce Motion suppresses travel.
+- Address scanner brackets settle1.08→1 in360ms,breathe by2percent over1800ms
+  each way,and close to.94 over260ms on actual reading. Geometry and native
+  admission stay fixed. Address verdict badges are72pt; only a fully-proven
+  foreign result uses the purple exclusion verdict. Orchard-only non-matches
+  remain unconfirmed with their existing verification limits. Address results
+  retain32pt body entry,24pt badge-to-title,and28pt title-to-facts spacing;
+  the owned Type row uses the pool sign and17pt body facts. Address result
+  cards retain24pt page sides on tablets,without a680pt content cap. Fully-proven
+  foreign guidance uses the lead role in primary ink with20pt title gap.
+  The address scanner balances its22pt heading,uses a.68-width viewfinder
+  capped at300pt and.55 of the available height,and keeps28pt between heading,
+  frame and caption. Its chrome scrolls as one source column on short/large
+  layouts over a fixed camera surface. Reading changes only content inside
+  the frame and the brackets' decorative scale; it never shifts the frame.
+  Keep native progress/parts and the full checking copy in a readable inner
+  viewport. Its Close has a40pt dark surface inside the48pt accessible target.
 
 ### Scan, review and response
 

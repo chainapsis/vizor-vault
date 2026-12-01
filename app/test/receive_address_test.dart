@@ -123,7 +123,11 @@ void main() {
         find.text(
           ScreenCopy.receiveWalletExplanation(controller.homeWalletName),
         ),
-        findsOneWidget,
+        findsNothing,
+      );
+      expect(
+        tester.getTopLeft(find.text(ScreenCopy.checkAnAddress)).dy,
+        lessThan(tester.getTopLeft(find.text(ScreenCopy.done)).dy),
       );
       final close = vaultControl(VaultSemanticIds.actionClose).hitTestable();
       expect(close, findsOneWidget);
