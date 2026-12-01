@@ -72,6 +72,7 @@ class _CaptureState extends State<_Capture> {
   Brightness _theme = Brightness.light;
   bool _reduced = false;
   bool _running = false;
+  bool _busy = false;
   final _windows = <({String phase, int start, int end})>[];
   final _frames = <FrameTiming>[];
 
@@ -99,7 +100,19 @@ class _CaptureState extends State<_Capture> {
   }
 
   Future<Map<String, Object?>> run(Map<String, String> parameters) async {
-    if (_running) return {'busy': true};
+    // Taken before the first await so concurrent requests cannot both start;
+    // released even when a capture throws.
+    if (_busy) return {'busy': true};
+    _busy = true;
+    try {
+      return await _capture(parameters);
+    } finally {
+      _running = false;
+      _busy = false;
+    }
+  }
+
+  Future<Map<String, Object?>> _capture(Map<String, String> parameters) async {
     setState(() {
       _theme = parameters['theme'] == 'dark'
           ? Brightness.dark
