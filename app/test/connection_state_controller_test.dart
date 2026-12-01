@@ -355,29 +355,26 @@ void main() {
     expect(fake.opens, 0);
     expect(controller.observation.warning, isNull);
   });
-  test(
-    'connection dispatch precedes QR preference and private busy checks',
-    () {
-      final source = File(
-        'android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt',
-      ).readAsStringSync();
-      final channel = source.indexOf(
-        'MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)',
-      );
-      expect(channel, greaterThanOrEqualTo(0));
-      final handler = source.substring(channel);
-      final dispatch = handler.indexOf(
-        'ConnectionSettings.handle(this, call, result)',
-      );
-      expect(dispatch, greaterThanOrEqualTo(0));
-      for (final gate in [
-        'if (!qrPreferencePolicyReady',
-        'if (qrPreferenceRequestId != null',
-      ]) {
-        expect(handler.indexOf(gate), greaterThan(dispatch), reason: gate);
-      }
-    },
-  );
+  test('connection dispatch precedes QR preference and private busy checks', () {
+    final source = File(
+      'android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt',
+    ).readAsStringSync();
+    final channel = source.indexOf(
+      'MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)',
+    );
+    expect(channel, greaterThanOrEqualTo(0));
+    final handler = source.substring(channel);
+    final dispatch = handler.indexOf(
+      'ConnectionSettings.handle(this, call, result)',
+    );
+    expect(dispatch, greaterThanOrEqualTo(0));
+    for (final gate in [
+      'if (!qrPreferencePolicyReady',
+      'if (qrPreferenceRequestId != null',
+    ]) {
+      expect(handler.indexOf(gate), greaterThan(dispatch), reason: gate);
+    }
+  });
 
   test(
     'Settings reply must be null, not an arbitrary success object',
