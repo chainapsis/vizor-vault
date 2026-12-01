@@ -74,35 +74,6 @@ const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;
 /// remains valid and signable; values strictly greater than this boundary are
 /// surfaced to the user because an ordinary restore may not scan that far.
 pub const TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD: u32 = 1_000;
-/// Host-side proof/finalization budget. It is intentionally separate from the compact
-/// signer PCZT budget: frozen valid proven PCZTs are already larger than 64 KiB.
-/// This is a conservative PoC allocation guard, not a measured phone capability.
-pub const PROVISIONAL_MAX_ONLINE_PROVEN_PCZT_BYTES: usize = 128 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OnlineProverPolicy {
-    pub max_proven_pczt_bytes: usize,
-}
-
-impl OnlineProverPolicy {
-    pub const fn provisional() -> Self {
-        Self {
-            max_proven_pczt_bytes: PROVISIONAL_MAX_ONLINE_PROVEN_PCZT_BYTES,
-        }
-    }
-
-    pub fn validate_proven_pczt_size(self, bytes: usize) -> Result<(), SpendError> {
-        if self.max_proven_pczt_bytes == 0
-            || self.max_proven_pczt_bytes > PROVISIONAL_MAX_ONLINE_PROVEN_PCZT_BYTES
-        {
-            return Err(SpendError::InvalidPolicy("max_proven_pczt_bytes"));
-        }
-        if bytes > self.max_proven_pczt_bytes {
-            return Err(SpendError::OnlineProvenResourceBytes);
-        }
-        Ok(())
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpendPolicy {
@@ -2260,8 +2231,6 @@ pub enum SpendError {
     ResourceBytes(String),
     #[error("signer PCZT exceeds the collection allocation budget")]
     ResourceCollections,
-    #[error("online proven PCZT exceeds the separate host allocation budget")]
-    OnlineProvenResourceBytes,
     #[error("transaction exceeds the action budget")]
     ResourceActions,
     #[error("transaction exceeds the signature budget")]
@@ -2819,24 +2788,6 @@ mod tests {
             let validated = fixture(name);
             assert_eq!(validated.review.schema_version, 3, "{name}");
         }
-    }
-
-    #[test]
-    fn keeps_signer_and_online_proven_byte_budgets_separate() {
-        let policy = OnlineProverPolicy::provisional();
-        let largest_proven = std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../fixtures/producer-contract/immediate-migration-17-inputs/proven.pczt"),
-        )
-        .unwrap();
-        assert!(largest_proven.len() > PROVISIONAL_MAX_SIGNER_PCZT_BYTES);
-        policy
-            .validate_proven_pczt_size(largest_proven.len())
-            .unwrap();
-        assert_eq!(
-            policy.validate_proven_pczt_size(policy.max_proven_pczt_bytes + 1),
-            Err(SpendError::OnlineProvenResourceBytes)
-        );
     }
 
     #[test]

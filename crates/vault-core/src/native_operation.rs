@@ -807,7 +807,6 @@ mod tests {
         let resource_errors = [
             SpendError::ResourceBytes("bounded test".to_owned()),
             SpendError::ResourceCollections,
-            SpendError::OnlineProvenResourceBytes,
             SpendError::ResourceActions,
             SpendError::ResourceSignatures,
             SpendError::ResourceReviewItems,

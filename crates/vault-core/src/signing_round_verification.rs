@@ -739,7 +739,6 @@ pub(crate) fn spend_error_is_resource(error: &SpendError) -> bool {
         error,
         SpendError::ResourceBytes(_)
             | SpendError::ResourceCollections
-            | SpendError::OnlineProvenResourceBytes
             | SpendError::ResourceActions
             | SpendError::ResourceSignatures
             | SpendError::ResourceReviewItems
