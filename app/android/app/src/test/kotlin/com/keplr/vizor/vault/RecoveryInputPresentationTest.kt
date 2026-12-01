@@ -1542,6 +1542,11 @@ class RecoveryInputPresentationTest {
             val title = overlay.findViewById<TextView>(R.id.vault_native_recovery_title)
             assertEquals("Check your 24 words", title.text.toString())
             assertTrue(title.isAccessibilityHeading)
+            assertEquals(android.text.Layout.BREAK_STRATEGY_BALANCED, title.breakStrategy)
+            assertTrue((0 until title.lineCount).any { line ->
+                title.text.subSequence(title.layout.getLineStart(line), title.layout.getLineEnd(line))
+                    .contains("24 words")
+            })
             val reviewSubtitle = subtitle("Compare with your paper, in order. Tap a word to fix it.")
             assertEquals(entryTitlePosition, headerPosition(title))
             assertEquals(entrySubtitlePosition, headerPosition(reviewSubtitle))
