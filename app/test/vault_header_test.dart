@@ -77,17 +77,17 @@ void main() {
         final text = tester.widget<Text>(
           find.byKey(const ValueKey('task-title')),
         );
-        expect(header.toolbarHeight, greaterThanOrEqualTo(74));
-        expect(text.style?.fontFamily, 'Geist');
-        expect(text.style?.fontSize, 18);
-        expect(text.style?.height, 26 / 18);
+        expect(header.toolbarHeight, greaterThanOrEqualTo(52));
+        expect(text.style?.fontFamily, 'Roboto');
+        expect(text.style?.fontSize, 17);
+        expect(text.style?.height, 22 / 17);
         expect(text.style?.fontWeight, FontWeight.w600);
-        expect(text.style?.letterSpacing, -.24);
+        expect(text.style?.letterSpacing, -.41);
         expect(text.softWrap, isTrue);
         expect(text.maxLines, isNull);
         expect(
           title.height,
-          lessThanOrEqualTo(header.toolbarHeight! - 24 + .1),
+          lessThanOrEqualTo(header.toolbarHeight! - 12 + .1),
         );
         expect(text.data, 'Check receive address');
         expect(title.center.dx, closeTo(size.width / 2, .1));

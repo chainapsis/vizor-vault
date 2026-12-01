@@ -109,13 +109,13 @@ void main() {
       expect(title.data, 'Review transactions');
       expect(p.didExceedMaxLines, isFalse);
       expect(p.size.height, greaterThan(52));
-      expect(p.text.style!.fontFamily, VaultType.uiFamily);
-      expect(p.text.style!.fontSize, 18);
+      expect(p.text.style!.fontFamily, 'Roboto');
+      expect(p.text.style!.fontSize, 17);
       expect(
         tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight,
-        greaterThanOrEqualTo(p.size.height + 24 - .1),
+        greaterThanOrEqualTo(p.size.height + 12 - .1),
       );
-      expect(tester.getSize(vaultControl('public-close')), const Size(44, 44));
+      expect(tester.getSize(vaultControl('public-close')), const Size(48, 48));
       expect(
         tester.getCenter(vaultControl('public-close')).dy,
         tester.getCenter(find.byType(AppBar)).dy,

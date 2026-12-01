@@ -20,6 +20,7 @@ import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../setup/screens/setup_screens.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/grouped.dart';
@@ -286,7 +287,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'settings-scroll',
             controller.walletPresentationEpoch,
           )),
-          grouped: true,
           title: 'Settings',
           handlesSystemBack: false,
           onBack: controller.busy || controller.accountNames.busy
@@ -398,6 +398,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       : offlineChecked
                       ? 'Offline'
                       : 'Check manually',
+                  pressedValueColor: c.ink,
                   valueColor: activeConnections
                       ? c.warnInk
                       : offlineChecked
@@ -507,6 +508,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: 'Remove this vault',
                   iconColor: c.danger,
                   titleColor: c.danger,
+                  pressedTitleColor: c.dangerGlint,
                   identifier: VaultSemanticIds.retirementEntry,
                   onPressed: controller.canOpenRetirement
                       ? controller.openRetirement
@@ -611,7 +613,8 @@ class _ProfileCard extends StatelessWidget {
       scale: .98,
       onPressed: onPressed,
       builder: (context, pressed) => AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
+        duration: VaultMotion.press,
+        curve: VaultMotion.easeOut,
         padding: const EdgeInsets.all(18),
         decoration: ShapeDecoration(
           color: pressed ? c.surfaceSunken : c.surface,
@@ -659,7 +662,9 @@ class _Row extends StatelessWidget {
     this.value,
     this.iconColor,
     this.titleColor,
+    this.pressedTitleColor,
     this.valueColor,
+    this.pressedValueColor,
     this.chevron = true,
     this.onPressed,
   });
@@ -669,7 +674,9 @@ class _Row extends StatelessWidget {
   final String? value;
   final Color? iconColor;
   final Color? titleColor;
+  final Color? pressedTitleColor;
   final Color? valueColor;
+  final Color? pressedValueColor;
   final bool chevron;
   final VoidCallback? onPressed;
 
@@ -683,7 +690,8 @@ class _Row extends StatelessWidget {
       scale: 1,
       onPressed: onPressed,
       builder: (context, pressed) => AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
+        duration: VaultMotion.press,
+        curve: VaultMotion.easeOut,
         color: pressed ? c.surfaceSunken : c.surface,
         constraints: const BoxConstraints(minHeight: 60),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
@@ -701,7 +709,10 @@ class _Row extends StatelessWidget {
                 title,
                 style: t.body.copyWith(
                   fontWeight: FontWeight.w500,
-                  color: titleColor ?? c.ink,
+                  color:
+                      (pressed ? pressedTitleColor : null) ??
+                      titleColor ??
+                      c.ink,
                 ),
               ),
             ),
@@ -711,7 +722,12 @@ class _Row extends StatelessWidget {
                 child: Text(
                   text,
                   textAlign: TextAlign.end,
-                  style: t.body.copyWith(color: valueColor ?? c.inkSecondary),
+                  style: t.body.copyWith(
+                    color:
+                        (pressed ? pressedValueColor : null) ??
+                        valueColor ??
+                        c.inkSecondary,
+                  ),
                 ),
               ),
             ],

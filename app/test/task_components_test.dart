@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
+    show CloseButtonRound;
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
@@ -453,7 +455,7 @@ void main() {
     final accountValue = tester.widget<Text>(find.text('Account\u00A00'));
     final details = tester.widget<Text>(find.text('Details'));
     final detailsValue = tester.widget<Text>(find.text('Secure chip'));
-    expect(account.style!.fontSize, 16);
+    expect(account.style!.fontSize, 17);
     expect(account.style!.color, AppColors.lightHeading);
     expect(accountValue.style!.fontSize, 16);
     expect(accountValue.style!.fontWeight, FontWeight.w400);
@@ -555,7 +557,7 @@ void main() {
     });
   }
 
-  testWidgets('screen close is plain while selected toggles use crimson', (
+  testWidgets('screen close is raised while selected toggles use crimson', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -576,10 +578,21 @@ void main() {
       ),
     );
 
-    final close = tester.widget<IconButton>(find.byType(IconButton));
-    expect(close.style?.backgroundColor?.resolve({}), Colors.transparent);
-    expect(close.style?.side?.resolve({}), isNull);
-    expect(tester.getSize(find.byType(IconButton)), const Size.square(44));
+    final close = find.byType(CloseButtonRound);
+    expect(tester.getSize(close), const Size.square(48));
+    final surface = tester.widget<Container>(
+      find.descendant(of: close, matching: find.byType(Container)),
+    );
+    expect(
+      tester.getSize(
+        find.descendant(of: close, matching: find.byType(Container)),
+      ),
+      const Size.square(40),
+    );
+    final closeDecoration = surface.decoration! as BoxDecoration;
+    expect(closeDecoration.color, AppColors.lightBase);
+    expect(closeDecoration.shape, BoxShape.circle);
+    expect(closeDecoration.boxShadow, isNotEmpty);
     final track = tester.widget<DecoratedBox>(
       find.byKey(const ValueKey('settings-toggle-track')),
     );

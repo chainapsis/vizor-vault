@@ -1,5 +1,4 @@
 // Adapted from Nikita’s Vault UI: lib/core/widgets/step_scaffold.dart.
-// Source SHA-256: a7e663b0d226c10bfee87555d59f59fd187e5d185c3ae28e62cac46d4532145e.
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +11,7 @@ import '../motion/vault_motion.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
+import 'balanced_text.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
 import '../theme/vault_icons.dart';
@@ -43,7 +43,6 @@ class StepScaffold extends StatelessWidget {
     this.onClose,
     this.onBack,
     this.handlesSystemBack = true,
-    this.grouped = false,
   }) : assert(!close || onClose != null);
 
   final StepPosition? progress;
@@ -92,10 +91,9 @@ class StepScaffold extends StatelessWidget {
   /// The product shell already owns Back for its state-machine pages.
   final bool handlesSystemBack;
 
-  /// A grouped page (settings): the light grey page that raised white cards
-  /// sit on. The top-bar button becomes a raised white circle to match, and
-  /// content fades out under the top bar instead of meeting a hard edge.
-  final bool grouped;
+  /// Tasks without setup progress or an illustration use a navigation title.
+  bool get titleInBar =>
+      progress == null && hero == null && body == null && title != null;
 
   @override
   Widget build(BuildContext context) {
@@ -121,7 +119,7 @@ class StepScaffold extends StatelessWidget {
           child: heading(
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: Text(
+              child: BalancedText(
                 eyebrow!,
                 textAlign: textAlign,
                 style: t.footnote.copyWith(
@@ -132,7 +130,7 @@ class StepScaffold extends StatelessWidget {
             ),
           ),
         ),
-      if (title != null)
+      if (title != null && !titleInBar)
         Reveal(
           index: revealIndex++,
           child: heading(
@@ -142,7 +140,7 @@ class StepScaffold extends StatelessWidget {
                 constraints: BoxConstraints(
                   maxWidth: titleMaxWidth ?? double.infinity,
                 ),
-                child: Text(
+                child: BalancedText(
                   title!,
                   semanticsLabel: title!.replaceAll('\n', ' '),
                   textAlign: textAlign,
@@ -158,7 +156,7 @@ class StepScaffold extends StatelessWidget {
           child: heading(
             Padding(
               padding: const EdgeInsets.only(top: 10),
-              child: Text(
+              child: BalancedText(
                 subtitle!,
                 textAlign: textAlign,
                 style: t.body.copyWith(color: c.inkSecondary),
@@ -169,54 +167,77 @@ class StepScaffold extends StatelessWidget {
     ];
 
     final back = close ? onClose : onBack;
+    final topInset = MediaQuery.paddingOf(context).top;
+    final barTitle = navigationTitle ?? (titleInBar ? title : null);
+    final barHeight = _TopBar.heightFor(context, barTitle);
+    final under = topInset + barHeight;
     final page = AnnotatedRegion<SystemUiOverlayStyle>(
       value: c.isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       child: Scaffold(
-        backgroundColor: grouped ? c.canvas : c.canvas,
+        backgroundColor: c.canvas,
         body: SafeArea(
+          top: false,
           bottom: false,
           child: Column(
             children: [
-              _TopBar(
-                showBack: showBack,
-                progress: progress,
-                title: navigationTitle,
-                close: close,
-                closeIdentifier: closeIdentifier,
-                onAction: back,
-                raised: grouped,
-              ),
-              if (body != null)
-                Expanded(child: body!)
-              else
-                Expanded(
-                  child: _EdgeFade(
-                    enabled: actions.isNotEmpty,
-                    top: grouped,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(
-                        VaultSpace.page,
-                        12,
-                        VaultSpace.page,
-                        40,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: align,
-                        children: [
-                          ...header,
-                          if (header.isNotEmpty && content.isNotEmpty)
-                            SizedBox(height: headingGap),
-                          for (final child in content)
-                            Reveal(
-                              index: revealIndex++,
-                              enabled: animateContent,
-                              child: child,
-                            ),
-                        ],
+              Expanded(
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: MediaQuery.removePadding(
+                        context: context,
+                        removeTop: true,
+                        child: body != null
+                            ? Padding(
+                                padding: EdgeInsets.only(top: under),
+                                child: body!,
+                              )
+                            : _EdgeFade(
+                                topExtent: under + 12,
+                                bottom: actions.isNotEmpty,
+                                child: SingleChildScrollView(
+                                  padding: EdgeInsets.fromLTRB(
+                                    VaultSpace.page,
+                                    under + 16,
+                                    VaultSpace.page,
+                                    40,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: align,
+                                    children: [
+                                      ...header,
+                                      if (header.isNotEmpty &&
+                                          content.isNotEmpty)
+                                        SizedBox(height: headingGap),
+                                      for (final child in content)
+                                        Reveal(
+                                          index: revealIndex++,
+                                          enabled: animateContent,
+                                          child: child,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                       ),
                     ),
-                  ),
+                    Positioned(
+                      top: topInset,
+                      left: 0,
+                      right: 0,
+                      child: _TopBar(
+                        height: barHeight,
+                        title: barTitle,
+                        showBack: showBack,
+                        progress: progress,
+                        close: close,
+                        closeIdentifier: closeIdentifier,
+                        onAction: close ? onClose : onBack,
+                      ),
+                    ),
+                  ],
                 ),
+              ),
               if (actions.isNotEmpty) Dock(children: actions),
             ],
           ),
@@ -236,48 +257,58 @@ class StepScaffold extends StatelessWidget {
   }
 }
 
-/// Fades scrolling content out over its last 32pt, where it meets the dock.
-/// The content itself is masked, so nothing is painted over empty background.
-///
-/// With [top], it also fades out over its first 12pt, under the top bar.
+/// Masks scrolling content beneath the floating bar and above the action dock.
 class _EdgeFade extends StatelessWidget {
   const _EdgeFade({
-    required this.enabled,
+    required this.topExtent,
+    required this.bottom,
     required this.child,
-    this.top = false,
   });
 
-  final bool enabled;
-  final bool top;
+  final double topExtent;
+  final bool bottom;
   final Widget child;
 
-  static const _height = 32.0;
-  static const _topHeight = 12.0;
+  static double _shown(double t, {required bool deep}) {
+    final weighted = deep ? math.pow(t, 2.2).toDouble() : t;
+    return weighted * weighted * (3 - 2 * weighted);
+  }
 
   @override
-  Widget build(BuildContext context) {
-    if (!enabled && !top) return child;
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (rect) => LinearGradient(
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (rect) {
+      const solid = Color(0xFFFFFFFF);
+      final bottomExtent = bottom ? 32.0 : 0.0;
+      if (rect.height <= topExtent + bottomExtent) {
+        return const LinearGradient(colors: [solid, solid]).createShader(rect);
+      }
+      final colors = <Color>[];
+      final stops = <double>[];
+      for (var i = 0; i <= 12; i++) {
+        final t = i / 12;
+        colors.add(solid.withValues(alpha: _shown(t, deep: topExtent > 48)));
+        stops.add(t * topExtent / rect.height);
+      }
+      if (bottom) {
+        for (var i = 0; i <= 12; i++) {
+          final t = i / 12;
+          colors.add(solid.withValues(alpha: _shown(1 - t, deep: false)));
+          stops.add(1 - (1 - t) * bottomExtent / rect.height);
+        }
+      } else {
+        colors.add(solid);
+        stops.add(1);
+      }
+      return LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [
-          top ? const Color(0x00FFFFFF) : const Color(0xFFFFFFFF),
-          const Color(0xFFFFFFFF),
-          const Color(0xFFFFFFFF),
-          enabled ? const Color(0x00FFFFFF) : const Color(0xFFFFFFFF),
-        ],
-        stops: [
-          0,
-          math.min(0.5, _topHeight / rect.height),
-          math.max(0.5, 1 - _height / rect.height),
-          1,
-        ],
-      ).createShader(rect),
-      child: child,
-    );
-  }
+        colors: colors,
+        stops: stops,
+      ).createShader(rect);
+    },
+    child: child,
+  );
 }
 
 /// Bottom action area, padded for the home indicator.
@@ -285,6 +316,8 @@ class Dock extends StatelessWidget {
   const Dock({super.key, required this.children});
 
   final List<Widget> children;
+
+  static const gap = VaultSpace.sm;
 
   @override
   Widget build(BuildContext context) {
@@ -301,7 +334,7 @@ class Dock extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(height: 6),
+            if (i > 0) const SizedBox(height: gap),
             children[i],
           ],
         ],
@@ -314,20 +347,45 @@ class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.showBack,
     required this.progress,
-    this.title,
     this.close = false,
     this.closeIdentifier,
     this.onAction,
-    this.raised = false,
+    required this.height,
+    this.title,
   });
 
   final bool showBack;
   final StepPosition? progress;
-  final String? title;
   final bool close;
   final String? closeIdentifier;
   final VoidCallback? onAction;
-  final bool raised;
+  final String? title;
+  final double height;
+
+  static double heightFor(BuildContext context, String? title) {
+    if (title == null) return 52;
+    final painter =
+        TextPainter(
+          text: TextSpan(
+            text: title,
+            style: MediaQuery.boldTextOf(context)
+                ? context.type.headline.copyWith(fontWeight: FontWeight.bold)
+                : context.type.headline,
+          ),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout(
+          maxWidth: math.max(
+            1,
+            MediaQuery.sizeOf(context).width -
+                MediaQuery.paddingOf(context).horizontal -
+                116,
+          ),
+        );
+    final height = math.max(52.0, painter.height + 12);
+    painter.dispose();
+    return height;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -335,9 +393,9 @@ class _TopBar extends StatelessWidget {
         showBack &&
         (onAction != null || (ModalRoute.of(context)?.canPop ?? false));
     return SizedBox(
-      height: 52,
+      height: height,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Row(
           children: [
             SizedBox(
@@ -346,10 +404,9 @@ class _TopBar extends StatelessWidget {
                   ? CloseButtonRound(
                       identifier: closeIdentifier,
                       onPressed: onAction,
-                      raised: raised,
                     )
                   : canPop
-                  ? BackChevron(onPressed: onAction, raised: raised)
+                  ? BackChevron(onPressed: onAction)
                   : null,
             ),
             Expanded(
@@ -380,12 +437,9 @@ class _TopBar extends StatelessWidget {
 
 /// Round back button. On iOS the edge swipe  does the same.
 class BackChevron extends StatelessWidget {
-  const BackChevron({super.key, this.onPressed, this.raised = false});
+  const BackChevron({super.key, this.onPressed});
 
   final VoidCallback? onPressed;
-
-  /// On a grouped page: a white circle with the surface shadow.
-  final bool raised;
 
   @override
   Widget build(BuildContext context) {
@@ -402,7 +456,7 @@ class BackChevron extends StatelessWidget {
           child: Container(
             width: 40,
             height: 40,
-            decoration: _roundButton(c, pressed: pressed, raised: raised),
+            decoration: _roundButton(c, pressed: pressed),
             child: Icon(
               apple ? VaultIcons.back : VaultIcons.backAndroid,
               size: VaultIcons.backSize,
@@ -422,31 +476,37 @@ class CloseButtonRound extends StatelessWidget {
     super.key,
     this.identifier,
     this.onPressed,
-    this.raised = false,
+    this.semanticLabel = ScreenCopy.close,
+    this.enabled = true,
   });
 
   final String? identifier;
   final VoidCallback? onPressed;
-
-  /// On a grouped page: a white circle with the surface shadow.
-  final bool raised;
+  final String semanticLabel;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Pressable(
       identifier: identifier,
-      semanticLabel: ScreenCopy.close,
+      semanticLabel: semanticLabel,
       scale: 0.92,
-      onPressed: onPressed ?? () => Navigator.of(context).maybePop(),
+      onPressed: enabled
+          ? onPressed ?? () => Navigator.of(context).maybePop()
+          : null,
       builder: (context, pressed) => SizedBox.square(
         dimension: 48,
         child: Center(
           child: Container(
             width: 40,
             height: 40,
-            decoration: _roundButton(c, pressed: pressed, raised: raised),
-            child: Icon(VaultIcons.close, size: 20, color: c.ink),
+            decoration: _roundButton(c, pressed: pressed, enabled: enabled),
+            child: Icon(
+              VaultIcons.close,
+              size: 20,
+              color: enabled ? c.ink : c.inkSecondary,
+            ),
           ),
         ),
       ),
@@ -457,14 +517,9 @@ class CloseButtonRound extends StatelessWidget {
 BoxDecoration _roundButton(
   VaultColors c, {
   required bool pressed,
-  required bool raised,
-}) => raised
-    ? BoxDecoration(
-        color: pressed ? c.surfaceSunken : c.surface,
-        shape: BoxShape.circle,
-        boxShadow: VaultShadows.raised(c),
-      )
-    : BoxDecoration(
-        color: pressed ? c.surfacePressed : c.surface,
-        shape: BoxShape.circle,
-      );
+  bool enabled = true,
+}) => BoxDecoration(
+  color: pressed || !enabled ? c.surfaceSunken : c.surface,
+  shape: BoxShape.circle,
+  boxShadow: enabled ? VaultShadows.raised(c) : null,
+);

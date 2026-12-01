@@ -7,6 +7,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/ascii_field.dart';
 import '../../../core/design/motion/reveal.dart';
+import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -137,9 +138,8 @@ class HomeContent extends StatelessWidget {
                                                 dimension: 48,
                                                 child: Center(
                                                   child: AnimatedContainer(
-                                                    duration: const Duration(
-                                                      milliseconds: 140,
-                                                    ),
+                                                    duration: VaultMotion.press,
+                                                    curve: VaultMotion.easeOut,
                                                     width: 40,
                                                     height: 40,
                                                     decoration: BoxDecoration(
@@ -340,7 +340,8 @@ class _ActionCard extends StatelessWidget {
       semanticLabel: label,
       onPressed: onPressed,
       builder: (context, pressed) => AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
+        duration: VaultMotion.press,
+        curve: VaultMotion.easeOut,
         constraints: const BoxConstraints(minHeight: 134),
         decoration: ShapeDecoration(
           color: !enabled

@@ -22,6 +22,10 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/account_avatar_fakes.dart';
 import 'support/custody_fakes.dart';
+import 'support/connection_state_fake.dart';
+
+import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
+
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
@@ -131,11 +135,13 @@ Future<GlobalKey> _mount(
   CaptureViewport viewport, {
   bool fail = false,
   bool hidden = false,
+  ConnectionStateController? connections,
 }) async {
   configureCaptureViewport(tester, viewport, safeArea: true);
   final signer = VaultController(CustodyObservationNative());
   final app = AppController(
     signer,
+    connections: connections,
     vaultService: MemoryVaultService(
       state: VaultState.locked,
       profile: 'android-strongbox',
@@ -232,6 +238,69 @@ void main() {
       }
     },
   );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'pressed Settings danger and Offline text remain readable $brightness',
+      (tester) async {
+        final connections = ConnectionStateController(ConnectionFake());
+        addTearDown(connections.dispose);
+        connections.onLifecycle(AppLifecycleState.resumed);
+        await connections.refresh();
+        final viewport = remainingScreenViewports.firstWhere(
+          (v) => v.name == '393-${brightness.name}',
+        );
+        final boundary = await _mount(
+          tester,
+          viewport,
+          connections: connections,
+        );
+        for (final (label, id, value) in [
+          ('Offline check', VaultSemanticIds.settingsProtection, 'Offline'),
+          (
+            'Remove this vault',
+            VaultSemanticIds.retirementEntry,
+            'Remove this vault',
+          ),
+        ]) {
+          await _show(tester, label);
+          final control = vaultControl(id);
+          final finger = await tester.startGesture(tester.getCenter(control));
+          await tester.pump();
+          for (final elapsed in [
+            Duration.zero,
+            const Duration(milliseconds: 120),
+          ]) {
+            await tester.pump(elapsed);
+            final text = tester.widget<Text>(
+              find.descendant(of: control, matching: find.text(value)),
+            );
+            final colors = tester.element(control).colors;
+            final bg = elapsed == Duration.zero
+                ? colors.surface
+                : colors.surfaceSunken;
+            final a = text.style!.color!.computeLuminance(),
+                b = bg.computeLuminance();
+            expect(
+              ((a > b ? a : b) + .05) / ((a < b ? a : b) + .05),
+              greaterThanOrEqualTo(4.5),
+            );
+          }
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario:
+                'foundation-settings-${id == VaultSemanticIds.retirementEntry ? 'remove' : 'offline'}-pressed',
+            viewport: viewport,
+            primaryControls: const [],
+          );
+          await finger.cancel();
+          await tester.pumpAndSettle();
+          expect(find.text('Settings'), findsOneWidget);
+        }
+      },
+    );
+  }
 
   testWidgets(
     'Settings groups and rows follow the prototype order, role and glyph',

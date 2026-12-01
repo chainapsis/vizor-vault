@@ -139,7 +139,6 @@ void main() {
           title: 'Settings',
           close: true,
           onClose: action,
-          grouped: true,
           content: [
             SettingsSection(
               label: 'Wallets',
