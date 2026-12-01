@@ -1,0 +1,112 @@
+import 'dart:async';
+
+import '../../../core/native/native_client.dart';
+import '../../../core/qr/qr_frame.dart';
+import '../../../core/qr/qr_frame_source.dart';
+import '../native/signing_round_client.dart';
+
+/// Reads one matrix from an already admitted native response display.
+///
+/// The request controller owns native cancellation and hidden acknowledgement.
+/// This source tracks at most two issued module buffers while callers own and
+/// close each returned frame, never a response list.
+final class SharedResponseFrameSource implements QrFrameSource {
+  SharedResponseFrameSource({required this.service, required this.response})
+    : _density = 0,
+      _frameOffset = 0,
+      _previousLoad = null;
+
+  SharedResponseFrameSource._(
+    this.service,
+    this.response,
+    this._density,
+    this._frameOffset,
+    this._previousLoad,
+  );
+
+  final SigningRoundClient service;
+  final SharedSpendResponse response;
+  final int _density;
+  final int _frameOffset;
+  final Future<void>? _previousLoad;
+  final List<QrFrame> _issued = [];
+  bool _closed = false;
+  Completer<void>? _loading;
+
+  bool get canAdvanceDensity =>
+      !_closed && _density < response.coarserFrameCounts.length;
+
+  /// Keeps the display and its lifetime, but retires this player's matrices.
+  SharedResponseFrameSource? advanceDensity() {
+    if (!canAdvanceDensity) return null;
+    close();
+    return SharedResponseFrameSource._(
+      service,
+      response,
+      _density + 1,
+      _frameOffset + frameCount,
+      _loading?.future ?? _previousLoad,
+    );
+  }
+
+  @override
+  int get frameCount => _density == 0
+      ? response.frameCount
+      : response.coarserFrameCounts[_density - 1];
+
+  @override
+  bool get isClosed => _closed;
+
+  @override
+  Future<QrFrame> load(int index) async {
+    if (_closed) throw const NativeFailure('response_closed');
+    if (index < 0 || index >= frameCount) {
+      throw const NativeFailure('invalid_qr_frame_index');
+    }
+    _issued.removeWhere((frame) => frame.isClosed);
+    if (_issued.length >= 2) {
+      throw const NativeFailure('response_frame_busy');
+    }
+    if (_loading != null) throw const NativeFailure('response_frame_busy');
+    final load = _loading = Completer<void>();
+    final slot = _frameOffset + index;
+    try {
+      if (_previousLoad case final previous?) await previous;
+      if (_closed) throw const NativeFailure('response_closed');
+      final result = await service.responseFrame(response.id, response, slot);
+      if (_closed) {
+        result.close();
+        throw const NativeFailure('response_closed');
+      }
+      if (result.id != response.id ||
+          result.displayId != response.displayId ||
+          result.index != slot ||
+          result.count != frameCount) {
+        result.close();
+        throw const NativeFailure('invalid_shared_spend_frame');
+      }
+      _issued.removeWhere((frame) => frame.isClosed);
+      _issued.add(result.frame);
+      return result.frame;
+    } on NativeFailure {
+      close();
+      rethrow;
+    } catch (_) {
+      close();
+      throw const NativeFailure('response_frame_unavailable');
+    } finally {
+      _loading = null;
+      load.complete();
+    }
+  }
+
+  /// Erases the owned module buffer; native display retirement stays with its
+  /// controller. A frame returned after this point is erased without exposure.
+  void close() {
+    _closed = true;
+    for (final frame in _issued) {
+      frame.close();
+    }
+    _issued.clear();
+  }
+}
