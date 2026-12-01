@@ -2182,6 +2182,44 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(inspections, 0)
   }
 
+  func testBiometricSettingsFailureMappingLatchesOnlyStorageCleanupFailure() throws {
+    func response(
+      _ configured: Result<Void, IOSVaultFailure>
+    ) throws -> (Any, IOSVaultStorageGate) {
+      let gate = IOSVaultStorageGate()
+      let owner = try gate.reserveOwner()
+      let use = try owner.acquireUse()
+      let value = NativeBridge.biometricSettingsResponse(configured, settingsUse: use)
+      use.close()
+      owner.close()
+      return (value, gate)
+    }
+
+    let (cancelled, cancelledGate) = try response(.failure(.cancelled))
+    XCTAssertEqual((cancelled as? [String: Any])?["status"] as? String, "cancelled")
+    XCTAssertFalse(cancelledGate.hasCleanupFault)
+    let cancelledRemoval = try cancelledGate.reserveRemoval()
+    cancelledRemoval.close()
+
+    let (unavailable, unavailableGate) = try response(.failure(.unavailable))
+    XCTAssertEqual((unavailable as? FlutterError)?.code, "vault_unavailable")
+    XCTAssertFalse(unavailableGate.hasCleanupFault)
+    let unavailableRemoval = try unavailableGate.reserveRemoval()
+    unavailableRemoval.close()
+
+    XCTAssertEqual(
+      (NativeBridge.biometricSettingsResponse(.failure(.storage)) as? FlutterError)?.code,
+      "vault_storage",
+      "The first-factor owner already latches its storage failure before this reply")
+
+    let (storage, storageGate) = try response(.failure(.storage))
+    XCTAssertEqual((storage as? FlutterError)?.code, "vault_storage")
+    XCTAssertTrue(storageGate.hasCleanupFault)
+    XCTAssertThrowsError(try storageGate.reserveRemoval()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+  }
+
   func testInventoryCleanupFaultWinsAtDeliveryAfterObservationAdmission() throws {
     let admission = IOSRustAdmission(), gate = IOSVaultStorageGate()
     let coordinator = IOSVaultCoordinator(

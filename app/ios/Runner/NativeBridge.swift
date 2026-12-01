@@ -234,6 +234,25 @@ final class NativeBridge {
     failure == .resourceLimit ? "vault_wallet_full" : failure.channelCode
   }
 
+  static func biometricSettingsResponse(
+    _ configured: Result<Void, IOSVaultFailure>,
+    settingsUse: IOSVaultStorageGate.Use? = nil
+  ) -> Any {
+    switch configured {
+    case .success:
+      return ["version": 1, "status": "configured"]
+    case .failure(.cancelled):
+      return ["version": 1, "status": "cancelled"]
+    case .failure(.storage):
+      settingsUse?.block()
+      return flutterError(
+        code: "vault_storage", message: "Biometric settings could not be changed.")
+    case .failure(let failure):
+      return flutterError(
+        code: failure.channelCode, message: "Biometric settings could not be changed.")
+    }
+  }
+
   private let rustQueue = DispatchQueue(label: "com.keplr.vizor.vault.native-rust")
   private let lifecycleGate = IOSLifecycleGate()
   private let cameraAdmissions = IOSCameraAdmissionRegistry()
@@ -1087,6 +1106,9 @@ final class NativeBridge {
       use.close(); owner.close()
     }
     flow.start { result in
+      // An accepted protected operation that reports storage uncertainty must
+      // fault its exact gate owner before that owner is drained and released.
+      if case .failure(.storage) = result { use.block() }
       releaseOwnership()
       completion(result)
     }
@@ -2243,7 +2265,13 @@ final class NativeBridge {
       ) { outcome in
         guard case .success(let attempt) = outcome, attempt.outcome == .ok,
               attempt.continuation.count == 32 else {
-          result(["version": 1, "status": "cancelled"]); return
+          switch outcome {
+          case .failure(let failure):
+            result(Self.biometricSettingsResponse(.failure(failure)))
+          default:
+            result(["version": 1, "status": "cancelled"])
+          }
+          return
         }
         let settingsOwner: IOSVaultStorageGate.Owner
         let settingsUse: IOSVaultStorageGate.Use
@@ -2303,18 +2331,18 @@ final class NativeBridge {
                   }
                 ) { configured in
                   DispatchQueue.main.async {
-                    switch configured {
-                    case .success: finishSettings(["version": 1, "status": "configured"])
-                    case .failure: finishSettings(["version": 1, "status": "cancelled"])
-                    }
+                    finishSettings(Self.biometricSettingsResponse(
+                      configured, settingsUse: settingsUse))
                   }
                 }
               })
               presenter.present(confirmation, animated: true)
             }
           } catch {
+            let failure = (error as? IOSVaultFailure) ?? .storage
             DispatchQueue.main.async {
-              finishSettings(Self.flutterError(code: "vault_storage", message: "Biometric settings could not be changed."))
+              finishSettings(Self.biometricSettingsResponse(
+                .failure(failure), settingsUse: settingsUse))
             }
           }
         }
