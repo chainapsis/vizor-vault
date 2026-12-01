@@ -26,6 +26,13 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun passwordTextMatches(left: CharSequence, right: CharSequence): Boolean {
+    if (left.length != right.length) return false
+    var difference = 0
+    for (index in left.indices) difference = difference or (left[index].code xor right[index].code)
+    return difference == 0
+}
+
 internal class WalletPasswordOverlay(
     private val activity: Activity,
     private var purpose: WalletPasscodePurpose,
@@ -460,7 +467,7 @@ internal class WalletPasswordOverlay(
             val firstBytes = copyPassword(input.text)
             val mixed = firstBytes?.let(::validNewPassword) == true
             firstBytes?.fill(0)
-            val matches = confirmation.text.isNotEmpty() && input.text.toString() == confirmation.text.toString()
+            val matches = confirmation.text.isNotEmpty() && passwordTextMatches(input.text, confirmation.text)
             val mismatch = confirmation.text.length >= input.text.length && confirmation.text.isNotEmpty() && !matches
             ruleLength.text = "${if (longEnough) "✓" else "○"}  At least 8 characters"
             ruleMixed.text = "${if (mixed) "✓" else "○"}  English letters, numbers and symbols"
