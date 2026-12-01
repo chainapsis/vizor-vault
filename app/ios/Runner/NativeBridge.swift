@@ -730,7 +730,7 @@ final class NativeBridge {
     committer.beginSetup { result in
       if case .failure = result { finish(result); return }
       _ = committer.completeRestoredDraft(
-        token: token(), walletStart: .none, deadline: IOSMonotonicClock.now() + 30,
+        token: token(), deadline: IOSMonotonicClock.now() + 30,
         completion: finish)
     }
     return true
@@ -847,7 +847,7 @@ final class NativeBridge {
       do {
         let binding = try multiWallet.selectedBinding()
         _ = try multiWallet.selectedPresentation()
-        hasSelection = binding.count == 32 && binding.contains(where: { $0 != 0 })
+        hasSelection = binding.withBytes { $0.count == 32 && $0.contains(where: { $0 != 0 }) }
       } catch {
         hasSelection = false
       }
@@ -856,7 +856,7 @@ final class NativeBridge {
     do {
       let binding = try multiWallet.selectedBinding()
       _ = try multiWallet.selectedPresentation()
-      hasSelection = binding.count == 32 && binding.contains(where: { $0 != 0 })
+      hasSelection = binding.withBytes { $0.count == 32 && $0.contains(where: { $0 != 0 }) }
     } catch {
       hasSelection = false
     }
@@ -952,7 +952,8 @@ final class NativeBridge {
           throw IOSVaultFailure.inactive
         }
         let controller = IOSWalletPINViewController(
-          purpose: purpose, feedback: feedback, showsSetupProgress: true, completion: completion)
+          purpose: purpose, feedback: feedback, showsSetupProgress: true,
+          restoringSetup: mode == .restore, completion: completion)
         recovery.present(controller, animated: false)
         return controller
       })

@@ -296,29 +296,14 @@ final class AppFlowUITests: XCTestCase {
       || name.contains("testRestoreKeepCurrentWordReturnsToReview")
       || name.contains("testSystemKeychainLastWalletRemovalStartsAtWelcome")
       || name.contains("testSystemKeychainCreatedQuizAndColdPINOpen")
+      || restoreProgressCaptureTheme != nil
   }
-  private var walletStartCapturePrefix: String? {
-    guard isSystemKeychainRestoreSignTest else { return nil }
-    return ProcessInfo.processInfo.environment["VAULT_IOS_WALLET_START_CAPTURE_PREFIX"]
+  private var restoreProgressCaptureTheme: String? {
+    if name.contains("testRestoreProgressAndAccountLight") { return "light" }
+    if name.contains("testRestoreProgressAndAccountDark") { return "dark" }
+    return nil
   }
-  private var systemKeychainWalletStartChoice: String {
-    guard isSystemKeychainRestoreSignTest else { return "none" }
-    return ProcessInfo.processInfo.environment["VAULT_IOS_WALLET_START_CHOICE"] ?? "none"
-  }
-  private var walletStartFlickCheck: Bool {
-    guard isSystemKeychainRestoreSignTest else { return false }
-    let value = ProcessInfo.processInfo.environment["VAULT_IOS_WALLET_START_FLICK_CHECK"] ?? "0"
-    precondition(value == "0" || value == "1", "Invalid wallet-start flick-check option")
-    return value == "1"
-  }
-  private var walletStartCaptureSetupMonth: String {
-    let formatter = DateFormatter()
-    formatter.calendar = Calendar(identifier: .gregorian)
-    formatter.locale = Locale(identifier: "en_US")
-    formatter.dateFormat = "MMMM yyyy"
-    return formatter.string(from: Date())
-  }
-  private let walletStartConfirmedCaptureMonth = "March 2023"
+
   private var foundationIconTheme: String? {
     if name.contains("testFoundationIconsLight") { return "light" }
     if name.contains("testFoundationIconsDark") { return "dark" }
@@ -816,7 +801,7 @@ final class AppFlowUITests: XCTestCase {
       firstScanProbeFile = file
       app.launchEnvironment["VAULT_IOS_FIRST_SCAN_PROBE"] = file.path
     }
-    if let theme = foundationIconTheme {
+    if let theme = foundationIconTheme ?? restoreProgressCaptureTheme {
       app.launchArguments += ["-AppleInterfaceStyle", theme == "dark" ? "Dark" : "Light"]
     }
     if welcomeFlow { app.launchArguments += ["--vault-welcome-flow-e2e", "--vault-unified-scan-supplement"] }
@@ -867,13 +852,6 @@ final class AppFlowUITests: XCTestCase {
       }
       app.launchArguments += ["--vault-system-keychain-e2e"]
       app.launchEnvironment["VAULT_IOS_SYSTEM_KEYCHAIN_RUN_ID"] = runId
-      if let prefix = walletStartCapturePrefix,
-         prefix.range(of: "^[a-z0-9][a-z0-9-]{0,63}$", options: .regularExpression) == nil {
-        throw NSError(domain: "WalletStartCaptureSelection", code: 1)
-      }
-      guard ["none", "month", "height"].contains(systemKeychainWalletStartChoice) else {
-        throw NSError(domain: "WalletStartChoiceSelection", code: 1)
-      }
     }
     if name.contains("testSharedSpendPartialCancelRescan") {
       app.launchArguments += ["--vault-unified-partial-cancel-rescan-e2e"]
@@ -1758,21 +1736,16 @@ final class AppFlowUITests: XCTestCase {
 
     // This public 24-word vector goes through IOSDirectRecoveryNative and the
     // product recovery UI. No Root64 bytes or ciphertext are injected.
-    restoreFixture(deferFixtureNetworkSelection: walletStartCapturePrefix != nil)
-    if let prefix = walletStartCapturePrefix {
-      waitForLockedHome(selectFixtureNetwork: false)
-      captureWalletStartConnectStates(prefix: prefix)
-    } else {
-      waitForLockedHome()
-      reveal(identifier: "vault.home.connection_reminder")
-      XCTAssertTrue(element(identifier: "vault.home.connection_reminder").exists)
-      recordDesignScreen("later-home-reminder")
-      openSettings()
-      tap(identifier: "vault.settings.lock_wallet")
-      enterFlowMotionPIN("123456")
-      waitForLockedHome()
-      XCTAssertTrue(element(identifier: "vault.home.connection_reminder").exists)
-    }
+    restoreFixture()
+    waitForLockedHome()
+    reveal(identifier: "vault.home.connection_reminder")
+    XCTAssertTrue(element(identifier: "vault.home.connection_reminder").exists)
+    recordDesignScreen("later-home-reminder")
+    openSettings()
+    tap(identifier: "vault.settings.lock_wallet")
+    enterFlowMotionPIN("123456")
+    waitForLockedHome()
+    XCTAssertTrue(element(identifier: "vault.home.connection_reminder").exists)
 
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
@@ -1788,7 +1761,7 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
     assertFinalSigningHomeHasNoResponseCard()
     XCTAssertFalse(element(identifier: "vault.home.connection_reminder").exists)
-    if walletStartCapturePrefix == nil { recordDesignScreen("later-home-after-signing") }
+    recordDesignScreen("later-home-after-signing")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
 
     let receipt = try JSONSerialization.data(withJSONObject: [
@@ -2408,13 +2381,13 @@ final class AppFlowUITests: XCTestCase {
     waitForLockedHome()
   }
 
-  private func enterSetupPIN(_ pin: String, capture: Bool = false) {
+  private func enterSetupPIN(_ pin: String, capture: Bool = false, restoring: Bool = false) {
     wait("Set a PIN")
     XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.word.1").exists)
     if capture {
-      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 2 of 5: Lock")
+      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, restoring ? "Step 2 of 6: Lock" : "Step 2 of 5: Lock")
       recordDesignScreen("pilot-pin-set")
     }
     enterFlowMotionPIN(pin)
@@ -2422,7 +2395,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
     if capture {
-      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 2 of 5: Lock")
+      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, restoring ? "Step 2 of 6: Lock" : "Step 2 of 5: Lock")
       recordDesignScreen("pilot-pin-confirm")
     }
     enterFlowMotionPIN(pin)
@@ -4637,7 +4610,6 @@ final class AppFlowUITests: XCTestCase {
     }
     XCTAssertTrue(exposed == 24, "This is the existing iOS VoiceOver word-reading baseline, not an isolation guarantee")
     tap(identifier: "vault.native.recovery.restore")
-    continueRestoreFromWalletStart()
     waitForLockedHome()
     openSettings()
     tap(identifier: "vault.passphrase.entry")
@@ -5494,7 +5466,6 @@ final class AppFlowUITests: XCTestCase {
       [String](repeating: "abandon", count: 23) + ["art"])
     if recordEvents { flowMotionEvent("second-restore-confirm-action-start") }
     tap(identifier: "vault.native.recovery.restore")
-    continueRestoreFromWalletStart()
     waitForFlowMotionHome()
     if selectTestnet { selectFixtureNetworkAfterWalletReady() }
   }
@@ -5713,8 +5684,9 @@ final class AppFlowUITests: XCTestCase {
     let count = initial.1
     if count > 1 {
       tap(identifier: "vault.qr.pause")
-      wait(identifier: "vault.qr.play")
-      XCTAssertEqual(element(identifier: "vault.qr.play").label, "Play QR")
+      XCTAssertTrue(waitForStableAction(identifier: "vault.qr.play"))
+      XCTAssertEqual(
+        resolvedAction(identifier: "vault.qr.play", requireButton: true)?.label, "Play QR")
       for _ in 0..<count where position()?.0 != 1 { tap(identifier: "vault.qr.next_frame") }
     }
     for index in 1...count {
@@ -5761,6 +5733,24 @@ final class AppFlowUITests: XCTestCase {
     restoreFixture(exerciseEditReturn: true, stopAfterEditReturn: true)
   }
 
+  func testRestoreProgressAndAccountLight() throws { try captureRestoreProgressAndAccount() }
+  func testRestoreProgressAndAccountDark() throws { try captureRestoreProgressAndAccount() }
+
+  private func captureRestoreProgressAndAccount() throws {
+    let theme = try XCTUnwrap(restoreProgressCaptureTheme)
+    restoreFixture(captureDesign: true, deferFixtureNetworkSelection: true)
+    // Keep Mainnet selected so the start omission is due to origin.
+    tap(identifier: "vault.home.connect_wallet")
+    tapAccountExportButton()
+    wait("Scan with Vizor Wallet")
+    XCTAssertFalse(app.staticTexts.matching(NSPredicate(
+      format: "label BEGINSWITH %@", "Shared as block")).firstMatch.exists)
+    recordDesignScreen("restored-account-\(theme).png")
+    captureAccountQrFrames(attachmentPrefix: "restored-account-\(theme)-qr")
+    tap(identifier: "vault.account_export.hide")
+    waitForLockedHome(selectFixtureNetwork: false)
+  }
+
   private func restoreFixture(
     captureDesign: Bool = false,
     exerciseEditReturn: Bool = false,
@@ -5783,11 +5773,11 @@ final class AppFlowUITests: XCTestCase {
     runSetupReadinessCheck(expectedAction: "Import Wallet")
     if let readinessCaptureName { recordDesignScreen(readinessCaptureName) }
     tap(identifier: "vault.setup.restore")
-    enterSetupPIN("123456", capture: stopAtReady)
+    enterSetupPIN("123456", capture: stopAtReady, restoring: true)
     wait("Enter your secret passphrase")
     if captureDesign || stopAtReady {
       let progress = element(identifier: "vault.native.setup.progress")
-      XCTAssertEqual(progress.label, "Step 3 of 5: Back up")
+      XCTAssertEqual(progress.label, "Step 3 of 6: Back up")
       XCTAssertEqual(progress.value as? String, "0 of 24 words entered · Word 1")
       XCTAssertFalse(app.staticTexts["0 of 24 words entered · Word 1"].exists)
       recordDesignScreen("vault-native-restore.png")
@@ -5798,6 +5788,7 @@ final class AppFlowUITests: XCTestCase {
       enterRecoveryWord(position == 23 ? "art" : "abandon")
     }
     wait("Check your 24 words")
+    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 4 of 6: Check your 24 words")
     _ = readNativeWordGrid(expectedPublic: true)
     let keyboardHidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       !self.app.keyboards.firstMatch.exists
@@ -5836,254 +5827,9 @@ final class AppFlowUITests: XCTestCase {
       }
     }
     tap(identifier: "vault.native.recovery.restore")
-    continueRestoreFromWalletStart(capturePrefix: walletStartCapturePrefix)
     if stopAtReady { return }
     waitForLockedHome(selectFixtureNetwork: !deferFixtureNetworkSelection)
     if captureDesign { recordDesignScreen("vault-persisted-home.png") }
-  }
-
-  private func continueRestoreFromWalletStart(capturePrefix: String? = nil) {
-    waitForScreen(
-      identifier: "vault.native.recovery.screen",
-      expectedText: "When was this vault first used?"
-    )
-    let unknown = element(identifier: "vault.native.recovery.wallet_start.unknown")
-    let month = element(identifier: "vault.native.recovery.wallet_start.month")
-    let height = element(identifier: "vault.native.recovery.wallet_start.height")
-    let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
-    for choice in [unknown, month, height] {
-      reveal(identifier: choice.identifier)
-      XCTAssertTrue(choice.exists && choice.isEnabled && choice.isHittable)
-    }
-    XCTAssertTrue(continueButton.isEnabled)
-    let restoreScroll = app.scrollViews.firstMatch
-    for _ in 0..<12 { restoreScroll.swipeDown(velocity: .fast) }
-    reveal(identifier: unknown.identifier)
-    XCTAssertTrue(unknown.exists && unknown.isEnabled && unknown.isHittable)
-
-    if let prefix = capturePrefix {
-      recordDesignScreen("\(prefix)-wallet-start-unknown.png")
-
-      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.month")
-      XCTAssertTrue(element(identifier: "vault.native.recovery.wallet_start.month_picker").exists)
-      XCTAssertFalse(continueButton.isEnabled)
-      recordDesignScreen("\(prefix)-wallet-start-month-empty.png")
-      confirmRestoreWalletStartMonth()
-      XCTAssertTrue(continueButton.isEnabled)
-      recordDesignScreen("\(prefix)-wallet-start-month-confirmed.png")
-
-      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.height")
-      let heightInput = app.textFields.firstMatch
-      XCTAssertTrue(heightInput.waitForExistence(timeout: 10))
-      recordDesignScreen("\(prefix)-wallet-start-height.png")
-      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-      heightInput.typeText("419200")
-      XCTAssertTrue(continueButton.isEnabled)
-      recordDesignScreen("\(prefix)-wallet-start-height-keyboard-up.png")
-
-      tap(identifier: "vault.native.recovery.wallet_start.back")
-      wait("Check your 24 words")
-      XCTAssertEqual(
-        readNativeWordGrid(expectedPublic: true),
-        [String](repeating: "abandon", count: 23) + ["art"])
-      XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
-      recordDesignScreen("\(prefix)-wallet-start-back-read-only-words.png")
-
-      tap(identifier: "vault.native.recovery.restore")
-      // Re-entering a retained height focuses its field and may scroll the body
-      // title away. The fixed header and retained input identify this live step.
-      wait(identifier: "vault.native.recovery.wallet_start.back")
-      XCTAssertEqual(app.textFields.firstMatch.value as? String, "419200")
-      recordDesignScreen("\(prefix)-wallet-start-read-only-reentry.png")
-      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.unknown")
-      tap(identifier: "vault.native.recovery.wallet_start.continue")
-      waitForLockedHome(selectFixtureNetwork: false)
-      return
-    }
-
-    selectRestoreWalletStartChoice(
-      systemKeychainWalletStartChoice,
-      reuseConfirmedMonth: capturePrefix != nil)
-    XCTAssertTrue(continueButton.isEnabled)
-    tap(identifier: "vault.native.recovery.wallet_start.continue")
-  }
-
-  private func selectRestoreWalletStartChoice(
-    _ choice: String,
-    reuseConfirmedMonth: Bool = false
-  ) {
-    switch choice {
-    case "none":
-      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.unknown")
-    case "month":
-      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.month")
-      let monthPicker = element(identifier: "vault.native.recovery.wallet_start.month_picker")
-      XCTAssertTrue(monthPicker.exists)
-      let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
-      if reuseConfirmedMonth {
-        let monthRow = app.buttons["Month"]
-        XCTAssertTrue(monthRow.exists && monthRow.isEnabled)
-        XCTAssertTrue(continueButton.isEnabled)
-        XCTAssertEqual(monthRow.value as? String, walletStartConfirmedCaptureMonth)
-      } else {
-        XCTAssertFalse(continueButton.isEnabled)
-        confirmRestoreWalletStartMonth()
-      }
-    case "height":
-      tapWalletStartChoice(identifier: "vault.native.recovery.wallet_start.height")
-      let input = app.textFields.firstMatch
-      XCTAssertTrue(input.waitForExistence(timeout: 10))
-      let continueButton = element(identifier: "vault.native.recovery.wallet_start.continue")
-      if !continueButton.isEnabled {
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-        input.typeText("419200")
-      }
-      XCTAssertTrue(continueButton.isEnabled)
-    default:
-      XCTFail("Unsupported wallet-start test choice: \(choice)")
-    }
-  }
-
-  private func confirmRestoreWalletStartMonth() {
-    tap(identifier: "vault.native.recovery.wallet_start.month_picker")
-    var wheel = app.pickerWheels.firstMatch
-    XCTAssertTrue(wheel.waitForExistence(timeout: 10))
-    let done = app.buttons["Done"]
-    XCTAssertTrue(done.exists && done.isEnabled && done.isHittable)
-    if let prefix = walletStartCapturePrefix {
-      recordDesignScreen("\(prefix)-wallet-start-month-picker-open.png")
-    }
-    if walletStartFlickCheck {
-      let openingValue = wheel.value as? String
-      wheel.swipeDown(velocity: .fast)
-      let valueAtDone = wheel.value as? String
-      XCTAssertNotNil(valueAtDone)
-      XCTAssertNotEqual(valueAtDone, openingValue)
-      done.tap()
-      let monthRow = app.buttons["Month"]
-      XCTAssertEqual(monthRow.value as? String, valueAtDone,
-        "The flick path must commit the row exposed to XCUI when Done becomes actionable")
-      monthRow.tap()
-      wheel = app.pickerWheels.firstMatch
-      XCTAssertTrue(wheel.waitForExistence(timeout: 10))
-      XCTAssertFalse(element(identifier: "vault.native.recovery.wallet_start.continue").isEnabled)
-    }
-    wheel.adjust(toPickerWheelValue: walletStartConfirmedCaptureMonth)
-    app.buttons["Done"].tap()
-  }
-
-  private func tapWalletStartChoice(identifier: String) {
-    let choice = element(identifier: identifier)
-    let scroll = app.scrollViews.firstMatch
-    XCTAssertTrue(choice.exists && choice.isEnabled)
-    for _ in 0..<8 where !choice.isHittable {
-      if choice.frame.minY < scroll.frame.minY {
-        scroll.swipeDown(velocity: .slow)
-      } else {
-        scroll.swipeUp(velocity: .slow)
-      }
-    }
-    XCTAssertTrue(choice.isHittable)
-    choice.tap()
-  }
-
-  private func captureWalletStartConnectStates(prefix: String) {
-    tap(identifier: "vault.home.connect_wallet")
-    wait(identifier: "vault.screen.account_export")
-    wait("Connect Vizor Wallet")
-    recordDesignScreen("\(prefix)-connect-consent.png")
-
-    tap(identifier: "vault.review.details")
-    wait("Details")
-    tap(identifier: "vault.account_export.how_to_connect")
-    let expectedGuide: String
-    switch systemKeychainWalletStartChoice {
-    case "none":
-      expectedGuide = "Set the wallet start to the wallet’s original date. If you don’t know it, pick an earlier date, not \(walletStartCaptureSetupMonth)."
-    case "month", "height":
-      expectedGuide = "Check the wallet start it shows, then continue."
-    default:
-      XCTFail("Unsupported wallet-start capture choice: \(systemKeychainWalletStartChoice)")
-      expectedGuide = ""
-    }
-    wait("How to connect")
-    recordDesignScreen("\(prefix)-connect-wallet-start-guide-top.png")
-    reveal(expectedGuide)
-    recordDesignScreen("\(prefix)-connect-wallet-start-guide.png")
-    tap(identifier: "vault.action.close")
-    wait("Details")
-    tap(identifier: "vault.action.close")
-    wait(identifier: "vault.screen.account_export")
-    wait("Connect Vizor Wallet")
-
-    tapAccountExportButton()
-    XCTAssertEqual(
-      captureAccountQrFrames(attachmentPrefix: "\(prefix)-connect-account"),
-      1
-    )
-
-    let sharedHeight = app.staticTexts.matching(
-      NSPredicate(format: "label BEGINSWITH %@", "Shared as block ")).firstMatch
-    let birthdate = element("Birthdate: \(walletStartConfirmedCaptureMonth)")
-    let walletStartHeight = element("Wallet start: block 419200 or earlier")
-    let walletStartRestored = element(
-      "Wallet start: its original date, not \(walletStartCaptureSetupMonth)"
-    )
-    let walletStartUnknown = element("Wallet start: pick an early date")
-    let summary: XCUIElement
-    switch systemKeychainWalletStartChoice {
-    case "month":
-      summary = birthdate
-      for _ in 0..<12 where !(birthdate.exists && birthdate.isHittable) {
-        app.swipeUp(velocity: .slow)
-      }
-      XCTAssertTrue(birthdate.exists && birthdate.isHittable)
-      XCTAssertFalse(walletStartHeight.exists)
-      XCTAssertFalse(walletStartRestored.exists)
-      XCTAssertFalse(walletStartUnknown.exists)
-    case "height":
-      summary = walletStartHeight
-      for _ in 0..<12 where !(walletStartHeight.exists && walletStartHeight.isHittable) {
-        app.swipeUp(velocity: .slow)
-      }
-      XCTAssertFalse(birthdate.exists)
-      XCTAssertTrue(walletStartHeight.exists && walletStartHeight.isHittable)
-      XCTAssertFalse(walletStartRestored.exists)
-      XCTAssertFalse(walletStartUnknown.exists)
-    case "none":
-      summary = walletStartRestored
-      for _ in 0..<12 where !(walletStartRestored.exists && walletStartRestored.isHittable) {
-        app.swipeUp(velocity: .slow)
-      }
-      XCTAssertFalse(birthdate.exists)
-      XCTAssertFalse(walletStartHeight.exists)
-      XCTAssertTrue(walletStartRestored.exists && walletStartRestored.isHittable)
-      XCTAssertFalse(walletStartUnknown.exists)
-    default:
-      XCTFail("Unsupported wallet-start capture choice: \(systemKeychainWalletStartChoice)")
-      return
-    }
-    XCTAssertFalse(sharedHeight.exists)
-    recordDesignScreen("\(prefix)-connect-account-wallet-start.png")
-
-    let actualSummary: Any = summary.exists ? summary.label : NSNull()
-    let receipt = try! JSONSerialization.data(withJSONObject: [
-      "schema": "vault.ios-wallet-start-connect-ui.v1",
-      "choice": systemKeychainWalletStartChoice,
-      "walletStartSummary": actualSummary,
-      "sharedResolvedHeight": NSNull(),
-      "setupMetadataCommand": 19,
-      "accountDisplayProtocolVersion": 2,
-      "metadataDisplayHeightMatchRequiredByUI": true,
-      "mainnet": true,
-    ], options: [.sortedKeys])
-    let attachment = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
-    attachment.name = "\(prefix)-wallet-start-connect-ui.json"
-    attachment.lifetime = .keepAlways
-    add(attachment)
-
-    tap(identifier: "vault.account_export.hide")
-    waitForLockedHome()
   }
 
   private func openRemoval() {
@@ -6696,11 +6442,19 @@ final class AppFlowUITests: XCTestCase {
       let ready = element("Name your vault")
       if ready.exists {
         wait("Name your vault")
+        if let theme = restoreProgressCaptureTheme {
+          wait("Step 5 of 6: Name")
+          recordDesignScreen("restore-name-\(theme).png")
+        }
         let open = uniqueAction(identifier: "vault.setup.open_vault")
         XCTAssertEqual(open?.label, "Continue")
         XCTAssertTrue(open?.isEnabled == true && open?.isHittable == true)
         open?.tap()
       } else if let later = uniqueAction(identifier: "vault.setup.connect_later") {
+        if let theme = restoreProgressCaptureTheme {
+          wait("Step 6 of 6: Connect")
+          recordDesignScreen("restore-connect-\(theme).png")
+        }
         XCTAssertEqual(later.label, "Later")
         XCTAssertTrue(later.isEnabled && later.isHittable)
         later.tap()

@@ -23,15 +23,7 @@ enum IOSNativeCopy {
   static var openWallet: String { text("native_passphrase_open") }
   static var restoreWallet: String { text("native_recovery_restore_wallet") }
   static var recoveryWordInput: String { text("native_recovery_word_input") }
-  static var walletStartTitle: String { text("native_recovery_wallet_start_title") }
-  static var walletStartBody: String { text("native_recovery_wallet_start_body") }
-  static var walletStartUnknown: String { text("native_recovery_wallet_start_unknown") }
-  static var walletStartMonthAndYear: String { text("native_recovery_wallet_start_month_and_year") }
-  static var walletStartBlockHeight: String { text("native_recovery_wallet_start_block_height") }
-  static var walletStartMonth: String { text("native_recovery_wallet_start_month") }
-  static var walletStartMonthHelp: String { text("native_recovery_wallet_start_month_help") }
-  static var walletStartHeightHelp: String { text("native_recovery_wallet_start_height_help") }
-  static var walletStartContinue: String { text("native_recovery_wallet_start_continue") }
+  static var recoveryContinue: String { text("native_recovery_continue") }
 
   static var phraseExpiry: String { text("native_phrase_expiry") }
   static var phraseTitle: String { text("native_phrase_title") }

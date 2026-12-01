@@ -124,7 +124,8 @@ enum IOSVaultNetwork: UInt32 {
   }
 }
 
-/// The fixed Mainnet v3 identity and passcode policy for canonical custody.
+#if DEBUG
+/// Fixed identity used by the isolated single-record fixture.
 struct IOSVaultIdentity: Hashable {
   let service: String
   let account: String
@@ -138,8 +139,12 @@ struct IOSVaultIdentity: Hashable {
   static let known: [IOSVaultIdentity] = [bound]
 }
 
+#endif
+
 enum IOSVaultQueries {
   static let payloadBytes = 80
+
+  #if DEBUG
   /// The bound policy marker for this namespace’s network.
   static var policyMarker: Data { IOSVaultIdentity.bound.marker }
 
@@ -226,10 +231,11 @@ enum IOSVaultQueries {
     }
     return present
   }
+  #endif
 }
 
-/// Called only after native destructive intent and exclusive custody admission.
-/// It never retrieves item data, authenticates a secret read or repairs a marker.
+#if DEBUG
+/// Fixed-file removal for the isolated single-record fixture.
 enum IOSVaultRemoval {
   static func perform(keychain: IOSVaultKeychain, expectations: IOSVaultExpectations,
                       network: IOSVaultNetwork = .mainnet) -> Result<Void, IOSVaultFailure> {
@@ -303,6 +309,7 @@ enum IOSVaultRemoval {
     }
   }
 }
+#endif
 
 enum IOSVaultInspectionIssue: String {
   case markerCorrupt = "IOS-M01", markerUnavailable = "IOS-M02", markerMissing = "IOS-M03"
@@ -349,14 +356,15 @@ enum IOSVaultInventory: String {
     return value
   }
 
-  static func inspect(keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
-                      expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp(),
+#if DEBUG
+  static func inspect(keychain: IOSVaultKeychain,
+                      expectations: IOSVaultExpectations,
                       network: IOSVaultNetwork = .mainnet) -> Self {
     observe(keychain: keychain, expectations: expectations, network: network).state
   }
 
-  static func observe(keychain: IOSVaultKeychain = IOSSystemVaultKeychain(),
-                      expectations: IOSVaultExpectations = IOSFileVaultExpectations.forApp(),
+  static func observe(keychain: IOSVaultKeychain,
+                      expectations: IOSVaultExpectations,
                       network: IOSVaultNetwork = .mainnet,
                       retirementDiagnostics: IOSRetirementDiagnosticTrace? = nil) -> IOSVaultInventoryObservation {
     do {
@@ -582,6 +590,7 @@ enum IOSVaultInventory: String {
     else { return (.unexpectedData, nil) }
     return (nil, unsafeBitCast(returnedData, to: CFData.self))
   }
+#endif
 }
 
 /// Owns exactly one Rust allocation; secret buffers are freed and wiped by Rust.
@@ -856,51 +865,46 @@ final class IOSViewingInstallOwner {
 }
 
 private final class IOSVaultStore {
-  fileprivate let keychain: IOSVaultKeychain
   private let sessions: IOSVaultNativeSessions
-  fileprivate let expectations: IOSVaultExpectations
   fileprivate let multiWallet: IOSMultiWalletStore
-  let network: IOSVaultNetwork
 
   init() {
-    keychain = IOSSystemVaultKeychain(); sessions = IOSDirectVaultSessions()
-    expectations = IOSFileVaultExpectations.forApp()
+    sessions = IOSDirectVaultSessions()
     multiWallet = IOSMultiWalletStore()
-    self.network = .mainnet
   }
 
   #if DEBUG
+  private var fixtureKeychain: IOSVaultKeychain?
+  private var fixtureExpectations: IOSVaultExpectations?
+  private let network: IOSVaultNetwork = .mainnet
+
   init(
     testKeychain: IOSVaultKeychain,
     sessions: IOSVaultNativeSessions,
     expectations: IOSVaultExpectations,
     testMultiWallet: IOSMultiWalletStore? = nil
   ) {
-    keychain = testKeychain; self.sessions = sessions
-    self.expectations = expectations
+    fixtureKeychain = testKeychain
+    fixtureExpectations = expectations
+    self.sessions = sessions
     multiWallet = testMultiWallet ?? IOSMultiWalletStore(
       roots: IOSWalletRootStore(keychain: testKeychain))
-    self.network = .mainnet
   }
-  #endif
 
   func removeConfirmed() -> Result<Void, IOSVaultFailure> {
-    IOSVaultRemoval.perform(keychain: keychain, expectations: expectations, network: network)
-  }
-
-  func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
-    try IOSVaultStorage.withLock { try expectations.prepareRemoval() }
-  }
-
-  func removeConfirmed(prepared: IOSPreparedVaultExpectationRemoval,
-                       diagnostics: IOSRetirementDiagnosticTrace? = nil) throws {
-    try IOSVaultRemoval.mutateHeld(keychain: keychain, prepared: prepared, network: network, diagnostics: diagnostics)
+    guard let keychain = fixtureKeychain, let expectations = fixtureExpectations else {
+      return .failure(.storage)
+    }
+    return IOSVaultRemoval.perform(keychain: keychain, expectations: expectations, network: network)
   }
 
   /// Resumes only a creation transaction proven by the exact durable journal.
   /// Keychain presence may be interaction-required here; normal inventory still
   /// performs its fresh metadata inspection before custody can be used.
   func reconcilePendingCreation() throws {
+    guard let keychain = fixtureKeychain, let expectations = fixtureExpectations else {
+      throw IOSVaultFailure.storage
+    }
     try IOSVaultStorage.withLock {
       guard let pending = try expectations.recoverCreationJournal() else { return }
       guard pending.network == network else { throw IOSVaultFailure.storage }
@@ -936,6 +940,9 @@ private final class IOSVaultStore {
   }
 
   private func addConfirmedLocked(_ buffer: IOSNativeVaultBuffer, viewing: IOSViewingInstallOwner) -> Result<IOSVaultReadResult, IOSVaultFailure> {
+    guard let keychain = fixtureKeychain, let expectations = fixtureExpectations else {
+      return .failure(.storage)
+    }
     // Any canonical marker, pending creation or fixed Keychain identity is
     // occupied; creation never replaces an existing custody record.
     do {
@@ -993,6 +1000,8 @@ private final class IOSVaultStore {
     }
   }
 
+  #endif
+
   // The caller owns cancellation and the exact operation lifetime.
   // Never call the Keychain read under a gate lock.
   func useProtected(
@@ -1025,7 +1034,7 @@ private final class IOSVaultStore {
       guard isCurrent() else { return failed(.cancelled) }
       diagnostics?.mark("protected-read")
       do {
-        let readIntent: Data
+        var readIntent: Data
         if case .networkEntry(let token) = intent {
           readIntent = withUnsafeBytes(of: token) { Data($0) }
         } else if case .passphrase(let owner) = intent {
@@ -1036,6 +1045,7 @@ private final class IOSVaultStore {
         } else {
           readIntent = Data()
         }
+        defer { readIntent.resetBytes(in: 0..<readIntent.count) }
         return try multiWallet.withSelectedPayload(
           current: isCurrent, readIntent: readIntent,
           authorizationIntent: authorizationIntent,
@@ -1492,45 +1502,33 @@ final class IOSVaultAnswers {
   private let lock = NSLock()
   private let restored: Bool
   private var live = true
-  private var walletStart: IOSWalletStartChoice
 
-  private init(restored: Void, walletStart: IOSWalletStartChoice) {
+  private init(restored: Void) {
     self.restored = true
-    self.walletStart = walletStart
   }
 
   static func createdDraft() -> IOSVaultAnswers {
     IOSVaultAnswers(UnsafeRawBufferPointer(start: nil, count: 0))!
   }
 
-  static func restoredDraft(walletStart: IOSWalletStartChoice = .none) -> IOSVaultAnswers {
-    IOSVaultAnswers(restored: (), walletStart: walletStart)
+  static func restoredDraft() -> IOSVaultAnswers {
+    IOSVaultAnswers(restored: ())
   }
 
   var additionMetadata: Data {
     lock.lock()
     defer { lock.unlock() }
-    // Creation has no explicit recovery birthday. Restoration replaces this
-    // default with the immutable choice owned by its exact recovery draft.
+    // Only creation has an effective start, derived from its setup month.
     let origin: UInt8 = restored ? 2 : 1
     return (try? IOSWalletAdditionMetadata(
       origin: origin,
       setupMonth: IOSVaultSetupMonth.local(),
-      walletStart: restored ? walletStart : .none).bytes) ?? Data()
-  }
-
-  func replaceRestoredWalletStart(_ choice: IOSWalletStartChoice) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    guard restored else { return false }
-    walletStart = choice
-    return true
+      walletStart: .none).bytes) ?? Data()
   }
 
   init?(_ source: UnsafeRawBufferPointer) {
     guard source.isEmpty else { return nil }
     restored = false
-    walletStart = .none
   }
 
   func confirm(_ token: VaultNativeToken) -> IOSNativeVaultBuffer {
@@ -1861,7 +1859,6 @@ final class IOSVaultCoordinator {
   private var backgroundCloseAttempted = false
   private var retiringPhraseId: String?
   private var retiringPassphraseId: String?
-  private var creationReconciled = false
   private var viewingBootstrap: ViewingBootstrapState = .unattempted
   private final class NetworkActivation {
     let target: IOSVaultNetwork
@@ -1871,7 +1868,7 @@ final class IOSVaultCoordinator {
     let current: () -> Bool
     let deadline: TimeInterval
     var token: VaultNativeToken?
-    var generation: Data?
+    var generation: IOSWalletBytes?
     init(
       target: IOSVaultNetwork,
       owner: IOSVaultStorageGate.Owner,
@@ -1883,9 +1880,11 @@ final class IOSVaultCoordinator {
       self.target = target; self.owner = owner; sourceEpoch = epoch
       self.selectionSession = selectionSession; self.current = current; self.deadline = deadline
     }
-    deinit {
-      if token != nil { withUnsafeMutableBytes(of: &token!) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
+    func clearToken() {
+      if token != nil { withUnsafeMutableBytes(of: &token!) { IOSSharedSpendBytes.erase($0) } }
+      token = nil
     }
+    deinit { clearToken() }
   }
   private var networkActivation: NetworkActivation?
   private var passphraseCloseInFlight = false
@@ -1901,10 +1900,10 @@ final class IOSVaultCoordinator {
     lifetime = IOSVaultLifetime(now: IOSMonotonicClock.now)
     store = IOSVaultStore()
     sessions = IOSDirectVaultSessions()
-    creationReconciled = reconcileCreationAtStartup()
   }
 
   #if DEBUG
+  private var creationReconciled = true
   private var beforeCreateCommit: (() -> Void)?
   private var beforeReviewScanAdoption: (() -> Void)?
   private var beforeAddressDelivery: (() -> Void)?
@@ -1932,12 +1931,11 @@ final class IOSVaultCoordinator {
     store = IOSVaultStore(
       testKeychain: testKeychain, sessions: nativeSessions,
       expectations: testExpectations, testMultiWallet: testMultiWallet)
-    creationReconciled = reconcileCreationAtStartup()
+    creationReconciled = reconcileFixtureCreationAtStartup()
   }
-  #endif
 
   @discardableResult
-  private func reconcileCreationAtStartup() -> Bool {
+  private func reconcileFixtureCreationAtStartup() -> Bool {
     let owner: IOSVaultStorageGate.Owner
     do { owner = try storageGate.reserveOwner() }
     catch { return false }
@@ -1951,6 +1949,8 @@ final class IOSVaultCoordinator {
       return false
     }
   }
+
+  #endif
 
   var isBusy: Bool { lifetime.isBusy || passphraseCloseInFlight || networkActivation != nil }
   var hasCleanupFault: Bool { lifetime.hasCleanupFault || storageGate.hasCleanupFault }
@@ -2025,15 +2025,17 @@ final class IOSVaultCoordinator {
       do { custody = Custody(owner: owner, use: try owner.acquireUse(), ownsRoot: true) }
       catch { owner.close(); throw error }
     }
+    #if DEBUG
     guard !creationReconciled else { return custody }
     do {
       try store.reconcilePendingCreation()
       creationReconciled = true
-      return custody
     } catch {
       custody.close(released: false)
       throw IOSVaultFailure.storage
     }
+    #endif
+    return custody
   }
 
   private func latchCleanupFault(_ custody: Custody? = nil) {
@@ -2078,7 +2080,7 @@ final class IOSVaultCoordinator {
     let currentStore = store
     let targetStore = store
     worker.async {
-      let staged: Result<(IOSVaultInventoryObservation, Data?), IOSVaultFailure>
+      let staged: Result<(IOSVaultInventoryObservation, IOSWalletBytes), IOSVaultFailure>
       do {
         if !use.isCurrent || !scope.current() { throw IOSVaultFailure.cancelled }
         // Bind the current base cache to metadata read by native code only.
@@ -2088,8 +2090,8 @@ final class IOSVaultCoordinator {
             throw IOSVaultFailure.cancelled
           }
           let binding = try currentStore.multiWallet.selectedBinding()
-          let status = binding.withUnsafeBytes {
-            vault_network_bind_current($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+          let status = binding.withBytes {
+            vault_network_bind_current($0.baseAddress, $0.count)
           }
           guard status == 0 else { throw IOSVaultFailure.unavailable }
         }
@@ -2112,9 +2114,11 @@ final class IOSVaultCoordinator {
         let observation: IOSVaultInventoryObservation
         do { let value = try staged.get(); observation = value.0; scope.generation = value.1 }
         catch { finish(.failure((error as? IOSVaultFailure) ?? .storage)); return }
-        let begun = scope.generation?.withUnsafeBytes {
-          vault_network_switch_begin(target.rawValue, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-        } ?? vault_network_switch_begin(target.rawValue, nil, 0)
+        guard let generation = scope.generation else { finish(.failure(.storage)); return }
+        var begun = generation.withBytes {
+          vault_network_switch_begin(target.rawValue, $0.baseAddress, $0.count)
+        }
+        defer { withUnsafeMutableBytes(of: &begun.token) { IOSSharedSpendBytes.erase($0) } }
         guard begun.status == 0 else { finish(.failure(begun.status == 4 ? .busy : .native)); return }
         scope.token = begun.token
         if begun.requires_read == 0 { finish(.success(())); return }
@@ -2145,26 +2149,32 @@ final class IOSVaultCoordinator {
       do {
         guard scope.owner.isCurrent, scope.current(), lifetime.admissionFailure == nil,
               now() < scope.deadline,
-              vault_network_state().epoch == scope.sourceEpoch, let token = scope.token,
-              scope.generation != nil else { throw IOSVaultFailure.cancelled }
+              vault_network_state().epoch == scope.sourceEpoch, var token = scope.token,
+              let generation = scope.generation else { throw IOSVaultFailure.cancelled }
+        defer { withUnsafeMutableBytes(of: &token) { IOSSharedSpendBytes.erase($0) } }
         let targetStore = store
         let observed = targetStore.multiWallet.observation()
-        if let generation = scope.generation {
-          guard observed.state == .locked,
-                try targetStore.multiWallet.selectedBinding(
-                  networkToken: withUnsafeBytes(of: token) { Data($0) }) == generation
-          else { throw IOSVaultFailure.custodyCorrupt }
-        } else if observed.state != .empty { throw IOSVaultFailure.custodyCorrupt }
+        guard observed.state == .locked else { throw IOSVaultFailure.custodyCorrupt }
+        var tokenBytes = withUnsafeBytes(of: &token) { Data($0) }
+        defer { tokenBytes.resetBytes(in: 0..<tokenBytes.count) }
+        let binding = try targetStore.multiWallet.selectedBinding(networkToken: tokenBytes)
+        guard binding.withBytes({ proposed in
+          generation.withBytes { $0.elementsEqual(proposed) }
+        }) else { throw IOSVaultFailure.custodyCorrupt }
         let status = admission.transition { vault_network_switch_commit(token) }
         guard status == 0 else { throw status == 4 ? IOSVaultFailure.busy : IOSVaultFailure.native }
-        scope.token = nil
+        scope.clearToken()
         viewingBootstrap = .ready
       } catch { outcome = .failure((error as? IOSVaultFailure) ?? .storage) }
     }
-    if let token = scope.token {
+    if var token = scope.token {
+      defer { withUnsafeMutableBytes(of: &token) { IOSSharedSpendBytes.erase($0) } }
       let status = admission.transition { vault_network_switch_cancel(token) }
       if ![UInt32(0), 2, 6].contains(status) { scope.owner.block(); outcome = .failure(.storage) }
     }
+    scope.clearToken()
+    scope.generation?.erase()
+    scope.generation = nil
     if case .failure(let failure) = outcome, [.custodyMissing, .custodyCorrupt, .storage, .networkMismatch].contains(failure) {
       viewingBootstrap = .invalidated
       if sessions.viewingInvalidate() != 0 { scope.owner.block(); outcome = .failure(.storage) }
@@ -2289,53 +2299,7 @@ final class IOSVaultCoordinator {
     return released && !hasCleanupFault
   }
 
-  /// Native modal final action only. Once accepted, the serial worker finishes
-  /// the removal attempt even across inactivity; it cannot be rolled back.
-  /// Preparation and execution run only on the retirement flow's serial queue.
-  func prepareRetirement(_ removal: IOSVaultStorageGate.Removal,
-                         diagnostics: IOSRetirementDiagnosticTrace? = nil) throws -> IOSPreparedVaultExpectationRemoval {
-    guard removal.belongs(to: storageGate) else { throw IOSVaultFailure.storage }
-    try removal.requireUncommitted()
-    let cleared = admission.transition {
-      (try? removal.requireUncommitted()) != nil && sessions.reset()
-    }
-    guard cleared else { diagnostics?.fail(.sessionReset); removal.block(); throw IOSVaultFailure.storage }
-    try removal.requireUncommitted()
-    return try store.prepareRemoval()
-  }
-
-  func performRetirement(_ removal: IOSVaultStorageGate.Removal,
-                         prepared: IOSPreparedVaultExpectationRemoval,
-                         diagnostics: IOSRetirementDiagnosticTrace? = nil) throws {
-    guard removal.belongs(to: storageGate) else { throw IOSVaultFailure.storage }
-    try removal.commit { try store.removeConfirmed(prepared: prepared, diagnostics: diagnostics) }
-    let invalidated = admission.transition { sessions.viewingInvalidate() }
-    guard invalidated == 0 else {
-      diagnostics?.fail(.viewingInvalidate, nativeStatus: invalidated)
-      viewingBootstrap = .invalidated
-      throw IOSVaultFailure.storage
-    }
-    viewingBootstrap = .unattempted
-  }
-
-  /// Called only after mutation AND the held resource's first close succeeded.
-  func confirmRetirement(_ removal: IOSVaultStorageGate.Removal,
-                         diagnostics: IOSRetirementDiagnosticTrace? = nil) throws {
-    guard removal.belongs(to: storageGate) else { throw IOSVaultFailure.storage }
-    try removal.requireCommitted()
-    let empty = IOSVaultInventory.observe(keychain: store.keychain, expectations: store.expectations,
-                                         retirementDiagnostics: diagnostics)
-    guard empty.state == .empty else {
-      diagnostics?.fail(.finalInventory)
-      removal.block(); throw IOSVaultFailure.storage
-    }
-    let reset = admission.transition { sessions.networkWalletRemoved() }
-    guard reset == 0 else {
-      diagnostics?.fail(.networkReset, nativeStatus: reset)
-      removal.block(); throw IOSVaultFailure.storage
-    }
-  }
-
+  #if DEBUG
   func removeConfirmedVault(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
     if let failure = lifetime.admissionFailure { completion(.failure(failure)); return }
@@ -2368,8 +2332,7 @@ final class IOSVaultCoordinator {
     }
   }
 
-  #if DEBUG
-  /// Legacy single-record fixture support for strict native primitive tests.
+  /// Isolated single-record fixture support for strict native primitive tests.
   /// Product recovery is owned exclusively by IOSMultiWalletRecoveryCommitter.
   @discardableResult
   func completeRestoredDraft(token: VaultNativeToken, deadline: TimeInterval,

@@ -6,13 +6,12 @@ protocol IOSRecoveryCommitter {
   func cancelSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
   func protectRecovery(token: VaultNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool
-  func completeRestoredDraft(token: VaultNativeToken, walletStart: IOSWalletStartChoice,
+  func completeRestoredDraft(token: VaultNativeToken,
                              deadline: TimeInterval,
                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
   func setPasscodeBackHandler(_ handler: @escaping () -> Void)
   @discardableResult func resumePasscodeEntry() -> Bool
-  @discardableResult func resumeRestoredPasscodeEntry(walletStart: IOSWalletStartChoice) -> Bool
 }
 
 extension IOSRecoveryCommitter {
@@ -149,11 +148,10 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
 
   func completeRestoredDraft(
     token: VaultNativeToken,
-    walletStart: IOSWalletStartChoice,
     deadline: TimeInterval,
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> Bool {
-    begin(token: token, proof: .restoredDraft(walletStart: walletStart),
+    begin(token: token, proof: .restoredDraft(),
           deadline: deadline, completion: completion)
   }
 
@@ -439,17 +437,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     return true
   }
 
-  @discardableResult
-  func resumeRestoredPasscodeEntry(walletStart: IOSWalletStartChoice) -> Bool {
-    precondition(Thread.isMainThread)
-    guard waitingForPasscodeResume, lifetime.isCurrent, !closed, !running,
-          proof?.replaceRestoredWalletStart(walletStart) == true else {
-      return false
-    }
-    presentSetPIN()
-    return true
-  }
-
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
     precondition(Thread.isMainThread)
     guard !closed else { return }
@@ -521,12 +508,6 @@ final class IOSRecoverySubmission {
     ownsCustody && !closing && !delivered && committer.resumePasscodeEntry()
   }
 
-  @discardableResult
-  func resumeRestoredPasscodeEntry(walletStart: IOSWalletStartChoice) -> Bool {
-    ownsCustody && !closing && !delivered &&
-      committer.resumeRestoredPasscodeEntry(walletStart: walletStart)
-  }
-
   func submit(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) throws {
     guard !closing, !delivered, !ownsCustody else { throw IOSVaultFailure.cancelled }
     var admissionKnown = false
@@ -545,9 +526,9 @@ final class IOSRecoverySubmission {
       committer.protectRecovery(token: token, answers: answers, deadline: workDeadline) { result in
         callback(result)
       }
-    }, restored: { token, walletStart in
+    }, restored: { token in
       committer.completeRestoredDraft(
-        token: token, walletStart: walletStart,
+        token: token,
         deadline: workDeadline, completion: callback)
     })
     ownsCustody = accepted

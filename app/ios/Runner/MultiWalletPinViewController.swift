@@ -140,13 +140,14 @@ final class IOSWalletPINViewController: UIViewController {
     feedback: IOSWalletPINFeedback = .none,
     phaseBackAction: (() -> Void)? = nil,
     showsSetupProgress: Bool = false,
+    restoringSetup: Bool = false,
     authorizationDetail: String? = nil,
     completion: @escaping Completion
   ) {
     self.purpose = purpose
     self.walletName = walletName
     self.feedback = feedback
-    setupProgress = showsSetupProgress ? IOSNativeSetupProgress(step: .lock) : nil
+    setupProgress = showsSetupProgress ? IOSNativeSetupProgress(step: .lock, restoring: restoringSetup) : nil
     self.authorizationDetail = authorizationDetail
     self.phaseBackAction = purpose == .confirm ? phaseBackAction : nil
     self.completion = completion

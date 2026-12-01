@@ -342,7 +342,6 @@ final class NativeRecoveryTestUI {
     for _ in 0..<23 { try enter("abandon") }
     try enter("art")
     try click("Restore vault")
-    try click("Continue")
   }
   func capture() -> Data {
     controller.view.layoutIfNeeded()
@@ -369,7 +368,6 @@ final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   var cleanup: ((Result<Void, IOSVaultFailure>) -> Void)?
   var cancels = 0
   var restored = false
-  var restoredWalletStarts: [IOSWalletStartChoice] = []
   var deadline: TimeInterval?
   var passcodeBackHandler: (() -> Void)?
   var passcodeResumeCount = 0
@@ -382,12 +380,11 @@ final class ManualRecoveryCommitter: IOSRecoveryCommitter {
     submitted = completion
     return true
   }
-  func completeRestoredDraft(token: VaultNativeToken, walletStart: IOSWalletStartChoice,
+  func completeRestoredDraft(token: VaultNativeToken,
                              deadline: TimeInterval,
                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     if !accept { completion(.failure(.busy)); return false }
     restored = true
-    restoredWalletStarts.append(walletStart)
     self.token = token
     self.deadline = deadline
     submitted = completion
@@ -403,12 +400,6 @@ final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   }
   func resumePasscodeEntry() -> Bool {
     guard submitted != nil else { return false }
-    passcodeResumeCount += 1
-    return true
-  }
-  func resumeRestoredPasscodeEntry(walletStart: IOSWalletStartChoice) -> Bool {
-    guard submitted != nil, restored else { return false }
-    restoredWalletStarts.append(walletStart)
     passcodeResumeCount += 1
     return true
   }
@@ -656,7 +647,7 @@ final class RecoveryTests: XCTestCase {
     for _ in 0..<23 { try session.chooseQuiz(generation: session.quizGeneration, position: 0) }
     XCTAssertEqual(session.quizIndex, 23)
     XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail(); return false },
-                                            restored: { _, _ in XCTFail(); return false }))
+                                            restored: { _ in XCTFail(); return false }))
     try session.chooseQuiz(generation: session.quizGeneration, position: 0)
     XCTAssertEqual(session.phase, .backupConfirmed)
     XCTAssertEqual(session.quizTriesLeft, 2)
@@ -667,9 +658,9 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(vault_custody_abort(token), 0)
       saves += 1
       return true
-    }, restored: { _, _ in XCTFail(); return false }))
+    }, restored: { _ in XCTFail(); return false }))
     XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail(); return false },
-                                            restored: { _, _ in XCTFail(); return false }))
+                                            restored: { _ in XCTFail(); return false }))
     XCTAssertEqual(saves, 1)
   }
 
@@ -683,7 +674,7 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(session.phase, .confirmationExhausted)
     XCTAssertEqual(session.quizTriesLeft, 0)
     XCTAssertThrowsError(try session.commit(confirmed: { _, _ in XCTFail(); return false },
-                                            restored: { _, _ in XCTFail(); return false }))
+                                            restored: { _ in XCTFail(); return false }))
     XCTAssertNil(session.quizOption(0))
     XCTAssertEqual(native.aborts, 0)
     let exhausted = session.quizGeneration
@@ -1619,7 +1610,7 @@ final class RecoveryTests: XCTestCase {
         let mode: IOSRecoverySession.Mode = state == "restore" ? .restore : .create
         try onMain {
           let controller = IOSRecoveryViewController(testMode: mode, native: native,
-            committer: committer, capture: { .safe }, currentMonth: { 202611 }) { _ in
+            committer: committer, capture: { .safe }) { _ in
               done.fulfill()
             }
           controller.overrideUserInterfaceStyle = profile.style
@@ -1636,27 +1627,10 @@ final class RecoveryTests: XCTestCase {
           case "restore":
             for _ in 0..<23 { try ui.enter("abandon") }
             try ui.enter("art")
+            try record("restore-review")
             try ui.click(IOSNativeCopy.restoreWallet)
-            try record("wallet-start-unknown")
-            try ui.activate(IOSNativeCopy.walletStartMonthAndYear)
-            let row = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-              .compactMap { $0 as? IOSWalletStartMonthRow }.first)
-            try record("wallet-start-month-empty")
-            row.togglePicker()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.35))
-            try record("wallet-start-month-picker")
-            row.picker.select(month: 202303)
-            row.confirmSelection()
-            try record("wallet-start-month-confirmed")
-            try ui.activate(IOSNativeCopy.walletStartBlockHeight)
-            let height = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-              .compactMap { $0 as? UITextField }.first)
-            for (value, result) in [("1", "invalid"), ("419200", "confirmed")] {
-              height.text = value
-              height.sendActions(for: .editingChanged)
-              ui.controller.view.endEditing(true)
-              try record("wallet-start-height-" + result)
-            }
+            XCTAssertTrue(committer.restored)
+            try record("restore-protecting")
           case "create":
             try ui.startBackupQuiz()
             try finishPublicQuiz(ui)
@@ -2199,184 +2173,11 @@ final class RecoveryTests: XCTestCase {
     try session.beginConfirmation()
     XCTAssertNil(session.quizIndex)
     XCTAssertNil(try session.wordIndex(at: 0))
-    XCTAssertEqual(session.phase, .walletStart)
-    XCTAssertEqual(try session.walletStartSelection.validatedChoice(), .none)
+    XCTAssertEqual(session.phase, .readyToProtect)
     time += 10_000
     XCTAssertNoThrow(try session.requireLive())
-    XCTAssertEqual(session.phase, .walletStart)
+    XCTAssertEqual(session.phase, .readyToProtect)
     XCTAssertNoThrow(try session.close().get())
-  }
-
-  func testWalletStartSelectionValidatesClockAndNormalizesHeight() throws {
-    var currentMonth: UInt32 = 202611
-    let selection = IOSWalletStartSelection(currentMonth: { currentMonth })
-    XCTAssertEqual(try selection.validatedChoice(), .none)
-
-    selection.selectMonth()
-    XCTAssertTrue(selection.setMonth(202303))
-    XCTAssertEqual(try selection.validatedChoice(), .month(202303))
-    currentMonth = 202302
-    XCTAssertThrowsError(try selection.validatedChoice()) {
-      XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
-    }
-
-    selection.selectHeight()
-    XCTAssertTrue(selection.replaceHeightText("000419200"))
-    XCTAssertEqual(try selection.validatedChoice(), .height(419200))
-    XCTAssertEqual(selection.normalizedHeightText, "419200")
-    XCTAssertFalse(selection.replaceHeightText("419200x"))
-    XCTAssertFalse(selection.replaceHeightText("42949672960"))
-  }
-
-  func testWalletStartMonthRequiresExplicitConfirmationAndSurvivesModeRoundTrip() throws {
-    let selection = IOSWalletStartSelection(currentMonth: { 202611 })
-
-    selection.selectMonth()
-    XCTAssertNil(selection.month)
-    XCTAssertThrowsError(try selection.validatedChoice()) {
-      XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
-    }
-
-    XCTAssertTrue(selection.setMonth(202303))
-    XCTAssertEqual(try selection.validatedChoice(), .month(202303))
-    selection.selectHeight()
-    selection.selectUnknown()
-    selection.selectMonth()
-    XCTAssertEqual(try selection.validatedChoice(), .month(202303))
-  }
-
-  func testWalletStartMonthFormattingIsGregorianForNonGregorianLocaleCalendar() {
-    let locale = Locale(identifier: "th_TH@calendar=buddhist")
-    XCTAssertEqual(IOSWalletStartMonthRow.formatted(202611, locale: locale), "พฤศจิกายน 2026")
-  }
-
-  func testWalletStartMonthPickerDropsUnconfirmedScrollOnEveryOpen() throws {
-    try IOSRecoveryStyle.registerFonts()
-    let row = IOSWalletStartMonthRow(
-      month: nil, initialMonth: 202611, minimum: 201810, maximum: 202611)
-    row.togglePicker()
-    XCTAssertEqual(row.picker.selectedMonth, 202611)
-    row.picker.select(month: 202303)
-    row.togglePicker()
-    row.togglePicker()
-    XCTAssertEqual(row.picker.selectedMonth, 202611)
-
-    var confirmed: UInt32?
-    row.confirmed = { confirmed = $0; row.update(month: $0) }
-    row.picker.select(month: 202303)
-    row.confirmSelection()
-    XCTAssertEqual(confirmed, 202303)
-    row.togglePicker()
-    row.picker.select(month: 202401)
-    row.togglePicker()
-    row.togglePicker()
-    XCTAssertEqual(row.picker.selectedMonth, 202303)
-
-  }
-
-  func testWalletStartMonthPickerOpenKeepsDoneVisibleAndBlocksContinue() throws {
-    let profiles: [UIContentSizeCategory] = [.large, .accessibilityLarge]
-    for category in profiles {
-      let shown = expectation(description: "restore shown \(category.rawValue)")
-      let done = expectation(description: "restore closed \(category.rawValue)")
-      let committer = ManualRecoveryCommitter()
-      var ui: NativeRecoveryTestUI!
-      try onMain {
-        let controller = IOSRecoveryViewController(
-          testMode: .restore, committer: committer, capture: { .safe }, currentMonth: { 202611 }
-        ) { result in
-          self.assertFailure(result, .cancelled)
-          done.fulfill()
-        }
-        if #available(iOS 17.0, *) {
-          controller.traitOverrides.preferredContentSizeCategory = category
-        }
-        ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
-      }
-      wait(for: [shown], timeout: 8)
-      try onMain {
-        let controller = ui.controller
-        controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 812)
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
-        for _ in 0..<23 { try ui.enter("abandon") }
-        try ui.enter("art")
-        try ui.click(IOSNativeCopy.restoreWallet)
-        try ui.activate(IOSNativeCopy.walletStartMonthAndYear)
-        let row = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view)
-          .compactMap { $0 as? IOSWalletStartMonthRow }.first)
-        row.picker.select(month: 202303)
-        row.confirmSelection()
-        let continueButton = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view)
-          .compactMap { $0 as? UIButton }
-          .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartContinue })
-        XCTAssertTrue(continueButton.isEnabled)
-
-        row.togglePicker()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-        controller.view.layoutIfNeeded()
-        XCTAssertFalse(continueButton.isEnabled,
-          "Continue must not commit the prior month while the picker shows an unconfirmed value")
-        let scroll = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view)
-          .compactMap { $0 as? UIScrollView }.first)
-        let toolbar = try XCTUnwrap(NativeRecoveryTestUI.descendants(row)
-          .compactMap { $0 as? UIToolbar }.first)
-        let toolbarFrame = toolbar.convert(toolbar.bounds, to: scroll)
-        let visibleFrame = CGRect(origin: scroll.contentOffset, size: scroll.bounds.size)
-        let clearFrame = visibleFrame.inset(
-          by: UIEdgeInsets(top: 0, left: 0, bottom: 32, right: 0))
-        XCTAssertTrue(clearFrame.contains(toolbarFrame),
-          "Opening Month must keep the whole Done row above the bottom fade at 375x812; "
-            + "clear=\(clearFrame) toolbar=\(toolbarFrame)")
-        let bottomEdge = try XCTUnwrap(scroll.subviews.filter { $0.layer is CAGradientLayer }
-          .max { $0.frame.minY < $1.frame.minY })
-        XCTAssertTrue(bottomEdge.isHidden || !toolbarFrame.intersects(bottomEdge.frame),
-          "The Done hit row must not intersect the visible bottom fade")
-
-        ui.hide()
-      }
-      wait(for: [done], timeout: 8)
-    }
-  }
-
-  func testWalletStartMonthRowReleasesConfirmationOwnerAfterRetirement() throws {
-    try IOSRecoveryStyle.registerFonts()
-    weak var released: IOSWalletStartMonthRow?
-    autoreleasepool {
-      let row = IOSWalletStartMonthRow(
-        month: nil, initialMonth: 202611, minimum: 201810, maximum: 202611)
-      released = row
-      row.confirmed = { [row] _ in row.update(month: 202303) }
-      row.retire()
-    }
-    XCTAssertNil(released)
-  }
-
-  func testRestoredDraftChoiceSurvivesReadonlyBackButWordEditAbortsItExactly() throws {
-    let native = RecoveryFaultNative()
-    let session = try IOSRecoverySession(
-      mode: .restore, native: native, currentMonth: { 202611 })
-    try restoreWords(session)
-    try session.beginConfirmation()
-    session.walletStartSelection.selectMonth()
-    XCTAssertTrue(session.walletStartSelection.setMonth(202303))
-
-    try session.showRestoredWords()
-    XCTAssertEqual(session.phase, .reviewingRestoredDraft)
-    XCTAssertEqual(try session.walletStartSelection.validatedChoice(), .month(202303))
-    XCTAssertEqual(try session.wordIndex(at: 23), 102)
-    try session.returnToWalletStart()
-    XCTAssertEqual(session.phase, .walletStart)
-    XCTAssertEqual(native.aborts, 0)
-
-    try session.showRestoredWords()
-    try session.beginEditing(at: 0)
-    XCTAssertEqual(session.phase, .entering)
-    XCTAssertEqual(session.editingPosition, 0)
-    XCTAssertEqual(native.aborts, 1)
-    XCTAssertEqual(try session.walletStartSelection.validatedChoice(), .none)
-    XCTAssertNoThrow(try session.close().get())
-    XCTAssertEqual(native.aborts, 1)
   }
 
   func testInvalidChecksumCanBeCorrectedWithoutReplacingAnAcceptedDraft() throws {
@@ -2388,7 +2189,7 @@ final class RecoveryTests: XCTestCase {
     try session.beginEditing(at: 23)
     try enterWord(session, "art")
     try session.beginConfirmation()
-    XCTAssertEqual(session.phase, .walletStart)
+    XCTAssertEqual(session.phase, .readyToProtect)
     XCTAssertNoThrow(try session.close().get())
   }
 
@@ -2426,7 +2227,7 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(try session.wordIndex(at: 23), last)
     XCTAssertTrue(session.readyForConfirmation)
     XCTAssertNoThrow(try session.beginConfirmation())
-    XCTAssertEqual(session.phase, .walletStart)
+    XCTAssertEqual(session.phase, .readyToProtect)
     XCTAssertThrowsError(try session.beginEditing(at: 0)) {
       XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
     }
@@ -2472,11 +2273,10 @@ final class RecoveryTests: XCTestCase {
     time = 400
     XCTAssertNoThrow(try session.beginConfirmation())
     XCTAssertEqual(native.aborts, 0)
-    XCTAssertEqual(session.phase, .walletStart)
+    XCTAssertEqual(session.phase, .readyToProtect)
     var accepted = false
     XCTAssertTrue(try session.commit(confirmed: { _, _ in accepted = true; return true },
-                                     restored: { _, choice in
-                                       XCTAssertEqual(choice, .none)
+                                     restored: { _ in
                                        accepted = true
                                        return true
                                      }))
@@ -2491,8 +2291,7 @@ final class RecoveryTests: XCTestCase {
     XCTAssertTrue(try session.commit(confirmed: { _, _ in
       XCTFail("Restore must not use backup answers")
       return false
-    }, restored: { token, choice in
-      XCTAssertEqual(choice, .none)
+    }, restored: { token in
       let result = vault_custody_complete_restore(token)
       defer { vault_mobile_free(result.response) }
       XCTAssertEqual(result.status, 0)
@@ -2520,7 +2319,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(answers.count, 0)
       XCTAssertEqual(vault_custody_abort(token), 0)
       return true
-    }, restored: { _, _ in
+    }, restored: { _ in
       XCTFail("Create must not use the restore admission path")
       return false
     }))
@@ -2539,7 +2338,7 @@ final class RecoveryTests: XCTestCase {
     try restoreWords(session)
     try session.beginConfirmation()
     XCTAssertFalse(try session.commit(confirmed: { _, _ in XCTFail(); return false },
-                                      restored: { _, _ in false }))
+                                      restored: { _ in false }))
     XCTAssertEqual(session.phase, .closed)
     XCTAssertEqual(native.aborts, 1)
     XCTAssertEqual(native.resets, 0)
@@ -2983,13 +2782,13 @@ final class RecoveryTests: XCTestCase {
         XCTAssertTrue(views.allSatisfy { !($0 is IOSSecretWordCell) })
         XCTAssertFalse(views.compactMap { ($0 as? UILabel)?.text }.contains(progress))
         let step = try XCTUnwrap(views.compactMap { $0 as? IOSNativeSetupProgress }.first)
-        XCTAssertEqual(step.accessibilityLabel, "Step 3 of 5: Back up")
+        XCTAssertEqual(step.accessibilityLabel, "Step 3 of 6: Back up")
         XCTAssertEqual(step.accessibilityValue, progress)
         XCTAssertEqual(step.fraction,
           0.08 + 0.92 * CGFloat((Int(position) ?? 1) - 1) / 24, accuracy: 0.001)
         let next = try XCTUnwrap(views.compactMap { $0 as? UIButton }
           .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm })
-        XCTAssertEqual(next.configuration?.title, IOSNativeCopy.walletStartContinue)
+        XCTAssertEqual(next.configuration?.title, IOSNativeCopy.recoveryContinue)
         XCTAssertEqual(next.isEnabled, enabled)
       }
       var input = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UITextField }.first)
@@ -2997,7 +2796,7 @@ final class RecoveryTests: XCTestCase {
       input.text = "aban"; input.sendActions(for: .editingChanged)
       XCTAssertEqual(input.text, "aban", "A unique prefix must not auto-advance")
       try nextState("01", progress: "0 of 24 words entered · Word 1", enabled: true)
-      try ui!.click(IOSNativeCopy.walletStartContinue)
+      try ui!.click(IOSNativeCopy.recoveryContinue)
       input.text = "ab"; input.sendActions(for: .editingChanged)
       try nextState("02", progress: "1 of 24 words entered · Word 2", enabled: false)
       XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)
@@ -3027,7 +2826,7 @@ final class RecoveryTests: XCTestCase {
       for _ in 0..<20 { try ui!.typeAndSubmit("abandon") }
       try nextState("24", progress: "23 of 24 words entered · Word 24", enabled: false)
       input.text = "abandon"; input.sendActions(for: .editingChanged)
-      try ui!.click(IOSNativeCopy.walletStartContinue)
+      try ui!.click(IOSNativeCopy.recoveryContinue)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { ($0 as? UILabel)?.text }
         .contains("Check your 24 words"))
       try ui!.click("Restore vault")
@@ -3048,229 +2847,6 @@ final class RecoveryTests: XCTestCase {
     }
     onMain { ui?.hide() }
     wait(for: [done], timeout: 8)
-  }
-
-  func testRestoreWalletStartScreenUsesApprovedCopyAndKeepsDraftAcrossReadonlyBack() throws {
-    let shown = expectation(description: "wallet start shown")
-    let done = expectation(description: "wallet start cancelled")
-    let committer = ManualRecoveryCommitter()
-    var ui: NativeRecoveryTestUI?
-    try onMain {
-      let controller = IOSRecoveryViewController(testMode: .restore,
-        committer: committer, capture: { .safe }) { result in
-          self.assertFailure(result, .cancelled); done.fulfill()
-        }
-      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
-    }
-    defer { onMain { ui?.hide() } }
-    wait(for: [shown], timeout: 8)
-    try onMain {
-      for _ in 0..<23 { try ui!.enter("abandon") }
-      try ui!.enter("art")
-      try ui!.click(IOSNativeCopy.restoreWallet)
-      let views = NativeRecoveryTestUI.descendants(ui!.controller.view)
-      let labels = views.compactMap { $0 as? UILabel }
-      XCTAssertTrue(labels.contains { $0.text == IOSNativeCopy.restoreWallet })
-      let title = try XCTUnwrap(labels.first { $0.text == IOSNativeCopy.walletStartTitle })
-      XCTAssertEqual(title.textAlignment, .center)
-      XCTAssertEqual(title.font, IOSVaultFoundation.title.font(compatibleWith: title.traitCollection))
-      XCTAssertTrue(labels.contains { $0.text == IOSNativeCopy.walletStartBody })
-      XCTAssertEqual(views.compactMap { $0 as? IOSWalletStartChoiceGroup }.first?.layer.cornerRadius,
-                     IOSVaultFoundation.cardRadius)
-      let unknown = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? IOSWalletStartChoiceControl }
-        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartUnknown })
-      XCTAssertTrue(unknown.isSelected)
-      XCTAssertEqual(unknown.accessibilityValue, IOSNativeCopy.checked)
-      try ui!.activate(IOSNativeCopy.walletStartMonthAndYear)
-      let monthRow = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? IOSWalletStartMonthRow }.first)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(monthRow).compactMap { $0 as? UIImageView }
-          .allSatisfy { $0.image?.isSymbolImage == false }, "New native controls use the approved Vault glyphs")
-      try ui!.activate(IOSNativeCopy.walletStartUnknown)
-
-      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? UIButton }
-        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
-      back.sendActions(for: .touchUpInside)
-      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? IOSSecretWordCell }.count, 24)
-      try ui!.click(IOSNativeCopy.restoreWallet)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? UILabel }.contains { $0.text == IOSNativeCopy.walletStartTitle })
-
-      try ui!.activate(IOSNativeCopy.walletStartBlockHeight)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.walletStartHeightHelp))
-      let height = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? UITextField }.first)
-      XCTAssertNil(height.textContentType)
-      XCTAssertEqual(height.accessibilityLabel, IOSNativeCopy.walletStartBlockHeight)
-      XCTAssertFalse(height.textDragInteraction?.isEnabled == true)
-      height.text = "419200"
-      height.selectedTextRange = height.textRange(
-        from: height.beginningOfDocument, to: height.endOfDocument)
-      XCTAssertFalse(height.canPerformAction(#selector(UITextField.copy(_:)), withSender: nil))
-      XCTAssertFalse(height.canPerformAction(#selector(UITextField.cut(_:)), withSender: nil))
-      XCTAssertFalse(height.canPerformAction(NSSelectorFromString("_share:"), withSender: nil))
-      XCTAssertFalse(height.canPerformAction(NSSelectorFromString("_translate:"), withSender: nil))
-      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-      XCTAssertTrue(height.isFirstResponder)
-      height.text = "419200"; height.sendActions(for: .editingChanged)
-      let continueButton = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? UIButton }
-        .first { $0.configuration?.title == IOSNativeCopy.walletStartContinue })
-      XCTAssertTrue(continueButton.isEnabled)
-      ui!.controller.view.layoutIfNeeded()
-      let keyboardTop = ui!.controller.view.bounds.height - 300
-      let keyboardFrame = ui!.controller.view.convert(
-        CGRect(x: 0, y: keyboardTop, width: ui!.controller.view.bounds.width, height: 300),
-        to: nil)
-      ui!.controller.testApplyKeyboardFrame(keyboardFrame)
-      let actionFrame = try XCTUnwrap(ui!.controller.testRestoreActionFrame)
-      XCTAssertLessThanOrEqual(actionFrame.maxY, keyboardTop - 16,
-        "The height keyboard must not cover Continue")
-      let inputFrame = height.convert(height.bounds, to: ui!.controller.view)
-      XCTAssertLessThanOrEqual(inputFrame.maxY, actionFrame.minY - 16,
-        "The height field must remain visible above the pinned Continue action")
-      ui!.controller.testApplyKeyboardFrame(nil)
-      try ui!.activate(IOSNativeCopy.walletStartUnknown)
-      try ui!.click(IOSNativeCopy.walletStartContinue)
-      XCTAssertTrue(committer.restored)
-    }
-    onMain {
-      ui?.controller.close()
-      committer.cleanup?(.success(()))
-      ui?.window.isHidden = true
-    }
-    wait(for: [done], timeout: 8)
-  }
-
-  func testRestoreWalletStartDisablesMonthChoiceBeforeSupportedFloor() throws {
-    let shown = expectation(description: "wallet start shown")
-    let done = expectation(description: "wallet start cancelled")
-    let committer = ManualRecoveryCommitter()
-    var ui: NativeRecoveryTestUI?
-    try onMain {
-      let controller = IOSRecoveryViewController(
-        testMode: .restore,
-        committer: committer,
-        capture: { .safe },
-        currentMonth: { 201709 }
-      ) { result in
-        self.assertFailure(result, .cancelled); done.fulfill()
-      }
-      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
-    }
-    defer { onMain { ui?.hide() } }
-    wait(for: [shown], timeout: 8)
-    try onMain {
-      for _ in 0..<23 { try ui!.enter("abandon") }
-      try ui!.enter("art")
-      try ui!.click(IOSNativeCopy.restoreWallet)
-      let month = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui!.controller.view)
-        .compactMap { $0 as? IOSWalletStartChoiceControl }
-        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartMonth })
-      XCTAssertFalse(month.isEnabled)
-      XCTAssertFalse(month.isSelected)
-      XCTAssertTrue(month.accessibilityTraits.contains(.notEnabled))
-      XCTAssertFalse(month.accessibilityActivate())
-    }
-    onMain { ui?.controller.close() }
-    wait(for: [done], timeout: 8)
-  }
-
-  func testWalletStartClockRollbackDisablesContinueWithoutDiscardingWords() throws {
-    var currentMonth: UInt32 = 202611
-    let shown = expectation(description: "restore shown")
-    let done = expectation(description: "explicit close drained")
-    let committer = ManualRecoveryCommitter()
-    var ui: NativeRecoveryTestUI!
-    try onMain {
-      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
-        testMode: .restore, committer: committer, capture: { .safe },
-        currentMonth: { currentMonth }
-      ) { result in
-        self.assertFailure(result, .cancelled)
-        done.fulfill()
-      }, shown: { shown.fulfill() })
-    }
-    wait(for: [shown], timeout: 8)
-    try onMain {
-      for _ in 0..<23 { try ui.enter("abandon") }
-      try ui.enter("art")
-      try ui.click(IOSNativeCopy.restoreWallet)
-      try ui.activate(IOSNativeCopy.walletStartMonthAndYear)
-      let row = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? IOSWalletStartMonthRow }.first)
-      row.picker.select(month: 202303)
-      row.confirmSelection()
-      currentMonth = 202302
-      let button = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? UIButton }
-        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartContinue })
-      XCTAssertTrue(button.isEnabled)
-      button.sendActions(for: .touchUpInside)
-      XCTAssertFalse(button.isEnabled)
-      XCTAssertFalse(committer.restored)
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .contains { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryScreen })
-      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? UIButton }
-        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
-      back.sendActions(for: .touchUpInside)
-      XCTAssertEqual(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? IOSSecretWordCell }.count, 24)
-      ui.controller.close()
-    }
-    wait(for: [done], timeout: 8)
-    onMain { ui.window.isHidden = true }
-  }
-
-  func testFirstWalletStartContinueDeliversConfirmedMonthAndHeightToCommitter() throws {
-    let cases: [(String, IOSWalletStartChoice)] = [
-      ("month", .month(202303)),
-      ("height", .height(419200)),
-    ]
-    for (mode, expected) in cases {
-      let shown = expectation(description: "\(mode) restore shown")
-      let done = expectation(description: "\(mode) explicit close drained")
-      let committer = ManualRecoveryCommitter()
-      var ui: NativeRecoveryTestUI!
-      try onMain {
-        ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
-          testMode: .restore, committer: committer, capture: { .safe }, currentMonth: { 202611 }
-        ) { result in
-          self.assertFailure(result, .cancelled)
-          done.fulfill()
-        }, shown: { shown.fulfill() })
-      }
-      wait(for: [shown], timeout: 8)
-      try onMain {
-        for _ in 0..<23 { try ui.enter("abandon") }
-        try ui.enter("art")
-        try ui.click(IOSNativeCopy.restoreWallet)
-        if mode == "month" {
-          try ui.activate(IOSNativeCopy.walletStartMonthAndYear)
-          let row = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-            .compactMap { $0 as? IOSWalletStartMonthRow }.first)
-          row.picker.select(month: 202303)
-          row.confirmSelection()
-        } else {
-          try ui.activate(IOSNativeCopy.walletStartBlockHeight)
-          let field = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-            .compactMap { $0 as? UITextField }.first)
-          field.text = "419200"
-          field.sendActions(for: .editingChanged)
-        }
-        try ui.click(IOSNativeCopy.walletStartContinue)
-        XCTAssertEqual(committer.restoredWalletStarts, [expected])
-        ui.controller.close()
-        committer.cleanup?(.success(()))
-      }
-      wait(for: [done], timeout: 8)
-      onMain { ui.window.isHidden = true }
-    }
   }
 
   func testNativeWordGridAdaptsColumnsWithoutShrinkingTheWords() throws {
@@ -3600,45 +3176,9 @@ extension RecoveryTests {
 
 
 extension RecoveryTests {
-  func testInitialWalletStartKeepsWakeThroughWordReviewAndReleasesOnInterruption() throws {
+  func testRestoreReviewHasItsOwnProgressStepAndReleasesWakeOnInterruption() throws {
     let shown = expectation(description: "restore shown")
     let done = expectation(description: "background interruption drained")
-    var disabled = false
-    var ui: NativeRecoveryTestUI!
-    try onMain {
-      let idle = IOSIdlePreferenceController(read: { disabled }, write: { disabled = $0 })
-      ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
-        testMode: .restore, committer: ManualRecoveryCommitter(), capture: { .safe }, idle: idle
-      ) { result in
-        self.assertFailure(result, .recoveryInterrupted)
-        XCTAssertFalse(disabled, "Terminal recovery delivery must release the wake lease")
-        done.fulfill()
-      }, shown: { shown.fulfill() })
-    }
-    wait(for: [shown], timeout: 8)
-    try onMain {
-      for _ in 0..<23 { try ui.enter("abandon") }
-      try ui.enter("art")
-      XCTAssertTrue(disabled)
-      try ui.click(IOSNativeCopy.restoreWallet)
-      XCTAssertTrue(disabled, "The initial wallet-start choice keeps the recovery wake lease")
-      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? UIButton }
-        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
-      back.sendActions(for: .touchUpInside)
-      XCTAssertTrue(disabled)
-      try ui.click(IOSNativeCopy.restoreWallet)
-      XCTAssertTrue(disabled, "Returning to wallet start keeps the same recovery wake lease")
-      ui.controller.interrupt()
-      XCTAssertFalse(disabled, "Interrupting wallet start must release the wake lease")
-    }
-    wait(for: [done], timeout: 8)
-    onMain { ui.window.isHidden = true }
-  }
-
-  func testRestorePasscodeBackReturnsToWalletStartChoiceBeforeResumingSameDeadline() throws {
-    let shown = expectation(description: "restore shown")
-    let done = expectation(description: "explicit close drained")
     let committer = ManualRecoveryCommitter()
     var disabled = false
     var ui: NativeRecoveryTestUI!
@@ -3647,41 +3187,27 @@ extension RecoveryTests {
       ui = try NativeRecoveryTestUI(IOSRecoveryViewController(
         testMode: .restore, committer: committer, capture: { .safe }, idle: idle
       ) { result in
-        self.assertFailure(result, .cancelled)
+        self.assertFailure(result, .recoveryInterrupted)
         XCTAssertFalse(disabled, "Terminal recovery delivery must release the wake lease")
         done.fulfill()
       }, shown: { shown.fulfill() })
     }
     wait(for: [shown], timeout: 8)
     try onMain {
-      try ui.restoreAndConfirm()
-      let exactDeadline = try XCTUnwrap(committer.deadline)
-      XCTAssertFalse(disabled, "Passcode entry is outside the recovery wake lease")
-      committer.passcodeBackHandler?()
-      XCTAssertTrue(disabled, "PIN back to wallet start must reacquire the recovery wake lease")
-
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .contains { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartUnknown })
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { ($0 as? UILabel)?.text }.contains(IOSNativeCopy.walletStartTitle))
-      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? IOSSecretWordCell }.isEmpty)
-
-      try ui.activate(IOSNativeCopy.walletStartBlockHeight)
-      let height = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? UITextField }.first)
-      height.text = "419200"
-      height.sendActions(for: .editingChanged)
-      try ui.click(IOSNativeCopy.walletStartContinue)
-      XCTAssertFalse(disabled, "Resuming passcode entry must release the recovery wake lease")
-      XCTAssertEqual(committer.passcodeResumeCount, 1)
-      XCTAssertEqual(committer.restoredWalletStarts, [.none, .height(419200)])
-      XCTAssertEqual(committer.deadline, exactDeadline,
-        "Changing the choice step must not replace or extend the admitted recovery owner")
-      ui.controller.close()
-      XCTAssertFalse(disabled)
-      XCTAssertEqual(committer.cancels, 1)
-      committer.cleanup?(.success(()))
+      func progress() throws -> IOSNativeSetupProgress {
+        try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+          .compactMap { $0 as? IOSNativeSetupProgress }.first)
+      }
+      XCTAssertEqual(try progress().accessibilityLabel, "Step 3 of 6: Back up")
+      XCTAssertEqual(try progress().fraction, 0.08, accuracy: 0.001)
+      for _ in 0..<23 { try ui.enter("abandon") }
+      try ui.enter("art")
+      XCTAssertTrue(disabled, "Review retains the same secret wake lease")
+      XCTAssertEqual(try progress().accessibilityLabel, "Step 4 of 6: Check your 24 words")
+      XCTAssertEqual(try progress().fraction, 0.5, accuracy: 0.001)
+      XCTAssertNil(committer.token, "Review precedes custody submission")
+      ui.controller.interrupt()
+      XCTAssertFalse(disabled, "Interrupting review must release the wake lease")
     }
     wait(for: [done], timeout: 8)
     onMain { ui.window.isHidden = true }
@@ -3708,11 +3234,6 @@ extension RecoveryTests {
       let exactDeadline = try XCTUnwrap(committer.deadline)
       XCTAssertFalse(disabled, "Passcode entry is not a secret-word presentation")
       committer.passcodeBackHandler?()
-      XCTAssertTrue(disabled, "The wallet-start choice keeps the recovery wake lease")
-      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? UIButton }
-        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
-      back.sendActions(for: .touchUpInside)
       XCTAssertTrue(disabled, "Back to the exact words must reacquire the secret wake lease")
       XCTAssertFalse(ui.controller.testShieldVisible)
       let cells = NativeRecoveryTestUI.descendants(ui.controller.view)
@@ -3726,8 +3247,6 @@ extension RecoveryTests {
       }
       XCTAssertEqual(values.compactMap { $0 }, Array(repeating: "abandon", count: 23) + ["art"])
       try ui.click(IOSNativeCopy.restoreWallet)
-      XCTAssertTrue(disabled, "Returning from words to wallet start keeps the wake lease")
-      try ui.click(IOSNativeCopy.walletStartContinue)
       XCTAssertEqual(committer.passcodeResumeCount, 1)
       XCTAssertEqual(committer.deadline, exactDeadline,
         "Back and resume must not extend the admitted recovery deadline")
@@ -3759,10 +3278,6 @@ extension RecoveryTests {
     try onMain {
       try ui.restoreAndConfirm()
       committer.passcodeBackHandler?()
-      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? UIButton }
-        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
-      back.sendActions(for: .touchUpInside)
       XCTAssertTrue(disabled)
       ui.controller.testScreenshotTaken()
       XCTAssertTrue(ui.controller.testShieldVisible)
@@ -3795,10 +3310,6 @@ extension RecoveryTests {
     try onMain {
       try ui.restoreAndConfirm()
       committer.passcodeBackHandler?()
-      let back = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? UIButton }
-        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWalletStartBack })
-      back.sendActions(for: .touchUpInside)
       XCTAssertTrue(disabled)
       NotificationCenter.default.post(
         name: UIApplication.didEnterBackgroundNotification, object: nil)

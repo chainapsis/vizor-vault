@@ -122,78 +122,10 @@ private final class IOSRecoveryBytes {
 
 /// Owns native-only bounded secret indices and input. The painter resolves one
 /// public dictionary entry at a time; there is no complete-phrase getter.
-final class IOSWalletStartSelection {
-  enum Mode: Equatable { case unknown, month, height }
-
-  private let currentMonth: () -> UInt32
-  private(set) var mode: Mode = .unknown
-  private(set) var month: UInt32?
-  private(set) var heightText = ""
-
-  init(currentMonth: @escaping () -> UInt32 = { IOSWalletStartSelection.localMonth() }) {
-    self.currentMonth = currentMonth
-  }
-
-  func selectUnknown() { mode = .unknown }
-  func selectMonth() { mode = .month }
-  func selectHeight() { mode = .height }
-
-  @discardableResult
-  func setMonth(_ value: UInt32) -> Bool {
-    guard IOSWalletStartChoice.isCanonicalMonth(value), value <= currentMonth() else { return false }
-    month = value
-    return true
-  }
-
-  @discardableResult
-  func replaceHeightText(_ value: String) -> Bool {
-    let bytes = Array(value.utf8)
-    guard bytes.count <= 10, bytes.allSatisfy({ (48...57).contains($0) }) else { return false }
-    heightText = value
-    return true
-  }
-
-  var normalizedHeightText: String? {
-    guard let value = UInt32(heightText), value >= IOSWalletStartChoice.minimumHeight else { return nil }
-    return String(value)
-  }
-
-  func validatedChoice() throws -> IOSWalletStartChoice {
-    switch mode {
-    case .unknown: return .none
-    case .month:
-      guard let month, IOSWalletStartChoice.isCanonicalMonth(month), month <= currentMonth() else {
-        throw IOSVaultFailure.invalidInput
-      }
-      return .month(month)
-    case .height:
-      guard let value = UInt32(heightText), value >= IOSWalletStartChoice.minimumHeight else {
-        throw IOSVaultFailure.invalidInput
-      }
-      return .height(value)
-    }
-  }
-
-  func reset() {
-    mode = .unknown
-    month = nil
-    heightText = ""
-  }
-
-  static func localMonth(date: Date = Date(), timeZone: TimeZone = .current) -> UInt32 {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = timeZone
-    let components = calendar.dateComponents([.year, .month], from: date)
-    guard let year = components.year, let month = components.month,
-          (1...9999).contains(year), (1...12).contains(month) else { return 0 }
-    return UInt32(year * 100 + month)
-  }
-}
-
 final class IOSRecoverySession {
   enum Mode { case create, restore }
   enum Phase {
-    case entering, reviewingRestoredDraft, walletStart
+    case entering
     case revealing, confirming, backupConfirmed, confirmationExhausted, readyToProtect
     case committing, closed
   }
@@ -203,7 +135,6 @@ final class IOSRecoverySession {
   private(set) var prefixLength = 0
   private(set) var editingPosition: Int?
   private(set) var lastEditedPosition: Int?
-  let walletStartSelection: IOSWalletStartSelection
 
   private let mode: Mode
   private let native: IOSRecoveryNative
@@ -221,12 +152,10 @@ final class IOSRecoverySession {
 
   init(mode: Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
        now _: @escaping () -> TimeInterval = IOSMonotonicClock.now,
-       currentMonth: @escaping () -> UInt32 = { IOSWalletStartSelection.localMonth() },
        cleanupFailure: @escaping () -> Void = {}) throws {
     self.mode = mode
     self.native = native
     self.cleanupFailure = cleanupFailure
-    walletStartSelection = IOSWalletStartSelection(currentMonth: currentMonth)
     switch mode {
     case .create: phase = .revealing
     case .restore: phase = .entering
@@ -318,7 +247,7 @@ final class IOSRecoverySession {
 
   func wordIndex(at position: Int) throws -> Int? {
     try requireLive()
-    guard (phase == .entering || phase == .reviewingRestoredDraft || phase == .revealing),
+    guard (phase == .entering || phase == .revealing),
           (0..<selectedCount).contains(position) else { return nil }
     return indices.index(at: position)
   }
@@ -351,14 +280,6 @@ final class IOSRecoverySession {
 
   func beginEditing(at position: Int) throws {
     try requireLive()
-    if phase == .reviewingRestoredDraft {
-      guard let token else { throw IOSVaultFailure.native }
-      let status = native.abort(token)
-      guard status == 0 else { throw failCleanup() }
-      eraseToken()
-      walletStartSelection.reset()
-      phase = .entering
-    }
     guard phase == .entering else { throw IOSVaultFailure.cancelled }
     guard token == nil, (0..<selectedCount).contains(position) else {
       throw IOSVaultFailure.corrupt
@@ -388,8 +309,7 @@ final class IOSRecoverySession {
     erasePrefix()
     editingPosition = nil
     lastEditedPosition = nil
-    walletStartSelection.reset()
-    phase = .walletStart
+    phase = .readyToProtect
   }
 
   func beginQuiz() throws {
@@ -494,28 +414,12 @@ final class IOSRecoverySession {
     quizGeneration = generation
   }
 
-  func showRestoredWords() throws {
-    try requireLive()
-    guard phase == .walletStart, token != nil, selectedCount == 24 else {
-      throw IOSVaultFailure.cancelled
-    }
-    phase = .reviewingRestoredDraft
-  }
-
-  func returnToWalletStart() throws {
-    try requireLive()
-    guard phase == .reviewingRestoredDraft, token != nil, selectedCount == 24 else {
-      throw IOSVaultFailure.cancelled
-    }
-    phase = .walletStart
-  }
-
   /// Only a completed creation quiz or validated restore draft can be transferred.
   /// Rejected admission cannot cancel a different signing/export operation.
   func commit(confirmed: (VaultNativeToken, UnsafeRawBufferPointer) -> Bool,
-              restored: (VaultNativeToken, IOSWalletStartChoice) -> Bool) throws -> Bool {
+              restored: (VaultNativeToken) -> Bool) throws -> Bool {
     try requireLive()
-    let isRestore = phase == .walletStart
+    let isRestore = phase == .readyToProtect
     guard (isRestore || (phase == .backupConfirmed && quizComplete)), let token else {
       throw IOSVaultFailure.bindingMismatch
     }
@@ -527,7 +431,7 @@ final class IOSRecoverySession {
     catch { let cleanup = close(); throw cleanup.failure ?? error }
     phase = .committing
     let accepted = isRestore
-      ? restored(token, try walletStartSelection.validatedChoice())
+      ? restored(token)
       : confirmed(token, UnsafeRawBufferPointer(start: nil, count: 0))
     // The committer owns the native draft after admission, but the recovery
     // controller retains its native word indices while passcode setup is
@@ -582,7 +486,6 @@ final class IOSRecoverySession {
     quizComplete = false; quizWrong = false; quizTriesLeft = 3
     selectedCount = 0; prefixLength = 0
     editingPosition = nil; lastEditedPosition = nil
-    walletStartSelection.reset()
   }
   private func takeDraft(_ result: VaultNativeLeaseResult) throws {
     guard result.status == 0 else {

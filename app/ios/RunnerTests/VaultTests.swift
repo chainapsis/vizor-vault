@@ -8234,8 +8234,8 @@ final class VaultTests: XCTestCase {
 
   func testPINFirstSetupRetiresBeforeAndAfterOpeningWordScreens() throws {
     enum Stage: CaseIterable {
-      case setPIN, confirmPIN, masked, revealed, quiz, quizComplete, restoreEntry, restoreReview, walletStart
-      var restores: Bool { self == .restoreEntry || self == .restoreReview || self == .walletStart }
+      case setPIN, confirmPIN, masked, revealed, quiz, quizComplete, restoreEntry, restoreReview
+      var restores: Bool { self == .restoreEntry || self == .restoreReview }
       var passesPIN: Bool { self != .setPIN && self != .confirmPIN }
     }
 
@@ -8319,10 +8319,9 @@ final class VaultTests: XCTestCase {
               if stage == .quizComplete {
                 for index in 0..<24 { try ui.click(index == 23 ? "art" : "abandon") }
               }
-            case .restoreReview, .walletStart:
+            case .restoreReview:
               for _ in 0..<23 { try ui.typeAndSubmit("abandon") }
               try ui.typeAndSubmit("art")
-              if stage == .walletStart { try ui.click(IOSNativeCopy.restoreWallet) }
             default:
               break
             }
@@ -9700,20 +9699,22 @@ final class VaultTests: XCTestCase {
       try? FileManager.default.removeItem(at: directory)
     }
     let binding = try store.selectedBinding()
-    XCTAssertEqual(binding.withUnsafeBytes {
-      vault_network_bind_current($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+    XCTAssertEqual(binding.withBytes {
+      vault_network_bind_current($0.baseAddress, $0.count)
     }, 0)
     let target: IOSVaultNetwork = IOSVaultNetwork.selected == .mainnet ? .testnet : .mainnet
-    let begun = binding.withUnsafeBytes {
+    let begun = binding.withBytes {
       vault_network_switch_begin(
-        target.rawValue, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        target.rawValue, $0.baseAddress, $0.count)
     }
     XCTAssertEqual(begun.status, 0)
     let token = withUnsafeBytes(of: begun.token) { Data($0) }
     XCTAssertThrowsError(try store.selectionSession()) {
       XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
     }
-    XCTAssertEqual(try store.selectedBinding(networkToken: token), binding)
+    XCTAssertTrue(try store.selectedBinding(networkToken: token).withBytes { actual in
+      binding.withBytes { $0.elementsEqual(actual) }
+    })
     XCTAssertEqual(vault_network_switch_cancel(begun.token), 0)
     XCTAssertThrowsError(try store.selectedBinding(networkToken: token)) {
       XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)

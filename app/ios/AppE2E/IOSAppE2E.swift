@@ -967,17 +967,16 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> Bool {
     original.completeRestoredDraft(
-      token: token, walletStart: .none,
+      token: token,
       deadline: deadline, completion: completion)
   }
   func completeRestoredDraft(
     token: VaultNativeToken,
-    walletStart: IOSWalletStartChoice,
     deadline: TimeInterval,
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> Bool {
     original.completeRestoredDraft(
-      token: token, walletStart: walletStart,
+      token: token,
       deadline: deadline, completion: completion)
   }
   func cancelRecovery(
@@ -989,9 +988,7 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
     original.setPasscodeBackHandler(handler)
   }
   func resumePasscodeEntry() -> Bool { original.resumePasscodeEntry() }
-  func resumeRestoredPasscodeEntry(walletStart: IOSWalletStartChoice) -> Bool {
-    original.resumeRestoredPasscodeEntry(walletStart: walletStart)
-  }
+
 }
 
 /// Canonical signing-round coverage for the isolated Simulator app. The

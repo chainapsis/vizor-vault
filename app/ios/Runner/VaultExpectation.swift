@@ -165,12 +165,13 @@ final class IOSFileVaultExpectations: IOSVaultExpectations {
   }
   #endif
 
-  /// The directory name is historical; the marker inside records the form.
+  #if DEBUG
   static func forApp() -> IOSFileVaultExpectations {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     return IOSFileVaultExpectations(
       directory: IOSVaultNamespace.directory(support, name: "vault-v1"))
   }
+  #endif
 
   private func openRead(_ url: URL) throws -> Int32? {
     let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
