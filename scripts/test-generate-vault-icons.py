@@ -61,6 +61,27 @@ class InventoryGuardTest(unittest.TestCase):
     def test_current_inventory_passes(self):
         self.check_inventory()
 
+    def test_rejects_content_edits_with_unchanged_filenames(self):
+        ios = next((self.root / icons.IOS_ASSETS).glob("VaultIcon_*.imageset"))
+        android = next((self.root / icons.ANDROID_DRAWABLES).glob("vault_icon_*.xml"))
+        paths = [self.root / icons.DART, ios / "icon.svg", ios / "Contents.json", android]
+        for path in paths:
+            path.write_bytes(path.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "Generated icon files differ") as error:
+            self.check_inventory()
+        for path in paths:
+            self.assertIn(str(path.relative_to(self.root)), str(error.exception))
+            self.assertTrue(path.read_bytes().endswith(b"\n\n"))
+
+    def test_rejects_changed_svg_without_regenerating_outputs(self):
+        source = self.root / icons.SOURCES / "flashlight.svg"
+        source.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            '<path fill="#E1E1E1" d="M2 2H22V22H2Z"/></svg>'
+        )
+        with self.assertRaisesRegex(ValueError, "vault_icon_paths.g.dart"):
+            self.check_inventory()
+
     def test_rejects_an_unused_flutter_declaration(self):
         source = self.root / icons.SOURCES / "flashlight.svg"
         shutil.copyfile(source, source.with_name("unused.svg"))

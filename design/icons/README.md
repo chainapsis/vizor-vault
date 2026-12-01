@@ -6,18 +6,18 @@ native target, the generator resolves the callers for UIKit and Android
 separately. Keep the original geometry and stroke-width exceptions. Callers
 supply the display size, tint and accessibility label.
 
-Run the inventory check from the repository root with Python 3. The host gate
-runs the same check. It verifies that every declared icon has a production
-caller, every caller has a declaration, and the generated Dart and native
-inventories match. In Swift, spell out `IOSVaultIcon` at the call site so the
-checker can distinguish local template icons from other UIKit cases.
+Install `requirements.txt` in a local Python development environment before
+running the icon check or the host gate. The check verifies that declarations
+match production callers, then generates the Dart and native outputs in a
+temporary directory and compares them byte for byte with the checked-in files.
+In Swift, spell out `IOSVaultIcon` at the call site so the checker can distinguish
+local template icons from other UIKit cases.
 
 ```sh
 python3 scripts/generate-vault-icons.py --check
 ```
 
-To regenerate after editing the SVGs, install `requirements.txt` in a local
-development environment and run:
+To regenerate after editing the SVGs, run:
 
 ```sh
 python scripts/generate-vault-icons.py
