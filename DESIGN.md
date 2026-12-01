@@ -84,12 +84,20 @@ components:
 
 ## Overview
 
-Vizor Vault creates and opens local wallets, verifies requests presented by
-Vizor, and displays responses as QR codes. Use Nikita's Vizor Vault reference app
-for elements, order, copy, layout and flow. Use the screen rules below for approved
-differences involving verified data, native secret handling, and screens unique
-to Vault. See [Architecture](docs/ARCHITECTURE.md), [Security](docs/SECURITY.md)
-and [QR transport](docs/QR_TRANSPORT.md).
+Vizor Vault creates and opens local vaults, verifies requests presented by
+Vizor Wallet, and displays responses as QR codes. This document specifies the
+screen structure, layout and interaction rules. The checked-in app is the
+authority for exact copy, state conditions and route behavior. [App source](app/)
+
+Shared screens are routed by the product shell. Read exact labels in the
+screen source and shared copy, including the native string resources for PIN
+and secret passphrase screens. [Product shell](app/lib/app/product_shell.dart),
+[shared copy](app/lib/core/copy/), [iOS strings](app/ios/Runner/Localizable.xcstrings),
+[Android strings](app/android/app/src/main/res/values/strings.xml)
+
+Use the product contracts for verified facts, custody and QR behavior.
+[Architecture](docs/ARCHITECTURE.md), [Security](docs/SECURITY.md),
+[QR transport](docs/QR_TRANSPORT.md)
 
 ## Colors
 
@@ -97,9 +105,10 @@ Use the semantic role for its surface and state. Grouped pages lift cards off
 the page ground. Recessed wells hold secondary controls or exact values.
 Primary actions use the primary fill and on-primary ink. On press, use the
 crimson fill and on-primary-pressed ink. Accent highlights guidance such as
-the seed phrase protection badge. Pair status colors with an icon or explicit
-status text. Use the dedicated danger role for PIN errors, wait states and
-wallet removal. Draw QR modules in black on a white plate in either theme.
+the secret passphrase protection badge. Pair status colors with an icon or
+explicit status text. Use the dedicated danger role for PIN errors, wait
+states and vault removal. Draw QR modules in black on a white plate in either
+theme.
 
 ## Themes
 
@@ -249,22 +258,31 @@ empty plate over stationary Home.
 
 Keep PINs, all 24 words and extra words in the native views. Match the shared
 roles, palette, scale and progress. Place a static Vault mark above the PIN prompt.
-Render the PIN as six dots over a round
-keypad. Show Delete when there is a digit to remove, keep all six dots while a
+Use PIN entry for setup, unlock and approval. Show the Lock step while setting
+and confirming a new PIN. Render the PIN as six dots over a round keypad.
+Show Delete when there is a digit to remove, keep all six dots while a
 submission is checked, and dim the keys while entry is disabled. Give
 headings, status copy and dots room above the keys at large text. Use danger
 for a wrong PIN or a timed wait. Show the remaining delay. Waits start
 after the sixth wrong PIN with tiers of 1, 5, 15 and 60 minutes. Opening
 an existing wallet uses its PIN.
 
+Show **Your Secret Passphrase** with the words covered until **Show words**.
 Show all 24 numbered words in one scrolling grid, in row order. Use three
-columns when they fit and two at larger sizes. Deliberately reveal the words
-and put the dashed protection note below the grid. In the read-only grid,
-fit each complete word horizontally when needed and keep its full line height
-and the gap after its ordinal. The setup quiz uses numbered
-prompts and five choices, with the remaining wrong picks visible. **Check your
-paper** keeps the Back up progress and offers to view the words again.
-Restore uses one numbered entry at a time and offers to check all 24 words.
+columns when they fit and two at larger sizes. Put the shield and dashed
+protection note below the grid. In the read-only grid, fit each complete word
+horizontally when needed and keep its full line height and the gap after its
+ordinal. Use the same row order when re-showing words from Settings after a
+fresh PIN for the selected vault.
+
+Keep the Back up progress during the setup quiz. Each **Select word N**
+prompt offers five rows with chevrons and shows the remaining wrong picks.
+**Check your paper** keeps the same progress and offers to view the words
+again. Restore uses one numbered field with suggestions and a pinned
+continuation. **Check your 24 words** opens the review and lets the person
+edit an individual word. Restore then asks when the vault was first used.
+Offer unknown, month and year, or block height. Require the month to be
+confirmed or the height to be valid before continuing with that choice.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its native entry has two obscured fields, a dashed warning
@@ -279,22 +297,35 @@ cleanup run independently of animation.
 
 ### Setup and Home
 
-- Follow Prepare, Lock, Back up, Name and Connect. Welcome opens How it
-  works and Prepare. Separate readiness observations from the person's
-  checklist. The key protection result decides whether setup can proceed.
-  Set and confirm the PIN before creating or entering words.
-  Complete the native wallet-open check before Name. Connect Vizor can
-  return to Name or use Later to open Home.
-- Home centres the selected wallet's picture and name, with Settings at the
-  trailing edge. Place Scan request below the flat lock and keep Connect
-  Vizor and My address in a two-column row. At 393 × 852 and normal text,
-  both tiles and their labels fit with the connection notice. Keep the
-  Testnet indication and any current event or Get started guidance.
-- Block scan entry for an observed offline risk. Android can report enabled
-  Wi-Fi, Bluetooth and Location Services. iOS can report a detected network
-  path and enabled Location Services. Keep unobservable checks unknown and
-  show the manual checks. Use the existing confirmation sheet to proceed
-  despite an observed risk.
+- Welcome uses a dark ground, faint decorative ASCII field, metal mark and
+  serif product name. Put **Set up new vault** before **Restore from secret
+  passphrase**. How it works uses the two app icons and explains, in order,
+  viewing and sending on the second phone, keeping keys and signing on this
+  phone, and the QR-only exchange. The additional-vault introduction instead
+  shows the avatar strip, capacity of five and unique-PIN guidance.
+- Follow Prepare, Lock, Back up, Name and Connect. In **Prepare this phone**,
+  put **Vault checks** above **You confirm** and enable **Check this phone**
+  after the checklist is complete. Show the readiness badge and heading
+  above the observations and completed checklist. Offer **Check again**
+  after a result that needs attention. Observed connections and the phone
+  passcode check are advisory here. Confirmed key protection enables
+  native setup.
+- Set and confirm the PIN before creating or entering words. Complete the
+  native open check before **Name your vault**. Use the dark name card with
+  the avatar over the centred input. Continue to **Connect Vizor Wallet**.
+- Home puts the selected vault's picture and name at the top and Settings at
+  the trailing edge. Place **Scan request** below the flat lock and keep
+  **Connect Vizor Wallet** and **My address** in a two-column row. The faint
+  ASCII field is decorative. The first arrival uses the shared flat reveal
+  for the same Home and actions. At 393 × 852 and normal text, both tiles
+  and their labels fit with the connection notice. Keep the Testnet
+  indication and current event or **Get started** guidance. Disabled
+  shortcuts use secondary ink on a sunken surface with at least 4.5:1 contrast.
+- Gate Scan, Connect and My address on observed offline risks. Android can
+  report enabled Wi-Fi, Bluetooth and Location Services. iOS can report a
+  detected network path and enabled Location Services. Keep unobservable
+  checks unknown and show the manual checks. The connection sheet shows the
+  observed causes and offers a recheck or an explicit confirmation to proceed.
 - Share the signal panel between the Home warning and Settings offline check.
   Use an amber Wi-Fi alert for an observed cause, green with the ASCII field
   when Android confirms the checked settings are off, and neutral ink when
@@ -303,23 +334,48 @@ cleanup run independently of animation.
 
 ### Settings and wallet actions
 
-- Keep actions grouped under the selected wallet and by purpose. Keep the
-  offline update guide under About, with platform-specific numbered
-  instructions and a pinned Done. Name the current network and the selected
-  wallet using its display name.
-- Use the selected wallet's name and picture on the removal confirmation.
+- Start Settings with the selected vault's picture and name. Follow with
+  Vault, Security, Experimental, Network and About groups, then the
+  destructive removal row. The Vault group holds secret passphrase viewing,
+  hidden-vault entry, adding more vaults and locking in that order.
+  **Name and picture** uses the dark name card above the picture grid,
+  marks the selected image and docks **Save**.
+- Keep the offline check's heading and signal above its check cards.
+  On iOS, separate **Vault checked** and **You check**. On Android, use
+  **This phone now**. Keep the offline update guide under About, with
+  platform-specific numbered instructions and a pinned **Done**.
+- Use the selected vault's name and picture on the removal confirmation.
   Keep the danger badge and recessed slider, then require the selected
-  wallet's PIN. The removal result carries the close-and-reopen instruction.
-- Connect shows the selected wallet's viewing QR after explicit
-  acknowledgement without PIN re-entry. Show a month only when verified.
-  The QR page otherwise uses the applicable wallet-start line. Preserve
-  the separate address-display and address-check purposes. A checked
-  address result describes what Vault could actually verify.
+  vault's PIN. **Vault removed** gives the close-and-reopen instruction.
+
+### Connect and addresses
+
+- **Connect Vizor Wallet** shows three numbered steps with phone labels and
+  app artwork. Direct the person to Import account on the second phone,
+  then **Show account QR** on this phone, then scan and pick when the vault
+  started on the second phone. Put the viewing-access disclosure before the
+  QR action and move it into the scroll body at large text. The action
+  explicitly acknowledges viewing access and opens the QR directly.
+- During setup, Back from the Connect instructions returns to Name and
+  **Later** opens Home. The account QR shows setup progress only when
+  reached during setup. Its **Done** conceals the QR and returns to Home.
+  Completion confirms the local display ended. Keep viewing-QR metadata
+  below the plate in the order vault name, network and applicable vault
+  start. Show a month only when verified. Otherwise use the applicable
+  wallet-start line and omit it for a hidden vault.
+- **My address** shows the receive QR with the full address and offers
+  rotation where authorized. **Check an address** opens the scanner for
+  address verification. Results lead with the verdict, then show the
+  checked address and verified facts. Keep owned, foreign, partial and
+  unconfirmed results distinct. **Done** conceals the checked address and
+  returns from the task.
 
 ### Scan, review and response
 
 - Use the labelled Close control and corner-bracket viewfinder in Scan.
-  Show progress while checking a request. Keep native camera content out
+  Use a light permission card when camera access is required. Offer the
+  labelled flashlight toggle when available and show a spinner with
+  **Checking request…** during verification. Keep native camera content out
   of the accessibility tree and expose the task controls and status.
 - Build review from verified facts and keep the selected wallet name in
   context. Present ordinary payments, multiple recipients, batches,
@@ -328,18 +384,32 @@ cleanup run independently of animation.
   Use the complete verified address in details and keep exact technical
   facts under the applicable disclosure. Exclude zero padding from
   recipient lists and summaries.
+- Payment review shows the type chip, serif amount and a recipient card with
+  an address-type label and a recessed address block. For multiple recipients
+  and independent transactions, show the aggregate first and open each row's
+  own amount, address, message and applicable fee. Return to the same
+  summary. Details group Pools, Inputs, Outputs and Expiry, with exact
+  technical facts in the disclosure. Voting shows delegated voting power,
+  the voting key and the no-funds notice. Attribute the round name and
+  snapshot to Vizor Wallet. A pool move shows the verified source and
+  destination before fee and expiry.
 - Show when an address or amount is public. Since protected and transparent
   outputs can appear together, count the public recipients from verified
   outputs and name each material exposure. For Sapling to Ironwood, state
   that the amount moving out of Sapling is visible on the blockchain.
   Report the verified pool direction and keep the applicable warning with
   the response QR.
-- Use the typed refusal for malformed, unsupported or otherwise inadmissible
-  requests. Keep the existing support and return actions and the
-  **Nothing was signed.** result where it applies. Name a service-specific
-  payment only when Vault can verify its purpose. For an admitted request,
-  approval leads to fresh native PIN entry and then the QR response.
-  Keep the meaning of Done: end the acknowledged exchange and return to Home.
+- Pair each typed refusal with its own heading, detail and action. A request
+  for another vault offers Lock, a network or setting mismatch offers
+  Settings, an update requirement offers the offline guide, and unreadable
+  QR input offers **Scan again**. Keep **Details for support** when available,
+  **Back to Home**, and **Nothing was signed.** for unsigned refusals.
+  Name a service-specific payment only when Vault can verify its purpose.
+- Deliberate approval leads to fresh native PIN entry and then **Show to
+  Vizor Wallet**. Give the response its step or round label. Keep the QR
+  whole at large text and place the heading below it when space is limited.
+  A continuing round offers **Scan next request** and **Done**. **Done**
+  ends the acknowledged exchange and returns to Home.
 
 ### Page, card and warning roles
 
@@ -360,13 +430,6 @@ A local slot is a vault. The 24 words are the secret passphrase. A hidden
 vault uses an extra word, called a BIP39 passphrase once in its explanation.
 Use Vizor Wallet for the connected app. Keep the names of stored fields,
 accessibility identifiers and native methods as technical identifiers.
-
-Welcome and Home use a faint decorative ASCII field behind content.
-Welcome presents the metal logo, the product name and the two setup actions
-on a dark ground. Home keeps the flat lock and its existing actions. Disabled
-shortcuts use secondary ink on a sunken surface with at least 4.5:1 contrast.
-Connect identifies each phone with its app artwork. Its viewing-access
-disclosure precedes QR reveal, with scrollable placement at large text.
 
 Payment review, receive address and address verdicts share aligned address
 columns. Break only at established group boundaries, keep the full address
