@@ -384,7 +384,14 @@ internal class WalletPasswordOverlay(
     private fun renderFeedback(failure: VaultFailure) {
         first?.fill(0); first = null
         when (failure.code) {
-            VaultFailureCode.PASSCODE_MISMATCH -> message.text = "That password didn’t open a vault."
+            VaultFailureCode.PASSCODE_MISMATCH -> {
+                if (failure.waitMs > 0) {
+                    waitUntil = SystemClock.elapsedRealtime() + failure.waitMs
+                    tick.run()
+                    return
+                }
+                message.text = "That password didn’t open a vault."
+            }
             VaultFailureCode.PASSCODE_UNAVAILABLE -> message.text = "Another vault uses this password. Choose a different password."
             VaultFailureCode.PASSCODE_DELAYED -> {
                 waitUntil = SystemClock.elapsedRealtime() + failure.waitMs; tick.run(); return

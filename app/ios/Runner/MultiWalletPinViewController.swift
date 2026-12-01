@@ -255,7 +255,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private lazy var passwordContinue = IOSRecoveryButton(title: "Continue", filled: true)
   private let biometricArea = UIStackView()
   private let biometricBadgeRow = UIView()
-  private let biometricBadge = UIImageView(image: UIImage(systemName: "faceid"))
+  private lazy var biometricBadge = UIImageView(
+    image: UIImage(systemName: setupBiometricPresentation.systemImageName))
   private lazy var biometricUse = IOSRecoveryButton(title: "Use biometrics", filled: true)
   private let biometricSkip = UIButton(type: .system)
   private let credentialSpacer = UIView()
@@ -270,7 +271,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private var keySize: CGFloat = 76
   private var keypadEnabled = true
   private let setupBiometricAvailable: Bool
-  private let setupBiometricName: String
+  private let setupBiometricPresentation: IOSVaultBiometrics.Presentation
+  private var setupBiometricName: String { setupBiometricPresentation.displayName }
   private let setupMethodFlow: Bool
   private(set) var setupWantsBiometrics = false
   private var biometricUseAction: (() -> Void)?
@@ -308,6 +310,11 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   var testPromptLabel: UILabel { promptLabel }
   var testDetailLabel: UILabel { detailLabel }
   var testFeedbackLabel: UILabel { feedbackLabel }
+  var testCredentialMethod: IOSWalletCredentialMethod { credentialMethod }
+  var testBiometricBadgeSystemImageName: String {
+    setupBiometricPresentation.systemImageName
+  }
+  var testBiometricBadgeImage: UIImage? { biometricBadge.image }
   var testConfirmationMismatchSignaled: (() -> Void)?
   var testShieldVisible: Bool { !shield.isHidden }
   #endif
@@ -322,7 +329,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     credentialMethod: IOSWalletCredentialMethod = .pin,
     allowsMethodSelection: Bool = false,
     setupBiometricAvailable: Bool = IOSVaultBiometrics.isAvailable(),
-    setupBiometricName: String = IOSVaultBiometrics.displayName(),
+    setupBiometricPresentation: IOSVaultBiometrics.Presentation = IOSVaultBiometrics.presentation(),
     completion: @escaping Completion
   ) {
     self.purpose = purpose
@@ -331,7 +338,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     self.credentialMethod = credentialMethod
     self.allowsMethodSelection = allowsMethodSelection
     self.setupBiometricAvailable = setupBiometricAvailable
-    self.setupBiometricName = setupBiometricName
+    self.setupBiometricPresentation = setupBiometricPresentation
     setupMethodFlow = showsSetupProgress && allowsMethodSelection && purpose == .set
     methodChosen = !allowsMethodSelection
     pin = IOSWalletPIN(method: credentialMethod)

@@ -648,6 +648,40 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testSetupBiometricGlyphMatchesPresentationSnapshot() {
+    for (type, displayName, systemImageName) in [
+      (LABiometryType.faceID, "Face ID", "faceid"),
+      (LABiometryType.touchID, "Touch ID", "touchid"),
+    ] {
+      let presentation = IOSVaultBiometrics.presentation(for: type)
+      XCTAssertEqual(presentation.displayName, displayName)
+      XCTAssertEqual(presentation.systemImageName, systemImageName)
+      XCTAssertNotNil(UIImage(systemName: systemImageName))
+      let controller = IOSWalletPINViewController(
+        purpose: .set, setupBiometricPresentation: presentation
+      ) { _ in }
+      controller.loadViewIfNeeded()
+      XCTAssertEqual(controller.testBiometricBadgeSystemImageName, systemImageName)
+      XCTAssertTrue(controller.testBiometricBadgeImage?.isEqual(
+        UIImage(systemName: systemImageName)) == true)
+    }
+  }
+
+  private func submitPassword(_ value: String, in controller: IOSWalletPINViewController) {
+    let field = descendants(controller.view).first {
+      $0.accessibilityIdentifier == "native.wallet.password.input"
+    } as? UITextField
+    guard let field else { XCTFail("Password field is missing"); return }
+    field.text = value
+    field.sendActions(for: .editingChanged)
+    let button = descendants(controller.view).first {
+      $0.accessibilityIdentifier == "native.wallet.password.continue"
+    } as? UIButton
+    guard let button else { XCTFail("Password Continue is missing"); return }
+    XCTAssertTrue(button.isEnabled)
+    button.sendActions(for: .touchUpInside)
+  }
+
   private func onMain<T>(_ body: () -> T) -> T {
     if Thread.isMainThread { return body() }
     return DispatchQueue.main.sync(execute: body)
@@ -1466,8 +1500,8 @@ final class MultiWalletTests: XCTestCase {
     let store = IOSMultiWalletStore(
       files: walletFiles, roots: IOSWalletRootStore(keychain: keychain))
     try store.prepareEmptyStore()
-    let authorization = try store.perform(
-      kind: .add, pin: pin([1, 2, 3, 4, 5, 6]), current: { true })
+    let authorization = try store.authorizeDraftPIN(
+      pin([1, 2, 3, 4, 5, 6]), interactiveSetup: false, current: { true })
     assertOK(authorization)
     try store.releasePending(authorization.continuation)
     let before = try walletFiles.snapshot()
@@ -1739,8 +1773,8 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(try rootOnlyStore.state(), .both)
 
     let preservedRoot = try XCTUnwrap((rootOnlyStore.roots.keychain as? MultiWalletRoot64Keychain)?.root)
-    let firstProbe = try rootOnlyStore.perform(
-      kind: .add, pin: pin([1, 2, 3, 4, 5, 6]), current: { true })
+    let firstProbe = try rootOnlyStore.authorizeDraftPIN(
+      pin([1, 2, 3, 4, 5, 6]), interactiveSetup: false, current: { true })
     XCTAssertEqual(firstProbe.outcome, .ok)
     XCTAssertEqual(firstProbe.continuation.count, 32)
     try rootOnlyStore.releasePending(firstProbe.continuation)
@@ -1754,8 +1788,8 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual((rootOnlyStore.roots.keychain as? MultiWalletRoot64Keychain)?.root,
                    preservedRoot)
     XCTAssertEqual(try rootOnlyStore.files.snapshot().counter, checkpoint)
-    let preservedProbe = try rootOnlyStore.perform(
-      kind: .add, pin: pin([6, 5, 4, 3, 2, 1]), current: { true })
+    let preservedProbe = try rootOnlyStore.authorizeDraftPIN(
+      pin([6, 5, 4, 3, 2, 1]), interactiveSetup: false, current: { true })
     XCTAssertEqual(preservedProbe.outcome, .ok)
     XCTAssertEqual(preservedProbe.continuation.count, 32)
     try rootOnlyStore.releasePending(preservedProbe.continuation)
@@ -3739,6 +3773,76 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [completed], timeout: 2)
     XCTAssertEqual(checks, 2)
     XCTAssertEqual(finishes, 1)
+  }
+
+  func testPasswordSetupDuplicateAndDelayedRetriesPreserveCredentialMethod() throws {
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    defer { owner.close() }
+    let duplicatePresented = expectation(description: "password duplicate presented")
+    let delayedPresented = expectation(description: "password delay presented")
+    let setupCancelled = expectation(description: "setup reports cancellation")
+    let cancelled = expectation(description: "setup cancelled")
+    var controller: IOSWalletPINViewController?
+    var attempts = 0
+    let committer = IOSMultiWalletRecoveryCommitter(
+      storageOwner: owner,
+      worker: DispatchQueue(label: "multi-wallet-password-setup-retry"),
+      presentPIN: { purpose, feedback, completion in
+        XCTAssertEqual(purpose, .set)
+        let presented = IOSWalletPINViewController(
+          purpose: purpose, feedback: feedback, credentialMethod: .password,
+          completion: completion)
+        controller = presented
+        return presented
+      },
+      authorizePIN: { pin, current in
+        XCTAssertTrue(current())
+        XCTAssertEqual(pin.method, .password)
+        attempts += 1
+        return IOSWalletAttemptResult(
+          outcome: attempts == 1 ? .duplicate : .delayed,
+          delayMilliseconds: attempts == 1 ? 0 : 30_000,
+          continuation: Data())
+      },
+      prepareStore: {},
+      addDraft: { _, _, _, _ in throw IOSVaultFailure.invalidInput },
+      cleanupLock: {})
+
+    onMain {
+      committer.beginSetup { result in
+        switch result {
+        case .failure(.cancelled): setupCancelled.fulfill()
+        case .failure(let failure): XCTFail("Unexpected setup failure: \(failure)")
+        case .success: XCTFail("Cancelled setup unexpectedly succeeded")
+        }
+      }
+      guard let controller else { XCTFail("Password setup was not presented"); return }
+      controller.loadViewIfNeeded()
+      controller.testPhaseChanged = { _, feedback in
+        XCTAssertEqual(controller.testCredentialMethod, .password)
+        if feedback == .duplicate { duplicatePresented.fulfill() }
+        if case .delayed = feedback { delayedPresented.fulfill() }
+      }
+      submitPassword("Password1!", in: controller)
+    }
+    wait(for: [duplicatePresented], timeout: 2)
+    onMain {
+      guard let controller else { XCTFail("Password setup was released"); return }
+      submitPassword("Different2@", in: controller)
+    }
+    wait(for: [delayedPresented], timeout: 2)
+    onMain {
+      XCTAssertEqual(controller?.testCredentialMethod, .password)
+      committer.cancelSetup { result in
+        if case .failure(let failure) = result, failure != .cancelled {
+          XCTFail("Unexpected cleanup failure: \(failure)")
+        }
+        cancelled.fulfill()
+      }
+    }
+    wait(for: [setupCancelled, cancelled], timeout: 2)
+    XCTAssertEqual(attempts, 2)
   }
 
   func testRecoverySetPasscodeBackRetainsExactDraftAndResumesWithoutAbort() throws {
