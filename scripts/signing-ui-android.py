@@ -526,7 +526,7 @@ def validate_round(value: object, expected: tuple[str, int], app_apk: Path,
         if (not isinstance(frame, dict) or set(frame) != {"index", "count", "size", "modules"}
                 or frame["index"] != index or type(frame["index"]) is not int
                 or frame["count"] != len(decoded) or type(frame["count"]) is not int
-                or type(frame["size"]) is not int or not 21 <= frame["size"] <= 177
+                or type(frame["size"]) is not int or not 21 <= frame["size"] <= 117
                 or not isinstance(frame["modules"], str)
                 or len(frame["modules"]) != frame["size"] * frame["size"]
                 or set(frame["modules"]) - {"0", "1"}):
