@@ -6575,7 +6575,7 @@ final class AppFlowUITests: XCTestCase {
         XCTAssertTrue(intro.waitForNonExistence(timeout: 5))
         return
       }
-      if handleHomeConnectionWarningIfPresent() { continue }
+      if handleHomeConnectionWarningIfPresent(deadline: deadline) { continue }
       if resolvedAction(identifier: "vault.action.scan_request", requireButton: true) != nil { return }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
@@ -6635,16 +6635,28 @@ final class AppFlowUITests: XCTestCase {
   }
 
   @discardableResult
-  private func handleHomeConnectionWarningIfPresent() -> Bool {
+  private func handleHomeConnectionWarningIfPresent(deadline: Date? = nil) -> Bool {
     if homeConnectionRemediationIsVisible() {
       // Arrival may already have opened the sheet with Ignore below its
       // viewport. The normal tap actor scrolls that action into view.
       tap(identifier: "vault.home.ignore_connection_warning")
       return true
     }
-    guard element(identifier: "vault.home.connection_warning").exists else { return false }
+    let warning = element(identifier: "vault.home.connection_warning")
+    guard warning.exists else { return false }
+    // Arrival can replace the strip with its automatic sheet between AX
+    // snapshots. Observe that handoff within the existing action budget
+    // before resolving a button that may no longer be in the current tree.
+    let remaining = deadline?.timeIntervalSinceNow ?? 5
+    let handoffBudget = min(5, max(0, remaining))
+    if handoffBudget > 0 { _ = warning.waitForNonExistence(timeout: handoffBudget) }
+    if homeConnectionRemediationIsVisible() {
+      tap(identifier: "vault.home.ignore_connection_warning")
+      return true
+    }
+    guard warning.exists, deadline.map({ Date() < $0 }) ?? true else { return false }
     // A Simulator can report both a path and Location Services. Drive the
-    // visible wallet-scoped override before asserting ready Home actions.
+    // strict manual reopen if the already-offered sheet was put away.
     tap(identifier: "vault.home.connection_warning")
     tap(identifier: "vault.home.ignore_connection_warning")
     return true
