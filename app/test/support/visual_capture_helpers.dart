@@ -1,0 +1,198 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'material_symbols_test_font.dart';
+
+typedef CaptureViewport = ({
+  String name,
+  Size size,
+  double textScale,
+  Brightness brightness,
+});
+
+const _rulesCapture = bool.fromEnvironment('VAULT_CAPTURE_RULES');
+
+const captureViewports = <CaptureViewport>[
+  (
+    name: _rulesCapture ? '393-dark' : '390-dark',
+    size: _rulesCapture ? Size(393, 852) : Size(390, 844),
+    textScale: 1,
+    brightness: Brightness.dark,
+  ),
+  (
+    name: _rulesCapture ? '393-light' : '390-light',
+    size: _rulesCapture ? Size(393, 852) : Size(390, 844),
+    textScale: 1,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '320-200-light',
+    size: Size(320, 740),
+    textScale: 2,
+    brightness: Brightness.light,
+  ),
+  (
+    name: '320-200-dark',
+    size: Size(320, 740),
+    textScale: 2,
+    brightness: Brightness.dark,
+  ),
+];
+
+Future<void> loadCaptureFonts() async {
+  final geist = FontLoader('Geist')
+    ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'))
+    ..addFont(rootBundle.load('assets/fonts/Geist-Bold.ttf'));
+  final geistMono = FontLoader('Geist Mono')
+    ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf'));
+  final youngSerif = FontLoader('Young Serif')
+    ..addFont(rootBundle.load('assets/fonts/YoungSerif-Medium.ttf'));
+  final materialIcons = FontLoader('MaterialIcons')
+    ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+  await Future.wait([
+    geist.load(),
+    geistMono.load(),
+    youngSerif.load(),
+    materialIcons.load(),
+  ]);
+}
+
+void configureCaptureViewport(
+  WidgetTester tester,
+  CaptureViewport viewport, {
+  bool safeArea = false,
+  double devicePixelRatio = 1,
+}) {
+  tester.view
+    ..physicalSize = Size(
+      viewport.size.width * devicePixelRatio,
+      viewport.size.height * devicePixelRatio,
+    )
+    ..devicePixelRatio = devicePixelRatio;
+  if (safeArea) {
+    tester.view.padding = FakeViewPadding(
+      top: 47 * devicePixelRatio,
+      bottom: 34 * devicePixelRatio,
+    );
+    tester.view.viewPadding = FakeViewPadding(
+      top: 47 * devicePixelRatio,
+      bottom: 34 * devicePixelRatio,
+    );
+  }
+  tester.platformDispatcher
+    ..platformBrightnessTestValue = viewport.brightness
+    ..textScaleFactorTestValue = viewport.textScale
+    ..accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPadding);
+  addTearDown(tester.view.resetViewPadding);
+  addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+}
+
+Future<void> captureDesignSurface(
+  WidgetTester tester, {
+  required GlobalKey boundaryKey,
+  required String scenario,
+  required CaptureViewport viewport,
+  required List<String> primaryControls,
+  String? focusEvidence,
+  Map<String, Object?> evidence = const {},
+  double devicePixelRatio = 1,
+}) async {
+  requireMaterialSymbolsForCapture(boundaryKey);
+  expect(tester.takeException(), isNull);
+  await precacheVisibleImages(tester);
+  final media = MediaQuery.of(tester.element(find.byType(Scaffold).first));
+  expect(media.size, viewport.size);
+  expect(media.devicePixelRatio, devicePixelRatio);
+  expect(
+    media.padding,
+    EdgeInsets.fromViewPadding(tester.view.padding, media.devicePixelRatio),
+  );
+  expect(
+    media.viewPadding,
+    EdgeInsets.fromViewPadding(tester.view.viewPadding, media.devicePixelRatio),
+  );
+  final boundary =
+      boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: devicePixelRatio);
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    final bytes = png!.buffer.asUint8List();
+    image.dispose();
+    const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
+    if (captureDirectory.isEmpty) return;
+    final directory = Directory(captureDirectory);
+    directory.createSync(recursive: true);
+    final stem = '$scenario-${viewport.name}';
+    File('${directory.path}/$stem.png').writeAsBytesSync(bytes);
+    final metadata = const JsonEncoder.withIndent('  ').convert({
+      'schema': 'vault.basic-design-capture.v1',
+      'syntheticOnly': true,
+      'scenario': scenario,
+      'sourceRevision': const String.fromEnvironment(
+        'VAULT_CAPTURE_SOURCE_REVISION',
+        defaultValue: 'working-tree',
+      ),
+      'viewport': {
+        'logicalWidth': viewport.size.width,
+        'logicalHeight': viewport.size.height,
+        'devicePixelRatio': devicePixelRatio,
+        'textScale': viewport.textScale,
+        'brightness': viewport.brightness.name,
+        'safeArea': {
+          'top': media.padding.top,
+          'bottom': media.padding.bottom,
+          'left': media.padding.left,
+          'right': media.padding.right,
+        },
+        'viewPadding': {
+          'top': media.viewPadding.top,
+          'bottom': media.viewPadding.bottom,
+          'left': media.viewPadding.left,
+          'right': media.viewPadding.right,
+        },
+        'safeAreaObservation':
+            'rendered Scaffold MediaQuery; asserted before capture',
+      },
+      'imageBytes': bytes.length,
+      'layoutExceptions': 0,
+      'primaryControls': primaryControls,
+      'focusEvidence': ?focusEvidence,
+      ...evidence,
+    });
+    File('${directory.path}/$stem.json').writeAsStringSync('$metadata\n');
+  });
+}
+
+/// Decodes every on-screen asset image so captures show artwork, not gaps.
+Future<void> precacheVisibleImages(WidgetTester tester) async {
+  final images = find.byType(Image).evaluate().toList();
+  if (images.isEmpty) return;
+  for (final element in images) {
+    final image = element.widget as Image;
+    await tester.runAsync(() => precacheImage(image.image, element));
+  }
+  await tester.pump();
+}
+
+bool isInScrollableFlow(WidgetTester tester, Finder finder) {
+  if (finder.evaluate().isEmpty) return false;
+  return find
+      .ancestor(of: finder, matching: find.byType(Scrollable))
+      .evaluate()
+      .isNotEmpty;
+}
