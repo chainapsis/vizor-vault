@@ -1,0 +1,436 @@
+---
+version: alpha
+name: Vizor Vault
+description: The interface for an offline signer on iOS and Android.
+colors:
+  canvas: "#F7F7F7"
+  surface: "#FFFFFF"
+  surface-sunken: "#EBEBEB"
+  surface-pressed: "#E1E1E1"
+  ink: "#141818"
+  ink-secondary: "#626767"
+  ink-tertiary: "#858686"
+  hairline: "#E1E1E1"
+  dark-card: "#2E3232"
+  on-dark-card: "#FFFFFF"
+  primary: "#2E3232"
+  primary-pressed: "#862D4E"
+  on-primary: "#EBEBEB"
+  on-primary-pressed: "#F7F7F7"
+  accent: "#A83861"
+  accent-ink: "#A83861"
+  accent-soft: "#F6EBEF"
+  ok: "#007F49"
+  ok-soft: "#3BD38B26"
+  warn: "#EDB54A"
+  warn-ink: "#845B15"
+  on-warn: "#141818"
+  warn-soft: "#FBF1D6"
+  danger: "#AB40BF"
+  danger-soft: "#F6ECF9"
+typography:
+  display-large: {fontFamily: Young Serif, fontSize: 48px, lineHeight: 52px, fontWeight: 500, letterSpacing: -1px}
+  display: {fontFamily: Young Serif, fontSize: 36px, lineHeight: 40px, fontWeight: 500, letterSpacing: -0.7px}
+  display-small: {fontFamily: Young Serif, fontSize: 30px, lineHeight: 36px, fontWeight: 500, letterSpacing: -0.45px}
+  title: {fontFamily: system-ui, fontSize: 30px, lineHeight: 36px, fontWeight: 700, letterSpacing: -0.6px}
+  title2: {fontFamily: system-ui, fontSize: 22px, lineHeight: 28px, fontWeight: 600, letterSpacing: -0.35px}
+  headline: {fontFamily: system-ui, fontSize: 17px, lineHeight: 22px, fontWeight: 600, letterSpacing: -0.41px}
+  body: {fontFamily: system-ui, fontSize: 17px, lineHeight: 24px, fontWeight: 400, letterSpacing: -0.41px}
+  callout: {fontFamily: system-ui, fontSize: 16px, lineHeight: 22px, fontWeight: 400, letterSpacing: -0.31px}
+  footnote: {fontFamily: system-ui, fontSize: 16px, lineHeight: 21px, fontWeight: 500, letterSpacing: -0.31px}
+  caption: {fontFamily: system-ui, fontSize: 16px, lineHeight: 21px, fontWeight: 500, letterSpacing: -0.31px}
+  word: {fontFamily: system-ui, fontSize: 17px, lineHeight: 22px, fontWeight: 500, letterSpacing: -0.2px}
+  keypad: {fontFamily: system-ui, fontSize: 28px, lineHeight: 28px, fontWeight: 700, letterSpacing: 0px}
+rounded:
+  card: 24px
+  row: 16px
+  chip: 10px
+spacing:
+  xxs: 4px
+  xs: 8px
+  sm: 12px
+  md: 16px
+  lg: 24px
+  xl: 32px
+  xxl: 48px
+  page: 24px
+components:
+  primary-button:
+    height: 54px
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-primary}"
+    typography: "{typography.headline}"
+  primary-button-pressed: {backgroundColor: "{colors.primary-pressed}", textColor: "{colors.on-primary-pressed}"}
+  secondary-button: {backgroundColor: "{colors.surface-sunken}", textColor: "{colors.ink}"}
+  secondary-button-pressed: {backgroundColor: "{colors.surface-pressed}", textColor: "{colors.ink}"}
+  button-disabled: {backgroundColor: "{colors.surface-sunken}", textColor: "{colors.ink-secondary}"}
+  grouped-page: {backgroundColor: "{colors.canvas}"}
+  group-card: {backgroundColor: "{colors.surface}", rounded: "{rounded.card}"}
+  settings-row-pressed: {backgroundColor: "{colors.surface-sunken}"}
+  name-card: {backgroundColor: "{colors.dark-card}", textColor: "{colors.on-dark-card}"}
+  result-positive: {backgroundColor: "{colors.ok-soft}", height: 72px, width: 72px}
+  result-caution: {backgroundColor: "{colors.warn}", height: 72px, width: 72px}
+  result-danger: {backgroundColor: "{colors.danger-soft}", height: 72px, width: 72px}
+  result-neutral: {backgroundColor: "{colors.surface-sunken}", height: 72px, width: 72px}
+  group-divider: {backgroundColor: "{colors.hairline}", height: 0.5px}
+  text-field:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.row}"
+---
+
+# Vizor Vault
+
+## Overview
+
+Vizor Vault creates and opens local vaults, verifies requests presented by
+Vizor Wallet, and displays responses as QR codes. This document specifies the
+screen structure, layout and interaction rules. The checked-in app is the
+authority for exact copy, state conditions and route behavior. [App source](app/)
+
+Shared screens are routed by the product shell. Read exact labels in the
+screen source and shared copy, including the native string resources for PIN
+and secret passphrase screens. [Product shell](app/lib/app/product_shell.dart),
+[shared copy](app/lib/core/copy/), [iOS strings](app/ios/Runner/Localizable.xcstrings),
+[Android strings](app/android/app/src/main/res/values/strings.xml)
+
+Use the product contracts for verified facts, custody and QR behavior.
+[Architecture](docs/ARCHITECTURE.md), [Security](docs/SECURITY.md),
+[QR transport](docs/QR_TRANSPORT.md)
+
+## Colors
+
+Use the semantic role for its surface and state. Grouped pages lift cards off
+the page ground. Recessed wells hold secondary controls or exact values.
+Primary actions use the primary fill and on-primary ink. On press, use the
+crimson fill and on-primary-pressed ink. Accent highlights guidance such as
+the secret passphrase protection badge. Pair status colors with an icon or
+explicit status text. Use the dedicated danger role for PIN errors, wait
+states and vault removal. Draw QR modules in black on a white plate in either
+theme.
+
+## Themes
+
+Front matter gives the light values. The table gives the corresponding dark
+values. Match system bar content to the displayed surface, including native
+overlays and pages without an app bar.
+
+| Role | Dark value | Role | Dark value |
+| --- | --- | --- | --- |
+| Canvas | `#1B1F1F` | Grouped page (canvas) | `#1B1F1F` |
+| Surface | `#232828` | Group card (surface) | `#232828` |
+| Sunken surface | `#2D3232` | Pressed surface | `#393E3E` |
+| Primary ink | `#FFFFFF` | Pressed Settings row (sunken surface) | `#2D3232` |
+| Secondary ink | `#A3A4A4` | Tertiary ink | `#858686` |
+| Hairline | `#2D3232` | Dark card | `#393E3E` |
+| On dark card | `#F7F7F7` | Primary fill | `#F7F7F7` |
+| On primary | `#1B1F1F` | Pressed primary fill | `#862D4E` |
+| On pressed primary | `#F7F7F7` | Accent | `#C4476F` |
+| Accent ink | `#CF92A8` | Soft accent | `#32111D` |
+| Positive | `#3BD38B` | Soft positive | `#0DC87D26` |
+| Caution fill | `#F0BF5E` | Caution ink | `#EFC66E` |
+| On caution | `#141818` | Soft caution | `#3A2E12` |
+| Danger | `#C06ECE` | Soft danger | `#2F133A` |
+
+Use the canvas for the launch surface on both platforms (`#F7F7F7` in light
+appearance and `#1B1F1F` in dark). iOS uses `VaultLaunchGround` in the launch
+storyboard. Android uses `vault_launch_ground` for the launch drawable, the
+Android 12+ system splash background and the window behind Flutter. The
+Android adaptive launcher icon uses a fixed `#151515` background behind its mark.
+
+## Typography
+
+Use Young Serif Medium for the display roles. Use SF Pro on iOS and Roboto on
+Android for the system roles. On iOS the Flutter scale uses the system Display
+face for title, title2 and keypad, and the system Text face for headlines,
+body and supporting text. Use display for brand moments, title for screen
+headings and title2 for result and card headings. Headline is the action and
+emphasis role. Body is the reading role. Callout, footnote and caption are the
+supporting roles at a base size of 16. Native secret surfaces match the size
+roles with the platform's font scaling.
+
+Use tabular figures for the keypad, supporting counters and amounts that need
+to align. Give addresses, voting keys and other exact values a grouped,
+fixed-width treatment. Shorten an address only in a summary with the full
+verified address available in the flow. Preserve verified amount precision.
+Allow display titles to wrap at word boundaries and leave room for the full
+glyph height. Keep words, controls and explanations readable at large text.
+
+## Layout
+
+The spacing scale follows an 8-point grid with a 4-point half step and 24-point
+page insets. Measurements use logical points or density-independent units.
+Keep content inside system safe areas. The shared step scaffold centres the
+heading and places its action in a 52-point top bar with a leading control.
+Setup progress occupies the centre of that bar when present. Use a single
+navigation action. A chevron goes back and an X cancels a task. Android Back
+and the iOS edge gesture use the screen's same action and availability.
+
+Let the body scroll above a dock that reserves space for its controls and
+at least 16 points at the bottom. A scroll fade indicates overflow. Fixed
+actions remain legible and reachable while content or the keyboard moves.
+Use the compact layout where needed and preserve the reading order when
+columns or rows stack.
+
+## Elevation & Depth
+
+Light raised surfaces have four soft `#1418180D` shadow layers. Their
+vertical offsets are 0, 2, 1 and 0 points, with blur radii of 1, 4, 2 and 1.
+Dark surfaces use the raised fill for separation.
+
+## Shapes
+
+Use continuous corners on shared cards and wells. Cards use 24 points, rows
+16 and chips 10. Main actions use capsules. A round Back or
+Close is 40 points inside a 48-point target. Grouped lists use 0.5-point
+hairlines inset from the leading content. The outlined input uses a 16-point
+radius and a 3-point stroke.
+
+## Components
+
+- **Button.** The shared capsule has a 54-point minimum height. Extend the
+  height when the label wraps. Secondary uses the sunken surface and pressed
+  surface. Plain uses a clear ground and sunken pressed fill. Disabled uses
+  the sunken surface and secondary ink, with activation removed.
+- **Field.** The shared text field is for public data such as the wallet
+  label. Use a surface fill, a visible secondary hint and an outline that
+  changes from hairline to ink on focus or danger on error.
+- **Grouped rows.** Use a leading section label, a grouped card and dividers
+  between rows. Settings rows are at least 60 points tall. Separate the
+  label, value and trailing navigation or status control. Use an ink check
+  for the selected network and a filled check for a ticked confirmation.
+  Expose selection and disabled state to assistive technology. Keep a
+  visible focus ring for enabled keyboard-operated controls.
+- **Glyphs.** Use filled Material Symbols Rounded for matched shared glyphs.
+  Use approved vectors for the brand and unmatched glyphs, including the
+  scan flashlight. Store the vectors in `design/icons/` and declare their
+  Flutter and native targets in `icons.json`. Give icon-only actions a
+  spoken label.
+- **Result and review.** Result badges distinguish positive, caution, danger
+  and neutral outcomes. Pair the icon ink and fill from the same status role.
+  Review uses type chips, amount and address blocks,
+  disclosure rows and a fixed approval area. Slide to confirm is a
+  deliberate action and has an accessible alternative.
+- **QR plate.** Keep the four-module quiet zone and hold the plate geometry
+  across density changes. For multipart displays, expose the visible part
+  and playback controls. A coarser level is available through **Scan not
+  working?** when more levels exist. Preserve the receipt and time controls
+  that apply to the current QR.
+
+### Motion
+
+| Shared token | Duration |
+| --- | ---: |
+| Press | 120 ms |
+| Quick | 180 ms |
+| Base | 260 ms |
+| Entrance | 420 ms |
+| Stagger | 45 ms |
+| Settle | 450 ms |
+| Loading delay | 300 ms |
+| Feedback | 140 ms |
+| Disclosure | 200 ms |
+| Page | 220 ms |
+| Scan card exit | 440 ms |
+| Paper reveal | 1200 ms |
+
+The shared ease-out curve is `(0.23, 1, 0.32, 1)` and the ease-in-out
+curve is `(0.77, 0, 0.175, 1)`. The spring uses unit mass, damping ratio
+1 and a 0.4 s response. Use Reveal for entrance, Swap for sequential label
+changes, PhaseSlide for changes within a flow, Shaker for feedback, Pressable
+for press states, and ResultBadge for result animation. Flutter haptics use
+the platform HapticFeedback API.
+
+Cut between pages. Reveal the new content with a fade and upward movement.
+Stagger separate header, body and action regions when the screen uses them.
+Keep the setup canvas opaque and the progress value continuous within the
+same setup. Reduce Motion removes travel and stagger, allowing a short fade
+or an immediate change.
+
+Keep Home still when Scan opens and closes. Animate the scrim and card around
+the camera surface. Stop capture and acknowledge concealment before the
+bounded exit. When a response changes density or closes, clear the old QR
+immediately. Keep the empty plate during a short wait. Done dissolves the
+empty plate over stationary Home.
+
+### Native secret screens
+
+Keep PINs, all 24 words and extra words in the native views. Match the shared
+roles, palette, scale and progress. Place a static Vault mark above the PIN prompt.
+Use PIN entry for setup, unlock and approval. Show the Lock step while setting
+and confirming a new PIN. Render the PIN as six dots over a round keypad.
+Show Delete when there is a digit to remove, keep all six dots while a
+submission is checked, and dim the keys while entry is disabled. Give
+headings, status copy and dots room above the keys at large text. Use danger
+for a wrong PIN or a timed wait. Show the remaining delay. Waits start
+after the sixth wrong PIN with tiers of 1, 5, 15 and 60 minutes. Opening
+an existing wallet uses its PIN.
+
+Show **Your Secret Passphrase** with the words covered until **Show words**.
+Show all 24 numbered words in one scrolling grid, in row order. Use three
+columns when they fit and two at larger sizes. Put the shield and dashed
+protection note below the grid. In the read-only grid, fit each complete word
+horizontally when needed and keep its full line height and the gap after its
+ordinal. Use the same row order when re-showing words from Settings after a
+fresh PIN for the selected vault.
+
+Keep the Back up progress during the setup quiz. Each **Select word N**
+prompt offers five rows with chevrons and shows the remaining wrong picks.
+**Check your paper** keeps the same progress and offers to view the words
+again. Restore uses one numbered field with suggestions and a pinned
+continuation. **Check your 24 words** opens the review and lets the person
+edit an individual word. Restore then asks when the vault was first used.
+Offer unknown, month and year, or block height. Require the month to be
+confirmed or the height to be valid before continuing with that choice.
+
+Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
+**extra word**. Its native entry has two obscured fields, a dashed warning
+and a leading cancel action. Open becomes available after both fields
+contain input. Keep the exact-match and extra-space feedback.
+Reveal native content over an opaque cover with a 200 ms, 24-point rise.
+Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
+Reduce Motion removes travel. Locking, backgrounding, concealment and
+cleanup run independently of animation.
+
+## Do's and Don'ts
+
+### Setup and Home
+
+- Welcome uses a dark ground, faint decorative ASCII field, metal mark and
+  serif product name. Put **Set up new vault** before **Restore from secret
+  passphrase**. How it works uses the two app icons and explains, in order,
+  viewing and sending on the second phone, keeping keys and signing on this
+  phone, and the QR-only exchange. The additional-vault introduction instead
+  shows the avatar strip, capacity of five and unique-PIN guidance.
+- Follow Prepare, Lock, Back up, Name and Connect. In **Prepare this phone**,
+  put **Vault checks** above **You confirm** and enable **Check this phone**
+  after the checklist is complete. Show the readiness badge and heading
+  above the observations and completed checklist. Offer **Check again**
+  after a result that needs attention. Observed connections and the phone
+  passcode check are advisory here. Confirmed key protection enables
+  native setup.
+- Set and confirm the PIN before creating or entering words. Complete the
+  native open check before **Name your vault**. Use the dark name card with
+  the avatar over the centred input. Continue to **Connect Vizor Wallet**.
+- Home puts the selected vault's picture and name at the top and Settings at
+  the trailing edge. Place **Scan request** below the flat lock and keep
+  **Connect Vizor Wallet** and **My address** in a two-column row. The faint
+  ASCII field is decorative. The first arrival uses the shared flat reveal
+  for the same Home and actions. At 393 × 852 and normal text, both tiles
+  and their labels fit with the connection notice. Keep the Testnet
+  indication and current event or **Get started** guidance. Disabled
+  shortcuts use secondary ink on a sunken surface with at least 4.5:1 contrast.
+- Gate Scan, Connect and My address on observed offline risks. Android can
+  report enabled Wi-Fi, Bluetooth and Location Services. iOS can report a
+  detected network path and enabled Location Services. Keep unobservable
+  checks unknown and show the manual checks. The connection sheet shows the
+  observed causes and offers a recheck or an explicit confirmation to proceed.
+- Share the signal panel between the Home warning and Settings offline check.
+  Use an amber Wi-Fi alert for an observed cause, green with the ASCII field
+  when Android confirms the checked settings are off, and neutral ink when
+  checks are manual or unknown. The signal is decorative. The facts and
+  actions remain in the surrounding accessible content.
+
+### Settings and wallet actions
+
+- Start Settings with the selected vault's picture and name. Follow with
+  Vault, Security, Experimental, Network and About groups, then the
+  destructive removal row. The Vault group holds secret passphrase viewing,
+  hidden-vault entry, adding more vaults and locking in that order.
+  **Name and picture** uses the dark name card above the picture grid,
+  marks the selected image and docks **Save**.
+- Keep the offline check's heading and signal above its check cards.
+  On iOS, separate **Vault checked** and **You check**. On Android, use
+  **This phone now**. Keep the offline update guide under About, with
+  platform-specific numbered instructions and a pinned **Done**.
+- Use the selected vault's name and picture on the removal confirmation.
+  Keep the danger badge and recessed slider, then require the selected
+  vault's PIN. **Vault removed** gives the close-and-reopen instruction.
+
+### Connect and addresses
+
+- **Connect Vizor Wallet** shows three numbered steps with phone labels and
+  app artwork. Direct the person to Import account on the second phone,
+  then **Show account QR** on this phone, then scan and pick when the vault
+  started on the second phone. Put the viewing-access disclosure before the
+  QR action and move it into the scroll body at large text. The action
+  explicitly acknowledges viewing access and opens the QR directly.
+- During setup, Back from the Connect instructions returns to Name and
+  **Later** opens Home. The account QR shows setup progress only when
+  reached during setup. Its **Done** conceals the QR and returns to Home.
+  Completion confirms the local display ended. Keep viewing-QR metadata
+  below the plate in the order vault name, network and applicable vault
+  start. Show a month only when verified. Otherwise use the applicable
+  wallet-start line and omit it for a hidden vault.
+- **My address** shows the receive QR with the full address and offers
+  rotation where authorized. **Check an address** opens the scanner for
+  address verification. Results lead with the verdict, then show the
+  checked address and verified facts. Keep owned, foreign, partial and
+  unconfirmed results distinct. **Done** conceals the checked address and
+  returns from the task.
+
+### Scan, review and response
+
+- Use the labelled Close control and corner-bracket viewfinder in Scan.
+  Use a light permission card when camera access is required. Offer the
+  labelled flashlight toggle when available and show a spinner with
+  **Checking request…** during verification. Keep native camera content out
+  of the accessibility tree and expose the task controls and status.
+- Build review from verified facts and keep the selected wallet name in
+  context. Present ordinary payments, multiple recipients, batches,
+  votes, shielding and pool moves with their matching review sections.
+  Keep the fee, recipient amounts, change and external debit distinct.
+  Use the complete verified address in details and keep exact technical
+  facts under the applicable disclosure. Exclude zero padding from
+  recipient lists and summaries.
+- Payment review shows the type chip, serif amount and a recipient card with
+  an address-type label and a recessed address block. For multiple recipients
+  and independent transactions, show the aggregate first and open each row's
+  own amount, address, message and applicable fee. Return to the same
+  summary. Details group Pools, Inputs, Outputs and Expiry, with exact
+  technical facts in the disclosure. Voting shows delegated voting power,
+  the voting key and the no-funds notice. Attribute the round name and
+  snapshot to Vizor Wallet. A pool move shows the verified source and
+  destination before fee and expiry.
+- Show when an address or amount is public. Since protected and transparent
+  outputs can appear together, count the public recipients from verified
+  outputs and name each material exposure. For Sapling to Ironwood, state
+  that the amount moving out of Sapling is visible on the blockchain.
+  Report the verified pool direction and keep the applicable warning with
+  the response QR.
+- Pair each typed refusal with its own heading, detail and action. A request
+  for another vault offers Lock, a network or setting mismatch offers
+  Settings, an update requirement offers the offline guide, and unreadable
+  QR input offers **Scan again**. Keep **Details for support** when available,
+  **Back to Home**, and **Nothing was signed.** for unsigned refusals.
+  Name a service-specific payment only when Vault can verify its purpose.
+- Deliberate approval leads to fresh native PIN entry and then **Show to
+  Vizor Wallet**. Give the response its step or round label. Keep the QR
+  whole at large text and place the heading below it when space is limited.
+  A continuing round offers **Scan next request** and **Done**. **Done**
+  ends the acknowledged exchange and returns to Home.
+
+### Page, card and warning roles
+
+The product canvas is light grey in light appearance and graphite in dark.
+Raised cards use white with a layered shadow in light appearance. Dark cards
+use a brighter graphite surface without a shadow. The amber roles have
+separate painted fill, legible ink and soft background values. On an amber
+fill, use dark ink in both appearances. Use the darker crimson ink role for
+small text, and reserve the accent for symbols.
+
+Young Serif Medium is used for brand moments and figures. Use lining numerals
+for monetary values. Task headings and labels use the platform system face.
+Task sheets use continuous corners and retain their existing dismiss semantics.
+
+### Product language
+
+A local slot is a vault. The 24 words are the secret passphrase. A hidden
+vault uses an extra word, called a BIP39 passphrase once in its explanation.
+Use Vizor Wallet for the connected app. Keep the names of stored fields,
+accessibility identifiers and native methods as technical identifiers.
+
+Payment review, receive address and address verdicts share aligned address
+columns. Break only at established group boundaries, keep the full address
+available to assistive technologies and preserve a single reading order.
