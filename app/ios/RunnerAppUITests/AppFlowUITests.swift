@@ -6693,6 +6693,7 @@ final class AppFlowUITests: XCTestCase {
       "Identifier must resolve to at most one visible app-owned role: \(identifier)")
     guard roles.count == 1 else { return nil }
     let role = roles[0]
+    guard role.isEnabled else { return nil }
     // The role and peer must be in the same app-owned native window. Flutter
     // identifier containers and their original controls can be native AX peers.
     let windows = app.windows.allElementsBoundByIndex.filter { window in
@@ -6718,11 +6719,19 @@ final class AppFlowUITests: XCTestCase {
         return NativeButtonPeerPolicy.Facts(frame: .null, exists: false,
           enabled: false, hittable: false, isButton: true)
       }
-      return NativeButtonPeerPolicy.Facts(frame: item.frame, exists: true,
-        enabled: item.isEnabled, hittable: item.isHittable, isButton: item.elementType == .button)
+      let frame = item.frame
+      let enabled = item.isEnabled
+      // XCTest cannot always compute activation points for disabled or clipped
+      // controls. The strict policy already rejects them without a hit probe.
+      let canProbe = enabled && !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+        bounds.contains(frame) && app.frame.contains(frame)
+      return NativeButtonPeerPolicy.Facts(frame: frame, exists: true,
+        enabled: enabled, hittable: canProbe && item.isHittable,
+        isButton: item.elementType == .button)
     }
+    guard visible(role), bounds.contains(role.frame), role.isEnabled else { return nil }
     let anchor = NativeButtonPeerPolicy.Facts(frame: role.frame, exists: role.exists,
-      enabled: role.isEnabled, hittable: role.isHittable, isButton: false)
+      enabled: role.isEnabled, hittable: role.isEnabled && role.isHittable, isButton: false)
     let viewport = app.frame
     let peerIndex = NativeButtonPeerPolicy.index(role: anchor, owner: bounds,
                                                  viewport: viewport, peers: facts)
