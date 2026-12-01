@@ -49,7 +49,8 @@ internal class AndroidWalletFlow(
     private val completion: (Result<Unit>) -> Unit,
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
-    private var overlay: WalletPasscodeOverlay? = null
+    private var overlay: WalletCredentialOverlay? = null
+    private var choice: WalletCredentialChoiceOverlay? = null
     private var authorization = ByteArray(0)
     private var terminal = false
     private var closing = false
@@ -61,6 +62,21 @@ internal class AndroidWalletFlow(
 
     private fun show(kind: Int) {
         if (terminal || closing) return
+        if (kind == 1) {
+            val chooser = WalletCredentialChoiceOverlay(activity, setup = false,
+                selected = { method, _ -> choice = null; showCredential(kind, method) },
+                cancelled = { choice = null; cancelWork { finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))) } })
+            choice = chooser
+            chooser.present(activity.findViewById<ViewGroup>(android.R.id.content))
+            return
+        }
+        val method = try { selectedCredentialMethod() }
+        catch (failure: Exception) { finish(Result.failure(failure)); return }
+        showCredential(kind, method)
+    }
+
+    private fun showCredential(kind: Int, method: WalletCredentialMethod) {
+        if (terminal || closing) return
         val screen = when (kind) {
             3 -> WalletPasscodePurpose.OLD_PASSCODE
             4 -> WalletPasscodePurpose.SET
@@ -68,9 +84,9 @@ internal class AndroidWalletFlow(
             else -> WalletPasscodePurpose.UNLOCK
         }
         var step = kind
-        val next = WalletPasscodeOverlay(activity, screen, { pin, reply ->
+        val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
             val submittedStep = step
-            coordinator.walletAction(submittedStep, pin, authorization,
+            coordinator.walletAction(submittedStep, credential, authorization,
                 concealExpired = { overlay?.interrupt(VaultFailure(VaultFailureCode.EXPIRED)) }) { result ->
                 val packet = result.getOrNull()
                 if (packet == null) {
@@ -118,18 +134,33 @@ internal class AndroidWalletFlow(
                     packet.fill(0)
                 }
             }
-        }, { done -> cancelWork(done) }, { result ->
+        }
+        val completion: (Result<ByteArray?>) -> Unit = { result ->
             overlay = null
             if (terminal) {
                 result.getOrNull()?.fill(0)
-                return@WalletPasscodeOverlay
+            } else {
+                result.getOrNull()?.fill(0)
+                finish(result.map { Unit })
             }
-            result.getOrNull()?.fill(0)
-            finish(result.map { Unit })
-        }, walletName,
-            oldPasscodeAccepted = if (kind == 3) { { step = 4 } } else null)
+        }
+        val next: WalletCredentialOverlay = when (method) {
+            WalletCredentialMethod.PIN -> WalletPasscodeOverlay(
+                activity, screen, attempt, { done -> cancelWork(done) }, completion, walletName,
+                oldPasscodeAccepted = if (kind == 3) { { step = 4 } } else null)
+            WalletCredentialMethod.PASSWORD -> WalletPasswordOverlay(
+                activity, screen, attempt, { done -> cancelWork(done) }, completion, walletName,
+                oldPasswordAccepted = if (kind == 3) { { step = 4 } } else null)
+        }
         overlay = next
-        next.present(activity.findViewById<ViewGroup>(android.R.id.content))
+        when (next) {
+            is WalletPasscodeOverlay -> next.present(activity.findViewById<ViewGroup>(android.R.id.content))
+            is WalletPasswordOverlay -> next.present(activity.findViewById<ViewGroup>(android.R.id.content))
+        }
+    }
+
+    private fun selectedCredentialMethod(): WalletCredentialMethod = readSelectedCredentialBinding().let { binding ->
+        try { binding.method } finally { binding.close() }
     }
 
     private fun cancelWork(done: (Result<Unit>) -> Unit) {
@@ -157,6 +188,11 @@ internal class AndroidWalletFlow(
         waiters += done
         if (closing) return
         closing = true
+        choice?.let { currentChoice ->
+            choice = null
+            currentChoice.close()
+            return
+        }
         val current = overlay
         if (current != null) current.close()
         else cancelWork { cleanup ->

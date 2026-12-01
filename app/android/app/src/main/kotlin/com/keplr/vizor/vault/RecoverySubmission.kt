@@ -14,7 +14,12 @@ internal class AndroidRecoverySubmission(
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
     private var delivered = false
 
-    fun submit(passcode: ByteArray, authorization: ByteArray? = null, completion: (Result<Unit>) -> Unit) {
+    fun submit(
+        passcode: ByteArray,
+        authorization: ByteArray? = null,
+        setupBiometric: AndroidVaultBiometrics.PendingEnrollment? = null,
+        completion: (Result<Unit>) -> Unit,
+    ) {
         if (closing || delivered || ownsCustody) throw VaultFailure(VaultFailureCode.CANCELLED)
         var admissionKnown = false
         var early: Result<ByteArray?>? = null
@@ -33,13 +38,20 @@ internal class AndroidRecoverySubmission(
                 if (closing || delivered || !ownsCustody) false else action()
             }
         }
-        val accepted = session.commit({ token, answers ->
-            coordinator.createConfirmedDraft(profile, passcode, token, answers, checkNotNull(session.workDeadline), retry, authorization, ::callback)
-        }, { token ->
-            coordinator.completeRestoredDraft(
-                profile, passcode, token, checkNotNull(session.workDeadline), retry, authorization, ::callback,
-            )
-        })
+        val accepted = try {
+            session.commit({ token, answers ->
+                coordinator.createConfirmedDraft(profile, passcode, token, answers, checkNotNull(session.workDeadline),
+                    retry, authorization, setupBiometric, ::callback)
+            }, { token ->
+                coordinator.completeRestoredDraft(
+                    profile, passcode, token, checkNotNull(session.workDeadline), retry, authorization,
+                    setupBiometric, ::callback,
+                )
+            })
+        } catch (failure: Exception) {
+            setupBiometric?.close()
+            throw failure
+        }
         ownsCustody = accepted
         admissionKnown = true
         early?.let(::deliver)

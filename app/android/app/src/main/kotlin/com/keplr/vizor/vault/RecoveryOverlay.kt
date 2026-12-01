@@ -94,7 +94,13 @@ internal class AndroidRecoveryOverlay(
     private var closeControl: View? = null
     private var closed = false
     private var setupWordsRevealed = false
-    private var passcodeOverlay:WalletPasscodeOverlay?=null
+    private var passcodeOverlay:WalletCredentialOverlay?=null
+    private var credentialChoice: WalletCredentialChoiceOverlay? = null
+    private var biometricChoice: WalletBiometricSetupOverlay? = null
+    private var setupCredentialMethod = WalletCredentialMethod.PIN
+    private var wantsBiometrics = false
+    private var biometricEnrollment: AndroidVaultBiometrics.PendingEnrollment? = null
+    private var biometricPrompt: android.os.CancellationSignal? = null
     private val submission by lazy { AndroidRecoverySubmission(session, profile, coordinator, ::retrySetup) }
     private var restoreProgress: NativeSetupProgress? = null
     private var wordInputNumber: TextView? = null
@@ -164,7 +170,7 @@ internal class AndroidRecoveryOverlay(
         NativeEntryMotion.showContent(this)
         requestApplyInsets()
         requestFocus()
-        if (pinFirst) presentSetupPIN(parent)
+        if (pinFirst) presentSetupCredentialChoice(parent)
         else if (session.phase == AndroidRecoverySession.Phase.REVEALING) {
             requestAccessibilityFocus(revealHeading, session.phase)
         }
@@ -176,6 +182,8 @@ internal class AndroidRecoveryOverlay(
     fun handleBack(): Boolean {
         if (closed) return false
         passcodeOverlay?.let { return it.handleBack() }
+        credentialChoice?.let { it.close(); return true }
+        biometricChoice?.let { it.close(); return true }
         if (imeVisible) {
             prefixInput?.windowToken?.let {
                 activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it, 0)
@@ -678,71 +686,142 @@ internal class AndroidRecoveryOverlay(
 
     private fun collectPasscode(feedback:VaultFailure?=null,accepted:(ByteArray)->Unit) {
         if(closed||passcodeOverlay!=null)return
-        lateinit var overlay:WalletPasscodeOverlay
-        overlay=WalletPasscodeOverlay(activity,WalletPasscodePurpose.SET,
-            {digits,done->done(Result.success(digits.copyOf()))},
+        lateinit var overlay: WalletCredentialOverlay
+        val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, done ->
+            done(Result.success(credential.copyOf()))
+        }
+        val completed: (Result<ByteArray?>) -> Unit = { result ->
+            if(passcodeOverlay===overlay)passcodeOverlay=null
+            val credential=result.getOrNull()
+            if(closed){credential?.fill(0)}
+            else if(credential!=null)accepted(credential)
+            else if(session.phase==AndroidRecoverySession.Phase.READY_TO_PROTECT) {
+                mutate {
+                    session.returnToCompletedRestore()
+                    render()
+                    scroll.scrollTo(0, 0)
+                }
+            }
+            else if(session.phase==AndroidRecoverySession.Phase.COMMITTING)
+                finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+        }
+        overlay = if (setupCredentialMethod == WalletCredentialMethod.PIN) WalletPasscodeOverlay(
+            activity,WalletPasscodePurpose.SET,
+            attempt,
             {done->done(Result.success(Unit))},
-            {result->
-                if(passcodeOverlay===overlay)passcodeOverlay=null
-                val digits=result.getOrNull()
-                if(closed){digits?.fill(0)}
-                else if(digits!=null)accepted(digits)
-                else if(session.phase==AndroidRecoverySession.Phase.READY_TO_PROTECT) {
-                    mutate {
-                        session.returnToCompletedRestore()
-                        render()
-                        scroll.scrollTo(0, 0)
-                    }
-                }
-                else if(session.phase==AndroidRecoverySession.Phase.COMMITTING)finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
-            })
+            completed) else WalletPasswordOverlay(activity, WalletPasscodePurpose.SET, attempt,
+            { done -> done(Result.success(Unit)) }, completed)
         passcodeOverlay=overlay
-        overlay.present((parent as? ViewGroup)?:throw VaultFailure(VaultFailureCode.INACTIVE))
-        feedback?.let(overlay::showFeedback)
+        val root = (parent as? ViewGroup)?:throw VaultFailure(VaultFailureCode.INACTIVE)
+        when (overlay) {
+            is WalletPasscodeOverlay -> { overlay.present(root); feedback?.let(overlay::showFeedback) }
+            is WalletPasswordOverlay -> { overlay.present(root); feedback?.let(overlay::showFeedback) }
+        }
     }
-    private fun presentSetupPIN(parent: ViewGroup) {
-        val pad = WalletPasscodeOverlay(
+    private fun presentSetupCredentialChoice(parent: ViewGroup) {
+        val chooser = WalletCredentialChoiceOverlay(activity, setup = true,
+            selected = { method, biometrics ->
+                credentialChoice = null
+                setupCredentialMethod = method
+                wantsBiometrics = biometrics
+                presentSetupCredential(parent, method)
+            }, cancelled = { credentialChoice = null; close() })
+        credentialChoice = chooser
+        chooser.present(parent)
+    }
+
+    private fun presentSetupCredential(parent: ViewGroup, method: WalletCredentialMethod) {
+        lateinit var credentialOverlay: WalletCredentialOverlay
+        val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
+            setupCheckPending = true
+            cancelSetupCheck = coordinator.checkRecoveryPIN(profile, credential) { result ->
+                setupCheckPending = false
+                cancelSetupCheck = null
+                setupAuthorization = result.getOrNull()
+                if (closed) retirementAfterCheck?.invoke() else reply(result.map { ByteArray(0) })
+            }.takeIf { setupCheckPending }
+        }
+        val completed: (Result<ByteArray?>) -> Unit = { result ->
+            passcodeOverlay = null
+            if (!closed) {
+                if (result.isSuccess && setupAuthorization != null) {
+                    if (wantsBiometrics) presentSetupBiometric(parent) else continueAfterSetupLock()
+                } else finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.STORAGE)))
+            }
+        }
+        credentialOverlay = when (method) {
+            WalletCredentialMethod.PIN -> WalletPasscodeOverlay(
             activity, WalletPasscodePurpose.SET,
-            { digits, reply ->
-                setupCheckPending = true
-                cancelSetupCheck = coordinator.checkRecoveryPIN(profile, digits) { result ->
-                    setupCheckPending = false
-                    cancelSetupCheck = null
-                    setupAuthorization = result.getOrNull()
-                    if (closed) {
-                        retirementAfterCheck?.invoke()
-                    } else {
-                        reply(result.map { ByteArray(0) })
-                    }
-                }.takeIf { setupCheckPending }
-            },
-            { done -> done(Result.success(Unit)) },
-            { result ->
-                passcodeOverlay = null
-                if (!closed) {
-                    if (result.isSuccess && setupAuthorization != null) {
-                        try {
-                            recoverySession = newSession()
-                            render()
-                            if (session.phase == AndroidRecoverySession.Phase.REVEALING) {
-                                requestAccessibilityFocus(revealHeading, session.phase)
-                            }
-                        } catch (error: Exception) { finish(Result.failure(error)) }
-                    } else {
-                        finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.STORAGE)))
-                    }
-                }
-            },
+            attempt, { done -> done(Result.success(Unit)) }, completed,
             showsSetupProgress = true,
-        )
-        passcodeOverlay = pad
-        pad.present(parent)
+            )
+            WalletCredentialMethod.PASSWORD -> WalletPasswordOverlay(
+                activity, WalletPasscodePurpose.SET, attempt,
+                { done -> done(Result.success(Unit)) }, completed, showsSetupProgress = true)
+        }
+        passcodeOverlay = credentialOverlay
+        when (credentialOverlay) {
+            is WalletPasscodeOverlay -> credentialOverlay.present(parent)
+            is WalletPasswordOverlay -> credentialOverlay.present(parent)
+        }
+    }
+
+    private fun presentSetupBiometric(parent: ViewGroup) {
+        val chooser = WalletBiometricSetupOverlay(activity, setupCredentialMethod) { useBiometrics ->
+            biometricChoice = null
+            if (!useBiometrics) {
+                wantsBiometrics = false
+                continueAfterSetupLock()
+                return@WalletBiometricSetupOverlay
+            }
+            biometricPrompt = AndroidVaultBiometrics.beginEnrollment(
+                activity, setupCredentialMethod,
+            ) { outcome, enrollment ->
+                biometricPrompt = null
+                if (closed) {
+                    enrollment?.close()
+                    return@beginEnrollment
+                }
+                if (outcome == AndroidVaultBiometrics.Outcome.SUCCESS && enrollment != null) {
+                    biometricEnrollment?.close()
+                    biometricEnrollment = enrollment
+                    continueAfterSetupLock()
+                } else {
+                    enrollment?.close()
+                    android.widget.Toast.makeText(activity,
+                        if (outcome == AndroidVaultBiometrics.Outcome.CANCELLED)
+                            "Biometric setup was cancelled."
+                        else "Biometrics couldn’t be turned on. Try again or choose Not now.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                    presentSetupBiometric(parent)
+                }
+            }
+        }
+        biometricChoice = chooser
+        chooser.present(parent)
+    }
+
+    private fun continueAfterSetupLock() {
+        try {
+            recoverySession = newSession()
+            render()
+            if (session.phase == AndroidRecoverySession.Phase.REVEALING) {
+                requestAccessibilityFocus(revealHeading, session.phase)
+            }
+        } catch (error: Exception) { finish(Result.failure(error)) }
     }
 
     private fun protectVault() {
         if (pinFirst) {
             val authorization = setupAuthorization ?: throw VaultFailure(VaultFailureCode.CANCELLED)
-            submission.submit(ByteArray(0), authorization) { finish(it) }
+            val enrollment = biometricEnrollment
+            biometricEnrollment = null
+            try {
+                submission.submit(ByteArray(0), authorization, enrollment) { finish(it) }
+            } catch (failure: Exception) {
+                enrollment?.close()
+                throw failure
+            }
             if (!closed) render()
             return
         }
@@ -781,7 +860,11 @@ internal class AndroidRecoveryOverlay(
     private fun finish(result: Result<Unit>) {
         if (closed) return
         closed = true
+        biometricPrompt?.cancel(); biometricPrompt = null
+        biometricEnrollment?.close(); biometricEnrollment = null
         passcodeOverlay?.close();passcodeOverlay=null
+        credentialChoice?.close(); credentialChoice = null
+        biometricChoice?.close(); biometricChoice = null
         val callback = completion
         completion = null
         setupRetryAction = null

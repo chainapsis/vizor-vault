@@ -74,9 +74,10 @@ internal class WalletPasscodeOverlay(
     private val completed: (Result<ByteArray?>) -> Unit,
     private val walletName: String? = null,
     private val oldPasscodeAccepted: (() -> Unit)? = null,
+    private val switchCredential: (() -> Unit)? = null,
     showsSetupProgress: Boolean = false,
     private val authorizationDetail: String? = null,
-) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
+) : FrameLayout(AppAppearance.themedContext(activity)), WalletCredentialOverlay {
     private val style = NativeVizorStyle(context)
     private val padCanvas = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.canvas
         else VaultFoundationTokens.Light.canvas
@@ -89,7 +90,7 @@ internal class WalletPasscodeOverlay(
     private var active = true
     private var running = false
     private var cancelledByUser = false
-    val blocksUserBack: Boolean get() = running
+    override val blocksUserBack: Boolean get() = running
     private var presentedCount = 0
     private var showsDuplicatePIN = false
     private var phaseInputPending = false
@@ -221,7 +222,8 @@ internal class WalletPasscodeOverlay(
             padCanvas,
             style.heading
         ) { navigateBack() }
-        val headerRow = NativeVizorHeader(context, null, closeControl).apply {
+        if (setupProgress != null) closeControl.setImageResource(R.drawable.vault_icon_back)
+        val headerRow = NativeVizorHeader(context, null, closeControl, leading = setupProgress != null).apply {
             minimumHeight = dp(if (setupProgress == null) 44 else 52)
             setupProgress?.let { addView(it, LayoutParams(dp(148), dp(44), Gravity.CENTER)) }
         }
@@ -398,6 +400,22 @@ internal class WalletPasscodeOverlay(
         scroll.addView(body)
         column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         column.addView(keypad, LinearLayout.LayoutParams(dp(3 * keySize + 48), -2))
+        switchCredential?.let { switch ->
+            column.addView(Button(context).apply {
+                text = "Use a password"
+                isAllCaps = false
+                setTextColor(style.heading)
+                background = nativeRecoveryControl(Color.TRANSPARENT, style.secondary, dp(22).toFloat(), dp(1))
+                setOnClickListener {
+                    if (active && !running) {
+                        input.close()
+                        first?.fill(0)
+                        first = null
+                        switch()
+                    }
+                }
+            }, LinearLayout.LayoutParams(dp(276), dp(48)).apply { topMargin = dp(12) })
+        }
         addView(column, LayoutParams(-1, -1))
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
@@ -479,7 +497,7 @@ internal class WalletPasscodeOverlay(
     }
 
     private fun updateTitle() {
-        setupProgress?.update(if (first == null) 0.5f else 0.75f)
+        setupProgress?.update(if (first == null) SetupProgressModel.setPin else SetupProgressModel.confirmPin)
         val detail = when (purpose) {
             WalletPasscodePurpose.UNLOCK -> resources.getString(R.string.native_wallet_unlock_detail)
             WalletPasscodePurpose.DELETE -> resources.getString(
@@ -693,13 +711,13 @@ internal class WalletPasscodeOverlay(
         VaultFailureCode.CANCELLED, cancelledByUser = cancelledByUser,
     ))
 
-    fun handleBack(): Boolean {
+    override fun handleBack(): Boolean {
         if (!active || finished.get() || running) return running
         navigateBack()
         return true
     }
 
-    fun interrupt(failure: VaultFailure) {
+    override fun interrupt(failure: VaultFailure) {
         if (!active) return
         active = false
         conceal()

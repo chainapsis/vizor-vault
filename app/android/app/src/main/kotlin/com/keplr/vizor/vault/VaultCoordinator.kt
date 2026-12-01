@@ -34,21 +34,29 @@ internal interface WalletPasscodePresenter {
     ): AutoCloseable
 }
 
-private class AndroidWalletPasscodePresenter(private val activity: Activity) : WalletPasscodePresenter {
+internal class AndroidWalletPasscodePresenter(private val activity: Activity) : WalletPasscodePresenter {
     override fun present(
         authorizationDetail: WalletPinAuthorizationDetail,
         attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
         completed: (Result<ByteArray?>) -> Unit,
     ): AutoCloseable {
-        val overlay = WalletPasscodeOverlay(
-            activity = activity,
-            purpose = WalletPasscodePurpose.REAUTHORIZE,
-            attempt = attempt,
-            cancelAccepted = { done -> done(Result.success(Unit)) },
-            completed = completed,
-            authorizationDetail = authorizationDetail.text(activity),
-        )
-        overlay.present(activity.findViewById(android.R.id.content))
+        val binding = readSelectedCredentialBinding()
+        val overlay: WalletCredentialOverlay = try {
+            when (binding.method) {
+                WalletCredentialMethod.PIN -> WalletPasscodeOverlay(
+                    activity = activity, purpose = WalletPasscodePurpose.REAUTHORIZE,
+                    attempt = attempt, cancelAccepted = { done -> done(Result.success(Unit)) },
+                    completed = completed, authorizationDetail = authorizationDetail.text(activity))
+                WalletCredentialMethod.PASSWORD -> WalletPasswordOverlay(
+                    activity = activity, purpose = WalletPasscodePurpose.REAUTHORIZE,
+                    attempt = attempt, cancelAccepted = { done -> done(Result.success(Unit)) },
+                    completed = completed, authorizationDetail = authorizationDetail.text(activity))
+            }
+        } finally { binding.close() }
+        when (overlay) {
+            is WalletPasscodeOverlay -> overlay.present(activity.findViewById(android.R.id.content))
+            is WalletPasswordOverlay -> overlay.present(activity.findViewById(android.R.id.content))
+        }
         return overlay
     }
 }
@@ -62,6 +70,36 @@ private object MissingWalletPasscodePresenter : WalletPasscodePresenter {
         completed(Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)))
         return AutoCloseable {}
     }
+}
+
+internal interface WalletBiometricPresenter {
+    fun isConfigured(binding: WalletCredentialBinding): Boolean
+    fun present(
+        binding: WalletCredentialBinding,
+        completed: (AndroidVaultBiometrics.Outcome) -> Unit,
+    ): AutoCloseable
+}
+
+private class AndroidWalletBiometricPresenter(private val activity: Activity) : WalletBiometricPresenter {
+    override fun isConfigured(binding: WalletCredentialBinding) =
+        AndroidVaultBiometrics.isConfigured(activity, binding.walletId)
+
+    override fun present(
+        binding: WalletCredentialBinding,
+        completed: (AndroidVaultBiometrics.Outcome) -> Unit,
+    ): AutoCloseable {
+        val signal = AndroidVaultBiometrics.authenticate(
+            activity, binding, "Confirm the second step", completed)
+        return AutoCloseable { signal?.cancel() }
+    }
+}
+
+private object MissingWalletBiometricPresenter : WalletBiometricPresenter {
+    override fun isConfigured(binding: WalletCredentialBinding) = false
+    override fun present(
+        binding: WalletCredentialBinding,
+        completed: (AndroidVaultBiometrics.Outcome) -> Unit,
+    ) = AutoCloseable { }
 }
 
 internal interface VaultScheduler {
@@ -423,6 +461,7 @@ internal class AndroidVaultCoordinator(
     private val nativeAccess: VaultNativeAccess = DirectVaultNativeAccess,
     private val walletAuthorizationCancel: (ByteArray) -> Boolean = WalletNative::cancel,
     private val passcodePresenter: WalletPasscodePresenter = MissingWalletPasscodePresenter,
+    private val biometricPresenter: WalletBiometricPresenter = MissingWalletBiometricPresenter,
 ) : SharedSpendProtectedAccess {
     private enum class Phase {
         INPUT,
@@ -446,6 +485,7 @@ internal class AndroidVaultCoordinator(
             val viewing: AndroidViewingInstallOwner,
             val passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
             val setupAuthorization: ByteArray?,
+            val setupBiometric: AndroidVaultBiometrics.PendingEnrollment?,
         ) : Intent
         class Presentation(val name:ByteArray,val avatar:Int,val session:ByteArray):Intent
         class Wallet(
@@ -474,7 +514,10 @@ internal class AndroidVaultCoordinator(
         ) : Intent
         fun erase() {
             when (this) {
-                is Create -> { passcode.fill(0); draft.fill(0); answers.fill(0); setupAuthorization?.fill(0) }
+                is Create -> {
+                    passcode.fill(0); draft.fill(0); answers.fill(0); setupAuthorization?.fill(0)
+                    setupBiometric?.close()
+                }
                 is Wallet -> {passcode.fill(0);authorization.fill(0)}
                 is Presentation -> { name.fill(0); session.fill(0) }
                 is NetworkEntry -> token.fill(0)
@@ -516,10 +559,12 @@ internal class AndroidVaultCoordinator(
         var phase = Phase.PREPARING
         var timer: AutoCloseable? = null
         var prompt: AutoCloseable? = null
+        var biometricPrompt: AutoCloseable? = null
         // The native display borrows this exact array. Discard/inactivity also
         // erases bytes already delivered to its completion callback.
         var response: ByteArray? = null
         val prepared = AtomicReference<AutoCloseable?>()
+        val credentialAttempt = AtomicReference<VaultCredentialAttempt?>()
         val walletAuthorization = AtomicReference<ByteArray?>()
     }
 
@@ -781,25 +826,29 @@ internal class AndroidVaultCoordinator(
         profile: AndroidVaultProfile, passcode:ByteArray, token: ByteArray, answers: ByteArray, deadline: Long,
         passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         setupAuthorization: ByteArray? = null,
+        setupBiometric: AndroidVaultBiometrics.PendingEnrollment? = null,
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         scheduler.requireMain()
-        if ((setupAuthorization == null && (passcode.size != 6 || passcode.any { it.toInt() !in 48..57 })) || token.size != 32 || answers.isNotEmpty()) {
+        if ((setupAuthorization == null && walletCredentialMethod(passcode) == null) || token.size != 32 || answers.isNotEmpty()) {
+            setupBiometric?.close()
             completion(Result.failure(VaultFailure(VaultFailureCode.CORRUPT)))
             return false
         }
         if (deadline <= scheduler.now() || deadline - scheduler.now() > 300_000) {
+            setupBiometric?.close()
             completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
             return false
         }
         val viewing = try { beginViewingInstall() }
         catch (failure: Exception) {
+            setupBiometric?.close()
             completion(Result.failure(stableFailure(failure)))
             return false
         }
         val intent = Intent.Create(
             profile, passcode.copyOf(), token.copyOf(), answers.copyOf(), false,
-            viewing, passcodeRetry, setupAuthorization?.copyOf(),
+            viewing, passcodeRetry, setupAuthorization?.copyOf(), setupBiometric,
         )
         return start(intent, completion, deadline = deadline)
     }
@@ -809,25 +858,29 @@ internal class AndroidVaultCoordinator(
         deadline: Long,
         passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         setupAuthorization: ByteArray? = null,
+        setupBiometric: AndroidVaultBiometrics.PendingEnrollment? = null,
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         scheduler.requireMain()
-        if ((setupAuthorization == null && (passcode.size != 6 || passcode.any { it.toInt() !in 48..57 })) || token.size != 32) {
+        if ((setupAuthorization == null && walletCredentialMethod(passcode) == null) || token.size != 32) {
+            setupBiometric?.close()
             completion(Result.failure(VaultFailure(VaultFailureCode.CORRUPT)))
             return false
         }
         if (deadline <= scheduler.now() || deadline - scheduler.now() > 300_000) {
+            setupBiometric?.close()
             completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
             return false
         }
         val viewing = try { beginViewingInstall() }
         catch (failure: Exception) {
+            setupBiometric?.close()
             completion(Result.failure(stableFailure(failure)))
             return false
         }
         return start(Intent.Create(
             profile, passcode.copyOf(), token.copyOf(), ByteArray(0), true,
-            viewing, passcodeRetry, setupAuthorization?.copyOf(),
+            viewing, passcodeRetry, setupAuthorization?.copyOf(), setupBiometric,
         ),
             completion, deadline = deadline)
     }
@@ -850,7 +903,7 @@ internal class AndroidVaultCoordinator(
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         scheduler.requireMain()
-        if(kind !in setOf(1,3,4,5) || passcode.size!=6 || passcode.any{it.toInt() !in 48..57}){
+        if(kind !in setOf(1,3,4,5) || walletCredentialMethod(passcode)==null){
             completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false
         }
         return start(Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf(),concealExpired),completion)
@@ -1285,7 +1338,7 @@ internal class AndroidVaultCoordinator(
         val current=operation?:return false
         val intent=current.intent as? Intent.Create?:return false
         if(current.phase!=Phase.AUTH_RETRY_READY || current.prepared.get()!=null ||
-            passcode.size!=6 || passcode.any{it.toInt() !in 48..57})return false
+            walletCredentialMethod(passcode)==null)return false
         intent.passcode.fill(0);intent.passcode=passcode.copyOf();return true
     }
 
@@ -1671,6 +1724,10 @@ internal class AndroidVaultCoordinator(
                     is Intent.PassphraseOpen -> store.preparePassphraseOpen(intent.token)
                 }
                 current.prepared.set(prepared)
+                if (intent is Intent.Create && intent.setupBiometric != null) {
+                    (prepared as? VaultProtectedCreation)?.attachSetupBiometric(intent.setupBiometric)
+                        ?: throw VaultFailure(VaultFailureCode.NATIVE)
+                }
                 if (!lifetime.isCurrent(ticket)) {
                     if (runCatching { current.prepared.getAndSet(null)?.close() }.isFailure) cleanupFault = true
                     throw VaultFailure(VaultFailureCode.CANCELLED)
@@ -1733,12 +1790,12 @@ internal class AndroidVaultCoordinator(
                 passcode.fill(0)
                 scheduler.worker {
                     val result = runCatching {
-                        prepared.finishWithPasscode(owned, lifetime, current.ticket)
+                        prepared.prepareWithCredential(owned, lifetime, current.ticket)
                     }
                     owned.fill(0)
                     scheduler.main {
                         if (operation !== current || current.phase != Phase.AUTHENTICATING) {
-                            result.getOrNull()?.fill(0)
+                            result.getOrNull()?.let { closeLater(it, current.reservation.owner) }
                             reply(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
                             return@main
                         }
@@ -1746,9 +1803,28 @@ internal class AndroidVaultCoordinator(
                         if (stable != null) {
                             reply(Result.failure(stable))
                         } else {
-                            current.response?.fill(0)
-                            current.response = result.getOrNull()
-                            reply(Result.success(null))
+                            val attempt = result.getOrThrow()
+                            current.credentialAttempt.set(attempt)
+                            val binding = attempt.binding
+                            if (binding == null || !biometricPresenter.isConfigured(binding)) {
+                                commitSelectedCredential(current, attempt, reply)
+                            } else {
+                                current.biometricPrompt = biometricPresenter.present(binding) { outcome ->
+                                    scheduler.requireMain()
+                                    if (operation !== current || current.phase != Phase.AUTHENTICATING) return@present
+                                    current.biometricPrompt = null
+                                    when (outcome) {
+                                        AndroidVaultBiometrics.Outcome.SUCCESS,
+                                        AndroidVaultBiometrics.Outcome.INVALIDATED,
+                                        AndroidVaultBiometrics.Outcome.NOT_CONFIGURED ->
+                                            commitSelectedCredential(current, attempt, reply)
+                                        AndroidVaultBiometrics.Outcome.CANCELLED ->
+                                            reply(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+                                        AndroidVaultBiometrics.Outcome.UNAVAILABLE ->
+                                            reply(Result.failure(VaultFailure(VaultFailureCode.UNAVAILABLE)))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1779,7 +1855,37 @@ internal class AndroidVaultCoordinator(
         }
     }
 
+    private fun commitSelectedCredential(
+        current: Operation,
+        attempt: VaultCredentialAttempt,
+        reply: (Result<ByteArray?>) -> Unit,
+    ) {
+        scheduler.worker {
+            val result = runCatching { attempt.commit(lifetime, current.ticket) }
+            current.credentialAttempt.compareAndSet(attempt, null)
+            scheduler.main {
+                if (operation !== current || current.phase != Phase.AUTHENTICATING) {
+                    result.getOrNull()?.fill(0)
+                    reply(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+                    return@main
+                }
+                val stable = result.exceptionOrNull()?.let(::stableFailure)
+                if (stable != null) reply(Result.failure(stable))
+                else {
+                    current.response?.fill(0)
+                    current.response = result.getOrNull()
+                    reply(Result.success(null))
+                }
+            }
+        }
+    }
+
     private fun runAuthenticated(current: Operation, cipher: Cipher?) {
+        val credentialAction = current.prepared.get() as? VaultCredentialAction
+        if (credentialAction != null) {
+            prepareCredentialAction(current, credentialAction, cipher)
+            return
+        }
         // Cancellation, background and expiry can invalidate the ticket while
         // derivation/signing runs. Neither a late seed nor result is published.
         val ownedPrepared = current.prepared.get()
@@ -1802,6 +1908,65 @@ internal class AndroidVaultCoordinator(
             scheduler.main {
                 handleRunResult(current, ownedPrepared, result)
             }
+        }
+    }
+
+    private fun prepareCredentialAction(
+        current: Operation,
+        action: VaultCredentialAction,
+        cipher: Cipher?,
+    ) {
+        current.phase = Phase.RUNNING
+        scheduler.worker {
+            val result = runCatching {
+                action.prepareFirstFactor(cipher, lifetime, current.ticket)
+            }
+            scheduler.main {
+                if (operation !== current) {
+                    result.getOrNull()?.let { closeLater(it, current.reservation.owner) }
+                    return@main
+                }
+                val failure = activeFailure(current.ticket)
+                    ?: result.exceptionOrNull()?.let(::stableFailure)
+                if (failure != null) { retire(current, failure); return@main }
+                val attempt = result.getOrThrow()
+                current.credentialAttempt.set(attempt)
+                val binding = attempt.binding
+                if (binding == null || !biometricPresenter.isConfigured(binding)) {
+                    commitCredentialAction(current, attempt)
+                    return@main
+                }
+                current.phase = Phase.AUTHENTICATING
+                current.prompt = try {
+                    biometricPresenter.present(binding) { outcome ->
+                        scheduler.requireMain()
+                        if (operation !== current || current.phase != Phase.AUTHENTICATING) return@present
+                        current.prompt = null
+                        when (outcome) {
+                            AndroidVaultBiometrics.Outcome.SUCCESS,
+                            AndroidVaultBiometrics.Outcome.INVALIDATED,
+                            AndroidVaultBiometrics.Outcome.NOT_CONFIGURED -> commitCredentialAction(current, attempt)
+                            AndroidVaultBiometrics.Outcome.CANCELLED ->
+                                retire(current, VaultFailure(VaultFailureCode.CANCELLED))
+                            AndroidVaultBiometrics.Outcome.UNAVAILABLE ->
+                                retire(current, VaultFailure(VaultFailureCode.UNAVAILABLE))
+                        }
+                    }
+                } catch (failure: Exception) {
+                    retire(current, stableFailure(failure)); return@main
+                }
+            }
+        }
+    }
+
+    private fun commitCredentialAction(current: Operation, attempt: VaultCredentialAttempt) {
+        if (operation !== current) return
+        current.phase = Phase.RUNNING
+        scheduler.worker {
+            val result = runCatching { attempt.commit(lifetime, current.ticket) }
+            current.credentialAttempt.compareAndSet(attempt, null)
+            captureWalletAuthorization(current, result.getOrNull())
+            scheduler.main { handleRunResult(current, current.prepared.get(), result) }
         }
     }
 
@@ -2007,6 +2172,7 @@ internal class AndroidVaultCoordinator(
         current.phase = Phase.FINISHED
         current.timer?.close()
         val prepared = current.prepared.getAndSet(null)
+        val credentialAttempt = current.credentialAttempt.getAndSet(null)
         val callback = current.completion
         current.completion = null
         // A completed creation may be followed immediately by inventory. Keep
@@ -2024,13 +2190,14 @@ internal class AndroidVaultCoordinator(
         }
         try {
             scheduler.worker {
-                if (runCatching { prepared?.close() }.isFailure) cleanupFault = true
+                if (runCatching { credentialAttempt?.close(); prepared?.close() }.isFailure) cleanupFault = true
                 current.intent.erase()
                 closeReservation(current.reservation)
                 scheduler.main { finished() }
             }
         } catch (_: Exception) {
             retainUnverified(current, current.reservation.owner)
+            credentialAttempt?.let(unverifiedCleanup::add)
             prepared?.let(unverifiedCleanup::add)
             closeReservation(current.reservation)
             finished()
@@ -2059,6 +2226,8 @@ internal class AndroidVaultCoordinator(
         current.timer?.close()
         runCatching { current.prompt?.close() }
         current.prompt = null
+        runCatching { current.biometricPrompt?.close() }
+        current.biometricPrompt = null
         if (uncertainCreation || failure != null && protectedCustodyFault(current.intent, failure.code)) {
             val invalidated = runCatching { admission.transition { nativeAccess.viewingInvalidate() == 0 } }
                 .getOrDefault(false)
@@ -2081,10 +2250,12 @@ internal class AndroidVaultCoordinator(
         // The serial worker owns any already-running derivation and its answers.
         // Queue erasure after that worker, never race zeroization with JNI.
         val prepared = current.prepared.getAndSet(null)
+        val credentialAttempt = current.credentialAttempt.getAndSet(null)
         val callback = current.completion
         current.completion = null
         try { scheduler.worker {
             val cleanup = runCatching {
+                credentialAttempt?.close()
                 prepared?.close()
                 current.walletAuthorization.getAndSet(null)?.let { authorization ->
                     try {
@@ -2121,6 +2292,7 @@ internal class AndroidVaultCoordinator(
             }
         } } catch (_: Exception) {
             retainUnverified(current, current.reservation.owner)
+            credentialAttempt?.let(unverifiedCleanup::add)
             prepared?.let(unverifiedCleanup::add)
             closeReservation(current.reservation)
             cleanupsPending--
@@ -2275,6 +2447,7 @@ internal class AndroidVaultCoordinator(
             AndroidVaultCoordinator({ AndroidMultiWalletStore(activity.applicationContext, it) }, admission,
                 SystemVaultScheduler(), DirectVaultNativeSessions,
                 owner, onCustodyAdmission,
-                passcodePresenter = AndroidWalletPasscodePresenter(activity))
+                passcodePresenter = AndroidWalletPasscodePresenter(activity),
+                biometricPresenter = AndroidWalletBiometricPresenter(activity))
     }
 }

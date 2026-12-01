@@ -331,7 +331,9 @@ class AndroidMultiWalletStoreTest {
         fixture.wallet.requireProofForCancel = true
         var replacements = 0
         fixture.replaceFiles {
-            if (it == WalletWriteStage.REPLACED && ++replacements == 3) {
+            // The prepared attempt counter is checkpointed before biometrics, so the
+            // document replacement is now the fourth durable replacement.
+            if (it == WalletWriteStage.REPLACED && ++replacements == 4) {
                 throw java.io.IOException("document replacement uncertainty")
             }
         }
