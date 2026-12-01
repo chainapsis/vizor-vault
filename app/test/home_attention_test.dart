@@ -415,10 +415,10 @@ void main() {
             primaryControls: [
               ScreenCopy.backToHome,
               ScreenCopy.detailsForSupport,
-              if (code == 'invalid_input') ScreenCopy.scanAgain,
+              if (code == 'invalid_input' || code == 'network_mismatch')
+                ScreenCopy.scanAgain,
               if (code == 'binding_mismatch') ScreenCopy.lockVault,
-              if (code == 'network_mismatch' ||
-                  code == 'one_time_address_verification_disabled')
+              if (code == 'one_time_address_verification_disabled')
                 ScreenCopy.refusalOpenSettings,
               if (code == 'unsupported_version') ScreenCopy.howToUpdate,
             ],
@@ -457,7 +457,7 @@ void main() {
           final action = find.bySemanticsIdentifier(
             VaultSemanticIds.actionRetry,
           );
-          if (code == 'invalid_input') {
+          if (code == 'invalid_input' || code == 'network_mismatch') {
             expect(find.text(ScreenCopy.scanAgain), findsOneWidget);
             await tester.ensureVisible(action);
             await tester.pumpAndSettle();

@@ -54,7 +54,12 @@ export VAULT_NATIVE_INHERITED_RUSTC_WRAPPER="${RUSTC_WRAPPER:-${CARGO_BUILD_RUST
 export RUSTC_WRAPPER="$task_root/scripts/native-build-rustc.py"
 
 if [[ "$task_action" == clippy ]]; then
-  cargo clippy --locked --release -p vault-mobile --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings
+  task_clippy_allow=()
+  # Pinned Clippy 0.1.97 reports missing_const_for_thread_local on already-const
+  # thread_local! initializers for aarch64-linux-android only (reproduced without
+  # Vault code). Host Clippy still enforces this lint on the same items.
+  [[ "$lane" == android ]] && task_clippy_allow=(-A clippy::missing_const_for_thread_local)
+  cargo clippy --locked --release -p vault-mobile --lib --target "$task_target" --target-dir "$task_root/target" -- -D warnings ${task_clippy_allow[@]+"${task_clippy_allow[@]}"}
   exit 0
 fi
 cargo build --locked --release -p vault-mobile --target "$task_target" --target-dir "$task_root/target"
