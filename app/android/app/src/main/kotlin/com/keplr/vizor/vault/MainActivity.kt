@@ -1655,6 +1655,10 @@ open class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (passcodeAttemptBlocksBack()) return
+        if (biometricConfiguration != null) {
+            cancelBiometricConfigurationForLifecycle()
+            return
+        }
         walletFlow?.let { handleWalletFlowBack(it); return }
         passphraseOverlay?.let { it.close(); return }
         phraseOverlay?.let { it.cancelByUser(); return }
