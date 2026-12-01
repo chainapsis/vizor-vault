@@ -448,7 +448,7 @@ abstract final class ScreenCopy {
   static const removalUnconfirmed =
       'Wallet removal could not be confirmed. Check this vault before trying again.';
   static String removeWalletDescription(String account) =>
-      'This phone will stop signing for $account. You can restore the vault later with your secret passphrase. You’ll confirm removal on the next screen.';
+      'This removes $account from this phone. Keep its secret passphrase to restore it.';
   static const removeWallet = 'Remove vault';
   static const confirmRecoveryWordsFirst =
       'Make sure you have your secret passphrase first.';
