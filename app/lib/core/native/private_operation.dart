@@ -12,6 +12,7 @@ enum PrivateOperationKind {
   retirement,
   walletLock,
   passcodeChange,
+  vaultBiometrics,
 }
 
 enum PrivateOperationPhase { opening, nativeOwned, closing, settled }

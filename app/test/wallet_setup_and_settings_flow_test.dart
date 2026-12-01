@@ -147,6 +147,7 @@ void main() {
       await shot('how-it-works');
       await tap(VaultSemanticIds.setupHowContinue);
       expect(find.text('Prepare this phone'), findsOneWidget);
+      expect(find.bySemanticsLabel('Step 1 of 3: Prepare'), findsOneWidget);
       expect(find.text('Screenshots are off in Vizor Vault.'), findsNothing);
       await shot('prepare');
       final check = tester.widget<Semantics>(
@@ -200,7 +201,19 @@ void main() {
       expect(find.text('Account'), findsNothing);
       expect(find.text('Appearance'), findsNothing);
       expect(find.text('Protection details'), findsNothing);
-      expect(find.text('Change passcode'), findsNothing);
+      expect(find.text('Unlock method'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: vaultControl(VaultSemanticIds.settingsUnlockMethod),
+          matching: find.text('PIN'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        vaultControl(VaultSemanticIds.settingsChangePasscode),
+        findsNothing,
+      );
+      expect(vaultControl(VaultSemanticIds.settingsBiometrics), findsNothing);
       expect(find.text('1 of 5'), findsOneWidget);
       final settingsScroll = find
           .ancestor(

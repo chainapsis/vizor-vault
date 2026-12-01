@@ -30,8 +30,6 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
-const _setupStepCount = 3;
-
 class SetupPreparationScreen extends StatelessWidget {
   const SetupPreparationScreen({
     super.key,
@@ -177,12 +175,7 @@ class _PreparationState extends State<_Preparation>
           : () => unawaited(controller.launchRecovery(controller.setupMode));
       if (!checking) {
         return StepScaffold(
-          progress: StepPosition(
-            index: 0,
-            count: _setupStepCount,
-            fraction: .5,
-            label: 'Prepare',
-          ),
+          progress: SetupStage.prepare.at(.5),
           title: 'Prepare this phone',
           subtitle: 'Vault keeps your keys on a phone that stays offline.',
           onBack: () => unawaited(controller.goBack()),
@@ -277,11 +270,7 @@ class _PreparationState extends State<_Preparation>
         !pending && (!ready || attention),
       );
       return StepScaffold(
-        progress: StepPosition(
-          index: 0,
-          count: _setupStepCount,
-          label: 'Prepare',
-        ),
+        progress: SetupStage.prepare.at(1),
         centered: true,
         onBack: () => unawaited(controller.goBack()),
         handlesSystemBack: false,

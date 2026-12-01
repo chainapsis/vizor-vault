@@ -5,11 +5,13 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../wallet/native/account_avatar_client.dart';
+import '../../wallet/native/vault_client.dart';
 import '../../../core/native/app_version_client.dart';
 import '../../connectivity/native/connection_state_client.dart';
 import '../../wallet/screens/account_avatar_picker.dart';
 import '../../../app/app_controller.dart';
 import '../../connectivity/state/connection_state_controller.dart';
+import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../setup/screens/setup_screens.dart';
@@ -47,10 +49,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       widget.connectionState ?? controller.connections;
   late final Future<AppVersionMetadata?> _version = AppVersionClient().read();
   bool _pushing = false;
+  ({int epoch, Object token})? _unlockRead;
+  ({int epoch, VaultUnlockSettings? value})? _unlockSettings;
+
+  VaultUnlockSettings? get _currentUnlockSettings =>
+      _unlockSettings?.epoch == controller.walletPresentationEpoch
+      ? _unlockSettings?.value
+      : null;
 
   @override
   void initState() {
     super.initState();
+    controller.addListener(_loadUnlockSettingsWhenAvailable);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
   }
 
@@ -58,8 +68,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != controller) {
+      oldWidget.controller.removeListener(_loadUnlockSettingsWhenAvailable);
+      _unlockRead = null;
+      _unlockSettings = null;
+      controller.addListener(_loadUnlockSettingsWhenAvailable);
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
     }
+  }
+
+  @override
+  void dispose() {
+    controller.removeListener(_loadUnlockSettingsWhenAvailable);
+    super.dispose();
   }
 
   _ProfileSummary _currentProfile() {
@@ -91,7 +111,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     unawaited(controller.qrAutoClose.load());
     unawaited(controller.oneTimeAddressVerification.load());
+    _loadUnlockSettingsWhenAvailable();
   }
+
+  void _loadUnlockSettingsWhenAvailable() {
+    if (!controller.canManageWalletSecurity) {
+      _unlockRead = null;
+      return;
+    }
+    final epoch = controller.walletPresentationEpoch;
+    if (_unlockRead?.epoch == epoch) return;
+    final read = (epoch: epoch, token: Object());
+    _unlockRead = read;
+    unawaited(_readUnlockSettings(controller, read));
+  }
+
+  Future<void> _readUnlockSettings(
+    AppController owner,
+    ({int epoch, Object token}) read,
+  ) async {
+    final value = await owner.readVaultUnlockSettings();
+    if (mounted && _unlockRead == read) {
+      setState(() => _unlockSettings = (epoch: read.epoch, value: value));
+    }
+  }
+
+  Future<void> _openUnlockMethod() => _push(
+    _UnlockMethodSettings(
+      controller: controller,
+      initial: _currentUnlockSettings,
+    ),
+  );
 
   Future<void> _push(Widget screen) async {
     if (!mounted || _pushing || controller.busy) return;
@@ -237,6 +287,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _Section(
               label: 'Security',
               children: [
+                _Row(
+                  icon: _currentUnlockSettings?.usesPassword == true
+                      ? VaultIcons.password
+                      : VaultIcons.pin,
+                  title: 'Unlock method',
+                  value: _currentUnlockSettings?.credentialLabel,
+                  identifier: VaultSemanticIds.settingsUnlockMethod,
+                  onPressed: controller.canManageWalletSecurity
+                      ? () => unawaited(_openUnlockMethod())
+                      : null,
+                ),
                 _Row(
                   icon: VaultIcons.airplane,
                   title: 'Offline check',
@@ -679,6 +740,102 @@ class _BoolRow extends StatelessWidget {
       ),
     );
   }
+}
+
+class _UnlockMethodSettings extends StatefulWidget {
+  const _UnlockMethodSettings({required this.controller, this.initial});
+
+  final AppController controller;
+  final VaultUnlockSettings? initial;
+
+  @override
+  State<_UnlockMethodSettings> createState() => _UnlockMethodSettingsState();
+}
+
+class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
+  late final int _epoch = widget.controller.walletPresentationEpoch;
+  late VaultUnlockSettings? _settings = widget.initial;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_refresh());
+    });
+  }
+
+  Future<void> _refresh() async {
+    final settings = await widget.controller.readVaultUnlockSettings();
+    if (mounted && _epoch == widget.controller.walletPresentationEpoch) {
+      setState(() => _settings = settings);
+    }
+  }
+
+  Future<void> _apply(Future<void> Function() action) async {
+    await action();
+    if (mounted) await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) {
+      final controller = widget.controller;
+      final settings = _epoch == controller.walletPresentationEpoch
+          ? _settings
+          : null;
+      final active = settings != null && controller.canManageWalletSecurity;
+      return StepScaffold(
+        title: 'Unlock method',
+        onBack: () => Navigator.of(context).pop(),
+        content: [
+          _Section(
+            children: [
+              _Row(
+                icon: settings?.usesPassword == true
+                    ? VaultIcons.password
+                    : VaultIcons.pin,
+                title: switch (settings?.usesPassword) {
+                  true => 'Change password',
+                  false => 'Change PIN',
+                  null => ShellCopy.changePasscode,
+                },
+                value: settings?.credentialLabel,
+                identifier: VaultSemanticIds.settingsChangePasscode,
+                onPressed: active
+                    ? () => unawaited(_apply(controller.changeVaultCredential))
+                    : null,
+              ),
+            ],
+          ),
+          const SizedBox(height: 26),
+          _Section(
+            label: 'Extra security',
+            children: [
+              _BoolRow(
+                icon: VaultIcons.shield,
+                title: settings?.biometricName ?? 'Biometrics',
+                detail: settings?.biometricAvailable == false
+                    ? 'No eligible biometric is enrolled on this device.'
+                    : 'An extra check after your PIN or password.',
+                identifier: VaultSemanticIds.settingsBiometrics,
+                value: settings?.biometricEnabled ?? false,
+                onChanged:
+                    active &&
+                        (settings.biometricAvailable ||
+                            settings.biometricEnabled)
+                    ? (_) =>
+                          unawaited(_apply(controller.configureVaultBiometrics))
+                    : null,
+              ),
+              if (controller.walletSecurityMessage case final message?)
+                _PreferenceNotice(text: AppCopy.message(message)),
+            ],
+          ),
+        ],
+      );
+    },
+  );
 }
 
 class _OfflineCheck extends StatelessWidget {

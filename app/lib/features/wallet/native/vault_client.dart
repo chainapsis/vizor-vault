@@ -201,6 +201,22 @@ enum PasscodeChangeOutcome { changed, cancelled }
 
 enum WalletAdditionResult { locked, full }
 
+final class VaultUnlockSettings {
+  const VaultUnlockSettings({
+    required this.usesPassword,
+    required this.biometricName,
+    required this.biometricEnabled,
+    required this.biometricAvailable,
+  });
+
+  final bool usesPassword;
+  final String biometricName;
+  final bool biometricEnabled;
+  final bool biometricAvailable;
+
+  String get credentialLabel => usesPassword ? 'Password' : 'PIN';
+}
+
 abstract interface class VaultClient {
   Future<void> verifyNetwork();
   Future<VaultInventory> inventory();
@@ -210,6 +226,8 @@ abstract interface class VaultClient {
   Future<WalletAdditionResult> beginWalletAddition();
   Future<PasscodeChangeOutcome> changePasscode(String id);
   Future<PasscodeChangeOutcome> cancelPasscodeChange(String id);
+  Future<VaultUnlockSettings> readUnlockSettings();
+  Future<void> configureBiometrics();
   Future<void> acknowledgeSetupInterruption();
 }
 
@@ -327,6 +345,69 @@ class PlatformVaultClient implements VaultClient {
   @override
   Future<PasscodeChangeOutcome> cancelPasscodeChange(String id) =>
       _passcodeAction('cancelVaultPasscodeChange', id);
+
+  @override
+  Future<VaultUnlockSettings> readUnlockSettings() async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'readVaultUnlockSettings',
+      );
+      if (result
+          case {
+            'version': final int version,
+            'method': final String method,
+            'biometricName': final String name,
+            'biometricEnabled': final bool enabled,
+            'biometricAvailable': final bool available,
+          }
+          when version == 1 &&
+              result.length == 5 &&
+              const {'pin', 'password'}.contains(method) &&
+              const {
+                'Face ID',
+                'Touch ID',
+                'Optic ID',
+                'Fingerprint',
+                'Biometrics',
+              }.contains(name)) {
+        return VaultUnlockSettings(
+          usesPassword: method == 'password',
+          biometricName: name,
+          biometricEnabled: enabled,
+          biometricAvailable: available,
+        );
+      }
+      throw const NativeFailure('invalid_vault_unlock_settings');
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (error) {
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.passphrase);
+    } catch (_) {
+      throw const NativeFailure('invalid_vault_unlock_settings');
+    }
+  }
+
+  @override
+  Future<void> configureBiometrics() async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'configureVaultBiometrics',
+      );
+      if (result == null ||
+          result.length != 2 ||
+          result['version'] is! int ||
+          result['version'] != 1 ||
+          !const {'configured', 'cancelled'}.contains(result['status'])) {
+        throw const NativeFailure('invalid_biometric_configuration_result');
+      }
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (error) {
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.passphrase);
+    } catch (_) {
+      throw const NativeFailure('invalid_biometric_configuration_result');
+    }
+  }
 
   Future<PasscodeChangeOutcome> _passcodeAction(
     String method,

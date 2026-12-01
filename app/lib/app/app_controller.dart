@@ -541,7 +541,8 @@ class AppController extends ChangeNotifier {
   bool _restartAfterBackground = false;
   bool get walletEntryBusy =>
       _privateOwner.isKind(PrivateOperationKind.walletLock) ||
-      _privateOwner.isKind(PrivateOperationKind.passcodeChange);
+      _privateOwner.isKind(PrivateOperationKind.passcodeChange) ||
+      _privateOwner.isKind(PrivateOperationKind.vaultBiometrics);
   final SignerNetworkClient _network;
   final RecoveryClient _recovery;
   final PhraseViewClient _phrase;
@@ -1441,6 +1442,86 @@ class AppController extends ChangeNotifier {
       !addresses.hasOwner &&
       !unified.busy;
 
+  AppMessage? walletSecurityMessage;
+
+  bool get canManageWalletSecurity =>
+      canManageWallet && section == AppSection.settings && !hasPassphraseWallet;
+
+  Future<VaultUnlockSettings?> readVaultUnlockSettings() async {
+    if (!canManageWalletSecurity) return null;
+    final epoch = walletPresentationEpoch;
+    final route = _state.stamp;
+    try {
+      final settings = await _vault.readUnlockSettings();
+      return canManageWalletSecurity &&
+              epoch == walletPresentationEpoch &&
+              route == _state.stamp
+          ? settings
+          : null;
+    } on NativeFailure {
+      return null;
+    }
+  }
+
+  Future<void> changeVaultCredential() => _configureWalletSecurity();
+
+  Future<void> configureVaultBiometrics() =>
+      _configureWalletSecurity(biometrics: true);
+
+  Future<void> _configureWalletSecurity({bool biometrics = false}) async {
+    if (!canManageWalletSecurity) return;
+    final lease = _beginOperation(
+      biometrics
+          ? PrivateOperationKind.vaultBiometrics
+          : PrivateOperationKind.passcodeChange,
+    );
+    if (lease == null) return;
+    final operationId = biometrics ? null : newPrivateOperationId();
+    final route = _state.stamp;
+    walletSecurityMessage = null;
+    notifyListeners();
+    bool isCurrent() =>
+        !_disposed && _operationIsCurrent(lease) && route == _state.stamp;
+    var outcome = PrivateCloseOutcome.released;
+    try {
+      if (operationId == null) {
+        await _vault.configureBiometrics();
+      } else {
+        PasscodeChangeOutcome change;
+        try {
+          change = await _vault.changePasscode(operationId);
+        } on NativeFailure catch (failure) {
+          if (NativeFailureInfo(failure).terminal) rethrow;
+          change = await _vault.cancelPasscodeChange(operationId);
+        }
+        if (isCurrent() && change == PasscodeChangeOutcome.changed) {
+          walletSecurityMessage = AppMessage.vaultCredentialChanged;
+          unawaited(_refreshWalletSummary());
+        }
+      }
+    } on NativeFailure catch (failure) {
+      final info = NativeFailureInfo(failure);
+      if (info.scope != NativeFaultScope.operation || !info.terminal) {
+        outcome = PrivateCloseOutcome.failed;
+        if (isCurrent()) {
+          _ownCustodyFault = CustodyFault.fromCode(
+            failure.code,
+            diagnostic: failure.diagnostic,
+          );
+          _entryInspectionFailure = _EntryInspectionFailure.fromNative(failure);
+          _dispatch(AppEvent.storageFault, from: route);
+        }
+      } else if (isCurrent() && !info.cancelled) {
+        walletSecurityMessage = biometrics
+            ? AppMessage.vaultBiometricsChangeFailed
+            : AppMessage.vaultCredentialChangeFailed;
+      }
+    } finally {
+      _settleOperation(lease, outcome);
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<void> lockWallet() => _lockAndEnterWallet();
   Future<void> addWallet({bool startCreate = false}) async {
     if (!canManageWallet) return;
@@ -1514,6 +1595,7 @@ class AppController extends ChangeNotifier {
     phraseMessage = null;
     passphraseMessage = null;
     retirementMessage = null;
+    walletSecurityMessage = null;
     recoveryMessage = null;
     _clearUnifiedScanFailure();
     section = AppSection.home;
@@ -2772,6 +2854,7 @@ class AppController extends ChangeNotifier {
         PrivateOperationKind.passphrase,
         PrivateOperationKind.retirement,
         PrivateOperationKind.passcodeChange,
+        PrivateOperationKind.vaultBiometrics,
       }.contains(_privateOwner.current?.kind);
 
   void _retireWalletForBackground() {

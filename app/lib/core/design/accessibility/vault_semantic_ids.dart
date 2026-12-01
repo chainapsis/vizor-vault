@@ -46,7 +46,9 @@ abstract final class VaultSemanticIds {
       'vault.settings.protection_details.recheck';
   static const settingsProtectionOpenSettings =
       'vault.settings.protection_details.open_settings';
+  static const settingsUnlockMethod = 'vault.settings.unlock_method';
   static const settingsChangePasscode = 'vault.settings.change_passcode';
+  static const settingsBiometrics = 'vault.settings.biometrics';
   static const settingsLockWallet = 'vault.settings.lock_wallet';
   static const settingsAddWallet = 'vault.settings.add_wallet';
   static const settingsThemeSystem = 'vault.settings.theme.system';
