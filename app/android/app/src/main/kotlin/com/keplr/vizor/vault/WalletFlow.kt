@@ -185,22 +185,35 @@ internal class AndroidWalletFlow(
                 }
             }
         }
+        var switchingCredential = false
+        lateinit var next: WalletCredentialOverlay
+        val switchCredential: (() -> Unit)? = if (kind == 1) {
+            {
+                if (overlay === next && !next.blocksUserBack && !terminal && !closing) {
+                    switchingCredential = true
+                    next.close()
+                }
+            }
+        } else null
         val completion: (Result<ByteArray?>) -> Unit = { result ->
             overlay = null
-            if (terminal) {
-                result.getOrNull()?.fill(0)
-            } else {
-                result.getOrNull()?.fill(0)
-                finish(result.map { Unit })
+            result.getOrNull()?.fill(0)
+            if (!terminal) {
+                if (switchingCredential && !closing &&
+                    (result.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED) {
+                    show(kind)
+                } else finish(result.map { Unit })
             }
         }
-        val next: WalletCredentialOverlay = when (method) {
+        next = when (method) {
             WalletCredentialMethod.PIN -> WalletPasscodeOverlay(
                 activity, screen, attempt, { done -> cancelWork(done) }, completion, walletName,
-                oldPasscodeAccepted = if (kind == 3) { { step = 4 } } else null)
+                oldPasscodeAccepted = if (kind == 3) { { step = 4 } } else null,
+                switchCredential = switchCredential)
             WalletCredentialMethod.PASSWORD -> WalletPasswordOverlay(
                 activity, screen, attempt, { done -> cancelWork(done) }, completion, walletName,
-                oldPasswordAccepted = if (kind == 3) { { step = 4 } } else null)
+                oldPasswordAccepted = if (kind == 3) { { step = 4 } } else null,
+                switchCredential = switchCredential)
         }
         overlay = next
         when (next) {

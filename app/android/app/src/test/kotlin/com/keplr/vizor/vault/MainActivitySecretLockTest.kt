@@ -264,6 +264,62 @@ class MainActivitySecretLockTest {
         }
     }
 
+    @Test fun lockedWalletFlowCanReturnToTheChooserFromEitherCredential() {
+        val f = Fixture()
+        var completions = 0
+        val flow = AndroidWalletFlow(f.activity, f.coordinator,
+            java.util.concurrent.Executor { it.run() }, 1) { completions++ }
+        val content = f.activity.findViewById<ViewGroup>(android.R.id.content)
+        fun drain() {
+            repeat(3) {
+                f.scheduler.drain()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+        }
+        try {
+            flow.present()
+            descendants(content).single { it.id == R.id.vault_native_recovery_primary }.performClick()
+            val pin = descendants(content).filterIsInstance<WalletPasscodeOverlay>().single()
+            descendants(pin).filterIsInstance<android.widget.Button>()
+                .single { it.text.toString() == "1" }.performClick()
+            val enteredPIN = WalletPasscodeOverlay::class.java.getDeclaredField("input")
+                .apply { isAccessible = true }.get(pin) as WalletPasscode
+            assertEquals(1, enteredPIN.count)
+            descendants(pin).filterIsInstance<android.widget.Button>()
+                .single { it.text.toString() == "Use a password" }.performClick()
+            drain()
+
+            assertEquals(0, completions)
+            assertEquals(0, enteredPIN.count)
+            assertNull(pin.parent)
+            val chooser = descendants(content).filterIsInstance<WalletCredentialChoiceOverlay>().single()
+            descendants(chooser).single {
+                it.contentDescription?.toString()?.startsWith("Password.") == true
+            }.performClick()
+            descendants(chooser).single { it.id == R.id.vault_native_recovery_primary }.performClick()
+            val password = descendants(content).filterIsInstance<WalletPasswordOverlay>().single()
+            val input = descendants(password).filterIsInstance<EditText>().single()
+            input.setText("PublicPass1!")
+            descendants(password).filterIsInstance<android.widget.Button>()
+                .single { it.text.toString() == "Use a 6-digit PIN" }.performClick()
+            drain()
+
+            assertEquals(0, completions)
+            assertEquals(0, input.text.length)
+            assertNull(password.parent)
+            val returnedChooser = descendants(content).filterIsInstance<WalletCredentialChoiceOverlay>().single()
+            descendants(returnedChooser).single {
+                it.id == R.id.vault_native_recovery_primary
+            }.performClick()
+            assertEquals(1, descendants(content).filterIsInstance<WalletPasscodeOverlay>().size)
+            assertEquals(0, completions)
+        } finally {
+            flow.close()
+            drain()
+        }
+        assertEquals(1, completions)
+    }
+
     @Test fun walletFlowExpiryConcealsTheRealPinBeforeAStalledWorkerCanDrain() {
         val f = Fixture()
         val gate = AndroidVaultStorageGate()
@@ -304,6 +360,10 @@ class MainActivitySecretLockTest {
             for (digit in 1..6) descendants(pin).filterIsInstance<android.widget.Button>()
                 .single { it.text.toString() == digit.toString() }.performClick()
             assertTrue(pin.blocksUserBack)
+            descendants(pin).filterIsInstance<android.widget.Button>()
+                .single { it.text.toString() == "Use a password" }.performClick()
+            assertEquals(content, pin.parent)
+            assertTrue(descendants(content).none { it is WalletCredentialChoiceOverlay })
             // Finish preparation, then deliberately leave the read queued behind a stalled worker.
             f.scheduler.workers.removeFirst()()
             while (f.scheduler.mains.isNotEmpty()) f.scheduler.mains.removeFirst()()
