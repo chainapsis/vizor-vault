@@ -31,11 +31,12 @@ final class PrivateOperationLease {
 final class PrivateOperationOwner {
   int _generation = 0;
   PrivateOperationLease? _current;
+  bool _cleanupFailed = false;
   PrivateOperationLease? get current => _current;
   bool get isIdle => _current == null;
 
   PrivateOperationLease? open(PrivateOperationKind kind) {
-    if (!isIdle) return null;
+    if (!isIdle || _cleanupFailed) return null;
     return _current = PrivateOperationLease._(kind, ++_generation);
   }
 
@@ -81,6 +82,10 @@ final class PrivateOperationOwner {
     // still native-owned and must use exact retirement before another action.
     lease._phase = PrivateOperationPhase.settled;
     _current = null;
+    if (outcome == PrivateCloseOutcome.failed) _cleanupFailed = true;
     return true;
   }
+
+  /// Call only when the controller clears its native cleanup fault.
+  void resetCleanupFailure() => _cleanupFailed = false;
 }

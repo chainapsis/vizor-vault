@@ -116,11 +116,12 @@ class PlatformPrivacyEventClient implements WalletSelectionEventClient {
           forAddition: call.method == 'walletAdditionRetired',
         );
         if (event == null) return null;
-        _walletSelectionsRetired.add(event);
+        final hasListener = _walletSelectionsRetired.hasListener;
+        if (hasListener) _walletSelectionsRetired.add(event);
         return {
           'version': 1,
           'epoch': event.epoch,
-          'rendered': await event.rendered,
+          'rendered': hasListener && await event.rendered,
         };
       }
       return null;

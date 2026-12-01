@@ -82,7 +82,7 @@ final class PlatformAccountDisplayNameClient
   @override
   Future<AccountDisplayName?> load() async {
     final reply = await _invoke('vaultPresentationRead', const {'version': 2});
-    final name = _parseReply(reply);
+    final name = _parseReply(reply, expectedSession: selectedSession);
     if (name == null) return null;
     return _parseName(name);
   }
@@ -137,7 +137,7 @@ final class PlatformAccountDisplayNameClient
     }
   }
 
-  String? _parseReply(Object? value) {
+  String? _parseReply(Object? value, {String? expectedSession}) {
     if (value is! Map ||
         value.length != 4 ||
         !value.keys.every(
@@ -159,7 +159,11 @@ final class PlatformAccountDisplayNameClient
     if (network != _currentNetwork) {
       throw const NativeFailure('vault_network_mismatch');
     }
-    WalletSelectionController.observe(value['session']);
+    final session = value['session'];
+    if (expectedSession != null && expectedSession != session) {
+      throw const NativeFailure('vault_inactive');
+    }
+    WalletSelectionController.observe(session);
     final name = value['accountName'];
     if (name != null && name is! String) {
       throw const NativeFailure('invalid_presentation_response');
