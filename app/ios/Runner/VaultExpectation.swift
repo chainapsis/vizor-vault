@@ -1,0 +1,866 @@
+import Darwin
+import CryptoKit
+import Foundation
+import Security
+
+enum IOSVaultPendingCreationState: UInt8 {
+  case prepared = 1
+  case authorized = 2
+}
+
+struct IOSVaultPendingCreation: Equatable {
+  static let transactionBytes = 32
+  let state: IOSVaultPendingCreationState
+  let network: IOSVaultNetwork
+  let transactionId: Data
+
+  init(state: IOSVaultPendingCreationState, network: IOSVaultNetwork, transactionId: Data) throws {
+    guard network == .mainnet, transactionId.count == Self.transactionBytes,
+          transactionId.contains(where: { $0 != 0 }) else { throw IOSVaultFailure.corrupt }
+    self.state = state; self.network = network; self.transactionId = transactionId
+  }
+}
+
+enum IOSVaultPendingCreationCodec {
+  private static let magic = Data([83, 69, 65, 76, 73, 79, 83, 67])
+  private static let version: UInt8 = 1
+  static let bytes = 80
+
+  static func encode(_ value: IOSVaultPendingCreation) -> Data {
+    var body = Data()
+    body.append(magic); body.append(version); body.append(value.state.rawValue)
+    body.append(3); body.append(UInt8(value.network.rawValue)); body.append(Data(repeating: 0, count: 4))
+    body.append(value.transactionId)
+    precondition(body.count == bytes - 32)
+    body.append(Data(SHA256.hash(data: body)))
+    return body
+  }
+
+  static func decode(_ value: Data) throws -> IOSVaultPendingCreation {
+    guard value.count == bytes, value.prefix(8) == magic, value[8] == version,
+          value[10] == 3, value[12..<16].allSatisfy({ $0 == 0 }),
+          Data(SHA256.hash(data: value.prefix(bytes - 32))) == value.suffix(32),
+          let state = IOSVaultPendingCreationState(rawValue: value[9]),
+          let network = IOSVaultNetwork(rawValue: UInt32(value[11]))
+    else { throw IOSVaultFailure.corrupt }
+    return try IOSVaultPendingCreation(state: state, network: network,
+      transactionId: Data(value[16..<48]))
+  }
+}
+
+/// The current installation marker binds its v3 custody to one network.
+enum IOSVaultExpectationForm: Equatable {
+  case bound(IOSVaultNetwork)
+}
+
+/// Public installation state only: no key, address or account identity.
+protocol IOSVaultExpectations {
+  /// True only for custody bound to this namespace’s network. Foreign current
+  /// custody throws a network failure and is never reported as absent.
+  func read() throws -> Bool
+  /// The exact recognised form, or nil when the marker is absent.
+  func readForm() throws -> IOSVaultExpectationForm?
+  func commitNew() throws
+  func removeVerified() throws
+  func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval
+  func readPendingCreation() throws -> IOSVaultPendingCreation?
+  func prepareCreation(_ network: IOSVaultNetwork) throws -> IOSVaultPendingCreation
+  func authorizeCreation(_ prepared: IOSVaultPendingCreation) throws -> IOSVaultPendingCreation
+  func deleteCreation(_ value: IOSVaultPendingCreation) throws
+  func recoverCreationJournal() throws -> IOSVaultPendingCreation?
+}
+
+extension IOSVaultExpectations {
+  func readForm() throws -> IOSVaultExpectationForm? {
+    try read() ? .bound(.mainnet) : nil
+  }
+  func recoverCreationJournal() throws -> IOSVaultPendingCreation? { try readPendingCreation() }
+}
+
+/// Maps a marker form to presence for one namespace network.
+enum IOSVaultExpectationBinding {
+  static func present(_ form: IOSVaultExpectationForm?, network: IOSVaultNetwork) throws -> Bool {
+    switch form {
+    case nil: return false
+    case .bound(network)?: return true
+    case .bound?: throw IOSVaultFailure.networkMismatch
+    }
+  }
+}
+
+/// Read-only preflight identity retained through native final confirmation.
+/// Implementations must verify the same directory and marker, or their explicit
+/// absence, before mutation. Preparation never creates storage.
+protocol IOSPreparedVaultExpectationRemoval: AnyObject {
+  /// The exact held marker form, or nil for a markerless current installation.
+  var form: IOSVaultExpectationForm? { get }
+  func requireCurrent() throws
+  func removeVerified() throws
+  func requireAbsent() throws
+  func close() throws
+}
+
+extension IOSPreparedVaultExpectationRemoval {
+  var form: IOSVaultExpectationForm? { .bound(.mainnet) }
+}
+
+#if DEBUG
+/// Simulator-only callers explicitly substitute protection observations.
+/// Backup exclusion and every filesystem operation remain real.
+protocol IOSVaultExpectationTestProtection {
+  func apply(_ url: URL) throws
+  func verify(_ url: URL) throws
+}
+#endif
+
+/// Serializes noninteractive inventory and creation across native queues.
+/// Protected Keychain retrieval and its authentication never run under this lock.
+enum IOSVaultStorage {
+  private static let lock = NSLock()
+  static func withLock<T>(_ body: () throws -> T) rethrows -> T {
+    lock.lock()
+    defer { lock.unlock() }
+    return try body()
+  }
+}
+
+enum IOSVaultExpectationCodec {
+  static let bytes = 16
+  /// Keep the current v3 metadata bytes unchanged: format 2, profile 3,
+  /// network, and zero reserved bytes. The filesystem name is also unchanged.
+  static func encode(_ network: IOSVaultNetwork) -> Data {
+    Data([83, 69, 65, 76, 69, 88, 80, 0, 0, 2, 3, UInt8(network.rawValue), 0, 0, 0, 0])
+  }
+  static func decode(_ value: Data) throws -> IOSVaultExpectationForm {
+    guard value == encode(.mainnet) else { throw IOSVaultFailure.corrupt }
+    return .bound(.mainnet)
+  }
+  /// Only the current network-bound marker is recognized.
+  static func validate(_ value: Data) throws { _ = try decode(value) }
+}
+
+/// Canonical current namespaces. Mainnet retains its existing paths.
+enum IOSVaultNamespace {
+  static func directory(_ root: URL, name: String) -> URL {
+    root.appendingPathComponent(name, isDirectory: true)
+  }
+}
+
+/// Fixed-target, no-replace publication. Inspection never prepares directories
+/// or repairs metadata. Callers serialize mutations through IOSVaultStorage.
+final class IOSFileVaultExpectations: IOSVaultExpectations {
+  let directory: URL
+  let network: IOSVaultNetwork = .mainnet
+  private var path: URL { directory.appendingPathComponent("vault.expected") }
+  private var pendingPath: URL { directory.appendingPathComponent("vault.creation.pending") }
+
+  init(directory: URL) { self.directory = directory }
+
+  #if DEBUG
+  private var testProtection: IOSVaultExpectationTestProtection?
+  var testBeforeRemoval: ((String) throws -> Void)?
+  convenience init(testDirectory: URL, testProtection: IOSVaultExpectationTestProtection) {
+    self.init(directory: testDirectory)
+    self.testProtection = testProtection
+  }
+  #endif
+
+  #if DEBUG
+  static func forApp() -> IOSFileVaultExpectations {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return IOSFileVaultExpectations(
+      directory: IOSVaultNamespace.directory(support, name: "vault-v1"))
+  }
+  #endif
+
+  private func openRead(_ url: URL) throws -> Int32? {
+    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else {
+      if errno == ENOENT { return nil }
+      throw errno == ELOOP || errno == ENOTDIR ? IOSVaultFailure.corrupt : .unavailable
+    }
+    return descriptor
+  }
+
+  private func verifySystemProtection(_ url: URL) throws {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
+      ?? (attributes[.protectionKey] as? String)
+    guard protection == FileProtectionType.complete.rawValue else { throw IOSVaultFailure.corrupt }
+  }
+
+  private func verifyAttributes(_ source: URL) throws {
+    do {
+      #if DEBUG
+      if let testProtection { try testProtection.verify(source) }
+      else { try verifySystemProtection(source) }
+      #else
+      try verifySystemProtection(source)
+      #endif
+      var url = source
+      url.removeAllCachedResourceValues()
+      guard try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
+      else { throw IOSVaultFailure.corrupt }
+    } catch let failure as IOSVaultFailure { throw failure }
+    catch { throw IOSVaultFailure.unavailable }
+  }
+
+  private func directoryPresent() throws -> Bool {
+    guard let descriptor = try openRead(directory) else { return false }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0 else { throw IOSVaultFailure.unavailable }
+    guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o077 == 0
+    else { throw IOSVaultFailure.corrupt }
+    try verifyAttributes(directory)
+    return true
+  }
+
+  func read() throws -> Bool {
+    try IOSVaultExpectationBinding.present(readForm(), network: network)
+  }
+
+  func readForm() throws -> IOSVaultExpectationForm? {
+    guard try directoryPresent() else { return nil }
+    guard let descriptor = try openRead(path) else { return nil }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0 else { throw IOSVaultFailure.unavailable }
+    guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(), info.st_nlink == 1,
+          info.st_mode & 0o077 == 0, info.st_size == IOSVaultExpectationCodec.bytes
+    else { throw IOSVaultFailure.corrupt }
+    try verifyAttributes(path)
+    var bytes = Data(count: IOSVaultExpectationCodec.bytes)
+    let count = bytes.withUnsafeMutableBytes { Darwin.pread(descriptor, $0.baseAddress, $0.count, 0) }
+    guard count == bytes.count else { throw IOSVaultFailure.corrupt }
+    return try IOSVaultExpectationCodec.decode(bytes)
+  }
+
+  private func protectAndExclude(_ source: URL) throws {
+    #if DEBUG
+    if let testProtection { try testProtection.apply(source) }
+    else { try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: source.path) }
+    #else
+    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: source.path)
+    #endif
+    var url = source
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try url.setResourceValues(values)
+    try verifyAttributes(url)
+  }
+
+  private func syncDirectory(_ url: URL) throws {
+    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+    guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, fsync(descriptor) == 0
+    else { throw IOSVaultFailure.storage }
+  }
+
+  private func prepareDirectory() throws {
+    if try !directoryPresent() {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+        attributes: [.protectionKey: FileProtectionType.complete, .posixPermissions: 0o700])
+      try protectAndExclude(directory)
+    }
+    guard try directoryPresent() else { throw IOSVaultFailure.storage }
+    try syncDirectory(directory.deletingLastPathComponent())
+    try syncDirectory(directory.deletingLastPathComponent().deletingLastPathComponent())
+  }
+
+  private struct OwnedTemporaryIdentity {
+    let name: String
+    let device: UInt64
+    let inode: UInt64
+    let size: Int64
+  }
+
+  /// Proves only an uncommitted app-private temporary inode. Protection may
+  /// still be absent when the process died immediately after O_EXCL creation;
+  /// the already verified private/protected parent, exact name, owner, mode and
+  /// single-link inode are the ownership boundary for retiring that file.
+  private func inspectOwnedTemporary(_ name: String, maximumBytes: Int) throws -> OwnedTemporaryIdentity {
+    guard let directoryDescriptor = try openRead(directory) else { throw IOSVaultFailure.storage }
+    defer { close(directoryDescriptor) }
+    var heldDirectory = stat(), namedDirectory = stat()
+    guard fstat(directoryDescriptor, &heldDirectory) == 0,
+          heldDirectory.st_mode & S_IFMT == S_IFDIR, heldDirectory.st_uid == getuid(),
+          heldDirectory.st_mode & 0o077 == 0,
+          lstat(directory.path, &namedDirectory) == 0,
+          heldDirectory.st_dev == namedDirectory.st_dev,
+          heldDirectory.st_ino == namedDirectory.st_ino else { throw IOSVaultFailure.storage }
+    let descriptor = openat(directoryDescriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+    defer { close(descriptor) }
+    var held = stat(), named = stat()
+    guard fstat(descriptor, &held) == 0, held.st_mode & S_IFMT == S_IFREG,
+          held.st_uid == getuid(), held.st_nlink == 1, held.st_mode & 0o077 == 0,
+          held.st_size >= 0, held.st_size <= maximumBytes,
+          fstatat(directoryDescriptor, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+          held.st_dev == named.st_dev, held.st_ino == named.st_ino else {
+      throw IOSVaultFailure.storage
+    }
+    return OwnedTemporaryIdentity(name: name, device: UInt64(held.st_dev), inode: UInt64(held.st_ino),
+      size: Int64(held.st_size))
+  }
+
+  private func removeOwnedTemporary(_ identity: OwnedTemporaryIdentity) throws {
+    guard let directoryDescriptor = try openRead(directory) else { throw IOSVaultFailure.storage }
+    defer { close(directoryDescriptor) }
+    let descriptor = openat(directoryDescriptor, identity.name,
+      O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+    defer { close(descriptor) }
+    var held = stat(), named = stat()
+    guard fstat(descriptor, &held) == 0, held.st_mode & S_IFMT == S_IFREG,
+          held.st_uid == getuid(), held.st_nlink == 1, held.st_mode & 0o077 == 0,
+          UInt64(held.st_dev) == identity.device, UInt64(held.st_ino) == identity.inode,
+          Int64(held.st_size) == identity.size,
+          fstatat(directoryDescriptor, identity.name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+          held.st_dev == named.st_dev, held.st_ino == named.st_ino,
+          unlinkat(directoryDescriptor, identity.name, 0) == 0 else {
+      throw IOSVaultFailure.storage
+    }
+    try syncDirectory(directory)
+  }
+
+  private func recoverMarkerTemporaries(_ names: [String], pending: IOSVaultPendingCreation?) throws {
+    let markerNames = names.filter { $0.hasPrefix(".creation-marker-") }
+    guard markerNames.count <= 256 else { throw IOSVaultFailure.storage }
+    guard !markerNames.isEmpty else { return }
+    let form = try readForm()
+    guard let pending, pending.state == .authorized, pending.network == network,
+          form == nil || form == .bound(network) else {
+      throw IOSVaultFailure.storage
+    }
+    var identities: [OwnedTemporaryIdentity] = []
+    identities.reserveCapacity(markerNames.count)
+    for name in markerNames {
+      guard name.hasSuffix(".tmp") else { throw IOSVaultFailure.storage }
+      let token = String(name.dropFirst(".creation-marker-".count).dropLast(".tmp".count))
+      guard let uuid = UUID(uuidString: token), uuid.uuidString == token else {
+        throw IOSVaultFailure.storage
+      }
+      identities.append(try inspectOwnedTemporary(name, maximumBytes: IOSVaultExpectationCodec.bytes))
+    }
+    // Validate the complete bounded set before mutating any name.
+    for identity in identities { try removeOwnedTemporary(identity) }
+  }
+
+  private func readPending(_ source: URL) throws -> IOSVaultPendingCreation? {
+    guard let descriptor = try openRead(source) else { return nil }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_uid == getuid(), info.st_nlink == 1, info.st_mode & 0o077 == 0,
+          info.st_size == IOSVaultPendingCreationCodec.bytes else { throw IOSVaultFailure.corrupt }
+    try verifyAttributes(source)
+    var current = stat()
+    guard lstat(source.path, &current) == 0, current.st_dev == info.st_dev,
+          current.st_ino == info.st_ino else { throw IOSVaultFailure.corrupt }
+    var bytes = Data(count: IOSVaultPendingCreationCodec.bytes)
+    guard bytes.withUnsafeMutableBytes({ Darwin.pread(descriptor, $0.baseAddress, $0.count, 0) }) == bytes.count
+    else { throw IOSVaultFailure.corrupt }
+    return try IOSVaultPendingCreationCodec.decode(bytes)
+  }
+
+  func readPendingCreation() throws -> IOSVaultPendingCreation? {
+    guard try directoryPresent() else { return nil }
+    return try readPending(pendingPath)
+  }
+
+  private func writeNew(_ value: IOSVaultPendingCreation, to temporary: URL) throws {
+    let descriptor = open(temporary.path,
+      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+    var info = stat()
+    var remove = true
+    defer { close(descriptor); if remove { _ = unlink(temporary.path) } }
+    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+          info.st_uid == getuid(), info.st_nlink == 1, info.st_mode & 0o077 == 0 else {
+      throw IOSVaultFailure.storage
+    }
+    try protectAndExclude(temporary)
+    var current = stat()
+    guard lstat(temporary.path, &current) == 0, current.st_dev == info.st_dev,
+          current.st_ino == info.st_ino else { throw IOSVaultFailure.storage }
+    let bytes = IOSVaultPendingCreationCodec.encode(value)
+    try bytes.withUnsafeBytes { source in
+      var offset = 0
+      while offset < source.count {
+        let count = Darwin.write(descriptor, source.baseAddress!.advanced(by: offset), source.count - offset)
+        guard count > 0 else { throw IOSVaultFailure.storage }
+        offset += count
+      }
+    }
+    guard fsync(descriptor) == 0 else { throw IOSVaultFailure.storage }
+    remove = false
+  }
+
+  func prepareCreation(_ network: IOSVaultNetwork) throws -> IOSVaultPendingCreation {
+    do {
+      guard try readPendingCreation() == nil, try readForm() == nil else { throw IOSVaultFailure.storage }
+      try prepareDirectory()
+      var id = Data(count: IOSVaultPendingCreation.transactionBytes)
+      guard id.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }) == errSecSuccess
+      else { throw IOSVaultFailure.storage }
+      let value = try IOSVaultPendingCreation(state: .prepared, network: network, transactionId: id)
+      let temporary = directory.appendingPathComponent(".creation-\(id.map { String(format: "%02x", $0) }.joined()).prepare.tmp")
+      try writeNew(value, to: temporary)
+      defer { _ = unlink(temporary.path) }
+      guard renamex_np(temporary.path, pendingPath.path, UInt32(RENAME_EXCL)) == 0 else {
+        throw IOSVaultFailure.storage
+      }
+      try syncDirectory(directory)
+      guard try readPendingCreation() == value else { throw IOSVaultFailure.storage }
+      return value
+    } catch { throw IOSVaultFailure.storage }
+  }
+
+  func authorizeCreation(_ prepared: IOSVaultPendingCreation) throws -> IOSVaultPendingCreation {
+    do {
+      guard prepared.state == .prepared, try readPendingCreation() == prepared else {
+        throw IOSVaultFailure.storage
+      }
+      let value = try IOSVaultPendingCreation(state: .authorized, network: prepared.network,
+        transactionId: prepared.transactionId)
+      let id = prepared.transactionId.map { String(format: "%02x", $0) }.joined()
+      let temporary = directory.appendingPathComponent(".creation-\(id).authorize.tmp")
+      try writeNew(value, to: temporary)
+      defer { _ = unlink(temporary.path) }
+      guard renameatx_np(AT_FDCWD, temporary.path, AT_FDCWD, pendingPath.path,
+                         UInt32(RENAME_SWAP)) == 0 else { throw IOSVaultFailure.storage }
+      // The swapped-out name must contain the exact PREPARED transaction.
+      guard try readPending(temporary) == prepared, unlink(temporary.path) == 0 else {
+        throw IOSVaultFailure.storage
+      }
+      try syncDirectory(directory)
+      guard try readPendingCreation() == value else { throw IOSVaultFailure.storage }
+      return value
+    } catch { throw IOSVaultFailure.storage }
+  }
+
+  func deleteCreation(_ value: IOSVaultPendingCreation) throws {
+    do {
+      guard try readPendingCreation() == value else { throw IOSVaultFailure.storage }
+      guard let directoryDescriptor = try openRead(directory),
+            let pendingDescriptor = try openRead(pendingPath) else { throw IOSVaultFailure.storage }
+      defer { close(pendingDescriptor); close(directoryDescriptor) }
+      var heldDirectory = stat(), namedDirectory = stat(), held = stat(), named = stat()
+      guard fstat(directoryDescriptor, &heldDirectory) == 0,
+            lstat(directory.path, &namedDirectory) == 0,
+            heldDirectory.st_dev == namedDirectory.st_dev, heldDirectory.st_ino == namedDirectory.st_ino,
+            fstat(pendingDescriptor, &held) == 0,
+            held.st_mode & S_IFMT == S_IFREG, held.st_uid == getuid(), held.st_nlink == 1,
+            held.st_mode & 0o077 == 0, held.st_size == IOSVaultPendingCreationCodec.bytes,
+            fstatat(directoryDescriptor, "vault.creation.pending", &named, AT_SYMLINK_NOFOLLOW) == 0,
+            held.st_dev == named.st_dev, held.st_ino == named.st_ino else { throw IOSVaultFailure.storage }
+      try verifyAttributes(directory); try verifyAttributes(pendingPath)
+      var bytes = Data(count: IOSVaultPendingCreationCodec.bytes)
+      guard bytes.withUnsafeMutableBytes({ Darwin.pread(pendingDescriptor, $0.baseAddress, $0.count, 0) }) == bytes.count,
+            try IOSVaultPendingCreationCodec.decode(bytes) == value else { throw IOSVaultFailure.storage }
+      guard fstatat(directoryDescriptor, "vault.creation.pending", &named, AT_SYMLINK_NOFOLLOW) == 0,
+            held.st_dev == named.st_dev, held.st_ino == named.st_ino,
+            unlinkat(directoryDescriptor, "vault.creation.pending", 0) == 0 else {
+        throw IOSVaultFailure.storage
+      }
+      try syncDirectory(directory)
+      guard fstatat(directoryDescriptor, "vault.creation.pending", &named, AT_SYMLINK_NOFOLLOW) != 0,
+            errno == ENOENT else { throw IOSVaultFailure.storage }
+    } catch { throw IOSVaultFailure.storage }
+  }
+
+  func recoverCreationJournal() throws -> IOSVaultPendingCreation? {
+    do {
+      guard try directoryPresent() else { return nil }
+      var names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+      guard names.count <= 512 else { throw IOSVaultFailure.storage }
+      let pending = try readPendingCreation()
+      try recoverMarkerTemporaries(names, pending: pending)
+      names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+      guard names.count <= 256 else { throw IOSVaultFailure.storage }
+      let creationNames = names.filter { $0.hasPrefix(".creation-") }
+      guard creationNames.count <= 1 else { throw IOSVaultFailure.storage }
+      guard let name = creationNames.first else { return pending }
+      let parts = name.split(separator: ".", omittingEmptySubsequences: true)
+      guard parts.count == 3, parts[0].hasPrefix("creation-"),
+            ["prepare", "authorize"].contains(String(parts[1])), parts[2] == "tmp" else {
+        throw IOSVaultFailure.storage
+      }
+      let id = String(parts[0].dropFirst("creation-".count))
+      guard id.count == IOSVaultPendingCreation.transactionBytes * 2,
+            id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+        throw IOSVaultFailure.storage
+      }
+      // A zero transaction identifier is never generated by this writer. Keep
+      // such a name as foreign rather than using its shape as ownership proof.
+      guard id.contains(where: { $0 != "0" }) else { throw IOSVaultFailure.storage }
+      let temporary = directory.appendingPathComponent(name)
+      guard let directoryDescriptor = try openRead(directory) else { throw IOSVaultFailure.storage }
+      defer { close(directoryDescriptor) }
+      var heldDirectory = stat(), namedDirectory = stat()
+      guard fstat(directoryDescriptor, &heldDirectory) == 0,
+            heldDirectory.st_mode & S_IFMT == S_IFDIR, heldDirectory.st_uid == getuid(),
+            heldDirectory.st_mode & 0o077 == 0,
+            lstat(directory.path, &namedDirectory) == 0,
+            heldDirectory.st_dev == namedDirectory.st_dev,
+            heldDirectory.st_ino == namedDirectory.st_ino else { throw IOSVaultFailure.storage }
+      let descriptor = openat(directoryDescriptor, name,
+        O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+      guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+      defer { close(descriptor) }
+      var held = stat(), named = stat()
+      guard fstat(descriptor, &held) == 0, held.st_mode & S_IFMT == S_IFREG,
+            held.st_uid == getuid(), held.st_nlink == 1, held.st_mode & 0o077 == 0,
+            held.st_size >= 0, held.st_size <= IOSVaultPendingCreationCodec.bytes,
+            fstatat(directoryDescriptor, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+            held.st_dev == named.st_dev, held.st_ino == named.st_ino else {
+        throw IOSVaultFailure.storage
+      }
+      let staged: IOSVaultPendingCreation?
+      if held.st_size == IOSVaultPendingCreationCodec.bytes {
+        var bytes = Data(count: IOSVaultPendingCreationCodec.bytes)
+        guard bytes.withUnsafeMutableBytes({ Darwin.pread(descriptor, $0.baseAddress, $0.count, 0) }) == bytes.count
+        else { throw IOSVaultFailure.storage }
+        staged = try? IOSVaultPendingCreationCodec.decode(bytes)
+      } else { staged = nil }
+
+      func requireCurrentTemporary() throws {
+        guard fstatat(directoryDescriptor, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+              held.st_dev == named.st_dev, held.st_ino == named.st_ino,
+              lstat(directory.path, &namedDirectory) == 0,
+              heldDirectory.st_dev == namedDirectory.st_dev,
+              heldDirectory.st_ino == namedDirectory.st_ino else {
+          throw IOSVaultFailure.storage
+        }
+      }
+      func removeCurrentTemporary() throws {
+        try requireCurrentTemporary()
+        guard unlinkat(directoryDescriptor, name, 0) == 0 else { throw IOSVaultFailure.storage }
+        try syncDirectory(directory)
+      }
+      let kind = String(parts[1])
+      switch (pending, kind, staged) {
+      // With no fixed journal, a prepare temporary never reached its only
+      // publication point. No Keychain mutation can have followed. Its exact
+      // transaction-shaped name plus the private parent and held safe inode
+      // are sufficient to retire even a short or corrupt pre-publication file.
+      case (nil, "prepare", _):
+        try removeCurrentTemporary()
+      // The fixed PREPARED journal proves the authorize swap and SecItemAdd
+      // have not happened. A partial authorize write is likewise noncustodial.
+      case (.some(let current), "authorize", nil) where current.state == .prepared &&
+        current.transactionId.map({ String(format: "%02x", $0) }).joined() == id:
+        try removeCurrentTemporary()
+      case (.some(let current), "authorize", .some(let next))
+        where current.state == .prepared && next.state == .authorized &&
+              current.network == next.network && current.transactionId == next.transactionId &&
+              current.transactionId.map({ String(format: "%02x", $0) }).joined() == id:
+        // A complete state transition may be published only with the same
+        // protection attributes required of the fixed journal.
+        try verifyAttributes(temporary)
+        try requireCurrentTemporary()
+        guard renameatx_np(directoryDescriptor, name, directoryDescriptor, "vault.creation.pending",
+                           UInt32(RENAME_SWAP)) == 0,
+              try readPending(temporary) == current, unlink(temporary.path) == 0 else {
+          throw IOSVaultFailure.storage
+        }
+        try syncDirectory(directory)
+      case (.some(let current), "authorize", .some(let previous))
+        where current.state == .authorized && previous.state == .prepared &&
+              current.network == previous.network && current.transactionId == previous.transactionId &&
+              current.transactionId.map({ String(format: "%02x", $0) }).joined() == id:
+        try verifyAttributes(temporary)
+        try removeCurrentTemporary()
+      default: throw IOSVaultFailure.storage
+      }
+      return try readPendingCreation()
+    } catch let failure as IOSVaultFailure { throw failure }
+    catch { throw IOSVaultFailure.storage }
+  }
+
+  func commitNew() throws {
+    do {
+      guard try readForm() == nil else { throw IOSVaultFailure.storage }
+      try prepareDirectory()
+      let temporary = directory.appendingPathComponent(".creation-marker-\(UUID().uuidString).tmp")
+      let descriptor = open(temporary.path,
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+      guard descriptor >= 0 else { throw IOSVaultFailure.storage }
+      defer { close(descriptor); _ = unlink(temporary.path) }
+      let bytes = IOSVaultExpectationCodec.encode(network)
+      try bytes.withUnsafeBytes { source in
+        var offset = 0
+        while offset < source.count {
+          let count = Darwin.write(descriptor, source.baseAddress!.advanced(by: offset), source.count - offset)
+          guard count > 0 else { throw IOSVaultFailure.storage }
+          offset += count
+        }
+      }
+      try protectAndExclude(temporary)
+      guard fsync(descriptor) == 0,
+            renamex_np(temporary.path, path.path, UInt32(RENAME_EXCL)) == 0
+      else { throw IOSVaultFailure.storage }
+      try syncDirectory(directory)
+      guard try readForm() == .bound(network) else { throw IOSVaultFailure.storage }
+      // Never delete a published marker or Keychain item after uncertainty.
+    } catch { throw IOSVaultFailure.storage }
+  }
+
+  /// Verify and unlink only the fixed, valid public marker from one held
+  /// directory. ENOENT alone proves absence; unknown I/O is never empty.
+  func removeVerified() throws {
+    let prepared = try prepareRemoval()
+    do {
+      try prepared.removeVerified()
+      try prepared.close()
+    } catch {
+      try? prepared.close()
+      throw IOSVaultFailure.storage
+    }
+  }
+
+  func prepareRemoval() throws -> IOSPreparedVaultExpectationRemoval {
+    #if DEBUG
+    try testBeforeRemoval?("open")
+    #endif
+    guard try readForm() != nil else {
+      let prepared = try PreparedAbsence(owner: self)
+      do { try prepared.requireCurrent(); return prepared }
+      catch { try? prepared.close(); throw IOSVaultFailure.storage }
+    }
+    guard try recoverCreationJournal() == nil else { throw IOSVaultFailure.storage }
+    guard let descriptor = try openRead(directory) else { throw IOSVaultFailure.storage }
+    var transferred = false
+    defer { if !transferred { Darwin.close(descriptor) } }
+    var held = stat()
+    guard fstat(descriptor, &held) == 0, held.st_mode & S_IFMT == S_IFDIR,
+          held.st_uid == getuid(), held.st_mode & 0o077 == 0
+    else { throw IOSVaultFailure.storage }
+    try verifyAttributes(directory)
+    let marker = openat(descriptor, "vault.expected", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard marker >= 0 else { throw IOSVaultFailure.storage }
+    defer { if !transferred { Darwin.close(marker) } }
+    var item = stat()
+    guard fstat(marker, &item) == 0, item.st_mode & S_IFMT == S_IFREG,
+          item.st_uid == getuid(), item.st_nlink == 1, item.st_mode & 0o077 == 0,
+          item.st_size == IOSVaultExpectationCodec.bytes
+    else { throw IOSVaultFailure.storage }
+    try verifyAttributes(path)
+    var bytes = Data(count: IOSVaultExpectationCodec.bytes)
+    let count = bytes.withUnsafeMutableBytes { Darwin.pread(marker, $0.baseAddress, $0.count, 0) }
+    guard count == bytes.count else { throw IOSVaultFailure.storage }
+    let form = try IOSVaultExpectationCodec.decode(bytes)
+    let prepared = Prepared(owner: self, directory: descriptor, marker: marker,
+      directoryIdentity: held, markerIdentity: item, form: form)
+    // The prepared object now owns both descriptors, including on recheck error.
+    transferred = true
+    do { try prepared.requireCurrent(); return prepared }
+    catch { try? prepared.close(); throw IOSVaultFailure.storage }
+  }
+
+  private final class Prepared: IOSPreparedVaultExpectationRemoval {
+    private let lock = NSRecursiveLock()
+    private let owner: IOSFileVaultExpectations
+    private let directory: Int32
+    private let marker: Int32
+    private let directoryIdentity: stat
+    private let markerIdentity: stat
+    let form: IOSVaultExpectationForm?
+    private var closed = false
+    private var removed = false
+
+    init(owner: IOSFileVaultExpectations, directory: Int32, marker: Int32,
+         directoryIdentity: stat, markerIdentity: stat, form: IOSVaultExpectationForm) {
+      self.owner = owner; self.directory = directory; self.marker = marker
+      self.directoryIdentity = directoryIdentity; self.markerIdentity = markerIdentity
+      self.form = form
+    }
+
+    deinit { try? close() }
+
+    private func synchronized<T>(_ body: () throws -> T) rethrows -> T {
+      lock.lock(); defer { lock.unlock() }
+      return try body()
+    }
+
+    private func requireDirectory() throws {
+      guard !closed else { throw IOSVaultFailure.storage }
+      var held = stat(), current = stat()
+      guard fstat(directory, &held) == 0,
+            held.st_mode & S_IFMT == S_IFDIR, held.st_uid == getuid(), held.st_mode & 0o077 == 0,
+            held.st_dev == directoryIdentity.st_dev, held.st_ino == directoryIdentity.st_ino,
+            lstat(owner.directory.path, &current) == 0,
+            current.st_dev == held.st_dev, current.st_ino == held.st_ino
+      else { throw IOSVaultFailure.storage }
+      try owner.verifyAttributes(owner.directory)
+      // Attribute APIs resolve paths. They cannot substitute a different inode
+      // for the already-open directory, even when that inode is also protected.
+      guard lstat(owner.directory.path, &current) == 0,
+            current.st_dev == held.st_dev, current.st_ino == held.st_ino
+      else { throw IOSVaultFailure.storage }
+    }
+
+    func requireCurrent() throws { try synchronized { try requireCurrentLocked() } }
+
+    private func requireCurrentLocked() throws {
+      try requireDirectory()
+      guard !removed else { throw IOSVaultFailure.storage }
+      var held = stat(), current = stat()
+      guard fstat(marker, &held) == 0,
+            held.st_mode & S_IFMT == S_IFREG, held.st_uid == getuid(), held.st_nlink == 1,
+            held.st_mode & 0o077 == 0, held.st_size == IOSVaultExpectationCodec.bytes,
+            held.st_dev == markerIdentity.st_dev, held.st_ino == markerIdentity.st_ino,
+            fstatat(directory, "vault.expected", &current, AT_SYMLINK_NOFOLLOW) == 0,
+            current.st_dev == held.st_dev, current.st_ino == held.st_ino
+      else { throw IOSVaultFailure.storage }
+      try owner.verifyAttributes(owner.path)
+      var bytes = Data(count: IOSVaultExpectationCodec.bytes)
+      let count = bytes.withUnsafeMutableBytes { Darwin.pread(marker, $0.baseAddress, $0.count, 0) }
+      guard count == bytes.count, try IOSVaultExpectationCodec.decode(bytes) == form else { throw IOSVaultFailure.storage }
+      guard fstatat(directory, "vault.expected", &current, AT_SYMLINK_NOFOLLOW) == 0,
+            current.st_dev == held.st_dev, current.st_ino == held.st_ino
+      else { throw IOSVaultFailure.storage }
+      try requireDirectory()
+    }
+
+    func removeVerified() throws { try synchronized { try removeVerifiedLocked() } }
+
+    private func removeVerifiedLocked() throws {
+      try requireCurrent()
+      #if DEBUG
+      try owner.testBeforeRemoval?("unlink")
+      #endif
+      try requireCurrent()
+      guard unlinkat(directory, "vault.expected", 0) == 0 else { throw IOSVaultFailure.storage }
+      removed = true
+      #if DEBUG
+      try owner.testBeforeRemoval?("sync")
+      #endif
+      guard fsync(directory) == 0 else { throw IOSVaultFailure.storage }
+      #if DEBUG
+      try owner.testBeforeRemoval?("absence")
+      #endif
+      try requireAbsent()
+      #if DEBUG
+      try owner.testBeforeRemoval?("directory")
+      #endif
+      try requireAbsent()
+    }
+
+    func requireAbsent() throws { try synchronized { try requireAbsentLocked() } }
+
+    private func requireAbsentLocked() throws {
+      try requireDirectory()
+      guard removed else { throw IOSVaultFailure.storage }
+      var current = stat()
+      let observation = fstatat(directory, "vault.expected", &current, AT_SYMLINK_NOFOLLOW)
+      guard observation == -1, errno == ENOENT else { throw IOSVaultFailure.storage }
+    }
+
+    func close() throws { try synchronized { try closeLocked() } }
+
+    private func closeLocked() throws {
+      guard !closed else { return }
+      closed = true
+      #if DEBUG
+      let cut = Result { try owner.testBeforeRemoval?("close") }
+      #endif
+      let markerClosed = Darwin.close(marker)
+      let directoryClosed = Darwin.close(directory)
+      guard markerClosed == 0, directoryClosed == 0 else { throw IOSVaultFailure.storage }
+      #if DEBUG
+      try cut.get()
+      #endif
+    }
+  }
+
+  /// Reinstallation can leave the current Keychain item without its app-owned
+  /// marker. Only explicit authenticated retirement uses this absence witness;
+  /// it grants no read, creation, adoption or marker-repair authority.
+  private final class PreparedAbsence: IOSPreparedVaultExpectationRemoval {
+    private let lock = NSRecursiveLock()
+    private let owner: IOSFileVaultExpectations
+    private let directory: Int32?
+    private let directoryIdentity: stat?
+    let form: IOSVaultExpectationForm? = nil
+    private var closed = false
+    private var removed = false
+
+    init(owner: IOSFileVaultExpectations) throws {
+      self.owner = owner
+      directory = try owner.openRead(owner.directory)
+      if let directory {
+        var held = stat()
+        guard fstat(directory, &held) == 0 else {
+          Darwin.close(directory); throw IOSVaultFailure.storage
+        }
+        directoryIdentity = held
+      } else { directoryIdentity = nil }
+    }
+
+    deinit { try? close() }
+
+    private func synchronized<T>(_ body: () throws -> T) rethrows -> T {
+      lock.lock(); defer { lock.unlock() }
+      return try body()
+    }
+
+    private func requireMissingMarker() throws {
+      guard !closed else { throw IOSVaultFailure.storage }
+      var current = stat()
+      guard let directory, let identity = directoryIdentity else {
+        guard lstat(owner.directory.path, &current) == -1, errno == ENOENT else {
+          throw IOSVaultFailure.storage
+        }
+        return
+      }
+      func requireDirectory() throws {
+        var held = stat(), named = stat()
+        guard fstat(directory, &held) == 0,
+              held.st_mode & S_IFMT == S_IFDIR, held.st_uid == getuid(), held.st_mode & 0o077 == 0,
+              held.st_dev == identity.st_dev, held.st_ino == identity.st_ino,
+              lstat(owner.directory.path, &named) == 0,
+              named.st_dev == held.st_dev, named.st_ino == held.st_ino else {
+          throw IOSVaultFailure.storage
+        }
+      }
+      try requireDirectory()
+      try owner.verifyAttributes(owner.directory)
+      try requireDirectory()
+      // Do not reconcile or delete a journal that appeared after preparation.
+      let names = try FileManager.default.contentsOfDirectory(atPath: owner.directory.path)
+      guard names.count <= 256,
+            !names.contains(where: {
+              $0 == "vault.creation.pending" || $0.hasPrefix(".creation-") || $0.hasPrefix(".expected-")
+            }),
+            fstatat(directory, "vault.expected", &current, AT_SYMLINK_NOFOLLOW) == -1,
+            errno == ENOENT else { throw IOSVaultFailure.storage }
+      try requireDirectory()
+    }
+
+    func requireCurrent() throws { try synchronized {
+      guard !removed else { throw IOSVaultFailure.storage }
+      try requireMissingMarker()
+    } }
+
+    func removeVerified() throws { try synchronized {
+      try requireCurrent()
+      removed = true
+      try requireAbsent()
+    } }
+
+    func requireAbsent() throws { try synchronized {
+      guard removed else { throw IOSVaultFailure.storage }
+      try requireMissingMarker()
+    } }
+
+    func close() throws { try synchronized {
+      guard !closed else { return }
+      closed = true
+      if let directory, Darwin.close(directory) != 0 { throw IOSVaultFailure.storage }
+    } }
+  }
+}
