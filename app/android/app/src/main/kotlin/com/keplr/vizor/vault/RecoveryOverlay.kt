@@ -495,13 +495,14 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun addRestoreHeader(review: Boolean, showSubtitle: Boolean = true) {
+        val entryTitle = R.string.native_recovery_restore_phrase_title
+        val reviewTitle = R.string.native_recovery_review_title
         fun title(text: Int) = NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
             setText(text)
             setTextColor(heading)
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            if (text == reviewTitle) breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED
         }
-        val entryTitle = R.string.native_recovery_restore_phrase_title
-        val reviewTitle = R.string.native_recovery_review_title
         // Measure both public titles so their natural wrapping cannot move the subtitle.
         val titleSlot = object : FrameLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
