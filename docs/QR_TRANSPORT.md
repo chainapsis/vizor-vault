@@ -511,7 +511,4 @@ The historical `account-display.json` adds only nullable `walletStartHeight`
 and changes its local `protocolVersion` from 1 to 2; its historical account QR
 frames are unchanged. Current presentation tests use the separate
 `account-display-current-mainnet.json` / `account-display-current-testnet.json`
-O+S+T fixtures. `wallet_start_provenance_test.dart` reconstructs the historical
-receipt from the active one and checks its exact published length and SHA-256,
-as well as the active receipt checksum. This preserves the publication record
-without treating its historical adapter hash as a current fixture hash.
+O+S+T fixtures.
