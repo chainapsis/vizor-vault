@@ -2962,6 +2962,8 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  #endif
+
   func testPublicCreateGridDesignCaptures() throws {
     let profiles: [(String, CGFloat, CGFloat, UIUserInterfaceStyle, UIContentSizeCategory)] = [
       ("393-light", 393, 852, .light, .large), ("393-dark", 393, 852, .dark, .large),
@@ -3007,10 +3009,26 @@ final class RecoveryTests: XCTestCase {
         }
         let masked = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
         XCTAssertEqual(masked.count, 24); XCTAssertTrue(masked.allSatisfy { $0.accessibilityValue == nil })
+        guard masked.count == 24,
+              Set(masked.compactMap(\.accessibilityIdentifier)) == Set((1...24).map(IOSNativeAccessibilityID.recoveryWord)),
+              masked.allSatisfy({ $0.accessibilityValue == nil }) else {
+          controller.close(); XCTFail("Masked public fixture did not match; no screenshot retained"); return
+        }
         let initial = XCTAttachment(data: ui!.captureVerifiedPublicFixture(), uniformTypeIdentifier: "public.png")
         initial.name = "native-create-masked-\(profile).png"; initial.lifetime = .keepAlways; add(initial)
         try ui!.click(IOSNativeCopy.showSetupWords)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.43))
+        // The separately required progression test checks timing; this catalog
+        // must capture only after every exact public fixture word is revealed.
+        let deadline = Date().addingTimeInterval(1.5)
+        while Date() < deadline {
+          let cells = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
+          if cells.count == 24 && cells.allSatisfy({ cell in
+            guard let role = cell.accessibilityIdentifier,
+                  let position = Int(role.split(separator: ".").last ?? "") else { return false }
+            return cell.accessibilityValue == (position == 24 ? "art" : "abandon")
+          }) { break }
+          RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
         guard capture("create-grid", range: 1...24) else { return }
         let scroll = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIScrollView }.first)
         scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentSize.height - scroll.bounds.height)), animated: false)
@@ -3028,6 +3046,7 @@ final class RecoveryTests: XCTestCase {
   }
 
 
+  #if VAULT_NATIVE_POLISH_CAPTURE
   func testPublicRestoreEnteredDesignCaptures() throws {
     for profile in NativePolishCapture.rulesProfiles {
       let shown = expectation(description: "public entered-word preview")
@@ -3053,6 +3072,8 @@ final class RecoveryTests: XCTestCase {
     }
   }
 
+  #endif
+
   func testPublicNativeRecoveryDesignCaptures() throws {
     let profiles: [(String, CGFloat, CGFloat, UIUserInterfaceStyle, UIContentSizeCategory)] = [
       ("390-light", 390, 844, .light, .large), ("390-dark", 390, 844, .dark, .large),
@@ -3062,10 +3083,11 @@ final class RecoveryTests: XCTestCase {
     for (profile, width, height, style, category) in profiles {
       let shown = expectation(description: profile + " restore shown")
       let done = expectation(description: profile + " restore cancelled")
+      let committer = ManualRecoveryCommitter()
       var ui: NativeRecoveryTestUI?
       try onMain {
         let controller = IOSRecoveryViewController(testMode: .restore,
-          committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
+          committer: committer, capture: { .safe }) { result in
             self.assertFailure(result, .cancelled); done.fulfill()
           }
         controller.overrideUserInterfaceStyle = style
@@ -3075,72 +3097,132 @@ final class RecoveryTests: XCTestCase {
       wait(for: [shown], timeout: 8)
       try onMain {
         let controller = ui!.controller
-        func capture(_ name: String) throws {
+        defer { ui!.hide() }
+        func capture(_ name: String, enteredCount: Int, prefix: String? = nil,
+                     finalWord: String? = nil, invalidChecksum: Bool = false,
+                     enteredPreview: Bool = false) throws -> Bool {
           controller.view.frame = CGRect(x: 0, y: 0, width: width, height: height)
           controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-          let descendants = NativeRecoveryTestUI.descendants(controller.view)
-          let cells = descendants.compactMap { $0 as? IOSSecretWordCell }
-          let completed = name == "all-entered" || name == "checksum-error"
-          XCTAssertEqual(cells.count, completed ? 1 : 0)
-          if completed {
-            let cell = try XCTUnwrap(cells.first)
-            XCTAssertEqual(cell.accessibilityIdentifier, IOSNativeAccessibilityID.recoveryWord(24))
-            XCTAssertEqual(cell.accessibilityValue, name == "checksum-error" ? "abandon" : "art")
-            XCTAssertFalse(descendants.contains { $0 is UITextField })
-            let status = name == "checksum-error" ? IOSNativeCopy.invalidRecoveryPhrase : "All 24 words entered."
-            XCTAssertTrue(descendants.compactMap { $0 as? UILabel }.contains { $0.text == status })
-            let action = try XCTUnwrap(descendants.compactMap { $0 as? UIButton }.first {
+          if prefix != nil && !enteredPreview {
+            // The index-only departing word is cosmetic; entry has no inline grid.
+            let deadline = Date().addingTimeInterval(1.5)
+            while NativeRecoveryTestUI.descendants(controller.view).contains(where: { $0 is IOSSecretWordCell }),
+                  Date() < deadline {
+              RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+          }
+          let views = NativeRecoveryTestUI.descendants(controller.view)
+          let cells = views.compactMap { $0 as? IOSSecretWordCell }
+          let inputs = views.compactMap { $0 as? UITextField }
+          let labels = views.compactMap { ($0 as? UILabel)?.text }
+          let progress = try XCTUnwrap(views.compactMap { $0 as? IOSNativeSetupProgress }.first)
+          XCTAssertEqual(progress.accessibilityLabel, "Step 3 of 3: Back up")
+          XCTAssertEqual(progress.fraction, IOSNativeSetupProgress.backupFraction(enteredCount), accuracy: 0.001)
+          XCTAssertNil(committer.token)
+          let noInlineGrid = !views.contains { $0 is IOSSecretWordGrid }
+          var valid = noInlineGrid && committer.token == nil &&
+            progress.accessibilityLabel == "Step 3 of 3: Back up" &&
+            abs(progress.fraction - IOSNativeSetupProgress.backupFraction(enteredCount)) <= 0.001
+          if enteredPreview {
+            let expectedIDs = Set((1...24).map(IOSNativeAccessibilityID.recoveryWord))
+            valid = valid && enteredCount == 23 && cells.count == 24 &&
+              Set(cells.compactMap(\.accessibilityIdentifier)) == expectedIDs &&
+              labels.contains(IOSNativeCopy.enteredRecoveryCount(enteredCount))
+            valid = valid && cells.allSatisfy { cell in
+              guard let row = cell.superview as? UIStackView else { return false }
+              return row.axis == .horizontal && row.arrangedSubviews.compactMap { $0 as? IOSSecretWordCell }.count == 2
+            }
+            for position in 1...24 {
+              let matches = cells.filter { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWord(position) }
+              valid = valid && matches.count == 1 &&
+                matches.first?.accessibilityValue == (position <= enteredCount ? "abandon" : nil)
+            }
+          } else if let finalWord {
+            let message = invalidChecksum ? IOSNativeCopy.invalidRecoveryPhrase : IOSNativeCopy.allWordsEntered
+            let action = invalidChecksum ? IOSNativeCopy.restartRestore : IOSNativeCopy.recoveryContinue
+            let primary = views.compactMap { $0 as? UIButton }.first {
               $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm
-            })
-            XCTAssertEqual(action.configuration?.title, name == "checksum-error" ? "Start over" : "Continue")
-            XCTAssertTrue(action.isEnabled)
+            }
+            valid = valid && enteredCount == 24 && inputs.isEmpty && cells.count == 1 &&
+              cells.first?.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryWord(24) &&
+              cells.first?.accessibilityValue == finalWord && labels.contains(message) &&
+              progress.accessibilityValue == message &&
+              (primary?.configuration?.title == action || primary?.currentTitle == action) && primary?.isEnabled == true
+          } else if let prefix {
+            valid = valid && cells.isEmpty && inputs.count == 1 && inputs.first?.isSecureTextEntry == true &&
+              inputs.first?.text == prefix && progress.accessibilityValue ==
+                IOSNativeCopy.wordEntryProgress(count: enteredCount, next: enteredCount + 1)
+          } else {
+            valid = false
+          }
+          guard valid else {
+            controller.close(); XCTFail("Public restore fixture did not match \(name); no screenshot retained"); return false
           }
           let attachment = XCTAttachment(data: ui!.capture(), uniformTypeIdentifier: "public.png")
           attachment.name = "native-restore-\(profile)-\(name).png"; attachment.lifetime = .keepAlways; add(attachment)
-          let grid = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? IOSSecretWordGrid }.first
-          XCTAssertNil(grid)
-          let scroll = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIScrollView }.first)
+          var scroll: UIScrollView?
+          if enteredPreview {
+            var ancestor = cells.first?.superview
+            while let view = ancestor {
+              if let candidate = view as? UIScrollView { scroll = candidate; break }
+              ancestor = view.superview
+            }
+          } else {
+            scroll = views.compactMap { $0 as? UIScrollView }.first
+          }
+          let surfaceScroll = try XCTUnwrap(scroll)
           let data = try JSONSerialization.data(withJSONObject: [
             "schema": "vault.native-word-grid-design.v1", "syntheticOnly": true,
-            "surface": name, "profile": profile, "width": width, "height": height,
-            "columns": grid?.columns ?? 0, "cells": cells.count,
-            "scrollContentHeight": scroll.contentSize.height, "scrollViewportHeight": scroll.bounds.height,
+            "surface": name, "surfaceRole": enteredPreview ? "read-only-entered-preview" : finalWord == nil ? "entry" : "completed-last-word",
+            "profile": profile, "width": width, "height": height,
+            "columns": enteredPreview ? 2 : 0, "cells": cells.count, "enteredWordCount": enteredCount,
+            "scrollContentHeight": surfaceScroll.contentSize.height, "scrollViewportHeight": surfaceScroll.bounds.height,
             "safeTop": controller.view.safeAreaInsets.top, "safeBottom": controller.view.safeAreaInsets.bottom,
             "keyboardIncluded": false, "protectedReadInvoked": false,
           ], options: [.sortedKeys])
           let metrics = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
           metrics.name = "native-restore-\(profile)-\(name).json"; metrics.lifetime = .keepAlways; add(metrics)
+          return true
         }
-        try capture("empty")
+        guard try capture("empty", enteredCount: 0, prefix: "") else { return }
         var input = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UITextField }.first)
         input.text = "zzzz"; input.sendActions(for: .editingChanged)
         XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)
         let inputError = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view)
           .compactMap { $0 as? IOSRecoveryInputErrorView }.first)
         XCTAssertFalse(inputError.isHidden)
-        try capture("invalid-word")
+        guard try capture("invalid-word", enteredCount: 0, prefix: "zzzz") else { return }
         input.text = "aban"; input.sendActions(for: .editingChanged)
         XCTAssertTrue(inputError.isHidden)
-        try capture("unique-prefix")
+        guard try capture("unique-prefix", enteredCount: 0, prefix: "aban") else { return }
         XCTAssertEqual(input.text, "aban")
         XCTAssertFalse(input.delegate?.textFieldShouldReturn?(input) ?? true)
         try ui!.typeAndSubmit("abandon"); try ui!.typeAndSubmit("abandon")
-        try capture("three-words")
+        guard try capture("three-words", enteredCount: 3, prefix: "") else { return }
         for _ in 0..<20 { try ui!.typeAndSubmit("abandon") }
-        try capture("before-word-24")
+        guard try capture("before-word-24", enteredCount: 23, prefix: "") else { return }
+        try ui!.click(IOSNativeCopy.viewEnteredRecoveryWords)
+        guard try capture("bad-vector-entered-preview", enteredCount: 23, enteredPreview: true) else { return }
+        try ui!.click(IOSNativeCopy.close)
         try ui!.typeAndSubmit("abandon")
+        guard try capture("bad-vector-all-entered", enteredCount: 24, finalWord: "abandon") else { return }
         try ui!.click("Continue")
-        try capture("checksum-error")
+        guard try capture("checksum-error", enteredCount: 24, finalWord: "abandon", invalidChecksum: true) else { return }
         try ui!.click("Start over")
-        for index in 1...24 { try ui!.typeAndSubmit(index == 24 ? "art" : "abandon") }
-        try capture("all-entered")
-        ui!.hide()
+        input = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UITextField }.first)
+        XCTAssertTrue(input.isSecureTextEntry); XCTAssertEqual(input.text, "")
+        guard try capture("restart-empty", enteredCount: 0, prefix: "") else { return }
+        for _ in 0..<23 { try ui!.typeAndSubmit("abandon") }
+        guard try capture("valid-before-word-24", enteredCount: 23, prefix: "") else { return }
+        try ui!.click(IOSNativeCopy.viewEnteredRecoveryWords)
+        guard try capture("valid-vector-entered-preview", enteredCount: 23, enteredPreview: true) else { return }
+        try ui!.click(IOSNativeCopy.close)
+        try ui!.typeAndSubmit("art")
+        guard try capture("all-entered", enteredCount: 24, finalWord: "art") else { return }
       }
       wait(for: [done], timeout: 8)
     }
   }
-
-  #endif
 
   func testCancelledExternalDisappearanceKeepsSecretsHiddenAndCompletesOnce() throws {
     let scene = try waitForForegroundScene()
