@@ -62,9 +62,9 @@ components:
   secondary-button: {backgroundColor: "{colors.surface-sunken}", textColor: "{colors.ink}"}
   secondary-button-pressed: {backgroundColor: "{colors.surface-pressed}", textColor: "{colors.ink}"}
   button-disabled: {backgroundColor: "{colors.surface-sunken}", textColor: "{colors.ink-secondary}"}
-  grouped-page: {backgroundColor: "{colors.page-grouped}"}
-  group-card: {backgroundColor: "{colors.card-raised}", rounded: "{rounded.raised}"}
-  settings-row-pressed: {backgroundColor: "{colors.card-raised-pressed}"}
+  grouped-page: {backgroundColor: "{colors.canvas}"}
+  group-card: {backgroundColor: "{colors.surface}", rounded: "{rounded.card}"}
+  settings-row-pressed: {backgroundColor: "{colors.surface-sunken}"}
   name-card: {backgroundColor: "{colors.dark-card}", textColor: "{colors.on-dark-card}"}
   result-positive: {backgroundColor: "{colors.ok-soft}", height: 72px, width: 72px}
   result-caution: {backgroundColor: "{colors.warn-soft}", height: 72px, width: 72px}
@@ -109,10 +109,10 @@ overlays and pages without an app bar.
 
 | Role | Dark value | Role | Dark value |
 | --- | --- | --- | --- |
-| Canvas | `#1B1F1F` | Grouped page | `#1B1F1F` |
-| Surface | `#232828` | Raised card | `#232828` |
+| Canvas | `#1B1F1F` | Grouped page (canvas) | `#1B1F1F` |
+| Surface | `#232828` | Group card (surface) | `#232828` |
 | Sunken surface | `#2D3232` | Pressed surface | `#393E3E` |
-| Primary ink | `#FFFFFF` | Pressed raised card | `#393E3E` |
+| Primary ink | `#FFFFFF` | Pressed Settings row (sunken surface) | `#2D3232` |
 | Secondary ink | `#A3A4A4` | Tertiary ink | `#858686` |
 | Hairline | `#2D3232` | Dark card | `#393E3E` |
 | On dark card | `#F7F7F7` | Primary action | `#F7F7F7` |
@@ -121,6 +121,12 @@ overlays and pages without an app bar.
 | Positive | `#3BD38B` | Soft positive | `#0DC87D26` |
 | Caution | `#CD9F64` | Soft caution | `#36251A` |
 | Danger | `#C06ECE` | Soft danger | `#2F133A` |
+
+Use the canvas for the launch surface on both platforms (`#F7F7F7` in light
+appearance and `#1B1F1F` in dark). iOS uses `VaultLaunchGround` in the launch
+storyboard. Android uses `vault_launch_ground` for the launch drawable, the
+Android 12+ system splash background and the window behind Flutter. The
+Android adaptive launcher icon uses a fixed `#151515` background behind its mark.
 
 ## Typography
 
@@ -163,8 +169,8 @@ Dark surfaces use the raised fill for separation.
 
 ## Shapes
 
-Use continuous corners on shared cards and wells. Cards use 22 points, raised
-cards 24, rows 16 and chips 10. Main actions use capsules. A round Back or
+Use continuous corners on shared cards and wells. Cards use 24 points, rows
+16 and chips 10. Main actions use capsules. A round Back or
 Close is 40 points inside a 48-point target. Grouped lists use 0.5-point
 hairlines inset from the leading content. The outlined input uses a 16-point
 radius and a 3-point stroke.
