@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/features/home/native/wallet_onboarding_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_progress.dart';
@@ -15,27 +14,6 @@ import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
-
-class _Reminder implements WalletOnboardingClient {
-  final actions = <OnboardingReminderAction>[];
-  var pending = false;
-
-  @override
-  Future<bool> update(
-    OnboardingReminderAction action, {
-    required String session,
-  }) async {
-    expect(session, '0500000000000000');
-    actions.add(action);
-    switch (action) {
-      case OnboardingReminderAction.signed:
-        pending = false;
-      case OnboardingReminderAction.read:
-        break;
-    }
-    return pending;
-  }
-}
 
 void main() {
   setUpAll(loadCaptureFonts);
@@ -71,14 +49,12 @@ void main() {
           final vault = MemoryVaultService();
           final recovery = RecordingRecoveryService();
           final account = RecordingAccountService();
-          final reminder = _Reminder();
           final controller = AppController(
             signer,
             vaultService: vault,
             recoveryService: recovery,
             passphraseService: PassphraseFake(),
             accountService: account,
-            onboardingService: reminder,
           );
           addTearDown(() async {
             await tester.pumpWidget(const SizedBox.shrink());
@@ -135,14 +111,11 @@ void main() {
             findsNothing,
           );
           expect(find.text('Name your vault'), findsNothing);
-          expect(reminder.actions, everyElement(OnboardingReminderAction.read));
           expect(find.byType(HomeScreen), findsOneWidget);
           expect(controller.homeWalletName, 'Vault 1');
           expect(find.byType(StepProgress), findsNothing);
-          expect(
-            vaultControl(VaultSemanticIds.homeConnectionReminder),
-            findsNothing,
-          );
+          expect(controller.selectedWalletNumber, 1);
+          expect(controller.savedWalletCount, 1);
           if (viewport.textScale == 1) {
             final canvas = tester.getRect(find.byType(Scaffold));
             for (final label in ['Connect Vizor Wallet', 'My address']) {

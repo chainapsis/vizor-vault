@@ -67,7 +67,6 @@ abstract final class VaultSemanticIds {
   static const homeIgnoreConnectionWarning =
       'vault.home.ignore_connection_warning';
   static const homeCheckReceiveAddress = 'vault.home.check_receive_address';
-  static const homeConnectionReminder = 'vault.home.connection_reminder';
   static const homeShowMyAddress = 'vault.home.show_my_address';
   static const screenReceiveAddress = 'vault.screen.receive_address';
   static const receiveAddressRotate = 'vault.receive_address.rotate';

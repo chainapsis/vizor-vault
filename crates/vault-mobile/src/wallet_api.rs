@@ -1115,21 +1115,6 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let summary = selection::selected_wallet_summary(f[6])?;
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &summary))
         }
-        20 => {
-            if f[6].len() != 8 || f[7].len() != 1 || f.iter().take(6).any(|field| !field.is_empty())
-            {
-                return Err(MultiWalletError::InvalidInput);
-            }
-            let reminder = selection::onboarding_reminder(f[6], f[7][0])?;
-            Ok(response(
-                OK,
-                0,
-                EMPTY_TOKEN,
-                &[],
-                &[],
-                &[u8::from(reminder)],
-            ))
-        }
         19 => {
             if f[6].len() != 8
                 || f.iter()

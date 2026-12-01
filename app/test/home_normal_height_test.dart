@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
-import 'package:vizor_vault/features/home/widgets/home_presentation.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -17,88 +16,80 @@ void main() {
     await loadIosCaptureFonts();
   });
   for (final brightness in Brightness.values) {
-    for (final reminder in [false, true]) {
-      testWidgets(
-        'Home fits both tiles with an ignored connection and reminder=$reminder $brightness',
-        (tester) async {
-          const size = Size(393, 852);
-          const padding = EdgeInsets.only(top: 47, bottom: 34);
-          final viewport = (
-            name: '393-${brightness.name}',
-            size: size,
-            textScale: 1.0,
-            brightness: brightness,
-          );
-          configureCaptureViewport(
-            tester,
-            viewport,
-            safeArea: true,
-            devicePixelRatio: 3,
-          );
-          final boundary = GlobalKey();
-          var connections = 0;
-          var addresses = 0;
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(brightness),
-              home: RepaintBoundary(
-                key: boundary,
-                child: Scaffold(
-                  body: HomeContent(
-                    name: 'Vault 1',
-                    avatar: const SizedBox.shrink(),
-                    onSettings: () {},
-                    onScan: () {},
-                    onConnect: () => connections++,
-                    onAddress: () => addresses++,
-                    warning: () {},
-                    admittedWithRisk: true,
-                    hasNetworkPath: true,
-                    reminder: reminder
-                        ? HomeConnectionReminder(onConnect: () {})
-                        : null,
-                  ),
-                ),
+    testWidgets('Home fits both tiles with an ignored connection $brightness', (
+      tester,
+    ) async {
+      const size = Size(393, 852);
+      const padding = EdgeInsets.only(top: 47, bottom: 34);
+      final viewport = (
+        name: '393-${brightness.name}',
+        size: size,
+        textScale: 1.0,
+        brightness: brightness,
+      );
+      configureCaptureViewport(
+        tester,
+        viewport,
+        safeArea: true,
+        devicePixelRatio: 3,
+      );
+      final boundary = GlobalKey();
+      var connections = 0;
+      var addresses = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(brightness),
+          home: RepaintBoundary(
+            key: boundary,
+            child: Scaffold(
+              body: HomeContent(
+                name: 'Vault 1',
+                avatar: const SizedBox.shrink(),
+                onSettings: () {},
+                onScan: () {},
+                onConnect: () => connections++,
+                onAddress: () => addresses++,
+                warning: () {},
+                admittedWithRisk: true,
+                hasNetworkPath: true,
               ),
             ),
-          );
-          await tester.pumpAndSettle();
-          expect(find.text('Testnet'), findsNothing);
-          expect(
-            vaultControl(VaultSemanticIds.homeConnectionNotice),
-            findsOneWidget,
-          );
-          for (final id in [
-            VaultSemanticIds.homeConnectWallet,
-            VaultSemanticIds.homeShowMyAddress,
-          ]) {
-            final tile = vaultControl(id);
-            expect(
-              tester.getRect(tile).bottom,
-              lessThanOrEqualTo(size.height - padding.bottom),
-            );
-            expect(tile.hitTestable(), findsOneWidget);
-            await tester.tap(tile);
-          }
-          expect(connections, 1);
-          expect(addresses, 1);
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario: reminder
-                ? 'pilot-home-testnet-ignored-connection-reminder'
-                : 'pilot-home-testnet-ignored-connection',
-            viewport: viewport,
-            primaryControls: const [
-              'Scan request',
-              'Connect Vizor Wallet',
-              'My address',
-            ],
-            devicePixelRatio: 3,
-          );
-        },
+          ),
+        ),
       );
-    }
+      await tester.pumpAndSettle();
+      expect(find.text('Testnet'), findsNothing);
+      expect(
+        vaultControl(VaultSemanticIds.homeConnectionNotice),
+        findsOneWidget,
+      );
+      for (final id in [
+        VaultSemanticIds.homeConnectWallet,
+        VaultSemanticIds.homeShowMyAddress,
+      ]) {
+        final tile = vaultControl(id);
+        expect(
+          tester.getRect(tile).bottom,
+          lessThanOrEqualTo(size.height - padding.bottom),
+        );
+        expect(tile.hitTestable(), findsOneWidget);
+        await tester.tap(tile);
+      }
+      expect(connections, 1);
+      expect(addresses, 1);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'home-ignored-connection',
+        viewport: viewport,
+        primaryControls: const [
+          'Scan request',
+          'Connect Vizor Wallet',
+          'My address',
+        ],
+        devicePixelRatio: 3,
+      );
+    });
   }
   for (final size in const [
     Size(360, 800),

@@ -623,37 +623,6 @@ pub(crate) fn selected_wallet_summary(expected: &[u8]) -> Result<[u8; 2], MultiW
     Ok([wallet.selection().slot() + 1, wallet.occupied_count()])
 }
 
-pub(crate) fn onboarding_reminder(expected: &[u8], change: u8) -> Result<bool, MultiWalletError> {
-    let mut owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
-    if expected != owner.wallet_epoch.to_le_bytes()
-        || selection_mutation_pending(&owner)
-        || owner.active_hidden.is_some()
-    {
-        return Err(MultiWalletError::StaleSelection);
-    }
-    let wallet = owner
-        .wallet
-        .as_ref()
-        .ok_or(MultiWalletError::StaleSelection)?;
-    let selection = wallet.selection();
-    let slot = owner
-        .onboarding_reminders
-        .get_mut(usize::from(selection.slot()))
-        .ok_or(MultiWalletError::InvalidDocument)?;
-    let binding = OnboardingReminderKey {
-        store: selection.store_id(),
-        wallet: selection.wallet_id(),
-    };
-    match change {
-        0 => {}
-        1 => *slot = Some(binding),
-        2 if *slot == Some(binding) => *slot = None,
-        2 => {}
-        _ => return Err(MultiWalletError::InvalidInput),
-    }
-    Ok(*slot == Some(binding))
-}
-
 pub(crate) fn begin_presentation_action(expected: &[u8]) -> Result<WalletAction, MultiWalletError> {
     let action = begin_action().map_err(|_| MultiWalletError::StaleSelection)?;
     if expected != action.epoch.to_le_bytes() {
@@ -900,7 +869,7 @@ mod tests {
         opened
     }
     #[test]
-    fn onboarding_reminder_is_bound_to_the_selected_wallet_across_lock() {
+    fn selected_wallet_summary_is_bound_to_the_selected_wallet_across_lock() {
         let _serial = crate::global_c_abi_test_guard();
         let (root, mut doc, mut budget) = fixture();
         let mut select = |digits: &[u8], time: u64| {
@@ -914,21 +883,15 @@ mod tests {
         };
         let first = select(b"123456", 2);
         assert_eq!(selected_wallet_summary(&first), Ok([1, 2]));
-        assert!(!onboarding_reminder(&first, 0).unwrap());
-        assert!(onboarding_reminder(&first, 1).unwrap());
         assert_eq!(lock(), VaultNativeStatus::Ok);
-        assert!(onboarding_reminder(&first, 2).is_err());
         let other = select(b"234567", 3);
         assert_eq!(selected_wallet_summary(&other), Ok([2, 2]));
         assert!(selected_wallet_summary(&first).is_err());
-        assert!(!onboarding_reminder(&other, 0).unwrap());
-        assert!(!onboarding_reminder(&other, 2).unwrap());
         assert_eq!(lock(), VaultNativeStatus::Ok);
         let reopened = select(b"123456", 4);
         assert_ne!(first, reopened);
-        assert!(onboarding_reminder(&reopened, 0).unwrap());
-        assert!(!onboarding_reminder(&reopened, 2).unwrap());
-        assert!(!onboarding_reminder(&reopened, 0).unwrap());
+        assert_eq!(selected_wallet_summary(&reopened), Ok([1, 2]));
+        assert!(selected_wallet_summary(&other).is_err());
         assert_eq!(lock(), VaultNativeStatus::Ok);
     }
 

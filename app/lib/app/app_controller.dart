@@ -11,7 +11,6 @@ import '../features/account/native/account_client.dart';
 import '../features/wallet/state/account_display_name_controller.dart';
 import '../features/wallet/native/account_avatar_client.dart';
 import '../core/wallet/wallet_selection_controller.dart';
-import '../features/home/native/wallet_onboarding_client.dart';
 import '../features/wallet/state/account_avatar_controller.dart';
 import '../features/address_check/native/address_check_client.dart';
 import '../features/scanning/native/camera_permission_client.dart';
@@ -271,7 +270,6 @@ class AppController extends ChangeNotifier {
     PassphraseClient? passphraseService,
     RetirementClient? retirementService,
     AccountClient? accountService,
-    WalletOnboardingClient? onboardingService,
     AccountDisplayNameClient? accountDisplayNameStore,
     AccountAvatarClient? accountAvatarStore,
     SetupMetadataClient? setupMetadataService,
@@ -299,8 +297,6 @@ class AppController extends ChangeNotifier {
        _passphrase = passphraseService ?? PlatformPassphraseClient(),
        _retirement = retirementService ?? PlatformRetirementClient(),
        _account = accountService ?? PlatformAccountClient(),
-       _onboarding =
-           onboardingService ?? const PlatformWalletOnboardingClient(),
        _setupMetadata = setupMetadataService,
        _waitForHiddenFrame = waitForHiddenFrame ?? Future<void>.value,
        _accountNow = accountNow ?? _newAccountClock(),
@@ -499,11 +495,6 @@ class AppController extends ChangeNotifier {
 
   bool _setupIntroductionPending = false;
   bool get setupIntroductionPending => _setupIntroductionPending;
-  bool _connectionReminder = false;
-  bool get showConnectionReminder =>
-      _connectionReminder && !hasPassphraseWallet;
-  int _reminderRevision = 0;
-  String? _reminderSession;
   ({int number, int count})? _walletSummary;
   int? get selectedWalletNumber => _walletSummary?.number;
   int? get savedWalletCount => _walletSummary?.count;
@@ -569,7 +560,6 @@ class AppController extends ChangeNotifier {
   int _walletContextEpoch = 0;
   final RetirementClient _retirement;
   final AccountClient _account;
-  final WalletOnboardingClient _onboarding;
   final SetupMetadataClient? _setupMetadata;
   final Future<void> Function() _waitForHiddenFrame;
   final Duration Function() _accountNow;
@@ -945,7 +935,6 @@ class AppController extends ChangeNotifier {
   var _active = true;
   bool _backgrounded = false;
   int _seenSigningReadSerial = 0;
-  int _seenFreshResponseSerial = 0;
   Completer<void>? _resume;
   RecoveryProfile? _expectedCreatedProfile;
   int _setupCompletionSerial = 0;
@@ -1494,10 +1483,7 @@ class AppController extends ChangeNotifier {
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
     _preparationSettingsVisit = null;
-    _connectionReminder = false;
-    _reminderSession = null;
     _walletSummary = null;
-    ++_reminderRevision;
     _additionWelcome = false;
     if (!forAddition) {
       ++_additionIntentEpoch;
@@ -2013,7 +1999,7 @@ class AppController extends ChangeNotifier {
     var presentationLoaded = true;
     if (hasLockedVault && stage == AppStage.shell) {
       presentationLoaded = await _loadPresentationForVerifiedVault();
-      unawaited(_refreshConnectionReminder());
+      unawaited(_refreshWalletSummary());
     }
     if (_disposed || !_active || epoch != _inventoryEpoch) {
       return _InventoryReadOutcome.stale;
@@ -3840,35 +3826,11 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _refreshConnectionReminder() async {
+  Future<void> _refreshWalletSummary() async {
     final epoch = walletPresentationEpoch;
-    final revision = _reminderRevision;
     if (!hasViewingContext || hasPassphraseWallet) return;
     try {
       final session = await WalletSelectionController.capture();
-      unawaited(_readWalletSummary(session, epoch));
-      final pending = await _onboarding.update(
-        OnboardingReminderAction.read,
-        session: session,
-      );
-      if (!_disposed &&
-          _active &&
-          epoch == walletPresentationEpoch &&
-          session == WalletSelectionController.latest &&
-          revision == _reminderRevision) {
-        _reminderSession = session;
-        if (_connectionReminder != pending) {
-          _connectionReminder = pending;
-          notifyListeners();
-        }
-      }
-    } catch (_) {
-      // The reminder is local guidance. A missing observation never grants access.
-    }
-  }
-
-  Future<void> _readWalletSummary(String session, int epoch) async {
-    try {
       final summary = await WalletSelectionController.readSummary(session);
       if (!_disposed &&
           _active &&
@@ -3881,29 +3843,6 @@ class AppController extends ChangeNotifier {
       }
     } catch (_) {
       // An unread summary never invents an ordinal or enables setup.
-    }
-  }
-
-  void _completeConnectionReminder() {
-    final session = _reminderSession;
-    if (!showConnectionReminder ||
-        session == null ||
-        session != WalletSelectionController.latest) {
-      return;
-    }
-    _connectionReminder = false;
-    ++_reminderRevision;
-    unawaited(_clearNativeConnectionReminder(session));
-  }
-
-  Future<void> _clearNativeConnectionReminder(String session) async {
-    try {
-      await _onboarding.update(
-        OnboardingReminderAction.signed,
-        session: session,
-      );
-    } catch (_) {
-      // A completed signature remains valid even if local guidance cannot update.
     }
   }
 
@@ -4149,12 +4088,6 @@ class AppController extends ChangeNotifier {
 
   void _forwardSignerChange() {
     if (_disposed) return;
-    if (_seenFreshResponseSerial != requests.freshResponseSerial) {
-      _seenFreshResponseSerial = requests.freshResponseSerial;
-      if (_active && stage == AppStage.requestReview) {
-        _completeConnectionReminder();
-      }
-    }
     if (_seenSigningReadSerial != requests.protectedReadSerial) {
       _seenSigningReadSerial = requests.protectedReadSerial;
       _pendingInventory ??= (

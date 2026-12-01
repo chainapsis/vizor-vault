@@ -82,8 +82,6 @@ abstract final class ScreenCopy {
   static const connectSetupDetail =
       'Vizor Vault signs. Vizor sees your balance and sends. Connect them once.';
   static const later = 'Later';
-  static const getStarted = 'Get started';
-  static const signYourFirstTransaction = 'Sign your first transaction';
   static const connectVizorWallet = 'Connect Vizor Wallet';
   static const readyShowMyQr = "I'm ready, show my QR code";
   static const connectStepWalletOne = '1 Vizor Wallet';

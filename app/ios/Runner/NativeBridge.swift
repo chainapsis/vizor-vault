@@ -2983,17 +2983,6 @@ final class NativeBridge {
       } catch {
         result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now."))
       }
-    case "walletOnboardingReminder":
-      guard lifecycleGate.ticketIfActive() != nil,
-            let (session, action) = IOSPresentationRequest.onboarding(call.arguments) else {
-        result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now.")); return
-      }
-      do {
-        let pending = try multiWallet.onboardingReminder(session: session, action: action)
-        result(["version": 2, "pending": pending])
-      } catch {
-        result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now."))
-      }
     case "walletSelectionSession":
       guard IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet selection session request.")); return

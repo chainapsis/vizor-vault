@@ -1675,15 +1675,6 @@ final class AppFlowUITests: XCTestCase {
     // product recovery UI. No Root64 bytes or ciphertext are injected.
     restoreFixture()
     waitForLockedHome()
-    reveal(identifier: "vault.home.connection_reminder")
-    XCTAssertTrue(element(identifier: "vault.home.connection_reminder").exists)
-    recordDesignScreen("later-home-reminder")
-    openSettings()
-    tap(identifier: "vault.settings.lock_wallet")
-    enterFlowMotionPIN("123456")
-    waitForLockedHome()
-    XCTAssertTrue(element(identifier: "vault.home.connection_reminder").exists)
-
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
     waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
@@ -1697,8 +1688,7 @@ final class AppFlowUITests: XCTestCase {
     finishResponseToHome()
     waitForLockedHome()
     assertFinalSigningHomeHasNoResponseCard()
-    XCTAssertFalse(element(identifier: "vault.home.connection_reminder").exists)
-    recordDesignScreen("later-home-after-signing")
+    recordDesignScreen("system-keychain-home-after-signing")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
 
     let receipt = try JSONSerialization.data(withJSONObject: [
@@ -4343,7 +4333,6 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(done.label, "Done")
     tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
-    XCTAssertFalse(element(identifier: "vault.home.connection_reminder").exists)
     XCTAssertTrue(element("Connect Vizor Wallet").exists)
     XCTAssertTrue(element("My address").exists)
     XCTAssertFalse(element("Zcash mainnet").exists)

@@ -1233,11 +1233,6 @@ class _HomeScreenState extends State<HomeScreen> {
           hasNetworkPath:
               observation?.networkStatus == NetworkConnectionStatus.detected ||
               observation?.wifi == ConnectionSetting.on,
-          reminder: controller.showConnectionReminder
-              ? HomeConnectionReminder(
-                  onConnect: enabled ? controller.openAccountReveal : null,
-                )
-              : null,
           unavailable: controller.homeAccessUnavailable
               ? HomeAccessPanel(
                   title: ShellCopy.checkThisWallet,

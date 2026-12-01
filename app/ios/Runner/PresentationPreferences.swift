@@ -608,16 +608,6 @@ enum IOSPresentationRequest {
     return IOSWalletSelectionSession(wire: wire)
   }
 
-  static func onboarding(_ value: Any?) -> (IOSWalletSelectionSession, UInt8)? {
-    guard let source = value as? [String: Any],
-          Set(source.keys) == ["version", "session", "action"],
-          isVersionTwo(source["version"]),
-          let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:)),
-          let action = source["action"] as? NSNumber,
-          CFGetTypeID(action) != CFBooleanGetTypeID(),
-          !CFNumberIsFloatType(action), (0...2).contains(action.intValue) else { return nil }
-    return (session, UInt8(action.intValue))
-  }
   static func beginQR(_ value: Any?) -> (String, Bool)? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "id", "boostBrightness"],
           isVersionOne(source["version"]),

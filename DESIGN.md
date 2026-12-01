@@ -323,9 +323,9 @@ cleanup run independently of animation.
   **Connect Vizor Wallet** and **My address** in a two-column row. The faint
   ASCII field is decorative. The first arrival uses the shared flat reveal
   for the same Home and actions. At 393 × 852 and normal text, both tiles
-  and their labels fit with the connection notice. Keep current event or
-  **Get started** guidance. Disabled
-  shortcuts use secondary ink on a sunken surface with at least 4.5:1 contrast.
+  and their labels fit with the connection notice. Keep current event
+  guidance. Disabled shortcuts use secondary ink on a sunken surface with at
+  least 4.5:1 contrast.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
   on transaction and account QR screens where it identifies what is reviewed

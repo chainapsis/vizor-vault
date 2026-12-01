@@ -1913,20 +1913,6 @@ open class MainActivity : FlutterActivity() {
                             result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
                         } finally { session.fill(0) }
                     }
-                    "walletOnboardingReminder" -> {
-                        val args = call.arguments as? Map<*, *>
-                        val session = PresentationRequest.session(args, setOf("version", "session", "action"))
-                            ?.let(PresentationRequest::sessionBytes)
-                        val action = args?.get("action") as? Int
-                        if (!isForeground || session == null || action == null || action !in 0..2) {
-                            result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
-                        } else try {
-                            result.success(mapOf("version" to 2,
-                                "pending" to WalletPresentation.onboardingReminder(session, action)))
-                        } catch (_: Exception) {
-                            result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
-                        } finally { session.fill(0) }
-                    }
                     "walletSelectionSession" -> {
                         val args = call.arguments as? Map<*, *>
                         if (args == null || args.keys != setOf("version") || args["version"] !is Int || args["version"] != 1) {
