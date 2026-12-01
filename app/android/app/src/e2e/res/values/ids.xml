@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Closed expectations for the retired app-owned recovery keyboard. -->
+    <item name="vault_test_recovery_key_a" type="id" />
+    <item name="vault_test_recovery_key_b" type="id" />
+    <item name="vault_test_recovery_key_c" type="id" />
+    <item name="vault_test_recovery_key_d" type="id" />
+    <item name="vault_test_recovery_key_e" type="id" />
+    <item name="vault_test_recovery_key_f" type="id" />
+    <item name="vault_test_recovery_key_g" type="id" />
+    <item name="vault_test_recovery_key_h" type="id" />
+    <item name="vault_test_recovery_key_i" type="id" />
+    <item name="vault_test_recovery_key_j" type="id" />
+    <item name="vault_test_recovery_key_k" type="id" />
+    <item name="vault_test_recovery_key_l" type="id" />
+    <item name="vault_test_recovery_key_m" type="id" />
+    <item name="vault_test_recovery_key_n" type="id" />
+    <item name="vault_test_recovery_key_o" type="id" />
+    <item name="vault_test_recovery_key_p" type="id" />
+    <item name="vault_test_recovery_key_q" type="id" />
+    <item name="vault_test_recovery_key_r" type="id" />
+    <item name="vault_test_recovery_key_s" type="id" />
+    <item name="vault_test_recovery_key_t" type="id" />
+    <item name="vault_test_recovery_key_u" type="id" />
+    <item name="vault_test_recovery_key_v" type="id" />
+    <item name="vault_test_recovery_key_w" type="id" />
+    <item name="vault_test_recovery_key_x" type="id" />
+    <item name="vault_test_recovery_key_y" type="id" />
+    <item name="vault_test_recovery_key_z" type="id" />
+</resources>

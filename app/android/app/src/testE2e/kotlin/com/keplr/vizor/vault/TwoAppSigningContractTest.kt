@@ -1,0 +1,276 @@
+package com.keplr.vizor.vault
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TwoAppSigningContractTest {
+    @Test
+    fun `response capture admits only the expected multipart frame pixels`() {
+        val frames = listOf(
+            "ur:test-request/1-3/lpadamcs",
+            "ur:test-request/2-3/oeadgdst",
+            "ur:test-request/3-3/axhdclao",
+        )
+
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[0], 2, 3))
+        assertTrue(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[2], 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:test-request/2-4/oeadgdst", 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("ur:test-request/2-3/UPPERCASE", 2, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame(frames[1], 0, 3))
+        assertFalse(TwoAppResponseCaptureCycle.acceptsDecodedFrame("a".repeat(4097), 2, 3))
+    }
+
+    @Test
+    fun `request frames require bounded byte UR values`() {
+        val values = listOf("ur:test-request/1-2/lpadamcs", "ur:test-request/2-2/oeadgdst")
+
+        assertEquals(values, TwoAppSigningContract.validateFrames(values))
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateFrames(emptyList())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateFrames(List(129) { "ur:test-request/lpadamcs" })
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateFrames(listOf("https://example.invalid/request"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateFrames(listOf("ur:test-request/UPPERCASE"))
+        }
+    }
+
+    @Test
+    fun `request envelope rejects expanded scope and wrong namespace`() {
+        val fields = setOf("schema", "syntheticOnly", "namespace", "frames")
+        val frames = listOf("ur:test-request/lpadamcs")
+
+        assertEquals(
+            frames,
+            TwoAppSigningContract.validateRequestEnvelope(
+                fields,
+                "vizor.offline-ordinary-request.v1",
+                true,
+                "0123456789abcdef",
+                "0123456789abcdef",
+                frames,
+            ).frames,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateRequestEnvelope(
+                fields + "account",
+                "vizor.offline-ordinary-request.v1",
+                true,
+                "0123456789abcdef",
+                "0123456789abcdef",
+                frames,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateRequestEnvelope(
+                fields,
+                "vizor.offline-ordinary-request.v1",
+                true,
+                "0123456789abcdef",
+                "fedcba9876543210",
+                frames,
+            )
+        }
+    }
+
+    @Test
+    fun `multiple recipient handoff requires its disjoint profile and schema`() {
+        val namespace = "0123456789abcdef"
+        val responseHash = "a5".repeat(32)
+        val profile = TwoAppSigningProfile.MULTIPLE_RECIPIENT
+        val frames = listOf("ur:test-request/lpadamcs")
+
+        assertEquals(
+            frames,
+            TwoAppSigningContract.validateRequestEnvelope(
+                setOf("schema", "syntheticOnly", "namespace", "profile", "frames"),
+                profile.requestSchema,
+                true,
+                namespace,
+                namespace,
+                frames,
+                profile.wireId,
+                profile,
+            ).frames,
+        )
+        TwoAppSigningContract.validateHandoffEnvelope(
+            setOf("schema", "syntheticOnly", "namespace", "profile", "responseSha256"),
+            profile.handoffSchema,
+            true,
+            namespace,
+            namespace,
+            responseHash,
+            responseHash,
+            profile.wireId,
+            profile,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateRequestEnvelope(
+                setOf("schema", "syntheticOnly", "namespace", "profile", "frames"),
+                "vizor.offline-ordinary-request.v1",
+                true,
+                namespace,
+                namespace,
+                frames,
+                profile.wireId,
+                profile,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                setOf("schema", "syntheticOnly", "namespace", "profile", "responseSha256"),
+                profile.handoffSchema,
+                true,
+                namespace,
+                namespace,
+                responseHash,
+                responseHash,
+                "independent_transaction_batch_v1",
+                profile,
+            )
+        }
+    }
+
+    @Test
+    fun `independent batch requires exactly three ordered response frames and screenshot hashes`() {
+        val namespace = "0123456789abcdef"
+        val responseHash = "a5".repeat(32)
+        val profile = TwoAppSigningProfile.INDEPENDENT_BATCH
+        val frames = listOf(
+            "ur:test-request/1-3/lpadamcs",
+            "ur:test-request/2-3/oeadgdst",
+            "ur:test-request/3-3/axhdclao",
+        )
+        val screenshotHashes = listOf("11".repeat(32), "22".repeat(32), "33".repeat(32))
+
+        assertEquals(
+            frames,
+            TwoAppSigningContract.validateRequestEnvelope(
+                setOf("schema", "syntheticOnly", "namespace", "profile", "frames"),
+                profile.requestSchema,
+                true,
+                namespace,
+                namespace,
+                frames,
+                profile.wireId,
+                profile,
+            ).frames,
+        )
+        val keys = setOf(
+            "schema", "syntheticOnly", "namespace", "profile", "source",
+            "responseSha256", "screenshotSha256s", "frames",
+        )
+        TwoAppSigningContract.validateHandoffEnvelope(
+            keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+            responseHash, profile.wireId, profile, "actual-signer-app-pixels",
+            screenshotHashes, frames,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-signer-app-pixels",
+                screenshotHashes, listOf(frames[1], frames[0], frames[2]),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffEnvelope(
+                keys, profile.handoffSchema, true, namespace, namespace, responseHash,
+                responseHash, profile.wireId, profile, "actual-signer-app-pixels",
+                screenshotHashes.dropLast(1), frames,
+            )
+        }
+    }
+
+    @Test
+    fun `handoff binds exact namespace and response hash`() {
+        val namespace = "0123456789abcdef"
+        val responseHash = "a5".repeat(32)
+
+        TwoAppSigningContract.validateHandoffNamespaceAndHash(
+            namespace,
+            namespace,
+            responseHash,
+            responseHash,
+        )
+        TwoAppSigningContract.validateHandoffEnvelope(
+            setOf("schema", "syntheticOnly", "namespace", "responseSha256"),
+            "vizor.offline-ordinary-handoff-complete.v1",
+            true,
+            namespace,
+            namespace,
+            responseHash,
+            responseHash,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffNamespaceAndHash(
+                namespace,
+                "fedcba9876543210",
+                responseHash,
+                responseHash,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            TwoAppSigningContract.validateHandoffNamespaceAndHash(
+                namespace,
+                namespace,
+                responseHash,
+                "b6".repeat(32),
+            )
+        }
+    }
+
+    @Test
+    fun `response digest is stable lowercase hex`() {
+        assertEquals(
+            "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81",
+            TwoAppSigningContract.sha256(byteArrayOf(1, 2, 3)),
+        )
+    }
+
+    @Test
+    fun `result lifecycle admits only the signer handshake order`() {
+        val lifecycle = TwoAppResultLifecycle()
+
+        listOf(
+            "awaiting_home",
+            "ready",
+            "request_accepted",
+            "review_ready",
+            "native_response",
+            "signed_response",
+            "handoff_accepted",
+            "complete",
+        ).forEach(lifecycle::commit)
+
+        assertThrows(IllegalArgumentException::class.java) { lifecycle.commit("complete") }
+    }
+
+    @Test
+    fun `result lifecycle keeps rejection terminal`() {
+        val request = TwoAppResultLifecycle()
+        request.commit("awaiting_home")
+        request.commit("ready")
+        request.commit("request_rejected")
+        assertThrows(IllegalArgumentException::class.java) { request.commit("request_accepted") }
+
+        val handoff = TwoAppResultLifecycle()
+        listOf(
+            "awaiting_home",
+            "ready",
+            "request_accepted",
+            "review_ready",
+            "native_response",
+            "signed_response",
+            "handoff_rejected",
+        ).forEach(handoff::commit)
+        assertThrows(IllegalArgumentException::class.java) { handoff.commit("complete") }
+    }
+}
