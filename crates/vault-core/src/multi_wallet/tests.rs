@@ -120,7 +120,7 @@ fn two_matching_slots_are_a_storage_error_not_the_first_wallet() {
     doc.generation = 1;
     let restored = VaultDocument::open(&root, &doc.seal(&root).unwrap()).unwrap();
     assert!(matches!(
-        restored.probe(&keys),
+        restored.probe(&keys, CredentialMethod::Pin),
         Err(MultiWalletError::Ambiguous)
     ));
 }
@@ -134,7 +134,7 @@ fn owned_secret_types_erase_in_place_and_moves_preserve_the_allocation() {
     erases_on_drop::<SelectedWallet>();
     let mut passcode = pin();
     passcode.zeroize();
-    assert!(passcode.0.iter().all(|b| *b == 0));
+    assert!(passcode.bytes.iter().all(|b| *b == 0));
     let mut root = RootRecord::generate().unwrap();
     let pointer = root.secret.as_ptr();
     let mut pending = Some(root);
@@ -165,6 +165,7 @@ fn passcode_change_waiting_for_input_has_no_secret_owner() {
         },
         document_generation: 5,
         used: false,
+        credential_method: CredentialMethod::Pin,
     };
     // Exhaustive destructuring pins the complete field inventory and each current type.
     // It cannot prove that a future scalar/domain type is non-secret, so field changes still
@@ -173,10 +174,12 @@ fn passcode_change_waiting_for_input_has_no_secret_owner() {
         selection,
         document_generation,
         used,
+        credential_method,
     } = change;
     let _: WalletSelection = selection;
     let _: u64 = document_generation;
     let _: bool = used;
+    let _: CredentialMethod = credential_method;
 }
 
 #[test]
@@ -207,7 +210,7 @@ fn selected_wallet_rejects_same_selection_from_a_divergent_document() {
         .unwrap();
     document.generation = 1;
     let selected = document
-        .probe(&selected_keys)
+        .probe(&selected_keys, CredentialMethod::Pin)
         .unwrap()
         .unwrap()
         .into_parts()
@@ -259,6 +262,7 @@ fn selected_wallet_rejects_same_selection_from_a_divergent_document() {
         selection: selected.selection(),
         document_generation: changed_other_slot.generation(),
         used: false,
+        credential_method: CredentialMethod::Pin,
     };
     let mut budget = AttemptBudget::fresh(root.store_id(), now(0));
     let reservation = budget.begin(AttemptKind::Duplicate, now(0), &root).unwrap();
@@ -536,7 +540,7 @@ fn candidate_classifications_finish_before_returning_including_negative_results(
     });
     let mut change = None;
     let session = doc
-        .probe(&doc.keys(&first).unwrap())
+        .probe(&doc.keys(&first).unwrap(), CredentialMethod::Pin)
         .unwrap()
         .unwrap()
         .into_parts()
@@ -608,7 +612,7 @@ fn ambiguous_public_fixture() -> (Vec<u8>, Vec<u8>) {
     let decoded_document = VaultDocument::open(&decoded_root, &document_bytes).unwrap();
     let decoded_keys = decoded_document.keys(&pin()).unwrap();
     assert!(matches!(
-        decoded_document.probe(&decoded_keys),
+        decoded_document.probe(&decoded_keys, CredentialMethod::Pin),
         Err(MultiWalletError::Ambiguous)
     ));
     (root_bytes, document_bytes)
@@ -759,8 +763,16 @@ fn wallet_start_downgrade_reader_rejects_only_the_new_slots_pin() {
         Err(MultiWalletError::InvalidDocument)
     ));
     assert_eq!(probe_before_wallet_start(&doc, &old_keys).unwrap(), Some(0));
-    assert!(doc.probe(&old_keys).unwrap().is_some());
-    assert!(doc.probe(&new_keys).unwrap().is_some());
+    assert!(
+        doc.probe(&old_keys, CredentialMethod::Pin)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        doc.probe(&new_keys, CredentialMethod::Pin)
+            .unwrap()
+            .is_some()
+    );
 }
 
 fn public_metadata_attempt<T>(
@@ -775,6 +787,82 @@ fn public_metadata_attempt<T>(
     let result = body(&mut permit);
     budget.complete(permit, now(0)).unwrap();
     result
+}
+
+#[test]
+fn password_credentials_are_exact_domain_separated_and_preserved_by_change() {
+    for invalid in [
+        b"Short1!".as_slice(),
+        b"allletters!",
+        b"12345678!",
+        b"NoSymbol123",
+        b"Has space1!",
+        "Password1!é".as_bytes(),
+    ] {
+        assert!(matches!(
+            Passcode::from_password(invalid),
+            Err(MultiWalletError::InvalidPasscode)
+        ));
+    }
+    assert!(matches!(
+        Passcode::from_bytes(b"123456").unwrap().method(),
+        CredentialMethod::Pin
+    ));
+
+    let root = RootRecord::generate().unwrap();
+    let mut document = VaultDocument::empty(&root).unwrap();
+    let mut erased = Passcode::from_password(b"EraseThis1!").unwrap();
+    erased.zeroize();
+    assert!(matches!(
+        document.keys(&erased),
+        Err(MultiWalletError::InvalidPasscode)
+    ));
+    let password = Passcode::from_password(b"ExactCase1!").unwrap();
+    let pin = Passcode::from_digits(b"123456").unwrap();
+    assert_ne!(
+        document.keys(&password).unwrap().as_slice(),
+        document.keys(&pin).unwrap().as_slice()
+    );
+    let opened = public_metadata_attempt(&root, AttemptKind::Duplicate, |attempt| {
+        document.add_opened(&password, plain(), attempt).unwrap()
+    });
+    assert!(opened.credential_method() == CredentialMethod::Password);
+    let selection = opened.selection();
+    let selected = opened.into_parts().0;
+    let mut change = public_metadata_attempt(&root, AttemptKind::Change, |attempt| {
+        document
+            .begin_passcode_change(selection, &password, attempt)
+            .unwrap()
+    });
+    let mut wrong_method_budget = AttemptBudget::fresh(root.store_id(), now(0));
+    let wrong_method_reservation = wrong_method_budget
+        .begin(AttemptKind::Duplicate, now(0), &root)
+        .unwrap();
+    let wrong_method_checkpoint = wrong_method_reservation.checkpoint().to_vec();
+    let mut wrong_method_attempt = wrong_method_budget
+        .acknowledge_reserved(wrong_method_reservation, &wrong_method_checkpoint)
+        .unwrap();
+    assert!(matches!(
+        document.finish_passcode_change(
+            &mut change,
+            &selected,
+            &Passcode::from_digits(b"654321").unwrap(),
+            &mut wrong_method_attempt,
+        ),
+        Err(MultiWalletError::InvalidPasscode)
+    ));
+    wrong_method_budget.abandon().unwrap();
+    let replacement = Passcode::from_password(b"NewExactCase2$").unwrap();
+    let changed = public_metadata_attempt(&root, AttemptKind::Duplicate, |attempt| {
+        document
+            .finish_passcode_change(&mut change, &selected, &replacement, attempt)
+            .unwrap()
+    });
+    assert!(changed.credential_method() == CredentialMethod::Password);
+    let reopened = public_metadata_attempt(&root, AttemptKind::Unlock, |attempt| {
+        document.unlock(&replacement, attempt).unwrap()
+    });
+    assert!(reopened.selection() == changed.selection());
 }
 
 #[test]
@@ -801,7 +889,12 @@ fn wallet_start_survives_name_avatar_and_passcode_rewrites() {
         .encrypt_slot(0, [1; 16], 1, keys[..32].try_into().unwrap(), &original)
         .unwrap();
     doc.generation = 1;
-    let selected = doc.probe(&keys).unwrap().unwrap().into_parts().0;
+    let selected = doc
+        .probe(&keys, CredentialMethod::Pin)
+        .unwrap()
+        .unwrap()
+        .into_parts()
+        .0;
     let selected = doc
         .rewrite_presentation(&selected, "renamed public fixture", 4)
         .unwrap();
@@ -816,7 +909,7 @@ fn wallet_start_survives_name_avatar_and_passcode_rewrites() {
     });
     assert!(changed.presentation()[132..146] == before);
     let reopened = doc
-        .probe(&doc.keys(&new_pin).unwrap())
+        .probe(&doc.keys(&new_pin).unwrap(), CredentialMethod::Pin)
         .unwrap()
         .unwrap()
         .into_parts()

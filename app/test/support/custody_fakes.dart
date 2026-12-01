@@ -82,6 +82,7 @@ class MemoryVaultService implements VaultClient {
   Future<void> Function()? onLock;
   Future<PasscodeChangeOutcome> Function(String)? onChangePasscode;
   Future<PasscodeChangeOutcome> Function(String)? onCancelPasscodeChange;
+  Future<void> Function()? onConfigureBiometrics;
   int walletAdditions = 0;
   Future<WalletAdditionResult> Function()? onBeginAddition;
   @override
@@ -103,6 +104,18 @@ class MemoryVaultService implements VaultClient {
   @override
   Future<PasscodeChangeOutcome> cancelPasscodeChange(String id) async =>
       await onCancelPasscodeChange?.call(id) ?? PasscodeChangeOutcome.cancelled;
+  VaultUnlockSettings unlockSettings = const VaultUnlockSettings(
+    usesPassword: false,
+    biometricName: 'Biometrics',
+    biometricEnabled: false,
+    biometricAvailable: true,
+  );
+
+  @override
+  Future<VaultUnlockSettings> readUnlockSettings() async => unlockSettings;
+
+  @override
+  Future<void> configureBiometrics() async => onConfigureBiometrics?.call();
   bool setupInterrupted = false;
   int setupInterruptionAcknowledgements = 0;
   Future<void> Function()? onAcknowledgeSetupInterruption;

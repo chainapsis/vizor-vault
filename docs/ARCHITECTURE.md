@@ -16,8 +16,8 @@ The user also requires platform-specific security and privacy optimization. Keys
 | --- | --- | --- |
 | Shared app | Dart / Flutter | Navigation, account/QR screens, verified transaction review, and visible session state |
 | Shared core | Rust / pinned Zcash-PCZT crates | Transaction/address validation, review model, immutable request ownership, bounded QR protocol, and signing |
-| Android adapter | Kotlin / Android native APIs | Keystore custody candidate, native PIN keypad with operation-bound PIN authorization, recovery-word UI, and lifecycle cleanup |
-| iOS adapter | Swift / Security and LocalAuthentication | Device-only Keychain custody candidate read with a noninteractive LocalAuthentication context, native PIN keypad, recovery-word UI, and lifecycle cleanup |
+| Android adapter | Kotlin / Android native APIs | Keystore custody, native PIN and password screens, optional per-vault Class 3 biometrics, recovery-word UI, and lifecycle cleanup |
+| iOS and iPadOS adapter | Swift / Security and LocalAuthentication | Noninteractive device-only custody Keychain, native PIN and password screens, separate optional enrollment-bound Keychain items, recovery-word UI, and lifecycle cleanup |
 | Bridges | Typed Flutter platform API and native JNI/C ABI | Non-secret commands/results and opaque handles; direct native secret access for the approved request |
 
 Use an explicit single-request state machine rather than allowing widgets or providers to own spending secrets. The shared mobile app uses a small Flutter controller with `ChangeNotifier`; the Rust core remains the authority for validation and the immutable request. No UI state-management choice grants permission to export a seed into Dart.
@@ -74,7 +74,7 @@ Building an entire Cargo workspace together can unify features of shared depende
 
 The Android Kotlin/native custody adapter decrypts the device-protected root with the selected hardware Keystore key and passes it to Rust through JNI/direct native ABI. The iOS Swift/native adapter reads the root from the separately validated device-only Keychain item and passes secrets through a direct C ABI. Dart receives only opaque operations/results and a non-secret review model. Never route the seed or recovery words through a `MethodChannel`, a Dart `String` or `Uint8List`, or Flutter Rust Bridge's Dart serialization path. Design recovery-phrase UI inside the native secret boundary as well. Any unavoidable native/JNI/Swift copies require a separate lifetime and zeroization review.
 
-Custody is a current-only, unreleased contract: one device-protected root authenticates a five-slot document, while an independent six-digit wallet passcode opens exactly one slot. A public zero-versus-nonzero occupancy hint chooses Welcome or native passcode entry; it never authorizes Home. Only native entry success with a live selected key and viewing context does. Native background/lock retires selection and wallet-specific presentation. The selected wallet supplies both explicitly chosen transaction networks; QR data cannot choose a custody identity. Earlier single-record items have no lookup, migration or fallback. Recovery keeps words, dictionary/checksum validation and passcodes native-only.
+Custody is a current-only, unreleased contract. One device-protected root authenticates a five-slot document. A unique six-digit PIN or password selects its vault through the same bounded Rust slot search. A public zero-versus-nonzero occupancy hint chooses Welcome or native credential entry. Entry publishes Home after native authorization and viewing-context construction. An enrolled vault requires biometric verification after a successful credential attempt and before native acknowledgment of a protected action. The enrollment uses a separate per-vault device-bound challenge and cannot release custody material. Native background and Lock retire selection and wallet-specific presentation. The selected wallet supplies both explicitly chosen transaction networks. Recovery keeps credentials, words and dictionary/checksum validation native-only. [Security and authorization](SECURITY.md#wallet-custody-and-authorization)
 
 Flutter platform channels may launch native recovery/authentication UI and exchange opaque handles or non-secret results. FRB may serve non-secret Rust APIs, but native custody and Flutter must reference the same Rust request/session owner; separately linked copies of a handle registry must not be mistaken for shared state. Authentication authorizes the existing immutable review-bound request rather than accepting a new PCZT supplied by Dart.
 
@@ -141,13 +141,13 @@ The UFVK in an account QR is not a spending key, but it grants transaction viewi
 
 ```text
 Cold launch
-  -> PIN-authorized protected read and process-only viewing identity
+  -> Credential and optional biometric check, then process-only viewing identity
   -> Clear seed material before Home
   -> Scan bounded request
   -> Parse and verify policy/ownership/commitments
   -> Freeze request and derive review model
   -> User review
-  -> Deliberate approval and fresh PIN-authorized protected read
+  -> Deliberate approval, fresh vault authorization and protected read
   -> Recheck full viewing identity, generation and request/account binding
   -> Sign the approved immutable request
   -> Clear secrets and show response QR
@@ -156,7 +156,7 @@ Cold launch
 
 Review data must be derived from the PCZT's actual receiver and pool. If the original UA is supplied as auxiliary data, display it only after verifying that its receiver matches the actual output. Never infer ownership or change from a host summary, an `is_change` flag, or derivation metadata alone. Classify padding and dummy actions according to upstream rules as well.
 
-The native core creates an immutable `ValidatedRequest` that owns the exact request bytes and digest, plus a review snapshot derived from that object. The reference implementation consumes it into a single-use `AuthorizedRequest` through an explicitly test-only authorization capability; it cannot prove that a person reviewed or authenticated anything. The default core exposes no production authorization constructor. The mobile app's native adapter binds authorization to the same session and request through the selected wallet's fresh PIN, a durable attempt reservation and a one-use Rust read grant. The sign API consumes the one-use state and provides no escape hatch accepting a raw or mutable PCZT again. After retrieving/decrypting the seed, the core rechecks the account, policy, digest, review, effects, and required signature set. Cancellation, backgrounding, process death, or a new scan session must invalidate prior approval in the mobile session owner. Mobile app validation and Vizor integration testing with physical QR transport verify the real callback, screen, custody, and camera composition.
+The native core creates an immutable `ValidatedRequest` that owns the exact request bytes and digest, plus a review snapshot derived from that object. The reference implementation consumes it into a single-use `AuthorizedRequest` through an explicitly test-only authorization capability; it cannot prove that a person reviewed or authenticated anything. The default core exposes no production authorization constructor. The mobile app's native adapter binds authorization to the same session and request through the selected wallet's fresh credential, any configured biometric check, a durable attempt reservation and a one-use Rust read grant. The sign API consumes the one-use state and provides no escape hatch accepting a raw or mutable PCZT again. After retrieving/decrypting the seed, the core rechecks the account, policy, digest, review, effects, and required signature set. Cancellation, backgrounding, process death, or a new scan session must invalidate prior approval in the mobile session owner. Mobile app validation and Vizor integration testing with physical QR transport verify the real callback, screen, custody, and camera composition.
 
 The current `zakura-pczt 0.1.0-rc8` signing API leaves semantic validation to the caller. Its `sign_orchard` and `sign_ironwood` paths also skip their internal nullifier check when note fields are absent, so signing API success is not a validity decision. The core performs each check below explicitly and links it to a fixture with one field missing or modified and to the exact rejection stage.
 

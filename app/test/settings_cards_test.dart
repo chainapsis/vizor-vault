@@ -99,6 +99,7 @@ const _groups = <String, List<(String, String, IconData?)>>{
     ('Lock Vault', VaultSemanticIds.settingsLockWallet, VaultIcons.lock),
   ],
   'Security': [
+    ('Unlock method', VaultSemanticIds.settingsUnlockMethod, VaultIcons.pin),
     ('Offline check', VaultSemanticIds.settingsProtection, VaultIcons.airplane),
     (
       'Auto-close QR screens',
@@ -238,13 +239,7 @@ void main() {
       await _mount(tester, captureViewports[1]);
       final profile = vaultControl(VaultSemanticIds.settingsName);
       expect(profile, findsOneWidget);
-      for (final retired in [
-        'Account',
-        'Appearance',
-        'Protection',
-        'Theme',
-        'Change passcode',
-      ]) {
+      for (final retired in ['Account', 'Appearance', 'Protection', 'Theme']) {
         expect(find.text(retired), findsNothing);
       }
       double previousBottom = tester.getRect(profile).bottom;

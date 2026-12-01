@@ -88,7 +88,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
     def test_complete_current_inventory_passes(self):
         summary, tree = self.inventory()
         counts = MODULE.verify_test_inventory(summary, tree)
-        self.assertGreaterEqual(sum(counts.values()), 658)
+        self.assertEqual(counts, MODULE.MINIMUM_SUITE_PASSES)
 
     def test_partial_recovery_suite_cannot_pass_after_removing_the_start_picker(self):
         summary, tree = self.inventory()

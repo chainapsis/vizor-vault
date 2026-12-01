@@ -4,7 +4,7 @@ Naming: the user-facing product name is Vizor Vault and the internal name is Vau
 
 This document defines design and verification requirements alongside the Rust reference and synthetic mobile prototype. Native recovery, one-use signing and platform protected-store/coordinator components exist. Ordinary, multiple-recipient and independent-batch software lanes have synthetic-custody evidence at their recorded revisions; actual QR pixels and retained PCZT material are independently verified. The earlier bounded PoC source review does not establish repository-wide audit closure. Runtime, final-artifact, release, distribution and physical acceptance remain outstanding.
 
-## Wallet custody and PIN authorization
+## Wallet custody and authorization
 
 Custody is a current-only contract for an unreleased format. One
 device-protected 64-byte root record holds a random store id and root key. The
@@ -13,56 +13,62 @@ ChaCha20-Poly1305 and a fresh 12-byte CSPRNG nonce. The document has five fixed
 wallet slots. Each occupied slot holds a random wallet id, a slot generation
 and an inner ciphertext of that wallet's BIP-39 entropy, name, avatar and setup
 metadata. Slot occupancy is public. The zero-versus-nonzero startup hint is
-unauthenticated: it chooses Welcome or native PIN entry and never authorizes
+unauthenticated: it chooses Welcome or native credential entry and never authorizes
 Home, initialization or overwrite. No earlier single-record item is read,
 migrated or used as fallback.
 
-Each slot is opened by its own six-digit PIN. Leading zeroes count and no
-normalization is applied. One Argon2id invocation (65,536 KiB, three
-iterations, one lane), bound to the store id and a random store-specific salt,
+Each slot opens with its own PIN or password. A PIN is six ASCII digits,
+including leading zeroes. A password is 8–64 visible ASCII characters
+(0x21–0x7e) with a letter, digit and symbol. Both use exact bytes, without
+trimming or normalization. One Argon2id invocation (65,536 KiB, three iterations,
+one lane), bound to the credential method, store id and a random store-specific salt,
 derives five disjoint slot subkeys. Every occupied slot is checked: exactly one
 match opens that wallet, none is a mismatch and more than one is a storage
 error. Opening leaves only the selected slot key and a non-spending viewing
 identity in the session; Lock, phone lock and selection change retire the key.
 Opening a wallet never authorizes a later signing action.
 
-Signing and recovery-phrase viewing each need a fresh PIN for the exact
+Signing and recovery-phrase viewing each need a fresh credential for the exact
 selected wallet. The intent binds one purpose (ordinary signing, shared or
 independent finish, round or vote finish, or phrase viewing) to the existing
-immutable operation token. After a complete six-digit submission, native
+immutable operation token. On submission, native
 durably writes and reads back one reserved attempt before Rust compares the
-PIN. The PIN must open exactly the captured wallet id, slot and generation;
-another wallet's valid PIN is a charged mismatch and never switches selection.
-Once the settled attempt record is durable, Rust issues a 32-byte one-use read
+credential. It must open exactly the captured wallet id, slot and generation.
+Another wallet's valid credential is a charged mismatch and never switches
+selection. After any configured biometric check and durable attempt settlement,
+Rust issues a 32-byte one-use read
 grant. The grant releases secret material once, for that intent, under the
 unchanged selected session, document, network, activation and viewing
 generation. Lock, cancellation, expiry or a selection change revokes it, and it
 cannot authorize a different or later request. Each explicit signing action
-asks once, whatever the number of PCZT members it covers. Closing the keypad
+asks once, whatever the number of PCZT members it covers. Closing the prompt
 before submission returns to the same review with its original deadline and no
 signature. The network-switch and hidden-passphrase tokens permit narrow
-PIN-free reads; they cannot authorize signing or phrase display.
+reads without a credential prompt. They cannot authorize signing or phrase display.
 
-Unlock, duplicate checks, PIN change, deletion, signing and phrase viewing
-share one attempt budget. Opening or dismissing the keypad charges nothing. A
-successful PIN refunds only its own reservation; duplicate-PIN probes stay
+Unlock, duplicate checks, credential change, deletion, biometric configuration,
+signing and phrase viewing share one attempt budget. Opening or dismissing the
+entry prompt charges nothing. A settled valid credential refunds only its
+own reservation. Duplicate-credential probes stay
 charged, and an interrupted reservation stays charged after restart. Failures
 one through five add no wait, the sixth adds 60 seconds, the seventh five
 minutes, the eighth fifteen minutes and each later failure one hour. One
 historical failure decays per elapsed hour. The native clock includes sleep and
 carries a boot identity; a reboot or same-boot clock regression restarts the
-remaining wait. The advanced checkpoint is durable before the keypad shows its
+remaining wait. The advanced checkpoint is durable before the prompt shows its
 countdown. The 128-byte attempt checkpoint is encrypted under the root key. A
 missing or unusable checkpoint beside occupied wallets starts at the maximum
 delay, never a fresh budget.
 
-Removing a wallet re-enters that selected wallet's PIN under the shared budget.
+Removing a wallet requires the selected wallet's credential and any configured
+biometric check.
 The mutation binds wallet id, slot generation and document generation, zeroes
 only that slot and preserves every other slot byte for byte. The root key is
-never deleted with one wallet, and a forgotten wallet cannot be removed without
-its own PIN. A PIN change verifies the current PIN and checks the new PIN
-against every other slot as separate budgeted probes; adding a wallet also
-refuses a PIN that opens another slot. The native single writer commits every
+never deleted with one wallet, and removal requires that wallet's credential.
+A credential change verifies the current credential and any configured
+biometric check, then checks its replacement against every other slot as a
+separate budgeted probe. Adding a wallet also refuses a credential that opens
+another slot. The native single writer commits every
 mutation through a temporary file, fsync, atomic replacement, directory fsync
 and exact readback before Rust publishes a selection or changed key.
 
@@ -88,21 +94,38 @@ protection and backup exclusion on the document directory and its files.
 Custody never moves by cloud backup or device transfer; recovery uses the
 recovery phrase on a newly prepared signer.
 
-No PIN, root, slot key, entropy, recovery word, passphrase or read grant
+No PIN, password, root, slot key, entropy, recovery word, passphrase or read grant
 crosses Dart. Entry and inspection results expose no slot count, wallet names,
 IDs or passcodes, and wallet addition reports only `locked` or `full`. Once a
 wallet is open, Dart renders the selected wallet's name, avatar and setup
 metadata and otherwise receives opaque handles, fixed statuses and
-viewing-only results. Rust keeps the root, PIN candidates, unsealed document
+viewing-only results. Rust keeps the root, credential candidates, unsealed document
 and plaintext entropy in operation-local zeroizing allocations.
 
 ## Current multi-wallet authentication boundary
 
-Secret access follows only the selected-wallet PIN contract above. No wallet
-action requests OS credential UI through BiometricPrompt, CryptoObject or a
-device-passcode Keychain ACL. iOS Keychain
-queries use a fresh, never-evaluated LAContext with
-`interactionNotAllowed = true` solely to prohibit credential UI.
+Biometrics are off by default. When enabled, the OS prompt verifies a separate
+per-vault challenge after the first factor succeeds. The native owner uses the
+exact vault identity and the original operation deadline. A cancelled prompt,
+temporary lockout, or provider error ends the operation with enrollment
+retained. A confirmed invalidation retires the second factor and permits the
+verified first factor to continue. A fresh first factor and successful OS
+prompt are required to enroll again from Settings.
+
+Android uses only Class 3 (`BIOMETRIC_STRONG`) with a Keystore
+`CryptoObject`, authentication per use and enrollment invalidation enabled.
+The Android API guarantees key invalidation for a new enrollment or removal of
+the last eligible biometric. It does not promise invalidation when one of
+several enrolled biometrics is removed. The optional key is separate from the
+measured StrongBox or TEE custody root. [Android enrollment invalidation](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder#setInvalidatedByBiometricEnrollment%28boolean%29)
+
+iOS and iPadOS bind the separate device-only biometric item to
+`.biometryCurrentSet`. The biometric policy excludes device-passcode fallback
+and uses a fresh context for each check. The app labels the check from the
+device's reported biometry type. iOS custody-root and inventory queries
+continue to pass a fresh, never-evaluated LAContext with
+`interactionNotAllowed = true`. [Apple current enrollment constraint](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/biometrycurrentset)
+
 Prepare has a separate, advisory-only screen-lock configuration check:
 Android `KeyguardManager.isDeviceSecure` and iOS
 `LAContext.canEvaluatePolicy(.deviceOwnerAuthentication)` (never `evaluatePolicy`).
@@ -140,19 +163,19 @@ are distinct controls; this intentionally removes hardware-enforced per-use
 phone-credential authentication.
 
 After each deliberate review approval, and for recovery-word viewing, a native
-six-digit keypad verifies the exact selected wallet. Rust requires a durably
+PIN or password screen authenticates the exact selected wallet. Rust requires a durably
 reserved shared-budget attempt, exact selection/session binding and a one-use
 intent-bound read grant before returning any secret material. Another wallet's
-PIN cannot authorize the selected action. No secret or PIN crosses Dart. Changes
+credential cannot authorize the selected action. Credential bytes stay native. Changes
 of network, hidden-passphrase context, QR visibility preference and account QR
-have no OS prompt. Deletion and passcode changes re-enter the selected wallet PIN.
+have no OS prompt.
 
-An occupied store exposes only the native passcode keypad at entry. It cannot
+An occupied store exposes native PIN and password entry at unlock. It cannot
 start wallet setup or disclose capacity through an unauthenticated add action.
 Adding another wallet requires an already opened wallet and the Settings action
 at the trusted Flutter controller boundary; that action locks the selection
 before setup. An empty store retains the ordinary Welcome create/restore flow.
-No keypad callback or Flutter entry result offers a
+No entry callback or Flutter entry result offers a
 second setup route. This UI admission boundary does not change authentication,
 storage formats or the shared attempt budget.
 
@@ -187,26 +210,35 @@ setup authority. Rust occupied kind-6 reservation also consumes that same ticket
 Active passphrase context support is preserved; pending/closing context cannot
 issue authority. No setup token crosses Dart and no persisted format changes.
 
-Setup confirms and checks the PIN before the native seed phrase or restore
-entry. The exact owner keeps the resulting one-use derived-key authorization
-while the person completes backup or restore. The numeric input and root
-bytes are erased after the check. Failed or duplicate checks cannot open the
-word UI. Home opens only after exact durable storage proof and a fresh native
-open and inventory check.
+Setup records the optional biometric preference on the method screen. It
+confirms and checks the credential before presenting the opt-in confirmation
+or opening the native word UI. The biometric page invokes the OS prompt only
+from its Use action. The recovery owner keeps any resulting biometric
+enrollment and the one-use derived-key authorization while the person completes
+backup or restore. The enrollment binds durably to the exact native vault identity
+before the wallet document can be published. Android forces the temporary
+binding file before atomic replacement and its parent directory afterward;
+record removal also synchronizes the directory before acknowledgment. iOS
+uses synchronous Keychain publication. If the wallet document may have been
+published, failure or a missing ACK preserves its required factor. Only proof
+that the document was not published permits factor retirement. Credential and
+root bytes are erased after the check.
+Failed or duplicate checks cannot open the word UI. Home opens only after exact
+durable storage proof and a fresh native open and inventory check.
 
 Pending setup has no new wall-clock expiry. Explicit flow exit, actual
 background/phone lock, selection replacement and process death revoke it.
-Cancellation after native recovery begins also revokes it and requires numeric
+Cancellation after native recovery begins also revokes it and requires credential
 entry before adding again. The existing finite native action/drain deadlines
 and shared attempt budget remain unchanged. Only an exactly acknowledged
-charged duplicate-PIN result returns authority to that same admitted flow.
+charged duplicate-credential result returns authority to that same admitted flow.
 
 Anyone who knows one wallet passcode can still use Settings to fill remaining
 slots and infer prior occupancy from how many additions succeed. They can remove
 their own added wallets. Capacity is checked at Welcome Create/Restore (not the
 Settings row), rechecked under the native owner before transfer, and checked
 again at final add. Early full refusal preserves the opened source and returns
-to Settings; a late refusal after locking returns to numeric entry. Stored
+to Settings; a late refusal after locking returns to credential entry. Stored
 wallets and the authenticated document are never replaced to admit setup.
 
 ## Same-scan native camera image
@@ -242,7 +274,7 @@ passphrase input, authentication-retry-ready state and successful phrase display
 have no app timer; their explicit protected actions and cleanup budgets remain
 finite. Account QR remains a
 viewing-only disclosure after explicit button acknowledgement, with no wallet
-PIN or fresh OS authentication. Turning the
+credential or OS authentication. Turning the
 setting OFF uses the same exact native preference commit boundary as enabling.
 Neither direction requests authentication or reads custody material.
 
@@ -309,7 +341,7 @@ The priorities below are design recommendations, not verified device capabilitie
 | Area | Android recommendation | iOS recommendation | Limit or tradeoff to validate |
 | --- | --- | --- | --- |
 | At-rest custody | Automatically use a measured StrongBox AES-GCM wrapping key, otherwise a separately measured TEE key; retain the actual selected profile | Prefer a device-only WhenUnlocked Keychain item; do not add a second Secure Enclave wrapper without a concrete benefit | Hardware boundaries differ. Plaintext Zcash keys still reach native/Rust memory |
-| Per-intent authentication | Native selected-wallet passcode, durably charged shared attempt and one-use Rust read grant; hardware wrapping key requires no OS authentication | Same selected-wallet passcode/read-grant boundary; device-only WhenUnlocked Keychain without an ACL | Per-use phone-credential enforcement is intentionally absent; compromised native/OS code is outside this assurance |
+| Per-intent authentication | Selected-wallet credential and optional Class 3 check, durably charged shared attempt and one-use Rust read grant. The hardware wrapping key has no OS authentication requirement | Same credential and read-grant boundary, with optional enrollment-bound biometrics. Device-only WhenUnlocked custody item without an ACL | Biometric enforcement applies to the separate challenge. Compromised native or OS code is outside this assurance |
 | Recovery-word input | Native system-keyboard entry with no personalized learning, suggestions, autofill or content capture | Native system-keyboard entry with an app-wide third-party-keyboard block and correction, spell checking, smart punctuation, OS autocomplete, autofill and state restoration disabled; optional local BIP39 dictionary suggestions | The system keyboard, accessibility services and a compromised OS remain exposure paths |
 | Sensitive display | `FLAG_SECURE`, overlay/touch defenses, and background cover | Background snapshot cover and supported recording/mirroring detection | iOS screenshot notification is after capture; do not claim screenshot prevention or equivalent platform guarantees |
 | Backup and migration | No-backup blob storage plus manifest/extraction exclusions | Device-only Keychain class, nonsynchronizing items, and audited app-file exclusions | Actual backup, transfer, invalidation, update, and reinstall behavior needs device evidence |
@@ -326,13 +358,13 @@ No device support claim is confirmed yet. The recommendations above prioritize t
 
 The Android coordinator uses a serial worker for preparation, decryption and signing, and a shared admission generation for generic Rust and camera dispatch. Custody admission permanently invalidates the preceding camera ownership without resetting the immutable review about to be signed. User departure, detachment, expiry or explicit revocation retires the intent; a later resume cannot revive it. Hidden content remains covered, and any result waits for the current foreground owner. Actual framework and device lifecycle ordering remains a physical validation gate.
 
-Signing requests retain their exact native buffer and operation ownership through transient inactivity behind the privacy cover. Actual background, explicit discard and captured-policy expiry remain terminal. Account-export display keeps its separate native concealment and lease rules and opens no PIN keypad. Terminal paths erase owned buffers and retire the exact draft/lease; signing also retires its PIN keypad. Reapproval after closing the PIN keypad asks for a fresh PIN without extending the original review deadline. Known absence statuses confirm terminal retirement, while unknown/internal/transport results latch a custody fault without global reset. Other operation types retain their separately defined reset/admission rules. Failed cleanup blocks further custody and surfaces a storage fault. Cleanup and answer erasure run after an already-running native worker, rather than racing its borrowed secret arrays.
+Signing requests retain their exact native buffer and operation ownership through transient inactivity behind the privacy cover. Actual background, explicit discard and captured-policy expiry remain terminal. Account-export display keeps its separate native concealment and lease rules and opens no credential prompt. Terminal paths erase owned buffers and retire the exact draft/lease; signing also retires its credential prompt. Reapproval after closing the prompt asks for fresh vault authorization without extending the original review deadline. Known absence statuses confirm terminal retirement, while unknown/internal/transport results latch a custody fault without global reset. Other operation types retain their separately defined reset/admission rules. Failed cleanup blocks further custody and surfaces a storage fault. Cleanup and answer erasure run after an already-running native worker, rather than racing its borrowed secret arrays.
 
 The native Android recovery editor owns bounded mutable dictionary-index, prefix and answer buffers. It never assembles a recovery-phrase String or exports a phrase to Flutter. Rejected admission leaves draft cancellation with the editor and cannot cancel an existing signing/export operation. Once admission succeeds, cancellation waits for the coordinator's terminal native/worker cleanup result; pending cleanup blocks replacement custody, and uncertain cleanup remains a storage fault before another draft can be created.
 
 The Android recovery modal is mounted over the existing Activity and consumes background touches and Back. It accepts direct system-keyboard input only in the native secret boundary, sets no-personalized-learning and no-suggestions input policy, and excludes autofill and content capture. Each entered word is validated against the BIP39 dictionary and the completed phrase must pass its checksum. Recovery words never cross Dart or a MethodChannel, and the view hierarchy does not restore secret input. Secure-window and obscured-touch policies belong to the Activity. Cancellation hides words immediately but retains modal ownership through asynchronous cleanup. Android app-owned accessibility nodes and events must not publish recovery words, typed prefixes, contextual dictionary suggestions or passphrase contents on any supported OS version. Keep nonsecret ordinal labels and controls available. API 34+ sensitive-view metadata is additional filtering, not attestation of a service declaring itself an accessibility tool. This deliberately prevents TalkBack from reading actual words or contextual suggestions; blind users may be unable to independently back up, verify or restore through this UI. The system keyboard, OS speech and a compromised OS remain outside this app-owned semantic protection. iOS VoiceOver word-reading behavior is separate and is not removed by this Android policy. The test-only component package and its synthetic AES key are excluded from the production APK and prove no Keystore guarantee.
 
-On both platforms, the software boundary binds the displayed review and the signature to the same immutable request. Both native signing coordinators require the originating request's monotonic deadline; PIN authorization cannot renew it. The trusted caller captures the deadline before request intake and propagates it unchanged, and the shared approval route propagates it through the same native owner. Before protected retrieval, the fixed native begin result must have a nonzero token on success or a zero token for a documented failure. A known rejected handle cannot reset another current review. Unknown/malformed begin results have no confirmed exact lease and block further custody with a storage fault, without a broad-reset fallback. Tests distinguish those admission failures from retirement of an already accepted lease.
+On both platforms, the software boundary binds the displayed review and the signature to the same immutable request. Both native signing coordinators require the originating request's monotonic deadline; vault authorization cannot renew it. The trusted caller captures the deadline before request intake and propagates it unchanged, and the shared approval route propagates it through the same native owner. Before protected retrieval, the fixed native begin result must have a nonzero token on success or a zero token for a documented failure. A known rejected handle cannot reset another current review. Unknown/malformed begin results have no confirmed exact lease and block further custody with a storage fault, without a broad-reset fallback. Tests distinguish those admission failures from retirement of an already accepted lease.
 
 On iOS, generic Rust dispatch and native custody admission share a lock and generation, invalidating both queued commands and queued results from before custody starts. Confirmation and protected retrieval run outside this lock. Recovery input has no draft deadline. The final Protect/restore platform action deadline is capped at 300 seconds and uses a monotonic clock that includes sleep, independently of UI timers.
 
@@ -362,13 +394,13 @@ On Android, combine secure-window policy with obscured-touch rejection and suppo
 
 The native `vaultInventory` query provides only a fixed state and, for locked storage, its known protection-profile identifier. It does not retrieve a spending secret, initialize a vault, generate/delete a key, reset a session, repair storage or launch authentication; the abandoned-temporary cleanup below is the only exception. Lifecycle/admission changes discard queued inventory results. The shared app's inventory service cannot authorize custody or signing.
 
-Inventory reports `empty`, `locked`, `missing`, `inconsistent`, `corrupt` or `unavailable`. `locked` means occupied, admissible storage, not an authenticated session: whether the root authenticates the document, the PINs and signing authority remain untested. Keychain or Keystore query failures, including interaction or authentication errors, and decode failures are not absence or invalid-policy evidence; they preserve the root and files, report a bounded inspection issue and can be retried on the next foreground or explicit inspection. Only a definite not-found result establishes absence. Unknown encodings and authentication failures are storage errors, never empty storage or a passcode mismatch, and a generic missing or corrupt observation never authorizes repair or network conversion.
+Inventory reports `empty`, `locked`, `missing`, `inconsistent`, `corrupt` or `unavailable`. `locked` means occupied, admissible storage, not an authenticated session: whether the root authenticates the document, the credentials and signing authority remain untested. Keychain or Keystore query failures, including interaction or authentication errors, and decode failures are not absence or invalid-policy evidence; they preserve the root and files, report a bounded inspection issue and can be retried on the next foreground or explicit inspection. Only a definite not-found result establishes absence. Unknown encodings and authentication failures are storage errors, never empty storage or a passcode mismatch, and a generic missing or corrupt observation never authorizes repair or network conversion.
 
 Before inspection, the ciphertext writer lock removes abandoned `.wallet-<UUID>.tmp` files that are no-follow, current-UID, private, single-link regular files within the maximum record size; committed names are never candidates. Inventory preserves unusable roots and documents whose root is missing, even when the slot hint is empty. Setup can complete an interrupted write only within the current root and preparation-journal contract. Earlier custody formats are outside that contract.
 
 `vaultInspect` accepts only `{version: 2}` and returns one exact tagged result: `opened` with the locked inventory, only after native confirms both the selected slot key and its live viewing identity; `observed` with a non-locked inventory; or `cancelled`, a drained deliberate dismissal that requires explicit retry. A genuinely unavailable protected key remains an error; the absence of a configured device screen lock is not a gate. A `locked` inventory is not authority to show Home; only `opened` is. Initial Dart loading may dispatch `vaultInspect` once. Cancellation requires an explicit retry; resume and host recreation do not schedule another automatic protected read. A stale context after a custody fault is not a fresh-cold fallback. Diagnostics expose fixed codes only, and normal retry screens omit them.
 
-Navigation uses the current process viewing owner; Dart keeps no inventory-authentication cache. Passive observations occur at cold entry, after a protected-storage operation, on actual foreground return and at an explicit retry. Closing a keyless scan or unused consent screen does not inspect storage. Temporary busy/inactive observations preserve the current surface and last verified public snapshot and retry only at a real cleanup or lifecycle event; unknown cleanup and concrete storage failures remain blocking. Concrete missing, mismatched, unsupported or provider-fault observations fail closed. Actual background or phone lock revokes private operations, retires the selected wallet and conceals content; re-entry returns to native PIN entry. Returning from account, phrase, address or signing pages performs no extra protected read. Each new secret-access intent retains its own PIN authorization, protected retrieval and validation.
+Navigation uses the current process viewing owner; Dart keeps no inventory-authentication cache. Passive observations occur at cold entry, after a protected-storage operation, on actual foreground return and at an explicit retry. Closing a keyless scan or unused consent screen does not inspect storage. Temporary busy/inactive observations preserve the current surface and last verified public snapshot and retry only at a real cleanup or lifecycle event; unknown cleanup and concrete storage failures remain blocking. Concrete missing, mismatched, unsupported or provider-fault observations fail closed. Actual background or phone lock revokes private operations, retires the selected wallet and conceals content; re-entry returns to native credential entry. Returning from account, phrase, address or signing pages performs no extra protected read. Each new secret-access intent retains its own vault authorization, protected retrieval and validation.
 
 Native recovery launch accepts empty or stored-but-locked inventory and rechecks foreground/admission state before presentation. Only the trusted Flutter controller restricts addition to the opened-wallet Settings action, which locks before setup; native launch does not independently enforce that prior-open requirement. Flutter supplies only a version, mode and exact platform profile. Native storage enforces that profile without fallback; a runtime probe never grants key access. A completion status does not become a vault until fresh inventory observes the matching locked profile. The running Flutter controller also retains the first established profile: a later empty or differently protected inventory blocks setup and key-access routes until an exact matching public observation returns. This in-memory guard is not persistent custody attestation. Failed observations or terminal cleanup faults block setup. Android creation success is delivered only after the serial worker closes its prepared resources and retires the cleanup count; immediate post-creation inventory must observe an idle coordinator. Cancellation during that drain waits without aborting an already consumed draft, and dispatch/cleanup failure reports a sticky storage fault. Recovery remains native through cleanup/dismissal; neither its token nor any phrase/confirmation buffer enters Flutter. App-level physical acceptance stays pending after both runtime setup and emulator/simulator tests.
 
@@ -376,15 +408,15 @@ Native recovery launch accepts empty or stored-but-locked inventory and rechecks
 
 The app runs on Mainnet and offers no network selector. Only isolated Android and iOS simulator/emulator test builds can request activation of Testnet for public fixtures. The Rust and native selection contract still covers both networks. Full selected-wallet Lock clears viewing caches and selection authority while preserving the current process network. The device-protected root and selected encrypted slot supply both transaction networks through their standard ZIP32 coin types. Root/slot validation precedes native derivation; a request cannot choose custody decoding, retag a payload or select a different key namespace. Earlier single-record and Testnet-build identities are not inspected, migrated or adopted by the unreleased current format. New slots use the explicit current process network; an empty store cannot switch or pre-authorize Testnet.
 
-Cold-process entry installs Mainnet viewing data only. After a same-process Lock, entry derives the explicit current process network. The first uncached switch to the other network reads the same protected root and selected slot once under the exact network-switch token, with no PIN or OS prompt, validates generation and source identity, derives the target context and erases owned seed/spending buffers. Two bounded base viewing slots may remain in process memory. Cached network switches use no protected read; UFVKs are never persisted or exposed to Dart. Account QR disclosure uses only a bound selected viewing snapshot and cannot borrow hidden spending authorization. Its native lease checks account, network, generation, activation epoch, exact presentation owner and original lifetime.
+Cold-process entry installs Mainnet viewing data only. After a same-process Lock, entry derives the explicit current process network. The first uncached switch to the other network reads the same protected root and selected slot once under the exact network-switch token, with no vault credential or OS prompt, validates generation and source identity, derives the target context and erases owned seed/spending buffers. Two bounded base viewing slots may remain in process memory. Cached network switches use no protected read; UFVKs are never persisted or exposed to Dart. Account QR disclosure uses only a bound selected viewing snapshot and cannot borrow hidden spending authorization. Its native lease checks account, network, generation, activation epoch, exact presentation owner and original lifetime.
 
-A passphrase wallet remains the same hidden wallet across networks. Opening it performs one protected read under the exact passphrase-context token, with no PIN or OS prompt, and derives hidden views for already-authorized networks. First Testnet entry also derives the active hidden target during that same read. The existing native passphrase session is retained for fresh approved signing, while no seed/spending key is cached. Actual background/lock or explicit close drains claims and drops both hidden views and the passphrase. Mere inactive presentation does not itself close the session.
+A passphrase wallet remains the same hidden wallet across networks. Opening it performs one protected read under the exact passphrase-context token, with no vault credential or OS prompt, and derives hidden views for already-authorized networks. First Testnet entry also derives the active hidden target during that same read. The existing native passphrase session is retained for fresh approved signing, while no seed/spending key is cached. Actual background/lock or explicit close drains claims and drops both hidden views and the passphrase. Mere inactive presentation does not itself close the session.
 
-Successful activation publishes only after target readiness and exact owner/worker/render barriers, advances the activation epoch and invalidates old request/presentation authority. Failed or cancelled staging preserves prior selection and still-valid response deadlines. A true shared-custody fault invalidates both network caches and remains blocked. Successful selected-wallet removal retires the live selected owner and drains its claims before the removed receipt; the app then offers only the close-and-reopen screen. Cancelled/failed/unconfirmed removal never resets selection or permits setup. Signing remains freshly PIN-authorized and revalidates the selected network/account/request digest; recovery-word viewing remains separately PIN-authorized. Software evidence does not establish physical custody, OS enforcement, optical exchange or update safety.
+Successful activation publishes only after target readiness and exact owner/worker/render barriers, advances the activation epoch and invalidates old request/presentation authority. Failed or cancelled staging preserves prior selection and still-valid response deadlines. A true shared-custody fault invalidates both network caches and remains blocked. Successful selected-wallet removal retires the live selected owner and drains its claims before the removed receipt; the app then offers only the close-and-reopen screen. Cancelled/failed/unconfirmed removal never resets selection or permits setup. Signing requires fresh vault authorization and revalidates the selected network/account/request digest; recovery-word viewing requires separate vault authorization. Software evidence does not establish physical custody, OS enforcement, optical exchange or update safety.
 
 ## Process viewing identity and fresh signing
 
-Cold entry opens the selected wallet with its PIN and one actual protected read, not an attributes-only check or a preliminary login. Native `begin -> prepare -> erase/release -> commit` installs a viewing-only identity after native-owned seeds, entropy buffers, protected plaintext and temporary private derivation keys have been cleared and any borrowed OS-managed CFData released. This does not promise that the OS zeroizes its internal CFData copies. Creation and restoration use their already-owned final material through the same sequence and do not prompt again. The native process owner holds no storage root and exposes no generic getter, serializer or QR export to Dart.
+Cold entry opens the selected wallet with its credential, any configured biometric check, and one actual protected read, not an attributes-only check or a preliminary login. Native `begin -> prepare -> erase/release -> commit` installs a viewing-only identity after native-owned seeds, entropy buffers, protected plaintext and temporary private derivation keys have been cleared and any borrowed OS-managed CFData released. This does not promise that the OS zeroizes its internal CFData copies. Creation and restoration use their already-owned final material through the same sequence and do not prompt again. The native process owner holds no storage root and exposes no generic getter, serializer or QR export to Dart.
 
 One coherent derivation supplies the base viewing identity, the canonical Orchard + Sapling + P2PKH account, and the separate TEX context. The full Sapling DFVK contains viewing data only; no proof-generation key or Sapling spending key is retained in the process viewing context or disclosed by the account QR. Full fresh-identity comparisons include network/account, Orchard FVK, all 128 Sapling DFVK bytes, transparent public key, account commitment, seed fingerprint and TEX context. Matching only an account commitment is insufficient. The separate Orchard-only protected-record integrity commitment remains unchanged. This current-only account profile has no old-profile fallback or identity migration. Canonical rounds admit Sapling spending after exact scoped input ownership, note, witness, signature and output checks, including zero-value padding. Positive destinations may include owned or external Ironwood and ordinary transparent addresses with verified receiver and script binding. External Sapling recipients and new Sapling funding are refused. The common validator refuses net Orchard inflow for every canonical payment child. Sapling viewing keys also support address ownership checks; receive-address generation remains Orchard-only.
 
@@ -402,16 +434,16 @@ resume state. No production path clears poison. A poisoned process requires
 restart and fresh custody checks; this does not alter persistent custody.
 
 
-Review and address verification consume the current viewing context without protected bytes. After Slide to sign, native code consumes the exact approval, performs one fresh PIN-authorized protected read, compares the entire fresh identity and generation, and revalidates every original PCZT and immutable binding before signing once. An ordered bundle is all-or-nothing and binds order and membership to its digest. All secret material is cleared before a response becomes visible. Missing/stale viewing context returns a fixed failure; it never triggers a lazy protected read.
+Review and address verification consume the current viewing context without protected bytes. After Slide to sign, native code consumes the exact approval, performs one freshly authorized protected read, compares the entire fresh identity and generation, and revalidates every original PCZT and immutable binding before signing once. An ordered bundle is all-or-nothing and binds order and membership to its digest. All secret material is cleared before a response becomes visible. Missing/stale viewing context returns a fixed failure; it never triggers a lazy protected read.
 
-Account QR reveal requires fresh acknowledgement through the reveal button, then reconstructs the unchanged account envelope from a bound native viewing-only claim without a wallet PIN, protected retrieval, or OS authentication. Recovery-word viewing remains a separate native protected intent. Software auth counters and simulator/emulator results do not prove physical custody enforcement or support for a phone model.
+Account QR reveal requires fresh acknowledgement through the reveal button, then reconstructs the unchanged account envelope from a bound native viewing-only claim without a vault credential, protected retrieval, or OS authentication. Recovery-word viewing remains a separate native protected intent. Software auth counters and simulator/emulator results do not prove physical custody enforcement or support for a phone model.
 
 An explicitly opened passphrase wallet retains one zeroizing normalized
 passphrase owner and a coherent viewing identity in native process memory.
 Opening has a separate protected read under the exact passphrase-context token;
 native code retires the retrieved material before publishing the selected
 context. No spending seed is cached for review. Each later signing approval
-performs its own fresh PIN-authorized protected read, verifies
+performs its own freshly authorized protected read, verifies
 the retained base identity and exact selected authority, then retires the
 temporary spending material before publication. Account-QR consent instead
 claims only the selected viewing identity; it never clones the passphrase or
@@ -439,7 +471,7 @@ Fault routing follows exact private cleanup. Flutter first removes private displ
 
 Guidance distinguishes ordinary device/storage failure from possible recovery-word exposure. Ordinary failure keeps the existing backup and describes same-phrase restoration on another prepared offline signer. Possible exposure requires a fresh wallet with different words and a verified move before old custody is retired. If the old signer cannot authorize the move, its wallet first needs restoration on a separately prepared recovery signer. Words are entered only in native recovery UI, never in Vizor or a QR. The guide preserves the originating fault explanation, survives background/resume and returns to the originating storage status or Security section. It has no key access, deletion, migration, network or retirement authority. Verified native deletion and physical recovery acceptance remain separate requirements.
 
-Occupied startup enters the native wallet passcode flow and device-bound root access before Home. The resulting selected slot key and process viewing identity do not replace a fresh selected-wallet PIN authorization for signing or phrase viewing. Home, Settings reads, review, receiving-address verification and consented account QR disclosure use only the selected viewing/presentation authority. Actual background or explicit Lock retires it; fullscreen native presentation alone is not actual scene background. No biometric alternative is added. Device-bound key enforcement, grant reuse/invalidation and physical privacy still require named-device evidence.
+Occupied startup enters the native wallet authorization flow and device-bound root access before Home. The resulting selected slot key and process viewing identity do not replace fresh selected-wallet authorization for signing or phrase viewing. Home, Settings reads, review, receiving-address verification and consented account QR disclosure use only the selected viewing/presentation authority. Actual background or explicit Lock retires it; fullscreen native presentation alone is not actual scene background. Device-bound key enforcement, grant reuse/invalidation and physical privacy still require named-device evidence.
 
 ## Wallet-data privacy
 
@@ -467,13 +499,13 @@ The encrypted selected slot retains setup origin and local `YYYY-MM`. Creation u
 
 Account QR export requires an explicit reveal action explaining that the intended Vizor receives viewing capability and that the offline signer cannot revoke a copied UFVK. Show the minimum account data needed for compatibility; do not add stable device identifiers or remote attestation services by default. Camera frames and QR decoding stay on-device, with no runtime model download or cloud decoder. Audit the final Flutter, Rust, and native dependency graphs for telemetry and networking; an SDK's platform name alone is neither evidence of network use nor an exemption from inspection.
 
-The shared account-reveal flow implements this warning and explicit reveal-button acknowledgement before a native viewing-only lease. It does not request a wallet PIN or OS authentication. It reconstructs the canonical Orchard-plus-transparent UFVK from the selected process identity, recomputes its bound commitment and checks the exact network/activation epoch, viewing generation, intent and original deadline before publication. It reads no seed or protected record and borrows no hidden-wallet spending authorization. An unavailable or stale viewing identity refuses disclosure without a prompt or fallback. No UFVK is persisted or delivered to Dart. Native conversion discards the temporary UFVK/CBOR export before delivering bounded QR matrices to Flutter. Matrices remain private viewing data. The original 120-second monotonic deadline includes native viewing export and rendering and is rechecked immediately before display publication. Native expiry/background/capture controls cover the display and retain its owner until Flutter removes the QR, observes a hidden frame and acknowledges the same opaque id. Failed cleanup blocks custody; a stale completion or cancellation cannot affect a replacement. Dart erases mutable owned payload/module copies, never writes into borrowed read-only engine buffers and does not promise erasure of codec copies or garbage-collected strings. Software raster decoding and synthetic-custody app tests do not establish real OS authentication or physical capture protection. iOS screenshot notifications remain post-capture.
+The shared account-reveal flow implements this warning and explicit reveal-button acknowledgement before a native viewing-only lease. It does not request a vault credential or OS authentication. It reconstructs the canonical Orchard-plus-transparent UFVK from the selected process identity, recomputes its bound commitment and checks the exact network/activation epoch, viewing generation, intent and original deadline before publication. It reads no seed or protected record and borrows no hidden-wallet spending authorization. An unavailable or stale viewing identity refuses disclosure without a prompt or fallback. No UFVK is persisted or delivered to Dart. Native conversion discards the temporary UFVK/CBOR export before delivering bounded QR matrices to Flutter. Matrices remain private viewing data. The original 120-second monotonic deadline includes native viewing export and rendering and is rechecked immediately before display publication. Native expiry/background/capture controls cover the display and retain its owner until Flutter removes the QR, observes a hidden frame and acknowledges the same opaque id. Failed cleanup blocks custody; a stale completion or cancellation cannot affect a replacement. Dart erases mutable owned payload/module copies, never writes into borrowed read-only engine buffers and does not promise erasure of codec copies or garbage-collected strings. Software raster decoding and synthetic-custody app tests do not establish real OS authentication or physical capture protection. iOS screenshot notifications remain post-capture.
 
 One shared incoming native-channel handler parses versioned purpose/id revocations. Account and review-scan consumers subscribe separately and match their current exact operation. Service construction cannot overwrite another consumer's handler, and a delayed account revocation cannot hide a replacement account QR. Review-scan revoke and hidden ACK are distinct calls on both platforms: the native owner rejects pre-revocation ACK, retains terminal cleanup until the matching ACK and blocks replacement through that interval. The shared scan service does not serialize cancellation behind a protected start. Its UI/controller must still prove late-result suppression and hidden rendering before ACK; a mocked late service reply is not authentication or navigation evidence.
 
 ## Backup and recovery
 
-The implemented native recovery profile uses 256 bits from the OS CSPRNG, English BIP39 with 24 words and an empty BIP39 passphrase. It derives a 64-byte seed internally, native-selected-network ZIP-32 account 0 and the canonical Orchard+Sapling+P2PKH UFVK. Setup and cold entry derive Mainnet. The test-only Testnet activation derives its view explicitly after the first-entry protected read. This is an implementation default for the initial software profile, not supported-device acceptance. The exact dependency is `bip39` 2.2.2 with `default-features = false` and only its `zeroize` and `alloc` features. `alloc` resolves `unicode-normalization` 0.1.26 and `tinyvec` 1.13.3 with its `alloc` feature for standard Unicode NFKD; it does not enable `bip39`'s `std`, `rand`, or additional language lists. Words are still restored as 24 bounded dictionary indices without a phrase string. A bounded native-only NFKD passphrase owner supports the explicit memory-only hidden-wallet session. Opening it uses the exact native passphrase intent without OS authentication, immediately discards the base seed after deriving viewing contexts, and leaves no passphrase or derived-key disk record. Signing and recovery-word access require their own fresh selected-wallet passcode grants. See the [pinned API and source](https://docs.rs/bip39/2.2.2/bip39/).
+The implemented native recovery profile uses 256 bits from the OS CSPRNG, English BIP39 with 24 words and an empty BIP39 passphrase. It derives a 64-byte seed internally, native-selected-network ZIP-32 account 0 and the canonical Orchard+Sapling+P2PKH UFVK. Setup and cold entry derive Mainnet. The test-only Testnet activation derives its view explicitly after the first-entry protected read. This is an implementation default for the initial software profile, not supported-device acceptance. The exact dependency is `bip39` 2.2.2 with `default-features = false` and only its `zeroize` and `alloc` features. `alloc` resolves `unicode-normalization` 0.1.26 and `tinyvec` 1.13.3 with its `alloc` feature for standard Unicode NFKD; it does not enable `bip39`'s `std`, `rand`, or additional language lists. Words are still restored as 24 bounded dictionary indices without a phrase string. A bounded native-only NFKD passphrase owner supports the explicit memory-only hidden-wallet session. Opening it uses the exact native passphrase intent without OS authentication, immediately discards the base seed after deriving viewing contexts, and leaves no passphrase or derived-key disk record. Signing and recovery-word access require their own fresh selected-wallet read grants. See the [pinned API and source](https://docs.rs/bip39/2.2.2/bip39/).
 
 Ephemeral passphrase-derived wallets retain the base empty-passphrase
 recovery profile. Their non-persistence and retirement requirements are
@@ -522,7 +554,7 @@ App deletion, factory reset, secure-credential changes or removal, key invalidat
 
 ## Offline app and offline device
 
-The Android release APK removes unnecessary permissions and SDK integrations, including `INTERNET`, network-state, Wi-Fi, Bluetooth, NFC, and location access. It uses only the camera permission; wallet authentication is the native application PIN. Verification must inspect the final merged manifest, APK, and dependency graph.
+The Android release APK removes unnecessary permissions and SDK integrations, including `INTERNET`, network-state, Wi-Fi, Bluetooth, NFC, and location access. It uses camera access for QR intake and `USE_BIOMETRIC` for the optional native biometric check. Verification must inspect the final merged manifest, APK, and dependency graph.
 
 The iOS build removes unneeded capabilities, background modes, URL handlers, networking code, and third-party SDKs. Verification must inspect the signed app's effective entitlements, embedded provisioning profile, linked frameworks, and runtime behavior. The design does not assume that iOS offers an entitlement equivalent to Android's absence of the `INTERNET` permission.
 
@@ -689,8 +721,7 @@ user-facing copy was incorporated.
   height can miss funds. The consumer still asks for confirmation or an earlier
   value. Stored/displayed months are not silently rewritten by the cap.
 - Old readers accept zero-tail slots but cannot open a slot that contains the
-  new explicit start kind/value. Other old-format slots under distinct PINs
-  remain readable; mixed-document rewrites on an old app are not verified.
+  new explicit start kind/value. Mixed-document rewrites on an old app are not verified.
   There is no downgrade build or migration in this unit. Preserve recovery words
   rather than treating QR-decoder compatibility as storage compatibility.
 

@@ -90,22 +90,57 @@ pub(super) fn random<const N: usize>() -> Result<[u8; N], MultiWalletError> {
     Ok(bytes)
 }
 
-/// Exact ASCII digits, preserving leading zeroes. No Debug/Clone/serialization implementation.
-pub struct Passcode(Box<Zeroizing<[u8; 6]>>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CredentialMethod {
+    Pin = 1,
+    Password = 2,
+}
+
+fn password_is_valid(password: &[u8]) -> bool {
+    (8..=64).contains(&password.len())
+        && password.iter().all(|byte| (0x21..=0x7e).contains(byte))
+        && password.iter().any(u8::is_ascii_alphabetic)
+        && password.iter().any(u8::is_ascii_digit)
+        && password.iter().any(|byte| !byte.is_ascii_alphanumeric())
+}
+
+/// Exact native-entered credential bytes. No Debug/Clone/serialization implementation.
+pub struct Passcode {
+    method: CredentialMethod,
+    bytes: Box<Zeroizing<Vec<u8>>>,
+}
 impl Passcode {
     /// The caller must erase its input buffer after this intentional native-only copy.
     pub fn from_digits(digits: &[u8]) -> Result<Self, MultiWalletError> {
         if digits.len() != 6 || !digits.iter().all(u8::is_ascii_digit) {
             return Err(MultiWalletError::InvalidPasscode);
         }
-        let mut owned = zero_box();
-        owned.copy_from_slice(digits);
-        Ok(Self(owned))
+        Ok(Self {
+            method: CredentialMethod::Pin,
+            bytes: Box::new(Zeroizing::new(digits.to_vec())),
+        })
+    }
+    /// Passwords are exact visible ASCII bytes and are never normalized or trimmed.
+    pub fn from_password(password: &[u8]) -> Result<Self, MultiWalletError> {
+        if !password_is_valid(password) {
+            return Err(MultiWalletError::InvalidPasscode);
+        }
+        Ok(Self {
+            method: CredentialMethod::Password,
+            bytes: Box::new(Zeroizing::new(password.to_vec())),
+        })
+    }
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MultiWalletError> {
+        Self::from_digits(bytes).or_else(|_| Self::from_password(bytes))
+    }
+    pub fn method(&self) -> CredentialMethod {
+        self.method
     }
 }
 impl Zeroize for Passcode {
     fn zeroize(&mut self) {
-        self.0.zeroize();
+        self.bytes.zeroize();
     }
 }
 impl ZeroizeOnDrop for Passcode {}
@@ -496,6 +531,7 @@ pub struct SelectedWallet {
     key: Box<Zeroizing<[u8; 32]>>,
     document: [u8; 32],
     presentation: Box<Zeroizing<[u8; WALLET_PRESENTATION_BYTES]>>,
+    credential_method: CredentialMethod,
 }
 impl SelectedWallet {
     /// Count from the authenticated document that established this selection.
@@ -527,6 +563,9 @@ impl SelectedWallet {
     pub fn selection(&self) -> WalletSelection {
         self.selection
     }
+    pub fn credential_method(&self) -> CredentialMethod {
+        self.credential_method
+    }
     pub fn matches_document(&self, document: &VaultDocument) -> bool {
         self.selection.store == document.store && self.document == document.commitment()
     }
@@ -550,6 +589,9 @@ impl UnlockedWallet {
     pub fn selection(&self) -> WalletSelection {
         self.selected.selection
     }
+    pub fn credential_method(&self) -> CredentialMethod {
+        self.selected.credential_method
+    }
     pub fn into_parts(self) -> (SelectedWallet, WalletPlaintext) {
         (self.selected, self.plaintext)
     }
@@ -561,6 +603,7 @@ pub struct PasscodeChange {
     selection: WalletSelection,
     document_generation: u64,
     used: bool,
+    credential_method: CredentialMethod,
 }
 
 /// Action-local add authorization. Never kept while waiting for PIN input; no wallet entropy.
@@ -570,6 +613,7 @@ pub struct PreparedAddition {
     slot: usize,
     slot_generation: u64,
     key: Option<Box<Zeroizing<[u8; 32]>>>,
+    credential_method: CredentialMethod,
 }
 impl Zeroize for PreparedAddition {
     fn zeroize(&mut self) {
@@ -845,13 +889,25 @@ impl VaultDocument {
     }
     fn keys(
         &self,
-        pin: &Passcode,
+        credential: &Passcode,
     ) -> Result<Box<Zeroizing<[u8; DERIVED_BYTES]>>, MultiWalletError> {
-        if !pin.0.iter().all(u8::is_ascii_digit) {
+        let valid = match credential.method {
+            CredentialMethod::Pin => {
+                credential.bytes.len() == 6 && credential.bytes.iter().all(u8::is_ascii_digit)
+            }
+            CredentialMethod::Password => password_is_valid(credential.bytes.as_slice()),
+        };
+        if !valid {
             return Err(MultiWalletError::InvalidPasscode);
         }
         let mut domain = [0; 32];
-        domain[..16].copy_from_slice(b"VVSlotKeys-v1\0\0\0");
+        let label = match credential.method {
+            // Preserve the unshipped PIN test vectors while keeping the password KDF domain
+            // cryptographically separate.
+            CredentialMethod::Pin => b"VVSlotKeys-v1\0\0\0",
+            CredentialMethod::Password => b"VVSlotPwd-v1\0\0\0\0",
+        };
+        domain[..16].copy_from_slice(label);
         domain[16..].copy_from_slice(&self.store);
         let mut builder = ParamsBuilder::new();
         builder
@@ -870,7 +926,7 @@ impl VaultDocument {
         let mut keys = zero_box();
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
             .hash_password_into_with_memory(
-                pin.0.as_slice(),
+                credential.bytes.as_slice(),
                 &self.salt,
                 keys.as_mut().as_mut_slice(),
                 memory.as_mut_slice(),
@@ -907,6 +963,7 @@ impl VaultDocument {
     fn probe(
         &self,
         keys: &[u8; DERIVED_BYTES],
+        credential_method: CredentialMethod,
     ) -> Result<Option<UnlockedWallet>, MultiWalletError> {
         let mut found = None;
         let mut count = 0;
@@ -939,6 +996,7 @@ impl VaultDocument {
                                     key: owned,
                                     document: self.commitment(),
                                     presentation: plaintext.presentation(),
+                                    credential_method,
                                 },
                                 plaintext,
                             });
@@ -964,7 +1022,9 @@ impl VaultDocument {
         attempt: &mut Attempt,
     ) -> Result<UnlockedWallet, MultiWalletError> {
         attempt.claim(self.store, AttemptKind::Unlock)?;
-        let result = self.keys(pin).and_then(|keys| self.probe(&keys));
+        let result = self
+            .keys(pin)
+            .and_then(|keys| self.probe(&keys, pin.method()));
         attempt.finish()?;
         let result = result?.ok_or(MultiWalletError::PasscodeMismatch)?;
         attempt.valid_credential();
@@ -979,7 +1039,9 @@ impl VaultDocument {
     ) -> Result<(), MultiWalletError> {
         attempt.claim(self.store, AttemptKind::Reauthorize)?;
         self.check_selection(selected)?;
-        let found = self.keys(pin).and_then(|keys| self.probe(&keys));
+        let found = self
+            .keys(pin)
+            .and_then(|keys| self.probe(&keys, pin.method()));
         attempt.finish()?;
         let found = found?.ok_or(MultiWalletError::PasscodeMismatch)?;
         if found.selection() != selected {
@@ -1042,6 +1104,7 @@ impl VaultDocument {
             key,
             document: self.commitment(),
             presentation: plaintext.presentation(),
+            credential_method: selected.credential_method,
         })
     }
     fn encrypt_slot(
@@ -1097,7 +1160,7 @@ impl VaultDocument {
     ) -> Result<PreparedAddition, MultiWalletError> {
         attempt.claim(self.store, AttemptKind::Duplicate)?;
         let candidate = self.keys(pin).and_then(|keys| {
-            let found = self.probe(&keys)?;
+            let found = self.probe(&keys, pin.method())?;
             Ok((keys, found))
         });
         attempt.finish()?;
@@ -1126,6 +1189,7 @@ impl VaultDocument {
             slot,
             slot_generation: self.slots[slot].generation(),
             key: Some(key),
+            credential_method: pin.method(),
         })
     }
     /// No second PIN probe: use only the exact checked snapshot and the pending add key.
@@ -1174,6 +1238,7 @@ impl VaultDocument {
                 key,
                 document: self.commitment(),
                 presentation: plain.presentation(),
+                credential_method: prepared.credential_method,
             },
             plaintext: plain,
         })
@@ -1186,7 +1251,9 @@ impl VaultDocument {
     ) -> Result<(), MultiWalletError> {
         attempt.claim(self.store, AttemptKind::Delete)?;
         let i = self.check_selection(selected)?;
-        let found = self.keys(pin).and_then(|keys| self.probe(&keys));
+        let found = self
+            .keys(pin)
+            .and_then(|keys| self.probe(&keys, pin.method()));
         attempt.finish()?;
         let found = found?.ok_or(MultiWalletError::PasscodeMismatch)?;
         if found.selection() != selected {
@@ -1215,7 +1282,9 @@ impl VaultDocument {
     ) -> Result<PasscodeChange, MultiWalletError> {
         attempt.claim(self.store, AttemptKind::Change)?;
         self.check_selection(selected)?;
-        let found = self.keys(old).and_then(|keys| self.probe(&keys));
+        let found = self
+            .keys(old)
+            .and_then(|keys| self.probe(&keys, old.method()));
         attempt.finish()?;
         let found = found?.ok_or(MultiWalletError::PasscodeMismatch)?;
         if found.selection() != selected {
@@ -1226,6 +1295,7 @@ impl VaultDocument {
             selection: selected,
             document_generation: self.generation,
             used: false,
+            credential_method: old.method(),
         })
     }
     /// Complete/persist the old candidate before reserving this new one. No live key is changed;
@@ -1237,6 +1307,11 @@ impl VaultDocument {
         new: &Passcode,
         attempt: &mut Attempt,
     ) -> Result<SelectedWallet, MultiWalletError> {
+        if new.method() != change.credential_method
+            || session.credential_method != change.credential_method
+        {
+            return Err(MultiWalletError::InvalidPasscode);
+        }
         attempt.claim(self.store, AttemptKind::Duplicate)?;
         let selected = change.selection;
         let i = self.check_selection(selected)?;
@@ -1247,7 +1322,7 @@ impl VaultDocument {
             return Err(MultiWalletError::StaleSelection);
         }
         let candidate = self.keys(new).and_then(|keys| {
-            let found = self.probe(&keys)?;
+            let found = self.probe(&keys, new.method())?;
             Ok((keys, found))
         });
         attempt.finish()?;
@@ -1286,6 +1361,7 @@ impl VaultDocument {
             key: owned,
             document: self.commitment(),
             presentation: plaintext.presentation(),
+            credential_method: new.method(),
         })
     }
 }

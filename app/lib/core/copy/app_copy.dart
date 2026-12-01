@@ -31,6 +31,11 @@ abstract final class AppCopy {
     AppMessage.passphraseUnavailable =>
       'Hidden vaults are unavailable on this phone.',
     AppMessage.walletChangeFailed => 'The wallet could not be changed. Close and reopen the app before continuing.',
+    AppMessage.vaultCredentialChanged => 'Vault unlock credential changed.',
+    AppMessage.vaultCredentialChangeFailed =>
+      'Couldn’t change the vault PIN or password. Try again.',
+    AppMessage.vaultBiometricsChangeFailed =>
+      'Couldn’t change biometric protection. Try again.',
     AppMessage.setupCancelled => 'Vault setup cancelled.',
     AppMessage.setupExpired =>
       'Setup time ran out. Start again in a private space.',

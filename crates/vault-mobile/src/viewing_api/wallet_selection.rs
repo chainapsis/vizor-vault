@@ -2,8 +2,9 @@
 
 use super::*;
 use vault_core::multi_wallet::{
-    Attempt, CommittedDocument, MultiWalletError, Passcode, PasscodeChange, PendingWrite,
-    RootRecord, SelectedWallet, UnlockedWallet, VaultDocument, WalletPlaintext, WalletSelection,
+    Attempt, CommittedDocument, CredentialMethod, MultiWalletError, Passcode, PasscodeChange,
+    PendingWrite, RootRecord, SelectedWallet, UnlockedWallet, VaultDocument, WalletPlaintext,
+    WalletSelection,
 };
 
 pub struct SwitchTicket {
@@ -175,10 +176,17 @@ pub struct WalletAction {
     read_scope: ReadScope,
     network: NetworkId,
     activation: u64,
+    credential_method: CredentialMethod,
 }
 impl WalletAction {
     pub(crate) fn selection(&self) -> WalletSelection {
         self.selection
+    }
+    pub(crate) fn credential_identity(&self) -> [u8; 17] {
+        let mut identity = [0; 17];
+        identity[0] = self.credential_method as u8;
+        identity[1..].copy_from_slice(&self.selection.wallet_id());
+        identity
     }
 }
 
@@ -369,6 +377,7 @@ fn begin_scoped_action(token: Option<VaultNativeToken>) -> Result<WalletAction, 
         read_scope: scope,
         network: crate::selected_network(),
         activation: network::activation_epoch(),
+        credential_method: selected.credential_method(),
     })
 }
 
@@ -414,6 +423,9 @@ impl CommittedRemoval {
 }
 
 impl PreparedRemoval {
+    pub(crate) fn credential_identity(&self) -> [u8; 17] {
+        self.action.credential_identity()
+    }
     pub fn is_current(&self) -> bool {
         action_is_current(&self.action)
     }
@@ -587,6 +599,20 @@ pub(crate) fn presentation() -> Result<Zeroizing<[u8; 154]>, MultiWalletError> {
     bytes[146..].copy_from_slice(&owner.wallet_epoch.to_le_bytes());
     Ok(bytes)
 }
+pub(crate) fn credential_identity() -> Result<[u8; 17], MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    if selection_mutation_pending(&owner) {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    let wallet = owner
+        .wallet
+        .as_ref()
+        .ok_or(MultiWalletError::StaleSelection)?;
+    let mut identity = [0; 17];
+    identity[0] = wallet.credential_method() as u8;
+    identity[1..].copy_from_slice(&wallet.selection().wallet_id());
+    Ok(identity)
+}
 
 /// A read-only preview, fenced to the same base selection as presentation().
 /// It cannot open a record, reserve a PIN attempt, or change custody.
@@ -646,6 +672,7 @@ pub(crate) fn begin_read_authorization(expected: &[u8]) -> Result<WalletAction, 
         read_scope: ReadScope::Reauthorization(owner.generation),
         network: crate::selected_network(),
         activation: network::activation_epoch(),
+        credential_method: selected.credential_method(),
     })
 }
 
@@ -753,6 +780,7 @@ fn read_selected_scoped(
         read_scope: scope,
         network: crate::selected_network(),
         activation: network::activation_epoch(),
+        credential_method: selected.credential_method(),
     };
     let plaintext = document.reopen(selected)?;
     let marker = Arc::new(());

@@ -92,10 +92,7 @@ void main() {
           scenario: 'multi-wallet-$scene',
           viewport: profile,
           primaryControls: const [],
-          evidence: {
-            'publicFixturesOnly': true,
-            'passcodeChangeCopyHeld': true,
-          },
+          evidence: {'publicFixturesOnly': true},
         );
         if (scene == 'settings') {
           final list = find.byType(Scrollable).first;
