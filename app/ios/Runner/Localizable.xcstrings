@@ -400,18 +400,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter this vault’s passcode"
-          }
-        }
-      }
-    },
-    "native_multi_wallet_pin_delete_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove vault"
+            "value": "Enter this vault’s PIN"
           }
         }
       }

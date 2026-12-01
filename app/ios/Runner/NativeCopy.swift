@@ -70,7 +70,6 @@ enum IOSNativeCopy {
   static var passphraseTooLong: String { text("native_passphrase_too_long") }
   static var walletPINUnlockTitle: String { text("native_multi_wallet_pin_unlock_title") }
   static var walletPINNewWalletTitle: String { text("native_multi_wallet_pin_new_wallet_title") }
-  static var walletPINDeleteTitle: String { text("native_multi_wallet_pin_delete_title") }
   static var walletPINUnlockPrompt: String { text("native_multi_wallet_pin_unlock_prompt") }
   static var walletPINUnlockDetail: String { text("native_multi_wallet_pin_unlock_detail") }
   static var walletPINAuthorizePrompt: String { text("native_multi_wallet_pin_authorize_prompt") }

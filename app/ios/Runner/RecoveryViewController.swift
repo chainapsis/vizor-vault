@@ -405,14 +405,13 @@ final class IOSRecoveryViewController: UIViewController {
       finish(.failure(.native))
     case .committing:
       if showingPasscodeDraftWords {
-        if mode == .restore { _ = addRecoveryProgressBar(step: .review, fraction: 0.5) }
-        focusTarget = mode == .restore
-          ? addRestoreReviewHeading()
-          : addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
-        addText(
-          mode == .restore
-            ? IOSNativeCopy.checkRecoveryWordsDetail
-            : IOSNativeCopy.writeDownRecoveryWordsDetail)
+        if mode == .restore {
+          _ = addRecoveryProgressBar(step: .review, fraction: 0.5)
+          focusTarget = addRestoreIntro(review: true).titleLabel
+        } else {
+          focusTarget = addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
+          addText(IOSNativeCopy.writeDownRecoveryWordsDetail)
+        }
         column.addArrangedSubview(wordGrid((0..<24).map {
           IOSRecoveryWordView(session, $0, passcodeBackDraft: true)
         }))
@@ -441,8 +440,7 @@ final class IOSRecoveryViewController: UIViewController {
       return renderRestoreReview(session)
     }
     restoreProgress = addBackupProgressBar()
-    let intro = IOSSeedPhraseIntro(title: IOSNativeCopy.restorePhraseTitle, body: IOSNativeCopy.restorePhraseInstruction)
-    column.addArrangedSubview(intro)
+    let intro = addRestoreIntro(review: false)
     let heading = intro.titleLabel
     let editing = session.editingPosition
     if let editing {
@@ -460,7 +458,6 @@ final class IOSRecoveryViewController: UIViewController {
     } else {
       column.setCustomSpacing(20, after: intro)
     }
-    heading.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
     let input = IOSRecoveryTextField()
     input.borderStyle = .none
     input.font = IOSVaultFoundation.title2.font(compatibleWith: traitCollection)
@@ -587,7 +584,7 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func renderRestoreReview(_ session: IOSRecoverySession) -> UIView {
     _ = addRecoveryProgressBar(step: .review, fraction: 0.5)
-    let heading = addRestoreReviewHeading()
+    let intro = addRestoreIntro(review: true, showSubtitle: restoreError == nil)
     addRestoreReviewCard(session)
     primary = addPinnedPrimary(restoreError == nil ? IOSNativeCopy.restoreWallet : IOSNativeCopy.fixWordToContinue) {
       self.mutate {
@@ -602,27 +599,24 @@ final class IOSRecoveryViewController: UIViewController {
     }
     primary?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryRestore
     primary?.isEnabled = restoreError == nil
-    return heading
+    return intro.titleLabel
   }
 
-  private func addRestoreReviewHeading() -> UILabel {
-    let heading = IOSNativeTitleLabel(role: IOSVaultFoundation.title)
-    heading.text = IOSNativeCopy.checkRecoveryWords
-    heading.textAlignment = .center
-    heading.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
-    column.addArrangedSubview(heading)
-    return heading
+  private func addRestoreIntro(review: Bool, showSubtitle: Bool = true) -> IOSSeedPhraseIntro {
+    let entryTitle = IOSNativeCopy.restorePhraseTitle
+    let reviewTitle = IOSNativeCopy.checkRecoveryWords
+    let body = review ? IOSNativeCopy.checkRecoveryWordsDetail : IOSNativeCopy.restorePhraseInstruction
+    let intro = IOSSeedPhraseIntro(title: review ? reviewTitle : entryTitle,
+      body: showSubtitle ? body : nil, matchingTitle: review ? entryTitle : reviewTitle)
+    intro.titleLabel.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
+    column.addArrangedSubview(intro)
+    return intro
   }
 
   private func addRestoreReviewCard(_ session: IOSRecoverySession) {
     if let restoreError {
       column.addArrangedSubview(IOSNativeNoticeRow(text: restoreError, icon: IOSVaultIcon.warning,
         ink: IOSRecoveryStyle.error, large: true))
-    } else {
-      let detail = IOSNativeTextLabel(role: IOSVaultFoundation.body)
-      detail.text = IOSNativeCopy.checkRecoveryWordsDetail
-      detail.textColor = IOSRecoveryStyle.body
-      column.addArrangedSubview(detail)
     }
     let cells = (0..<24).map { position in
       IOSRecoveryWordView(session, position, inPhraseCard: true) {
@@ -1367,22 +1361,56 @@ final class IOSSeedPhraseCard: UIStackView {
 final class IOSSeedPhraseIntro: UIStackView {
   let titleLabel = IOSNativeTitleLabel(role: IOSVaultFoundation.title)
 
-  init(title heading: String = IOSNativeCopy.phraseTitle, body: String) {
+  init(title heading: String = IOSNativeCopy.phraseTitle, body: String?, matchingTitle: String? = nil) {
     super.init(frame: .zero)
     axis = .vertical
     alignment = .fill
     spacing = 12
-    let title = titleLabel
-    title.text = heading
-    title.textAlignment = .center
-    title.accessibilityTraits.insert(.header)
+    titleLabel.text = heading
+    titleLabel.textAlignment = .center
+    if let matchingTitle {
+      addArrangedSubview(matchedTitleSlot(matchingTitle))
+    } else {
+      addArrangedSubview(titleLabel)
+    }
+    guard let body else { return }
     let detail = IOSNativeTextLabel(role: IOSVaultFoundation.body)
     detail.text = body
     detail.textColor = IOSRecoveryStyle.body
     detail.textAlignment = .center
     detail.numberOfLines = 0
-    addArrangedSubview(title)
     addArrangedSubview(detail)
+  }
+
+  private func matchedTitleSlot(_ matchingTitle: String) -> UIView {
+    let slot = UIView()
+    let sizing = IOSNativeTitleLabel(role: IOSVaultFoundation.title)
+    sizing.text = matchingTitle
+    sizing.isHidden = true
+    sizing.isAccessibilityElement = false
+    let guide = UILayoutGuide()
+    slot.addLayoutGuide(guide)
+    let preferredWidth = guide.widthAnchor.constraint(equalTo: slot.widthAnchor)
+    preferredWidth.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      guide.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+      guide.widthAnchor.constraint(lessThanOrEqualTo: slot.widthAnchor),
+      guide.widthAnchor.constraint(lessThanOrEqualToConstant: 256), preferredWidth,
+    ])
+    // Size the slot to the taller title while the visible title stays at its top.
+    for label in [titleLabel, sizing] {
+      label.translatesAutoresizingMaskIntoConstraints = false
+      slot.addSubview(label)
+      let fit = slot.bottomAnchor.constraint(equalTo: label.bottomAnchor)
+      fit.priority = .defaultLow
+      NSLayoutConstraint.activate([
+        label.topAnchor.constraint(equalTo: slot.topAnchor),
+        label.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+        label.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+        slot.bottomAnchor.constraint(greaterThanOrEqualTo: label.bottomAnchor), fit,
+      ])
+    }
+    return slot
   }
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
 }

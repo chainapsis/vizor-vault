@@ -502,7 +502,7 @@ final class MultiWalletTests: XCTestCase {
       .joined(separator: " ")
   }
 
-  func testCompactAccessibilityPINHeaderRendersEveryPublicTitleWithoutScaling() {
+  func testCompactAccessibilityPINHeaderRendersNoExtraTitle() {
     onMain {
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }!
@@ -533,22 +533,11 @@ final class MultiWalletTests: XCTestCase {
           controller.view.setNeedsLayout()
           controller.view.layoutIfNeeded()
 
-          let title = descendants(controller.view).compactMap { $0 as? UILabel }
-            .first { $0.text == purpose.title }!
           let header = controller.testStationaryPhaseChrome[0]
-          XCTAssertEqual(title.numberOfLines, 2)
-          XCTAssertFalse(title.adjustsFontSizeToFitWidth)
-          let required = title.sizeThatFits(CGSize(width: title.bounds.width, height: .greatestFiniteMagnitude))
-          XCTAssertGreaterThanOrEqual(title.bounds.height + 0.5, required.height)
+          XCTAssertFalse(descendants(header).compactMap { ($0 as? UILabel)?.text }
+            .contains { !$0.isEmpty })
           do {
-            let recognized = try recognizedPublicText(in: header)
-            if purpose.title.isEmpty {
-              XCTAssertTrue(recognized.isEmpty)
-              XCTAssertEqual(title.text, "")
-            } else {
-              XCTAssertTrue(recognized.localizedCaseInsensitiveContains(purpose.title),
-                "Rendered compact header was '\(recognized)', expected '\(purpose.title)'")
-            }
+            XCTAssertTrue(try recognizedPublicText(in: header).isEmpty)
           } catch {
             XCTFail("Could not OCR the rendered compact header: \(error)")
           }
@@ -601,14 +590,14 @@ final class MultiWalletTests: XCTestCase {
 
   func testPINHeaderStaysCenteredWithAndWithoutABackControl() throws {
     for style in [UIUserInterfaceStyle.light, .dark] {
-      for purpose in [IOSWalletPINPurpose.unlock, .set, .confirm] {
+      for purpose in [IOSWalletPINPurpose.unlock, .set, .confirm, .delete, .authorize] {
         let controller = IOSWalletPINViewController(purpose: purpose) { _ in }
         controller.overrideUserInterfaceStyle = style
         controller.loadViewIfNeeded()
         controller.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         controller.view.layoutIfNeeded()
         let label = try XCTUnwrap(descendants(controller.view)
-          .compactMap { $0 as? UILabel }.first { $0.text == purpose.title })
+          .compactMap { $0 as? UILabel }.first { $0.text == purpose.prompt && !$0.isHidden })
         let titleFrame = label.convert(label.bounds, to: controller.view)
         XCTAssertEqual(titleFrame.midX, controller.view.bounds.midX, accuracy: 0.5,
           "The hidden unlock Back must retain a balanced 44pt leading slot")
@@ -2752,8 +2741,8 @@ final class MultiWalletTests: XCTestCase {
     let controller = IOSWalletPINViewController(purpose: .delete, walletName: "Account 0") { _ in }
     controller.loadViewIfNeeded()
     let labels = descendants(controller.view).compactMap { $0 as? UILabel }
-    XCTAssertTrue(labels.contains { $0.text == "Remove vault" && $0 is IOSNativeTextLabel })
-    XCTAssertTrue(labels.contains { $0.text == "Enter this vault’s passcode" && $0 is IOSNativeTextLabel })
+    XCTAssertFalse(labels.contains { $0.text == "Remove vault" })
+    XCTAssertTrue(labels.contains { $0.text == "Enter this vault’s PIN" && $0 is IOSNativeTextLabel })
     XCTAssertTrue(labels.contains { $0.text == "This removes Account 0 from this phone." })
     XCTAssertFalse(labels.contains { $0.text?.contains("Daily spending") == true })
     let buttons = descendants(controller.view).compactMap { $0 as? UIButton }

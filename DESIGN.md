@@ -258,8 +258,10 @@ empty plate over stationary Home.
 
 Keep PINs, all 24 words and extra words in the native views. Match the shared
 roles, palette, scale and progress. Restore uses six setup steps. The review of all 24 words is step four, between word entry and Name. Creation uses five steps. Place a static Vault mark above the PIN prompt.
-Use PIN entry for setup, unlock and approval. Show the Lock step while setting
-and confirming a new PIN. Render the PIN as six dots over a round keypad.
+Use the same PIN screen for setup, unlock, approval and removal. Show the
+Lock step while setting and confirming a new PIN. On removal, use
+**Enter this vault’s PIN** as the only heading, with the selected vault in
+the detail. Render the PIN as six dots over a round keypad.
 Show Delete when there is a digit to remove, keep all six dots while a
 submission is checked, and dim the keys while entry is disabled. Give
 headings, status copy and dots room above the keys at large text. Use danger
@@ -280,8 +282,11 @@ prompt offers five rows with chevrons and shows the remaining wrong picks.
 **Check your paper** keeps the same progress and offers to view the words
 again. Restore uses one numbered field with suggestions and a pinned
 continuation. The next screen places **Check your 24 words** above the
-instructions and the editable word grid. Confirming the review proceeds to
-Name without collecting a wallet start.
+instructions and the editable word grid. Both steps share the same centered
+header, text roles and margins. Cap the title at 256 points and reserve the
+taller title's height at the current width and text size so the subtitle
+starts at the same position on both steps. Confirming the review proceeds
+to Name without collecting a wallet start.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its native entry has two obscured fields, a dashed warning

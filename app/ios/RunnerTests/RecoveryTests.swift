@@ -3193,27 +3193,54 @@ extension RecoveryTests {
       }, shown: { shown.fulfill() })
     }
     wait(for: [shown], timeout: 8)
+    let entrySettled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.onMain {
+        ui.controller.view.subviews.filter { !$0.isHidden }.allSatisfy {
+          $0.transform.isIdentity && $0.alpha >= 0.99
+        }
+      }
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [entrySettled], timeout: 2), .completed)
     try onMain {
       func progress() throws -> IOSNativeSetupProgress {
         try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
           .compactMap { $0 as? IOSNativeSetupProgress }.first)
       }
+      func header() throws -> (intro: IOSSeedPhraseIntro, subtitle: UILabel) {
+        ui.controller.view.layoutIfNeeded()
+        let intro = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+          .compactMap { $0 as? IOSSeedPhraseIntro }.first)
+        return (intro, try XCTUnwrap(intro.arrangedSubviews.last as? UILabel))
+      }
+      func position(_ label: UIView) -> [CGFloat] {
+        let frame = label.convert(label.bounds, to: ui.controller.view)
+        return [frame.minX, frame.minY, frame.width]
+      }
       XCTAssertEqual(try progress().accessibilityLabel, "Step 3 of 6: Back up")
       XCTAssertEqual(try progress().fraction, 0.08, accuracy: 0.001)
+      let entry = try header()
+      let entryTitlePosition = position(entry.intro.titleLabel)
+      let entrySubtitlePosition = position(entry.subtitle)
       for _ in 0..<23 { try ui.enter("abandon") }
       try ui.enter("art")
       XCTAssertTrue(disabled, "Review retains the same secret wake lease")
       XCTAssertEqual(try progress().accessibilityLabel, "Step 4 of 6: Check your 24 words")
       XCTAssertEqual(try progress().fraction, 0.5, accuracy: 0.001)
       let views = NativeRecoveryTestUI.descendants(ui.controller.view)
-      let heading = try XCTUnwrap(views.compactMap { $0 as? IOSNativeTitleLabel }
-        .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryScreen })
+      let review = try header()
+      let heading = review.intro.titleLabel
       XCTAssertEqual(heading.text, "Check your 24 words")
       XCTAssertTrue(heading.accessibilityTraits.contains(.header))
+      XCTAssertEqual(heading.accessibilityIdentifier, IOSNativeAccessibilityID.recoveryScreen)
+      XCTAssertEqual(position(heading), entryTitlePosition)
+      XCTAssertEqual(position(review.subtitle), entrySubtitlePosition)
+      XCTAssertEqual(review.subtitle.textAlignment, .center)
+      XCTAssertEqual(review.subtitle.font, entry.subtitle.font)
+      XCTAssertEqual(review.subtitle.textColor, entry.subtitle.textColor)
       let card = try XCTUnwrap(views.compactMap { $0 as? IOSSeedPhraseCard }.first)
-      let column = try XCTUnwrap(heading.superview as? UIStackView)
+      let column = try XCTUnwrap(review.intro.superview as? UIStackView)
       XCTAssertTrue(card.superview === column)
-      XCTAssertLessThan(try XCTUnwrap(column.arrangedSubviews.firstIndex(of: heading)),
+      XCTAssertLessThan(try XCTUnwrap(column.arrangedSubviews.firstIndex(of: review.intro)),
         try XCTUnwrap(column.arrangedSubviews.firstIndex(of: card)))
       XCTAssertNil(committer.token, "Review precedes custody submission")
       ui.controller.interrupt()

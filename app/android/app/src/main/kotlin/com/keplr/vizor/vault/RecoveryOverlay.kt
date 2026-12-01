@@ -344,12 +344,7 @@ internal class AndroidRecoveryOverlay(
         }
         val editing = session.editingPosition != null
         restoreProgress = mountBackupProgressBar(NativeSetupProgress.backupFraction(session.selectedCount))
-        addRestoreHeading(R.string.native_recovery_restore_phrase_title)
-        column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
-            setText(R.string.native_recovery_restore_phrase_instruction)
-            setTextColor(body)
-            gravity = Gravity.CENTER
-        }, rowParams(12))
+        addRestoreHeader(review = false)
         session.editingPosition?.let { position ->
             editWordTitle = NativeVizorText(context, VaultFoundationTokens.headline).apply {
                 setTextColor(heading)
@@ -499,27 +494,46 @@ internal class AndroidRecoveryOverlay(
         }.also { column.addView(it, rowParams(20)) }
     }
 
-    private fun addRestoreHeading(title: Int) {
-        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
-            id = R.id.vault_native_recovery_title
-            setText(title)
+    private fun addRestoreHeader(review: Boolean, showSubtitle: Boolean = true) {
+        fun title(text: Int) = NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
+            setText(text)
             setTextColor(heading)
-            gravity = Gravity.CENTER
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        }
+        val entryTitle = R.string.native_recovery_restore_phrase_title
+        val reviewTitle = R.string.native_recovery_review_title
+        // Measure both public titles so their natural wrapping cannot move the subtitle.
+        val titleSlot = object : FrameLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val width = minOf(dp(256), MeasureSpec.getSize(widthMeasureSpec))
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
+            }
+        }
+        titleSlot.addView(title(if (review) reviewTitle else entryTitle).apply {
+            id = R.id.vault_native_recovery_title
             isAccessibilityHeading = true
-        }, rowParams(20))
+        }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        titleSlot.addView(title(if (review) entryTitle else reviewTitle).apply {
+            visibility = View.INVISIBLE
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        column.addView(titleSlot, rowParams(20).apply {
+            width = LayoutParams.WRAP_CONTENT
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
+        if (showSubtitle) column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
+            setText(if (review) R.string.native_recovery_review_body else R.string.native_recovery_restore_phrase_instruction)
+            setTextColor(body)
+            gravity = Gravity.CENTER
+            isSaveEnabled = false
+        }, rowParams(12))
     }
 
     private fun renderRestoreReview() {
         val validated = session.phase == AndroidRecoverySession.Phase.RESTORE_REVIEW
         mountSetupProgressBar(NativeSetupProgress.Step.REVIEW, 0.5f)
-        addRestoreHeading(R.string.native_recovery_review_title)
-        if (!restoreError) {
-            column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
-                text = resources.getString(R.string.native_recovery_review_body)
-                setTextColor(body)
-                isSaveEnabled = false
-            })
-        } else {
+        addRestoreHeader(review = true, showSubtitle = !restoreError)
+        if (restoreError) {
             column.addView(nativeRecoveryNotice(context,
                 resources.getString(R.string.native_recovery_invalid_phrase),
                 NativeVizorGlyph.WARNING, errorInk).apply {

@@ -1793,7 +1793,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.retirement.entry")
     recordDesignScreen("fidelity-removal-start.png")
     slideToApprove(identifier: "vault.retirement.approve")
-    enterSelectedWalletPIN(expectedPrompt: 1, title: "Enter this vault’s passcode")
+    enterSelectedWalletPIN(expectedPrompt: 1, title: "Enter this vault’s PIN")
     wait("Vault removed")
     recordDesignScreen("fidelity-wallet-removed.png")
 
@@ -5306,7 +5306,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("remove-slide-action-start")
     slideToApprove(identifier: "vault.retirement.approve")
     flowMotionEvent("remove-pin-action-start")
-    enterSelectedWalletPIN(expectedPrompt: 1, title: "Enter this vault’s passcode")
+    enterSelectedWalletPIN(expectedPrompt: 1, title: "Enter this vault’s PIN")
     wait("Vault removed")
     flowMotionEvent("wallet-removed")
     awaitFlowMotionRecorderStop(flow: flow)
