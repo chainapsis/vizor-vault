@@ -163,7 +163,7 @@ stopped-capture/rendered-hidden acknowledgements, Android/iOS use the coherent
 process viewing identity to validate the account and complete funding/payment
 pair without a protected read. A typed native profile selects the linked review
 and approval APIs; the ordinary wire format and seven-field binding do not change.
-Mainnet and Testnet validate against the native-selected derived transaction network after validating the sole canonical Mainnet custody record before viewing-only review; a foreign-network request fails closed.
+The app runs on Mainnet. Isolated test builds may select Testnet for public fixtures. Both validate against the native-selected derived transaction network after validating the sole canonical Mainnet custody record before viewing-only review; a foreign-network request fails closed.
 
 The linked review mirrors Amount, To and Tx fee from the normal send review,
 with the full canonical TEX address, a plain public-output disclosure and one
