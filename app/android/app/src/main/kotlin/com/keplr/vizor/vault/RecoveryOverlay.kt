@@ -832,7 +832,8 @@ internal class AndroidRecoveryOverlay(
         clearColumn()
         renderStatus(resources.getString(R.string.native_recovery_backup_confirmed),
             resources.getString(R.string.native_recovery_backup_confirmed_body), NativeVizorGlyph.CHECK,
-            if (dark) VaultFoundationTokens.Dark.ok else VaultFoundationTokens.Light.ok, backupPresentation = true)
+            if (dark) VaultFoundationTokens.Dark.ok else VaultFoundationTokens.Light.ok,
+            backupPresentation = true, backupProgress = 1f)
         pinPrimary(button(resources.getString(R.string.native_recovery_save_wallet), true) {
             mutate { protectVault() }
         }.apply { id = R.id.vault_native_recovery_primary })

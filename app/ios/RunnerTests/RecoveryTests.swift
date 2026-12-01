@@ -1117,7 +1117,7 @@ final class RecoveryTests: XCTestCase {
         XCTAssertEqual(header.control.bounds.size, CGSize(width: 44, height: 50))
         let controls = NativeRecoveryTestUI.descendants(ui.controller.view)
         let progress = try XCTUnwrap(controls.compactMap { $0 as? IOSNativeSetupProgress }.first)
-        XCTAssertEqual(progress.accessibilityLabel, "Step 3 of 5: Back up")
+        XCTAssertEqual(progress.accessibilityLabel, "Step 3 of 3: Back up")
         XCTAssertEqual(progress.fraction, 0.08, accuracy: 0.001)
         XCTAssertFalse(controls.contains { $0 is UITextField })
         let prompt = try XCTUnwrap(controls.compactMap { $0 as? UILabel }.first {
@@ -2782,7 +2782,7 @@ final class RecoveryTests: XCTestCase {
         XCTAssertTrue(views.allSatisfy { !($0 is IOSSecretWordCell) })
         XCTAssertFalse(views.compactMap { ($0 as? UILabel)?.text }.contains(progress))
         let step = try XCTUnwrap(views.compactMap { $0 as? IOSNativeSetupProgress }.first)
-        XCTAssertEqual(step.accessibilityLabel, "Step 3 of 6: Back up")
+        XCTAssertEqual(step.accessibilityLabel, "Step 3 of 4: Back up")
         XCTAssertEqual(step.accessibilityValue, progress)
         XCTAssertEqual(step.fraction,
           0.08 + 0.92 * CGFloat((Int(position) ?? 1) - 1) / 24, accuracy: 0.001)
@@ -3216,7 +3216,7 @@ extension RecoveryTests {
         let frame = label.convert(label.bounds, to: ui.controller.view)
         return [frame.minX, frame.minY, frame.width]
       }
-      XCTAssertEqual(try progress().accessibilityLabel, "Step 3 of 6: Back up")
+      XCTAssertEqual(try progress().accessibilityLabel, "Step 3 of 4: Back up")
       XCTAssertEqual(try progress().fraction, 0.08, accuracy: 0.001)
       let entry = try header()
       let entryTitlePosition = position(entry.intro.titleLabel)
@@ -3224,7 +3224,7 @@ extension RecoveryTests {
       for _ in 0..<23 { try ui.enter("abandon") }
       try ui.enter("art")
       XCTAssertTrue(disabled, "Review retains the same secret wake lease")
-      XCTAssertEqual(try progress().accessibilityLabel, "Step 4 of 6: Check your 24 words")
+      XCTAssertEqual(try progress().accessibilityLabel, "Step 4 of 4: Check your 24 words")
       XCTAssertEqual(try progress().fraction, 0.5, accuracy: 0.001)
       let views = NativeRecoveryTestUI.descendants(ui.controller.view)
       let review = try header()

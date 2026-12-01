@@ -381,7 +381,7 @@ final class IOSRecoveryViewController: UIViewController {
       focusTarget = try renderQuiz(session, index: index)
     case .backupConfirmed:
       focusTarget = addCenteredStatus(IOSNativeCopy.backupConfirmed, body: IOSNativeCopy.backupConfirmedDetail,
-        icon: IOSVaultIcon.check, backupPresentation: true)
+        icon: IOSVaultIcon.check, backupPresentation: true, backupProgress: 1)
       let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { self.mutate { try self.submitRecovery() } }
       save.accessibilityIdentifier = IOSNativeAccessibilityID.recoverySave
     case .confirmationExhausted:
@@ -1233,7 +1233,7 @@ final class IOSNativeSetupProgress: UIView {
 
   init(step: Step, restoring: Bool = false) {
     self.step = step
-    count = restoring ? 6 : 5
+    count = restoring ? 4 : 3
     super.init(frame: .zero)
     backgroundColor = .clear
     contentMode = .redraw

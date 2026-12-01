@@ -148,7 +148,7 @@ internal class NativeSetupProgress(
         REVIEW(3, R.string.native_recovery_review_title),
     }
 
-    private val segmentCount = if (restoring) 6 else 5
+    private val segmentCount = if (restoring) 4 else 3
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dark = AppAppearance.isDark(context)
     private val track = if (dark) VaultFoundationTokens.Dark.hairline else VaultFoundationTokens.Light.hairline

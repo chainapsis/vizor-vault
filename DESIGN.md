@@ -257,7 +257,9 @@ empty plate over stationary Home.
 ### Native secret screens
 
 Keep PINs, all 24 words and extra words in the native views. Match the shared
-roles, palette, scale and progress. Restore uses six setup steps. The review of all 24 words is step four, between word entry and Name. Creation uses five steps. Place a static Vault mark above the PIN prompt.
+roles, palette, scale and progress. Restore uses four setup steps, with the
+review of all 24 words as step four. Creation uses three setup steps. Place a
+static Vault mark above the PIN prompt.
 Use the same PIN screen for setup, unlock, approval and removal. Show the
 Lock step while setting and confirming a new PIN. On removal, use
 **Enter this vault’s PIN** as the only heading, with the selected vault in
@@ -285,8 +287,8 @@ continuation. The next screen places **Check your 24 words** above the
 instructions and the editable word grid. Both steps share the same centered
 header, text roles and margins. Cap the title at 256 points and reserve the
 taller title's height at the current width and text size so the subtitle
-starts at the same position on both steps. Confirming the review proceeds
-to Name without collecting a wallet start.
+starts at the same position on both steps. Confirming the review commits the
+restored vault without collecting a wallet start.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
 **extra word**. Its native entry has two obscured fields, a dashed warning
@@ -307,16 +309,18 @@ cleanup run independently of animation.
   viewing and sending on the second phone, keeping keys and signing on this
   phone, and the QR-only exchange. The additional-vault introduction instead
   shows the avatar strip, capacity of five and unique-PIN guidance.
-- Follow Prepare, Lock, Back up, Name and Connect. In **Prepare this phone**,
+- Follow Prepare, Lock and Back up. Restore adds **Check your 24 words** as
+  its final step. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading
   above the observations and completed checklist. Offer **Check again**
   after a result that needs attention. Observed connections and the phone
   passcode check are advisory here. Confirmed key protection enables
   native setup.
-- Set and confirm the PIN before creating or entering words. Complete the
-  native open check before **Name your vault**. Use the dark name card with
-  the avatar over the centred input. Continue to **Connect Vizor Wallet**.
+- Set and confirm the PIN before creating or entering words. After verified
+  backup or restore review, commit the vault in the native flow. Open Home
+  with the default vault name after the native open and inventory checks
+  succeed. The person can rename it later in Settings under **Name and picture**.
 - Home puts the selected vault's picture and name at the top and Settings at
   the trailing edge. Place **Scan request** below the flat lock and keep
   **Connect Vizor Wallet** and **My address** in a two-column row. The faint
@@ -361,10 +365,9 @@ cleanup run independently of animation.
   started on the second phone. Put the viewing-access disclosure before the
   QR action and move it into the scroll body at large text. The action
   explicitly acknowledges viewing access and opens the QR directly.
-- During setup, Back from the Connect instructions returns to Name and
-  **Later** opens Home. The account QR shows setup progress only when
-  reached during setup. Its **Done** conceals the QR and returns to Home.
-  Completion confirms the local display ended. Keep viewing-QR metadata
+- Open **Connect Vizor Wallet** from Home or Settings. On the account QR,
+  **Done** conceals the QR and returns to the originating section. Completion
+  confirms the local display ended. Keep viewing-QR metadata
   below the plate in the order vault name, network and applicable vault
   start. Show a month only when verified. Otherwise use the applicable
   wallet-start line and omit it for a hidden vault.

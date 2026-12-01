@@ -1,0 +1,333 @@
+import 'dart:math' as math;
+
+import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
+import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
+import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+
+import 'support/account_avatar_fakes.dart';
+import 'support/connection_state_fake.dart';
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
+
+void main() {
+  setUpAll(() async {
+    await loadCaptureFonts();
+    await loadIosCaptureFonts();
+  });
+
+  for (final viewport in remainingScreenViewports.where(
+    (item) => !item.name.startsWith('375'),
+  )) {
+    testWidgets('pilot setup and wallet surfaces ${viewport.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(
+        tester,
+        viewport,
+        safeArea: true,
+        devicePixelRatio: 3,
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'walletSelectionSession' => {
+            'version': 1,
+            'session': '0500000000000000',
+          },
+          'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
+          'walletOnboardingReminder' => {'version': 2, 'pending': false},
+          'qrAutoCloseRead' => {
+            'version': 1,
+            'enabled': false,
+            'revision': 0,
+            'retryRequired': false,
+          },
+          'oneTimeAddressVerificationRead' => {'version': 1, 'enabled': false},
+          'readScreenLockAdvice' => {'version': 1, 'state': 'set'},
+          'appVersion' => {
+            'version': 1,
+            'name': '0.1.0',
+            'build': '2026102124',
+            'supportedNetworkUpgrade': 'NU7',
+          },
+          _ => throw MissingPluginException(),
+        },
+      );
+      final signer = VaultController(CustodyObservationNative());
+      final vault = MemoryVaultService();
+      final recovery = RecordingRecoveryService();
+      final account = RecordingAccountService();
+      final connectionService = ConnectionFake()
+        ..support = ConnectionSupport.iosPath
+        ..result = const ConnectionObservation.networkPath(
+          NetworkConnectionStatus.notDetected,
+          {},
+          ConnectionSetting.off,
+        );
+      final connections = ConnectionStateController(connectionService)
+        ..onLifecycle(AppLifecycleState.resumed);
+      final controller = AppController(
+        signer,
+        connections: connections,
+        vaultService: vault,
+        recoveryService: recovery,
+        passphraseService: PassphraseFake(),
+        accountService: account,
+        accountDisplayNameStore: _Names(),
+        accountAvatarStore: MemoryAvatarStore(),
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+        signer.dispose();
+        connections.dispose();
+        await account.privacy.close();
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      await controller.refreshInventory();
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(
+            viewport.brightness,
+            platform: TargetPlatform.iOS,
+          ),
+          debugShowCheckedModeBanner: false,
+          home: RepaintBoundary(
+            key: boundary,
+            child: ProductShell(controller: controller),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> shot(String name) => captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'pilot-$name',
+        viewport: viewport,
+        primaryControls: [],
+        devicePixelRatio: 3,
+      );
+      Future<void> tap(String id) async {
+        final control = vaultControl(id);
+        if (!control.hitTestable().evaluate().any((_) => true)) {
+          await Scrollable.ensureVisible(
+            tester.element(control),
+            alignment: .5,
+          );
+          await tester.pumpAndSettle();
+        }
+        expect(control.hitTestable(), findsOneWidget, reason: id);
+        await tester.tap(control);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.byType(VaultLogoMetal), findsOneWidget);
+      expect(find.text('Set up new vault'), findsOneWidget);
+      await shot('welcome');
+      await tap(VaultSemanticIds.setupCreate);
+      expect(find.text('Two phones,\none wallet'), findsOneWidget);
+      await shot('how-it-works');
+      await tap(VaultSemanticIds.setupHowContinue);
+      expect(find.text('Prepare this phone'), findsOneWidget);
+      expect(find.text('Screenshots are off in Vizor Vault.'), findsNothing);
+      await shot('prepare');
+      final check = tester.widget<Semantics>(
+        vaultControl(VaultSemanticIds.setupCheckProtection),
+      );
+      expect(check.properties.enabled, isFalse);
+      for (final mark in [
+        VaultSemanticIds.setupConfirmAirplane,
+        VaultSemanticIds.setupConfirmUpdate,
+        VaultSemanticIds.setupConfirmPaper,
+      ]) {
+        await tap(mark);
+      }
+      await tap(VaultSemanticIds.setupCheckProtection);
+      expect(find.text('Vault checks'), findsOneWidget);
+      expect(find.text('You confirmed'), findsOneWidget);
+      expect(find.text('Readiness check result'), findsNothing);
+      await shot('readiness');
+      await tap(VaultSemanticIds.setupCreate);
+      expect(find.text('Vault setup cancelled.'), findsOneWidget);
+      expect(controller.stage, AppStage.protection);
+      expect(vault.state, VaultState.empty);
+      recovery.onLaunch = () async {
+        vault
+          ..state = VaultState.locked
+          ..profile = RecoveryProfile.androidStrongBox.wireId;
+        return RecoveryOutcome.completed;
+      };
+      await tap(VaultSemanticIds.setupCreate);
+      expect(find.text('Name your vault'), findsNothing);
+      expect(find.text('Your Vault is Ready'), findsNothing);
+      expect(vaultControl(VaultSemanticIds.screenAccountExport), findsNothing);
+      expect(controller.accountDisplayName.customLabel, isNull);
+      expect(find.text('Scan request'), findsOneWidget);
+      expect(find.text('Connect Vizor Wallet'), findsOneWidget);
+      expect(find.text('My address'), findsOneWidget);
+      expect(find.text('Account 0'), findsNothing);
+      expect(find.text('Zcash mainnet'), findsNothing);
+      await shot('home');
+      await tap(VaultSemanticIds.homeConnectWallet);
+      expect(find.text('Connect Vizor Wallet'), findsOneWidget);
+      expect(find.text('Later'), findsNothing);
+      await shot('home-connect');
+      await tap(VaultSemanticIds.actionBack);
+      await tap(VaultSemanticIds.settingsEntry);
+      expect(find.text('Name and picture'), findsOneWidget);
+      expect(controller.qrAutoClose.available, isTrue);
+      expect(controller.oneTimeAddressVerification.available, isTrue);
+      expect(find.text('Vault'), findsOneWidget);
+      expect(find.text('Security'), findsOneWidget);
+      expect(find.text('Account'), findsNothing);
+      expect(find.text('Appearance'), findsNothing);
+      expect(find.text('Protection details'), findsNothing);
+      expect(find.text('Change passcode'), findsNothing);
+      expect(find.text('1 of 5'), findsOneWidget);
+      final settingsScroll = find
+          .ancestor(
+            of: find.text('Name and picture'),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final settingsPosition = tester
+          .state<ScrollableState>(settingsScroll)
+          .position;
+      expect(settingsPosition.pixels, settingsPosition.minScrollExtent);
+      await shot('settings-top');
+      expect(settingsPosition.maxScrollExtent, greaterThan(0));
+      settingsPosition.jumpTo(settingsPosition.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(settingsPosition.pixels, settingsPosition.maxScrollExtent);
+      expect(find.text('Remove this vault').hitTestable(), findsOneWidget);
+      await shot('settings-bottom');
+      settingsPosition.jumpTo(settingsPosition.minScrollExtent);
+      await tester.pumpAndSettle();
+      await tap(VaultSemanticIds.settingsConnectWallet);
+      expect(find.text('Show account QR'), findsOneWidget);
+      await tap(VaultSemanticIds.actionBack);
+      expect(vaultControl(VaultSemanticIds.screenSettings), findsOneWidget);
+      await tap(VaultSemanticIds.settingsName);
+      await shot('name-and-picture');
+      const alias = 'A wallet name longer than 24 characters';
+      await tester.enterText(find.byType(TextField), alias);
+      await tap(VaultSemanticIds.settingsNameSave);
+      expect(controller.accountDisplayName.customLabel, alias);
+      await controller.accountNames.clear();
+      await tester.pumpAndSettle();
+      await tap(VaultSemanticIds.settingsName);
+      await tap(VaultSemanticIds.actionBack);
+      await tap(VaultSemanticIds.settingsProtection);
+      void expectSignal(ConnectionSignal signal) {
+        expect(
+          tester
+              .widget<ConnectionSignalPanel>(find.byType(ConnectionSignalPanel))
+              .signal,
+          signal,
+        );
+      }
+
+      expect(find.text('No connection detected'), findsOneWidget);
+      expectSignal(ConnectionSignal.manual);
+      expect(find.text('Vault checked'), findsOneWidget);
+      expect(find.text('You check'), findsOneWidget);
+      expect(find.text('Check manually'), findsNWidgets(3));
+      expect(find.text('This phone is offline'), findsNothing);
+      await shot('offline-check');
+      connectionService.result = const ConnectionObservation.networkPath(
+        NetworkConnectionStatus.unknown,
+      );
+      await connections.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('No connection detected'), findsNothing);
+      expect(find.text('Check this phone'), findsOneWidget);
+      expectSignal(ConnectionSignal.manual);
+      expect(find.text('Check manually'), findsNWidgets(5));
+      await shot('offline-check-unknown');
+      connectionService.result = const ConnectionObservation.networkPath(
+        NetworkConnectionStatus.detected,
+        {ConnectionInterface.wifi},
+        ConnectionSetting.off,
+      );
+      await connections.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('This phone is not offline'), findsOneWidget);
+      expectSignal(ConnectionSignal.active);
+      expect(find.text('Check manually'), findsNWidgets(3));
+      await shot('offline-check-detected');
+      await tap(VaultSemanticIds.actionBack);
+      await tap(VaultSemanticIds.actionBack);
+      expect(controller.homeConnectionBlocked, isTrue);
+      controller.openAccountReveal();
+      expect(controller.stage, AppStage.shell);
+      for (final title in ['Connect Vizor Wallet', 'My address']) {
+        final label = find.text(title);
+        expect(label, findsOneWidget);
+        final tile = find
+            .ancestor(
+              of: label,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is AnimatedContainer &&
+                    widget.decoration is ShapeDecoration,
+              ),
+            )
+            .first;
+        final paint =
+            tester.widget<AnimatedContainer>(tile).decoration!
+                as ShapeDecoration;
+        final foreground = tester.widget<Text>(label).style!.color!;
+        final background = paint.color!;
+        final ink = foreground.computeLuminance();
+        final fill = background.computeLuminance();
+        final high = math.max(ink, fill);
+        final low = math.min(ink, fill);
+        expect((high + .05) / (low + .05), greaterThanOrEqualTo(4.5));
+        expect(
+          find.ancestor(
+            of: label,
+            matching: find.byWidgetPredicate(
+              (widget) => widget is AnimatedOpacity && widget.opacity < 1,
+            ),
+          ),
+          findsNothing,
+          reason: 'The disabled label must keep its actual ink contrast.',
+        );
+      }
+      await shot('home-online');
+      expect(tester.takeException(), isNull);
+    });
+  }
+}
+
+final class _Names implements AccountDisplayNameClient {
+  AccountDisplayName? _value;
+
+  @override
+  Future<AccountDisplayName?> load() async => _value;
+
+  @override
+  Future<void> save(AccountDisplayName name) async => _value = name;
+
+  @override
+  Future<void> clear() async => _value = null;
+}

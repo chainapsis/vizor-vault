@@ -81,8 +81,8 @@ final class AppFlowUITests: XCTestCase {
     ["testWelcomeEntryCopy", "testSuccessfulCreationModeRestartAndRestore",
      "testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning",
      "testUnifiedScanAddressOwnershipAndUnknownCancellation",
-     "testPublicCreatedSeedPhraseGrid", "testPublicRecoveryDesign", "testReceiveAddressQRAndRotation",
-     "testPublicSetupFinalConnectQR"]
+     "testPublicCreatedSeedPhraseGrid", "testPublicCreationProgressLight", "testPublicCreationProgressDark", "testPublicRecoveryDesign", "testReceiveAddressQRAndRotation",
+     "testPublicSetupHomeThenConnectQR"]
       .contains { name.contains($0) }
   }
 
@@ -301,6 +301,12 @@ final class AppFlowUITests: XCTestCase {
   private var restoreProgressCaptureTheme: String? {
     if name.contains("testRestoreProgressAndAccountLight") { return "light" }
     if name.contains("testRestoreProgressAndAccountDark") { return "dark" }
+    return nil
+  }
+
+  private var publicCreationProgressTheme: String? {
+    if name.contains("testPublicCreationProgressLight") { return "light" }
+    if name.contains("testPublicCreationProgressDark") { return "dark" }
     return nil
   }
 
@@ -801,7 +807,7 @@ final class AppFlowUITests: XCTestCase {
       firstScanProbeFile = file
       app.launchEnvironment["VAULT_IOS_FIRST_SCAN_PROBE"] = file.path
     }
-    if let theme = foundationIconTheme ?? restoreProgressCaptureTheme {
+    if let theme = foundationIconTheme ?? restoreProgressCaptureTheme ?? publicCreationProgressTheme {
       app.launchArguments += ["-AppleInterfaceStyle", theme == "dark" ? "Dark" : "Light"]
     }
     if welcomeFlow { app.launchArguments += ["--vault-welcome-flow-e2e", "--vault-unified-scan-supplement"] }
@@ -826,7 +832,7 @@ final class AppFlowUITests: XCTestCase {
         }
       }
     }
-    if name.contains("testPublicCreatedSeedPhraseGrid") {
+    if name.contains("testPublicCreatedSeedPhraseGrid") || publicCreationProgressTheme != nil {
       app.launchArguments += ["--vault-flow-motion-capture-e2e"]
     }
     try prepareR3CreatedSelection()
@@ -2387,7 +2393,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.word.1").exists)
     if capture {
-      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, restoring ? "Step 2 of 6: Lock" : "Step 2 of 5: Lock")
+      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, restoring ? "Step 2 of 4: Lock" : "Step 2 of 3: Lock")
       recordDesignScreen("pilot-pin-set")
     }
     enterFlowMotionPIN(pin)
@@ -2395,19 +2401,18 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
     if capture {
-      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, restoring ? "Step 2 of 6: Lock" : "Step 2 of 5: Lock")
+      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, restoring ? "Step 2 of 4: Lock" : "Step 2 of 3: Lock")
       recordDesignScreen("pilot-pin-confirm")
     }
     enterFlowMotionPIN(pin)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
   }
 
-  private func tapAccountExportButton(setup: Bool = false) {
+  private func tapAccountExportButton() {
     waitForScreen(
       identifier: "vault.screen.account_export",
       expectedText: "Connect Vizor Wallet"
     )
-    XCTAssertEqual(element(identifier: "vault.setup.connect_later").exists, setup)
     let action = element(identifier: "vault.account_export.approve")
     XCTAssertEqual(action.label, "Show account QR")
     XCTAssertTrue(action.isEnabled && waitForStableAction(identifier: action.identifier))
@@ -4322,14 +4327,21 @@ final class AppFlowUITests: XCTestCase {
     ], name: "vault-public-recovery-design.json")
   }
 
-  func testPublicCreatedSeedPhraseGrid() throws {
+  func testPublicCreationProgressLight() throws { try runPublicCreatedSeedPhrase(finishSetup: true) }
+  func testPublicCreationProgressDark() throws { try runPublicCreatedSeedPhrase(finishSetup: true) }
+
+  func testPublicCreatedSeedPhraseGrid() throws { try runPublicCreatedSeedPhrase(finishSetup: false) }
+
+  private func runPublicCreatedSeedPhrase(finishSetup: Bool) throws {
     waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
     openSetupPreparation(entryIdentifier: "vault.setup.create")
+    if finishSetup { recordDesignScreen("create-prepare") }
     runSetupReadinessCheck(expectedAction: "Create Wallet")
+    if finishSetup { recordDesignScreen("create-readiness") }
     tap(identifier: "vault.setup.create")
     enterSetupPIN("123456", capture: true)
     waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
-    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 5: Back up")
+    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
     XCTAssertTrue(element("Never type these words into another phone or app.").isHittable)
     XCTAssertFalse(element(identifier: "vault.native.recovery.word.1").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.backup_written").exists)
@@ -4346,11 +4358,29 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("vault-create-seed-phrase.png")
     tap(identifier: "vault.native.recovery.backup_written")
     wait("Select word 1")
-    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 5: Back up")
+    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
     XCTAssertEqual((1...5).filter {
       element(identifier: "vault.native.recovery.quiz_option_\($0)").exists
     }.count, 5)
     recordDesignScreen("pilot-backup-quiz")
+    if finishSetup {
+      for position in 1...24 {
+        reveal("Select word \(position)")
+        tap(identifier: "vault.native.recovery.quiz_option_1")
+      }
+      wait("Backup confirmed")
+      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
+      recordDesignScreen("create-backup-confirmed")
+      tap(identifier: "vault.native.recovery.save")
+      wait(identifier: "vault.screen.home")
+      XCTAssertFalse(element("Name your vault").exists)
+      XCTAssertFalse(element(identifier: "vault.screen.account_export").exists)
+      recordDesignScreen("create-first-home")
+      waitForLockedHome(selectFixtureNetwork: false)
+      XCTAssertEqual(element(identifier: "vault.home.wallet_name").label, "Vault 1")
+      recordDesignScreen("create-home")
+      return
+    }
     tap(identifier: "vault.native.recovery.cancel")
     XCTAssertTrue(element(identifier: "vault.native.recovery.screen")
       .waitForNonExistence(timeout: 10))
@@ -4422,20 +4452,16 @@ final class AppFlowUITests: XCTestCase {
     assertPhraseViewClosesToHome()
   }
 
-  func testPublicSetupFinalConnectQR() {
-    restoreFixture(readinessCaptureName: "pilot-readiness", stopAtReady: true)
-    wait("Name your vault")
+  func testPublicSetupHomeThenConnectQR() {
+    restoreFixture(captureDesign: true)
+    XCTAssertFalse(element("Name your vault").exists)
     XCTAssertFalse(element("Your Vault is Ready").exists)
-    recordDesignScreen("pilot-wallet-name")
-    tap(identifier: "vault.setup.open_vault")
-    wait("Connect Vizor Wallet")
-    XCTAssertTrue(element(identifier: "vault.setup.connect_later").exists)
-    XCTAssertFalse(element(identifier: "vault.screen.home").exists)
-    recordDesignScreen("setup-final-connect")
-    tapAccountExportButton(setup: true)
+    XCTAssertFalse(element(identifier: "vault.screen.account_export").exists)
+    XCTAssertEqual(element(identifier: "vault.home.wallet_name").label, "Vault 1")
+    tap(identifier: "vault.home.connect_wallet")
+    tapAccountExportButton()
     wait(identifier: "vault.screen.account_qr")
     XCTAssertFalse(element("Enter a vault’s PIN").exists)
-    recordDesignScreen("setup-final-account-qr")
     let done = element(identifier: "vault.account_export.hide")
     XCTAssertTrue(done.isHittable && done.isEnabled)
     XCTAssertEqual(done.label, "Done")
@@ -5477,7 +5503,6 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func waitForFlowMotionHome() {
-    openVaultWhenReady()
     wait(identifier: "vault.screen.home")
     dismissHomeIntroduction()
     reveal(identifier: "vault.action.scan_request")
@@ -5756,28 +5781,19 @@ final class AppFlowUITests: XCTestCase {
     exerciseEditReturn: Bool = false,
     stopAfterEditReturn: Bool = false,
     deferFixtureNetworkSelection: Bool = false,
-    readinessCaptureName: String? = nil,
-    stopAtReady: Bool = false
+    readinessCaptureName: String? = nil
   ) {
-    if stopAtReady {
-      recordDesignScreen("pilot-welcome")
-      tap(identifier: "vault.setup.restore")
-      wait("Two phones, one wallet")
-      recordDesignScreen("pilot-how-it-works")
-      tap(identifier: "vault.setup.how_continue")
-      wait("Prepare this phone")
-      recordDesignScreen("pilot-prepare")
-    } else {
-      openSetupPreparation(entryIdentifier: "vault.setup.restore")
-    }
+    openSetupPreparation(entryIdentifier: "vault.setup.restore")
+    if captureDesign { recordDesignScreen("restore-prepare") }
     runSetupReadinessCheck(expectedAction: "Import Wallet")
     if let readinessCaptureName { recordDesignScreen(readinessCaptureName) }
+    if captureDesign { recordDesignScreen("restore-readiness") }
     tap(identifier: "vault.setup.restore")
-    enterSetupPIN("123456", capture: stopAtReady, restoring: true)
+    enterSetupPIN("123456", capture: captureDesign, restoring: true)
     wait("Enter your secret passphrase")
-    if captureDesign || stopAtReady {
+    if captureDesign {
       let progress = element(identifier: "vault.native.setup.progress")
-      XCTAssertEqual(progress.label, "Step 3 of 6: Back up")
+      XCTAssertEqual(progress.label, "Step 3 of 4: Back up")
       XCTAssertEqual(progress.value as? String, "0 of 24 words entered · Word 1")
       XCTAssertFalse(app.staticTexts["0 of 24 words entered · Word 1"].exists)
       recordDesignScreen("vault-native-restore.png")
@@ -5788,7 +5804,7 @@ final class AppFlowUITests: XCTestCase {
       enterRecoveryWord(position == 23 ? "art" : "abandon")
     }
     wait("Check your 24 words")
-    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 4 of 6: Check your 24 words")
+    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 4 of 4: Check your 24 words")
     _ = readNativeWordGrid(expectedPublic: true)
     let keyboardHidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       !self.app.keyboards.firstMatch.exists
@@ -5827,7 +5843,10 @@ final class AppFlowUITests: XCTestCase {
       }
     }
     tap(identifier: "vault.native.recovery.restore")
-    if stopAtReady { return }
+    if captureDesign {
+      wait(identifier: "vault.screen.home")
+      recordDesignScreen("restore-first-home")
+    }
     waitForLockedHome(selectFixtureNetwork: !deferFixtureNetworkSelection)
     if captureDesign { recordDesignScreen("vault-persisted-home.png") }
   }
@@ -6435,37 +6454,7 @@ final class AppFlowUITests: XCTestCase {
     XCTFail("Home has neither its dismissible introduction nor the Scan Request action")
   }
 
-  private func openVaultWhenReady() {
-    let deadline = Date().addingTimeInterval(15)
-    while Date() < deadline {
-      if element(identifier: "vault.screen.home").exists { return }
-      let ready = element("Name your vault")
-      if ready.exists {
-        wait("Name your vault")
-        if let theme = restoreProgressCaptureTheme {
-          wait("Step 5 of 6: Name")
-          recordDesignScreen("restore-name-\(theme).png")
-        }
-        let open = uniqueAction(identifier: "vault.setup.open_vault")
-        XCTAssertEqual(open?.label, "Continue")
-        XCTAssertTrue(open?.isEnabled == true && open?.isHittable == true)
-        open?.tap()
-      } else if let later = uniqueAction(identifier: "vault.setup.connect_later") {
-        if let theme = restoreProgressCaptureTheme {
-          wait("Step 6 of 6: Connect")
-          recordDesignScreen("restore-connect-\(theme).png")
-        }
-        XCTAssertEqual(later.label, "Later")
-        XCTAssertTrue(later.isEnabled && later.isHittable)
-        later.tap()
-      }
-      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-    }
-    XCTFail("Expected Name your vault, Connect Vizor Wallet or Home after native setup")
-  }
-
   private func waitForLockedHome(selectFixtureNetwork: Bool = true) {
-    openVaultWhenReady()
     wait(identifier: "vault.screen.home")
     dismissHomeIntroduction()
     reveal(identifier: "vault.home.wallet_name")
