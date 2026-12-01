@@ -1,21 +1,16 @@
 package com.keplr.vizor.vault
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.app.Dialog
 import android.content.Context
 import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
-import android.graphics.drawable.ShapeDrawable
-import android.graphics.drawable.shapes.PathShape
 import android.os.Looper
 import android.text.Editable
 import android.text.InputFilter
@@ -29,13 +24,11 @@ import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ActionMode
-import android.view.ContextThemeWrapper
 import android.view.DragEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.accessibility.AccessibilityEvent
@@ -46,14 +39,8 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.HorizontalScrollView
-import android.widget.ProgressBar
-import android.widget.NumberPicker
 import android.widget.TextView
-import java.text.DateFormatSymbols
-import java.time.YearMonth
-import java.util.Locale
 
 internal const val SECRET_INPUT_PRIVATE_IME_OPTIONS =
     "com.android.inputmethod.latin.noMicrophoneKey,com.google.android.inputmethod.latin.noMicrophoneKey"
@@ -68,6 +55,7 @@ internal class AndroidRecoveryOverlay(
     private val coordinator: AndroidVaultCoordinator,
     private val idle: AndroidIdlePreferenceController? = null,
     private val pinFirst: Boolean,
+    private val mode: AndroidRecoverySession.Mode,
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     constructor(
@@ -77,7 +65,7 @@ internal class AndroidRecoveryOverlay(
         coordinator: AndroidVaultCoordinator,
         idle: AndroidIdlePreferenceController? = null,
         completion: (Result<Unit>) -> Unit,
-    ) : this(activity, { session }, profile, coordinator, idle, false, completion)
+    ) : this(activity, { session }, profile, coordinator, idle, false, session.mode, completion)
 
     private var recoverySession: AndroidRecoverySession? = null
     private val session get() = checkNotNull(recoverySession)
@@ -123,11 +111,6 @@ internal class AndroidRecoveryOverlay(
     private var setupRetryAction: (() -> Boolean)? = null
     private var setupRetryReason: VaultFailureCode? = null
     private var restoreError = false
-    private var walletStartHeightInput: EditText? = null
-    private var walletStartHeightDraft: String? = null
-    private var walletStartMode = -1
-    private var walletStartConfirmedMonth: WalletStartChoice.Month? = null
-    private var walletStartMonthDialog: Dialog? = null
     private var imeVisible = false
     private var revealHeading: TextView? = null
     private var revealPage = 0
@@ -195,17 +178,13 @@ internal class AndroidRecoveryOverlay(
         if (closed) return false
         passcodeOverlay?.let { return it.handleBack() }
         if (imeVisible) {
-            walletStartHeightInput?.windowToken?.let {
+            prefixInput?.windowToken?.let {
                 activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it, 0)
             }
             imeVisible = false
             return true
         }
-        when (recoverySession?.phase) {
-            AndroidRecoverySession.Phase.WALLET_START -> showRestoreReview()
-            AndroidRecoverySession.Phase.RESTORE_REVIEW -> resumeWalletStart()
-            else -> close()
-        }
+        close()
         return true
     }
 
@@ -215,7 +194,7 @@ internal class AndroidRecoveryOverlay(
     private fun updateKeepAwake() {
         val secretVisible = !closed && parent != null && recoverySession?.phase in setOf(
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.REVEALING,
-            AndroidRecoverySession.Phase.CONFIRMING, AndroidRecoverySession.Phase.WALLET_START,
+            AndroidRecoverySession.Phase.CONFIRMING,
             AndroidRecoverySession.Phase.RESTORE_REVIEW, AndroidRecoverySession.Phase.READY_TO_PROTECT,
         )
         if (secretVisible) idle?.beginSecret(wakeOwner) else idle?.endSecret(wakeOwner)
@@ -248,7 +227,6 @@ internal class AndroidRecoveryOverlay(
             AndroidRecoverySession.Phase.ENTERING -> renderInput()
             AndroidRecoverySession.Phase.CONFIRMING ->
                 if (session.quizVerified) renderConfirmedBackup() else renderQuiz()
-            AndroidRecoverySession.Phase.WALLET_START -> renderWalletStart()
             AndroidRecoverySession.Phase.RESTORE_REVIEW -> renderRestoreReview()
             AndroidRecoverySession.Phase.READY_TO_PROTECT -> renderReadyToProtect()
             AndroidRecoverySession.Phase.EXHAUSTED -> renderExhaustedBackup()
@@ -489,7 +467,7 @@ internal class AndroidRecoveryOverlay(
             }
             column.addView(keep, rowParams(16))
         } else {
-            val next = button(resources.getString(R.string.native_wallet_start_continue), true) {
+            val next = button(resources.getString(R.string.native_recovery_continue), true) {
                 acceptTypedWord(prefixInput?.text?.toString().orEmpty())
             }.apply {
                 id = R.id.vault_native_recovery_primary
@@ -529,9 +507,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun renderRestoreReview() {
         val validated = session.phase == AndroidRecoverySession.Phase.RESTORE_REVIEW
-        mountRecoveryBar(R.string.native_recovery_restore_wallet, leading = false,
-            controlId = if (validated) R.id.vault_native_recovery_cancel else R.id.vault_native_recovery_close,
-            action = ::close)
+        mountSetupProgressBar(NativeSetupProgress.Step.REVIEW, 0.5f)
         if (!restoreError) {
             column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
                 text = resources.getString(R.string.native_recovery_review_body)
@@ -552,12 +528,8 @@ internal class AndroidRecoveryOverlay(
             else R.string.native_recovery_fix_to_continue), true) {
                 mutate {
                     try {
-                        if (validated) session.resumeWalletStart() else {
-                            session.beginConfirmation()
-                            walletStartMode = -1
-                        }
-                        render()
-                        scroll.scrollTo(0, 0)
+                        if (validated) session.confirmRestoreReview() else session.beginConfirmation()
+                        protectVault()
                     } catch (error: VaultFailure) {
                         if (error.code == VaultFailureCode.CORRUPT &&
                             session.phase == AndroidRecoverySession.Phase.ENTERING) {
@@ -575,416 +547,6 @@ internal class AndroidRecoveryOverlay(
             it.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
             updateEntryLayout()
         }
-    }
-
-    private fun renderWalletStart() {
-        mountWalletStartHeader()
-        val selected = session.walletStartChoice
-        if (selected is WalletStartChoice.Month) walletStartConfirmedMonth = selected
-        if (walletStartMode !in 0..2) {
-            walletStartMode = when (selected) {
-                WalletStartChoice.None -> 0
-                is WalletStartChoice.Month -> 1
-                is WalletStartChoice.Height -> 2
-            }
-        }
-        val latestMonth = session.latestWalletStartMonth()
-        val monthAvailable = latestMonth >= AndroidRecoverySession.MIN_WALLET_START_MONTH
-        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
-            text = resources.getString(R.string.native_wallet_start_title)
-            setTextColor(heading)
-            isAccessibilityHeading = true
-            isSaveEnabled = false
-            gravity = Gravity.CENTER
-            setPadding(dp(8), 0, dp(8), 0)
-            id = R.id.vault_native_recovery_title
-        }, rowParams(12))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
-            text = resources.getString(R.string.native_wallet_start_body)
-            setTextColor(secondary)
-            gravity = Gravity.CENTER
-            isSaveEnabled = false
-            setPadding(dp(8), 0, dp(8), 0)
-        }, rowParams(10))
-
-        val choices = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(base)
-                cornerRadius = VaultFoundationTokens.cardRadius * resources.displayMetrics.density
-            }
-            clipToOutline = true
-        }
-        choices.addView(walletStartChoiceRow(
-            R.id.vault_native_wallet_start_none,
-            R.string.native_wallet_start_none,
-            walletStartMode == 0,
-        ) {
-            mutate {
-                session.selectWalletStartNone()
-                walletStartHeightDraft = null
-                walletStartMode = 0
-                renderWalletStartSelection(R.id.vault_native_wallet_start_none)
-            }
-        })
-        choices.addView(walletStartChoiceRow(
-            R.id.vault_native_wallet_start_month,
-            R.string.native_wallet_start_month_year,
-            walletStartMode == 1,
-            enabled = monthAvailable,
-        ) {
-            mutate {
-                val confirmed = walletStartConfirmedMonth
-                val latest = session.latestWalletStartMonth()
-                val confirmedMonth = confirmed?.value?.toInt()?.let {
-                    runCatching { YearMonth.of(it / 100, it % 100) }.getOrNull()
-                }
-                if (confirmed != null && confirmedMonth != null &&
-                    confirmedMonth >= AndroidRecoverySession.MIN_WALLET_START_MONTH && confirmedMonth <= latest) {
-                    session.selectWalletStartMonth(confirmed.value.toInt())
-                } else session.selectWalletStartNone()
-                walletStartMode = 1
-                renderWalletStartSelection(R.id.vault_native_wallet_start_month)
-            }
-        })
-        choices.addView(walletStartChoiceRow(
-            R.id.vault_native_wallet_start_height,
-            R.string.native_wallet_start_block_height,
-            walletStartMode == 2,
-            divider = false,
-        ) {
-            walletStartMode = 2
-            renderWalletStartSelection(R.id.vault_native_wallet_start_height)
-        })
-        column.addView(choices, rowParams(16))
-
-        when (walletStartMode) {
-            1 -> if (monthAvailable) renderWalletStartMonth(selected as? WalletStartChoice.Month)
-            2 -> renderWalletStartHeight(selected as? WalletStartChoice.Height)
-        }
-        pinPrimary(button(resources.getString(R.string.native_wallet_start_continue), true) {
-            if (!walletStartReady()) {
-                primary?.let { updateProtectVaultEnabled(it, false) }
-                return@button
-            }
-            mutate {
-                session.confirmWalletStart()
-                protectVault()
-            }
-        }.apply {
-            id = R.id.vault_native_recovery_primary
-            updateProtectVaultEnabled(this, walletStartReady())
-        })
-    }
-
-    private fun walletStartReady(): Boolean {
-        val choice = session.walletStartChoice
-        return when (walletStartMode) {
-            0 -> choice == WalletStartChoice.None
-            1 -> choice is WalletStartChoice.Month && runCatching {
-                val value = choice.value.toInt()
-                val month = YearMonth.of(value / 100, value % 100)
-                month >= AndroidRecoverySession.MIN_WALLET_START_MONTH &&
-                    month <= session.latestWalletStartMonth()
-            }.getOrDefault(false)
-            2 -> choice is WalletStartChoice.Height &&
-                (walletStartHeightDraft ?: choice.value.toString()).let { raw ->
-                    raw.length in 1..10 && raw.all { it in '0'..'9' } &&
-                        raw.toLongOrNull() == choice.value
-                }
-            else -> false
-        }
-    }
-
-    private fun renderWalletStartSelection(selectedId: Int) {
-        render()
-        findViewById<View>(selectedId)?.post {
-            findViewById<View>(selectedId)?.let { selected ->
-                selected.requestFocus()
-                selected.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)
-            }
-        }
-    }
-
-    private fun walletStartChoiceRow(
-        id: Int,
-        label: Int,
-        checked: Boolean,
-        divider: Boolean = true,
-        enabled: Boolean = true,
-        selected: () -> Unit,
-    ): View = LinearLayout(context).apply {
-        this.id = id
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = dp(52)
-        isEnabled = enabled
-        isClickable = enabled
-        isFocusable = enabled
-        background = nativeRecoveryControl(base, heading, 0f, dp(1))
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
-        accessibilityDelegate = object : View.AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(
-                host: View,
-                info: android.view.accessibility.AccessibilityNodeInfo,
-            ) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.className = "android.widget.RadioButton"
-                info.text = resources.getString(label)
-                info.isCheckable = true
-                info.isChecked = checked
-                info.isEnabled = enabled
-            }
-        }
-        addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
-            text = resources.getString(label)
-            setTextColor(if (enabled) heading else secondary)
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            isSaveEnabled = false
-        },
-            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        addView(walletStartRadio(checked), LinearLayout.LayoutParams(dp(22), dp(22)))
-        setPadding(0, 0, 0, 0)
-        if (enabled) setOnClickListener { selected() }
-        if (divider) foreground = object : android.graphics.drawable.Drawable() {
-            private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = this@AndroidRecoveryOverlay.style.raised
-                strokeWidth = dp(1).toFloat()
-            }
-            override fun draw(canvas: Canvas) { canvas.drawLine(0f, bounds.bottom - 1f, bounds.right.toFloat(), bounds.bottom - 1f, paint) }
-            override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-            override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
-            @Deprecated("Deprecated in Android") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
-        }
-    }
-
-    private fun walletStartRadio(checked: Boolean): View = object : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        override fun onDraw(canvas: Canvas) {
-            val center = width / 2f
-            paint.style = if (checked) Paint.Style.FILL else Paint.Style.STROKE
-            paint.strokeWidth = 1.5f * resources.displayMetrics.density
-            paint.color = if (checked) heading else secondary
-            canvas.drawCircle(center, height / 2f, minOf(width, height) / 2f - dp(1), paint)
-            if (checked) {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = dp(2).toFloat()
-                paint.strokeCap = Paint.Cap.ROUND
-                paint.color = ground
-                val path = Path().apply {
-                    moveTo(width * .28f, height * .52f)
-                    lineTo(width * .44f, height * .68f)
-                    lineTo(width * .74f, height * .34f)
-                }
-                canvas.drawPath(path, paint)
-            }
-        }
-        init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
-    }
-
-    private fun renderWalletStartMonth(selected: WalletStartChoice.Month?) {
-        val latest = session.latestWalletStartMonth()
-        val value = selected?.value?.toInt()?.let { YearMonth.of(it / 100, it % 100) }
-        val pickerValue = value ?: latest
-        val row = LinearLayout(context).apply {
-            id = R.id.vault_native_wallet_start_month_picker
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(52)
-            isClickable = true
-            isFocusable = true
-            background = nativeRecoveryControl(base, heading, dp(16).toFloat(), dp(1), outline = style.raised)
-            setPadding(dp(16), 0, dp(12), 0)
-            addView(text(resources.getString(R.string.native_wallet_start_month), 16f, regular, heading, 0),
-                LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-            addView(text(value?.let(::walletStartMonthLabel).orEmpty(), 16f, regular, secondary, 0).apply {
-                gravity = Gravity.END
-            }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                width = 0
-                weight = 1f
-            })
-            addView(ImageView(context).apply {
-                setImageResource(R.drawable.vault_icon_chevron_right)
-                imageTintList = ColorStateList.valueOf(secondary)
-                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) })
-            setOnClickListener { showWalletStartMonthPicker(pickerValue, latest) }
-        }
-        column.addView(row, rowParams(16))
-        column.addView(text(resources.getString(R.string.native_wallet_start_month_help), 16f, regular, secondary, 0).apply {
-            setPadding(dp(4), 0, dp(4), 0)
-        }, rowParams(8))
-    }
-
-    private fun renderWalletStartHeight(selected: WalletStartChoice.Height?) {
-        walletStartHeightInput = EditText(context).apply {
-            id = R.id.vault_native_wallet_start_height_input
-            setSingleLine(true)
-            keyListener = DigitsKeyListener.getInstance("0123456789")
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_NORMAL or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_DONE
-            privateImeOptions = SECRET_INPUT_PRIVATE_IME_OPTIONS
-            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-            isSaveEnabled = false
-            filters = arrayOf(InputFilter { source, start, end, dest, dstart, dend ->
-                val replacementIsValid = (start until end).all { source[it] in '0'..'9' }
-                val resultLength = dest.length - (dend - dstart) + (end - start)
-                if (replacementIsValid && resultLength <= 10) null else dest.subSequence(dstart, dend)
-            }, InputFilter.LengthFilter(10))
-            hint = resources.getString(R.string.native_wallet_start_block_height)
-            textSize = 22f
-            typeface = style.mono
-            setTextColor(heading)
-            setHintTextColor(secondary)
-            background = nativeRecoveryControl(base, heading, dp(16).toFloat(), dp(2), outline = heading)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    walletStartHeightDraft = s?.toString().orEmpty()
-                    val valid = runCatching {
-                        session.selectWalletStartHeight(s?.toString().orEmpty())
-                    }.isSuccess
-                    primary?.let { updateProtectVaultEnabled(it, valid) }
-                }
-                override fun afterTextChanged(s: Editable?) = Unit
-            })
-            (walletStartHeightDraft ?: selected?.value?.toString())?.let(::setText)
-            setTextIsSelectable(false)
-            isLongClickable = false
-            setOnDragListener { _, _: DragEvent -> true }
-        }
-        column.addView(walletStartHeightInput, rowParams(16))
-        column.addView(text(resources.getString(R.string.native_wallet_start_height_help), 16f, regular, secondary, 0).apply {
-            setPadding(dp(4), 0, dp(4), 0)
-        }, rowParams(8))
-        walletStartHeightInput?.post {
-            if (!closed && walletStartHeightInput?.isAttachedToWindow == true) {
-                walletStartHeightInput?.requestFocus()
-                activity.getSystemService(InputMethodManager::class.java)
-                    ?.showSoftInput(walletStartHeightInput, InputMethodManager.SHOW_IMPLICIT)
-            }
-        }
-    }
-
-    private fun showWalletStartMonthPicker(initial: YearMonth, latest: YearMonth) {
-        dismissWalletStartMonthDialog()
-        var pendingYear = initial.year
-        var pendingMonth = initial.monthValue
-        val monthNames = DateFormatSymbols.getInstance(Locale.getDefault()).months.take(12).toTypedArray()
-        val year = NumberPicker(context).apply {
-            minValue = AndroidRecoverySession.MIN_WALLET_START_MONTH.year
-            maxValue = latest.year
-            value = pendingYear
-            wrapSelectorWheel = false
-            contentDescription = resources.getString(R.string.native_wallet_start_month_year)
-        }
-        val month = NumberPicker(context).apply {
-            displayedValues = monthNames
-            wrapSelectorWheel = false
-            contentDescription = resources.getString(R.string.native_wallet_start_month)
-        }
-        fun updateBounds() {
-            month.displayedValues = null
-            month.minValue = if (year.value == AndroidRecoverySession.MIN_WALLET_START_MONTH.year) 10 else 1
-            month.maxValue = if (year.value == latest.year) latest.monthValue else 12
-            month.value = pendingMonth.coerceIn(month.minValue, month.maxValue)
-            month.displayedValues = monthNames.copyOfRange(month.minValue - 1, month.maxValue)
-            pendingMonth = month.value
-        }
-        month.minValue = 1
-        month.maxValue = 12
-        month.value = initial.monthValue
-        updateBounds()
-        year.setOnValueChangedListener { _, _, value ->
-            pendingYear = value
-            updateBounds()
-        }
-        month.setOnValueChangedListener { _, _, value -> pendingMonth = value }
-        val content = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            isSaveEnabled = false
-            isSaveFromParentEnabled = false
-            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-            filterTouchesWhenObscured = true
-            addView(month, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(year, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        }
-        val dialog = AlertDialog.Builder(ContextThemeWrapper(activity, context.theme))
-            .setView(content)
-            .setPositiveButton(android.R.string.ok, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        walletStartMonthDialog = dialog
-        dialog.setOnDismissListener {
-            if (walletStartMonthDialog === dialog) walletStartMonthDialog = null
-        }
-        dialog.setCanceledOnTouchOutside(true)
-        dialog.show()
-        for (which in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)) {
-            dialog.getButton(which).apply {
-                setTextColor(heading)
-                minHeight = maxOf(minHeight, dp(48))
-                minWidth = maxOf(minWidth, dp(48))
-            }
-        }
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            year.clearFocus()
-            month.clearFocus()
-            val candidate = runCatching { YearMonth.of(pendingYear, pendingMonth) }.getOrNull()
-            val latestNow = runCatching { session.latestWalletStartMonth() }.getOrNull()
-            if (candidate == null || latestNow == null ||
-                candidate < AndroidRecoverySession.MIN_WALLET_START_MONTH || candidate > latestNow) {
-                dismissWalletStartMonthDialog()
-                render()
-                return@setOnClickListener
-            }
-            mutate {
-                val choice = WalletStartChoice.Month(pendingYear * 100L + pendingMonth)
-                session.selectWalletStartMonth(choice.value.toInt())
-                walletStartConfirmedMonth = choice
-                dismissWalletStartMonthDialog()
-                render()
-            }
-        }
-        dialog.window?.let { window ->
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            window.decorView.isSaveEnabled = false
-            window.decorView.importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            window.decorView.importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-            window.decorView.filterTouchesWhenObscured = true
-            window.setBackgroundDrawable(surface(base))
-            window.decorView.clipToOutline = true
-        }
-    }
-
-    private fun dismissWalletStartMonthDialog() {
-        walletStartMonthDialog?.let { dialog ->
-            walletStartMonthDialog = null
-            dialog.setOnDismissListener(null)
-            dialog.dismiss()
-        }
-    }
-
-    private fun walletStartMonthLabel(value: YearMonth): String =
-        "${DateFormatSymbols.getInstance(Locale.getDefault()).months[value.monthValue - 1]} ${value.year}"
-
-    private fun showRestoreReview() = mutate {
-        session.showRestoreReview()
-        render()
-        scroll.scrollTo(0, 0)
-    }
-
-    private fun resumeWalletStart() = mutate {
-        session.resumeWalletStart()
-        render()
-        scroll.scrollTo(0, 0)
     }
 
     private fun recoveryInputError() = LinearLayout(context).apply {
@@ -1157,7 +719,6 @@ internal class AndroidRecoveryOverlay(
 
     private fun collectPasscode(feedback:VaultFailure?=null,accepted:(ByteArray)->Unit) {
         if(closed||passcodeOverlay!=null)return
-        releaseWalletStartInput()
         lateinit var overlay:WalletPasscodeOverlay
         overlay=WalletPasscodeOverlay(activity,WalletPasscodePurpose.SET,
             {digits,done->done(Result.success(digits.copyOf()))},
@@ -1169,7 +730,7 @@ internal class AndroidRecoveryOverlay(
                 else if(digits!=null)accepted(digits)
                 else if(session.phase==AndroidRecoverySession.Phase.READY_TO_PROTECT) {
                     mutate {
-                        session.returnToWalletStart()
+                        session.returnToRestoreReview()
                         render()
                         scroll.scrollTo(0, 0)
                     }
@@ -1214,6 +775,7 @@ internal class AndroidRecoveryOverlay(
                 }
             },
             showsSetupProgress = true,
+            restoringSetup = mode == AndroidRecoverySession.Mode.RESTORE,
         )
         passcodeOverlay = pad
         pad.present(parent)
@@ -1305,7 +867,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun clearColumn() {
         NativeEntryMotion.cancel(this)
-        releaseWalletStartInput()
+        imeVisible = false
         updatingPrefixInput = true
         prefixInput?.let { input ->
             input.text?.clear()
@@ -1336,19 +898,6 @@ internal class AndroidRecoveryOverlay(
         primary = null
         revealHeading = null
         revealRange = null
-    }
-
-    private fun releaseWalletStartInput() {
-        dismissWalletStartMonthDialog()
-        walletStartHeightInput?.let { input ->
-            input.clearFocus()
-            input.windowToken?.let {
-                activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it, 0)
-            }
-            (input.parent as? ViewGroup)?.removeView(input)
-        }
-        walletStartHeightInput = null
-        imeVisible = false
     }
 
     private class SecureRecoveryEditText(context: Context) : EditText(context) {
@@ -1452,63 +1001,25 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun mountBackupProgressBar(fraction: Float): NativeSetupProgress =
-        NativeSetupProgress(context, NativeSetupProgress.Step.BACKUP).apply {
-            update(fraction)
-            mountRecoveryBar(null, leading = true, label = R.string.native_wallet_back,
-                progress = this, action = ::close)
-        }
+        mountSetupProgressBar(NativeSetupProgress.Step.BACKUP, fraction)
 
-    private fun mountRecoveryBar(title: Int?, leading: Boolean, label: Int = R.string.native_cancel,
-                                 controlId: Int = R.id.vault_native_recovery_close,
-                                 progress: NativeSetupProgress? = null, action: () -> Unit): TextView {
-        val control = nativeSecretWordClose(activity, resources.getString(label), ground, heading) {
-            if (!closed) action()
+    private fun mountSetupProgressBar(step: NativeSetupProgress.Step, fraction: Float): NativeSetupProgress {
+        val progress = NativeSetupProgress(context, step, mode == AndroidRecoverySession.Mode.RESTORE)
+        progress.update(fraction)
+        val control = nativeSecretWordClose(activity, resources.getString(R.string.native_wallet_back), ground, heading) {
+            if (!closed) close()
         }.apply {
-            id = controlId
-            if (leading) setImageResource(R.drawable.vault_icon_back)
+            id = R.id.vault_native_recovery_close
+            setImageResource(R.drawable.vault_icon_back)
         }
         closeControl = control
-        val bar = NativeRecoveryTitleBar(context, title?.let(resources::getString).orEmpty(), control, leading, progress)
-        if (title != null) bar.title.id = R.id.vault_native_recovery_title
+        val bar = NativeRecoveryTitleBar(context, "", control, leading = true, progress = progress)
         entryHeader = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(bar)
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
         }.also { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP)) }
-        return bar.title
-    }
-
-    private fun mountWalletStartHeader() {
-        val back = nativeSecretWordClose(
-            activity,
-            resources.getString(R.string.native_wallet_back),
-            ground,
-            heading,
-        ) {
-            if (session.phase == AndroidRecoverySession.Phase.WALLET_START) showRestoreReview()
-            else if (session.phase == AndroidRecoverySession.Phase.RESTORE_REVIEW) resumeWalletStart()
-        }.apply {
-            id = R.id.vault_native_recovery_close
-            setImageResource(R.drawable.vault_icon_back)
-        }
-        closeControl = back
-        val header = NativeRecoveryTitleBar(
-            context, resources.getString(R.string.native_recovery_restore_wallet), back, leading = true,
-        )
-        header.addView(nativeSecretWordClose(
-            activity,
-            resources.getString(R.string.native_cancel),
-            ground,
-            heading,
-        ) { close() }.apply {
-            id = R.id.vault_native_recovery_cancel
-        }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
-        entryHeader = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), 0, dp(16), 0)
-            addView(header)
-            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
-        }.also { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP)) }
+        return progress
     }
 
     private fun pinPrimary(control: Button) {
@@ -1584,9 +1095,6 @@ internal class AndroidRecoveryOverlay(
                 setOnClickListener {
                     mutate {
                         session.beginEdit(position)
-                        walletStartMode = -1
-                        walletStartConfirmedMonth = null
-                        walletStartHeightDraft = null
                         updatingPrefixInput = true
                         prefixInput?.setText("")
                         updatingPrefixInput = false

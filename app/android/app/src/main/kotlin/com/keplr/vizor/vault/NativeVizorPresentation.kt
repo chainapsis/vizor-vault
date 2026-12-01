@@ -137,12 +137,18 @@ internal class NativeRecoveryTitleBar(
     }
 }
 
-internal class NativeSetupProgress(context: Context, private val step: Step) : View(context) {
+internal class NativeSetupProgress(
+    context: Context,
+    private val step: Step,
+    restoring: Boolean = false,
+) : View(context) {
     enum class Step(val index: Int, val label: Int) {
         LOCK(1, R.string.native_recovery_step_lock),
         BACKUP(2, R.string.native_recovery_step_backup),
+        REVIEW(3, R.string.native_recovery_review_title),
     }
 
+    private val segmentCount = if (restoring) 6 else 5
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dark = AppAppearance.isDark(context)
     private val track = if (dark) VaultFoundationTokens.Dark.hairline else VaultFoundationTokens.Light.hairline
@@ -155,7 +161,7 @@ internal class NativeSetupProgress(context: Context, private val step: Step) : V
         isSaveEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         contentDescription = resources.getString(R.string.native_recovery_step_progress,
-            step.index + 1, SEGMENT_COUNT, resources.getString(step.label))
+            step.index + 1, segmentCount, resources.getString(step.label))
     }
 
     fun update(fraction: Float, detail: String? = null) {
@@ -171,10 +177,10 @@ internal class NativeSetupProgress(context: Context, private val step: Step) : V
         val density = resources.displayMetrics.density
         val gap = 4 * density
         val radius = 2 * density
-        val segment = (width - gap * (SEGMENT_COUNT - 1)) / SEGMENT_COUNT
+        val segment = (width - gap * (segmentCount - 1)) / segmentCount
         if (segment <= 0f) return
         val top = height / 2f - radius
-        repeat(SEGMENT_COUNT) { index ->
+        repeat(segmentCount) { index ->
             val left = index * (segment + gap)
             val right = left + segment
             val bottom = top + gap
@@ -196,7 +202,6 @@ internal class NativeSetupProgress(context: Context, private val step: Step) : V
     }
 
     companion object {
-        private const val SEGMENT_COUNT = 5
         fun backupFraction(count: Int): Float = 0.08f + 0.92f * count / 24
     }
 }

@@ -75,6 +75,7 @@ internal class WalletPasscodeOverlay(
     private val walletName: String? = null,
     private val oldPasscodeAccepted: (() -> Unit)? = null,
     showsSetupProgress: Boolean = false,
+    restoringSetup: Boolean = false,
     private val authorizationDetail: String? = null,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     private val style = NativeVizorStyle(context)
@@ -118,7 +119,7 @@ internal class WalletPasscodeOverlay(
     private var alternatePrompt: TextView? = null
     private var description: FrameLayout? = null
     private lateinit var headerTitle: NativeVizorText
-    private val setupProgress = if (showsSetupProgress) NativeSetupProgress(context, NativeSetupProgress.Step.LOCK)
+    private val setupProgress = if (showsSetupProgress) NativeSetupProgress(context, NativeSetupProgress.Step.LOCK, restoringSetup)
         else null
     private lateinit var closeControl: ImageButton
     private var setDescription: TextView? = null

@@ -443,7 +443,6 @@ internal class AndroidVaultCoordinator(
             val draft: ByteArray,
             val answers: ByteArray,
             val restored: Boolean,
-            val walletStart: WalletStartChoice,
             val viewing: AndroidViewingInstallOwner,
             val passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
             val setupAuthorization: ByteArray?,
@@ -800,14 +799,14 @@ internal class AndroidVaultCoordinator(
         }
         val intent = Intent.Create(
             profile, passcode.copyOf(), token.copyOf(), answers.copyOf(), false,
-            WalletStartChoice.None, viewing, passcodeRetry, setupAuthorization?.copyOf(),
+            viewing, passcodeRetry, setupAuthorization?.copyOf(),
         )
         return start(intent, completion, deadline = deadline)
     }
 
     fun completeRestoredDraft(
         profile: AndroidVaultProfile, passcode:ByteArray, token: ByteArray,
-        walletStart: WalletStartChoice, deadline: Long,
+        deadline: Long,
         passcodeRetry: (VaultFailureCode, () -> Boolean) -> Unit,
         setupAuthorization: ByteArray? = null,
         completion: (Result<ByteArray?>) -> Unit,
@@ -828,7 +827,7 @@ internal class AndroidVaultCoordinator(
         }
         return start(Intent.Create(
             profile, passcode.copyOf(), token.copyOf(), ByteArray(0), true,
-            walletStart, viewing, passcodeRetry, setupAuthorization?.copyOf(),
+            viewing, passcodeRetry, setupAuthorization?.copyOf(),
         ),
             completion, deadline = deadline)
     }
@@ -1789,7 +1788,7 @@ internal class AndroidVaultCoordinator(
                 when (val prepared = ownedPrepared) {
                     is VaultProtectedCreation -> {
                         val intent = current.intent as Intent.Create
-                        if (intent.restored) prepared.completeRestoreAndPersist(cipher, intent.draft, intent.walletStart,
+                        if (intent.restored) prepared.completeRestoreAndPersist(cipher, intent.draft,
                             lifetime, current.ticket, if(prepared.commitsViewing)null else intent.viewing.copyToken())
                         else prepared.confirmAndPersist(cipher, intent.draft, intent.answers,
                             lifetime, current.ticket, if(prepared.commitsViewing)null else intent.viewing.copyToken())

@@ -43,7 +43,7 @@ internal interface VaultProtectedCreation : AutoCloseable {
     ): ByteArray
 
     fun completeRestoreAndPersist(
-        authenticated: Cipher?, token: ByteArray, walletStart: WalletStartChoice,
+        authenticated: Cipher?, token: ByteArray,
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket, viewingToken: ByteArray? = null
     ): ByteArray

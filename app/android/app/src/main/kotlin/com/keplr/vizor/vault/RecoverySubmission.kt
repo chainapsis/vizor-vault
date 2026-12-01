@@ -35,9 +35,9 @@ internal class AndroidRecoverySubmission(
         }
         val accepted = session.commit({ token, answers ->
             coordinator.createConfirmedDraft(profile, passcode, token, answers, checkNotNull(session.workDeadline), retry, authorization, ::callback)
-        }, { token, walletStart ->
+        }, { token ->
             coordinator.completeRestoredDraft(
-                profile, passcode, token, walletStart, checkNotNull(session.workDeadline), retry, authorization, ::callback,
+                profile, passcode, token, checkNotNull(session.workDeadline), retry, authorization, ::callback,
             )
         })
         ownsCustody = accepted

@@ -685,7 +685,6 @@ open class MainActivity : FlutterActivity() {
         WalletNative.claimAdditionRecovery()
     internal open fun revokeNativeWalletAddition(current: () -> Boolean = { true }) =
         WalletNative.lockUntilSettled(current)
-    internal open fun createRetirementRemoval(): AndroidVaultRemoval = AndroidVaultStore.removalForApp(applicationContext)
     internal open fun inspectCapabilities(): Map<String, Any> = CapabilityProbe(applicationContext).probe()
     internal open fun createQrCameraViewFactory(messenger: BinaryMessenger): PlatformViewFactory =
         QrCameraViewFactory(this, messenger)
@@ -758,9 +757,14 @@ open class MainActivity : FlutterActivity() {
                 if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
                 val observed = inspectOwnedNativeInventory(scope.owner)
                 val expected = generation ?: throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
-                if (observed.state != VaultInventoryState.LOCKED ||
-                    !WalletPresentation.binding(checkNotNull(token)).contentEquals(expected)) {
+                if (observed.state != VaultInventoryState.LOCKED) {
                     throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                }
+                val binding = WalletPresentation.binding(checkNotNull(token))
+                try {
+                    if (!binding.contentEquals(expected)) throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
+                } finally {
+                    binding.fill(0)
                 }
                 val status = rustAdmission.transition { NativeBridge.networkSwitchCommit(checkNotNull(token)) }
                 if (status != 0) throw VaultFailure(if (status == 4) VaultFailureCode.BUSY else VaultFailureCode.NATIVE)
@@ -799,22 +803,30 @@ open class MainActivity : FlutterActivity() {
                     throw VaultFailure(VaultFailureCode.CUSTODY_CORRUPT)
                 }
                 val identity = WalletPresentation.binding()
-                if (NativeBridge.networkBindCurrent(identity) != 0) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
-                identity
-
+                try {
+                    if (NativeBridge.networkBindCurrent(identity) != 0) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+                    identity
+                } catch (failure: Exception) {
+                    identity.fill(0)
+                    throw failure
+                }
             }
             runOnUiThread {
                 if (staged.isFailure) { finish(staged.exceptionOrNull()); return@runOnUiThread }
-                if (!current()) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return@runOnUiThread }
                 generation = staged.getOrNull()
+                if (!current()) { finish(VaultFailure(VaultFailureCode.CANCELLED)); return@runOnUiThread }
                 val packet = NativeBridge.networkSwitchBegin(target.wire.toInt(), checkNotNull(generation))
-                if (packet.size != 40 || java.nio.ByteBuffer.wrap(packet).int != 0) {
-                    finish(VaultFailure(if (packet.size >= 4 && java.nio.ByteBuffer.wrap(packet).int == 4)
-                        VaultFailureCode.BUSY else VaultFailureCode.NATIVE)); return@runOnUiThread
+                val needsRead = try {
+                    val status = if (packet.size >= 4) java.nio.ByteBuffer.wrap(packet).int else -1
+                    if (packet.size != 40 || status != 0) {
+                        finish(VaultFailure(if (status == 4) VaultFailureCode.BUSY else VaultFailureCode.NATIVE))
+                        return@runOnUiThread
+                    }
+                    token = packet.copyOfRange(4, 36)
+                    java.nio.ByteBuffer.wrap(packet, 36, 4).int
+                } finally {
+                    packet.fill(0)
                 }
-                token = packet.copyOfRange(4, 36)
-                val needsRead = java.nio.ByteBuffer.wrap(packet, 36, 4).int
-                packet.fill(0)
                 if (needsRead == 0) finish(null)
                 else if (needsRead == 1) nativeVault.prepareNetworkEntry(checkNotNull(token)) {
                     finish(it.exceptionOrNull())
@@ -1393,7 +1405,7 @@ open class MainActivity : FlutterActivity() {
             overlay = AndroidRecoveryOverlay(this, {
                 AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
                     .also { session = it }
-            }, profile, nativeVault, idle = idlePreferences, pinFirst = true) { result ->
+            }, profile, nativeVault, idle = idlePreferences, pinFirst = true, mode = mode) { result ->
                 if (recoveryOverlay === overlay) recoveryOverlay = null
                 recoveryBack?.close()
                 recoveryBack = null

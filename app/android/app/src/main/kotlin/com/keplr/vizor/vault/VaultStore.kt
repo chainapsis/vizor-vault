@@ -1,6 +1,5 @@
 package com.keplr.vizor.vault
 
-import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
@@ -66,18 +65,8 @@ internal interface VaultKeys {
 
 internal interface MultiWalletRootKeys : VaultKeys, VaultRemovalKeys
 
-/// Only the fixed canonical Mainnet alias participates in custody operations.
-internal object VaultKeyAliases {
-    const val bound = "vizor_offline_mainnet_custody_key"
-    fun known(): List<String> = listOf(bound)
-    fun forForm(form: AndroidVaultStorageForm): String {
-        form.requireBoundTo(VaultNetwork.MAINNET)
-        return bound
-    }
-}
-
 internal class SystemVaultKeys(
-    private val ALIAS: String = VaultKeyAliases.bound,
+    private val ALIAS: String,
 ) : MultiWalletRootKeys {
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -684,7 +673,7 @@ internal class AndroidVaultStore(
 
         @Synchronized override fun completeRestoreAndPersist(
             authenticated: Cipher?, token: ByteArray,
-            walletStart: WalletStartChoice,
+
             lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket,
             viewingToken: ByteArray?,
         ): ByteArray = persist(authenticated, ByteArray(0), lifetime, ticket, viewingToken) {
@@ -982,72 +971,6 @@ internal class AndroidVaultStore(
 
     companion object {
         private val CREATION_LOCK = Any()
-
-        fun removalForApp(context: Context): AndroidVaultRemoval {
-            val directory = VaultNamespace.directory(context.applicationContext.noBackupFilesDir.toPath(), "vault-v1")
-            return AndroidVaultRemoval(
-                AndroidVaultStorageGate.process,
-                SystemVaultKeys(),
-                {
-                    val released = DirectVaultNativeAccess.viewingInvalidate() == 0 && NativeBridge.networkWalletRemoved() == 0
-                    if (released) AndroidViewingBootstrapState.removed()
-                    else AndroidViewingBootstrapState.invalidated()
-                    released
-                },
-                { NativeVaultRemovalFiles.open(directory) },
-            )
-        }
-
-        fun reconcileCreationForApp(context: Context) {
-            val directory = VaultNamespace.directory(context.applicationContext.noBackupFilesDir.toPath(), "vault-v1")
-            if (!FileVaultPendingCreations.hasReconciliationWork(directory)) return
-            val owner = try { AndroidVaultStorageGate.process.reserveOwner() }
-            catch (_: Exception) { return }
-            try {
-                // Construction performs reconciliation while this exact owner
-                // excludes observations, removal and every protected session.
-                forApp(context.applicationContext, owner)
-            } catch (_: Exception) {
-                owner.block()
-            } finally { owner.close() }
-        }
-
-        fun inventoryForApp(context: Context): AndroidVaultInventory = try {
-            // Do not instantiate FileVaultBlobs here: its creation path prepares
-            // directories durably before key generation. Inventory is read-only.
-            val path = VaultNamespace.directory(context.noBackupFilesDir.toPath(), "vault-v1").resolve("vault.bin")
-            AndroidVaultStorageGate.process.acquireObservation().use { synchronized(CREATION_LOCK) {
-                inspectVaultInventory(SystemVaultKeys(), FileVaultExpectations(path.parent), {
-                    try { Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS); true }
-                    catch (_: java.nio.file.NoSuchFileException) { false }
-                }, { inspectAndroidVaultHeader(path) })
-            } }
-        } catch (_: Exception) { AndroidVaultInventory(VaultInventoryState.UNAVAILABLE) }
-
-        fun inventoryForOwner(context: Context, owner: AndroidVaultStorageGate.Owner): AndroidVaultInventory = owner.acquireUse().use {
-            synchronized(CREATION_LOCK) {
-                val path = VaultNamespace.directory(context.noBackupFilesDir.toPath(), "vault-v1").resolve("vault.bin")
-                inspectVaultInventory(SystemVaultKeys(), FileVaultExpectations(path.parent), {
-                    try { Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS); true }
-                    catch (_: java.nio.file.NoSuchFileException) { false }
-                }, { inspectAndroidVaultHeader(path) })
-            }
-        }
-
-        fun forApp(context: Context, owner: AndroidVaultStorageGate.Owner): AndroidVaultStore = guarded {
-            val directory = VaultNamespace.directory(context.noBackupFilesDir.toPath(), "vault-v1")
-            val keys = SystemVaultKeys()
-            val blobs = FileVaultBlobs(directory, ::publishAndroidVaultFile, ::syncVaultDirectory)
-            val expectations = FileVaultExpectations(directory)
-            val pending = FileVaultPendingCreations(directory)
-            owner.acquireUse().use {
-                synchronized(CREATION_LOCK) {
-                    pending.reconcileOrphanedPrepareTemporaries()
-                    reconcilePendingCreation(keys, blobs, expectations, pending, VaultNetwork.MAINNET)
-                }
-            }
-            AndroidVaultStore(keys, blobs, DirectVaultNativeAccess, expectations, owner, pending)
-        }
 
         private fun nativePayload(
             packet: ByteArray,
