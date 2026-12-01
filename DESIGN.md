@@ -256,19 +256,39 @@ empty plate over stationary Home.
 
 ### Native secret screens
 
-Keep PINs, all 24 words and extra words in the native views. Match the shared
-roles, palette, scale and progress. Creation and restoration use the same three
-steps. Place a static Vault mark above the PIN prompt.
-Use the same PIN screen for setup, unlock, approval and removal. Show the
-Lock step while setting and confirming a new PIN. On removal, use
-**Enter this vault’s PIN** as the only heading, with the selected vault in
-the detail. Render the PIN as six dots over a round keypad.
+Keep PINs, passwords, all 24 words and extra words in the native views.
+Match the shared roles, palette, scale and progress. For creation and restore,
+use three segments: **Prepare**, **Lock**, and **Back up**. Inside **Lock**, fill
+25% when choosing a method, 50% when setting a PIN and 75% when confirming it,
+or 60% when setting and confirming a password on the same screen. Fill the
+segment completely at the biometric confirmation screen when the person
+opts in. Show the method cards, an **Extra security** switch, and **Continue**
+on the method screen. Disable the switch with a reason when no eligible
+biometric is enrolled.
+
+Place a static Vault mark above the PIN prompt. Render the PIN as six dots over
+a round keypad. Show a back arrow on setup screens. The password setup screen
+has two tall native inputs with persistent labels, a show or hide control on
+each, and live password rules. Use the system sans face and a strong ink
+outline on the focused field. Keep only the rules below the fields.
+An unequal confirmation shows the mismatch on its field. Show how to switch
+input methods while locked. Approval, credential change, and removal
+ask for the selected vault's PIN or password. On removal with a PIN, use
+**Enter this vault’s PIN** as the only heading, with the vault in the detail.
+If biometrics are enabled, use the operating-system prompt after the credential
+succeeds. Use the reported Face ID, Touch ID, or Optic ID name and a neutral
+label for an unknown type. Show the opt-in confirmation as a page with the
+biometric symbol, the active credential in its heading, **Use** and **Not now**
+actions. Put an **Unlock method** row with the selected credential in
+Settings. Its page offers a change of that credential and biometric control.
+Keep interactive content centered at a readable width on iPad and scroll it
+when the keyboard or a narrow window reduces space.
 Show Delete when there is a digit to remove, keep all six dots while a
 submission is checked, and dim the keys while entry is disabled. Give
 headings, status copy and dots room above the keys at large text. Use danger
-for a wrong PIN or a timed wait. Show the remaining delay. Waits start
-after the sixth wrong PIN with tiers of 1, 5, 15 and 60 minutes. Opening
-an existing wallet uses its PIN.
+for an incorrect credential or a timed wait. Show the remaining delay.
+Waits start after the sixth incorrect attempt with tiers of 1, 5, 15 and
+60 minutes.
 
 Show **Your Secret Passphrase** with the words covered until **Show words**.
 Show all 24 numbered words in one scrolling grid, in row order. Use three
@@ -276,7 +296,7 @@ columns when they fit and two at larger sizes. Put the shield and dashed
 protection note below the grid. In the read-only grid, fit each complete word
 horizontally when needed and keep its full line height and the gap after its
 ordinal. Use the same row order when re-showing words from Settings after a
-fresh PIN for the selected vault.
+fresh authorization for the selected vault.
 
 Keep the Back up progress during the setup quiz. Each **Select word N**
 prompt offers five rows with chevrons and shows the remaining wrong picks.
@@ -306,18 +326,20 @@ cleanup run independently of animation.
   passphrase**. How it works uses the two app icons and explains, in order,
   viewing and sending on the second phone, keeping keys and signing on this
   phone, and the QR-only exchange. The additional-vault introduction instead
-  shows the avatar strip, capacity of five and unique-PIN guidance.
-- Both setup paths follow Prepare, Lock and Back up. In **Prepare this phone**,
+  shows the avatar strip, capacity of five and unique-credential guidance.
+- Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading
   above the observations and completed checklist. Offer **Check again**
   after a result that needs attention. Observed connections and the phone
   passcode check are advisory here. Confirmed key protection enables
   native setup.
-- Set and confirm the PIN before creating or entering words. After verified
-  backup or validated restore entry, commit the vault in the native flow. Open Home
-  with the default vault name after the native open and inventory checks
-  succeed. The person can rename it later in Settings under **Name and picture**.
+- Confirm the PIN or password and make the biometric choice before creating
+  or entering words. After verified backup or validated restore entry, commit
+  the vault in the native flow. After word 24, **Continue** on the entry screen.
+  An invalid checksum offers **Start over** in the same screen. Open Home with
+  the default vault name after native open and inventory checks succeed. Rename
+  the vault in Settings under **Name and picture**.
 - Home puts the selected vault's picture and name at the top and Settings at
   the trailing edge. Place **Scan request** below the flat lock and keep
   **Connect Vizor Wallet** and **My address** in a two-column row. The faint
@@ -349,6 +371,10 @@ cleanup run independently of animation.
   hidden-vault entry, adding more vaults and locking in that order.
   **Name and picture** uses the dark name card above the picture grid,
   marks the selected image and docks **Save**.
+- **Change PIN or password** and **Manage biometrics** live under Security.
+  Both open native authorization for the exact selected vault. After a
+  confirmed biometric enrollment change, explain that the extra check was
+  turned off and can be enabled again in Settings.
 - Keep the offline check's heading and signal above its check cards.
   On iOS, separate **Vault checked** and **You check**. On Android, use
   **This phone now**. Keep the offline update guide under About, with
@@ -356,7 +382,8 @@ cleanup run independently of animation.
 - Use the selected vault's name and picture on the removal confirmation.
   State that removal affects this phone and that restoring needs the secret
   passphrase. Keep the danger badge and recessed slider, then require the
-  selected vault's PIN. **Vault removed** gives the close-and-reopen instruction.
+  selected vault's credential and enabled biometric check. **Vault removed**
+  gives the close-and-reopen instruction.
 
 ### Connect and addresses
 
@@ -414,7 +441,7 @@ cleanup run independently of animation.
   QR input offers **Scan again**. Keep **Details for support** when available,
   **Back to Home**, and **Nothing was signed.** for unsigned refusals.
   Name a service-specific payment only when Vault can verify its purpose.
-- Deliberate approval leads to fresh native PIN entry and then **Show to
+- Deliberate approval leads to fresh native authorization and then **Show to
   Vizor Wallet**. Give the response its step or round label. Keep the QR
   whole at large text and place the heading below it when space is limited.
   A continuing round offers **Scan next request** and **Done**. **Done**
