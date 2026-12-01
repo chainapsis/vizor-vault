@@ -47,6 +47,7 @@ void main() {
       addTearDown(active.dispose);
       addTearDown(warning.dispose);
       var completed = 0;
+      var offers = 0;
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
@@ -64,7 +65,7 @@ void main() {
                 onScan: () {},
                 onConnect: () {},
                 onAddress: () {},
-                warning: warning.value ? () {} : null,
+                warning: warning.value ? () => offers++ : null,
               ),
             ),
           ),
@@ -73,12 +74,33 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       expect(completed, 0);
       expect(effects.writes, 0);
+      expect(
+        vaultControl(VaultSemanticIds.homeConnectionWarning),
+        findsNothing,
+      );
+      expect(offers, 0);
       active.value = true;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 710));
+      // The headless renderer takes the bounded late-lock path. The action
+      // slot is already laid out, but no warning action may arrive early.
+      final slot = tester.getRect(find.byKey(const ValueKey('online')));
+      expect(slot.height, 54);
+      expect(
+        vaultControl(VaultSemanticIds.homeConnectionWarning),
+        findsNothing,
+      );
+      expect(completed, 0);
+      expect(offers, 0);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump();
       expect(completed, 1);
+      expect(offers, 1);
+      expect(
+        vaultControl(VaultSemanticIds.homeConnectionWarning).hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.getSize(find.byKey(const ValueKey('online'))), slot.size);
       expect(effects.writes, 0);
       warning.value = false;
       await tester.pump();

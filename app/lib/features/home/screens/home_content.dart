@@ -1543,7 +1543,9 @@ class _HomeContentState extends State<HomeContent>
             child: blocked
                 ? Center(
                     key: const ValueKey('online'),
-                    child: _NetworkStrip(held: true, onPressed: openGate),
+                    child: widget.firstRun && !_arrivalFinished
+                        ? const SizedBox.shrink()
+                        : _NetworkStrip(held: true, onPressed: openGate),
                   )
                 : SizedBox(
                     key: const ValueKey('scan'),
