@@ -174,11 +174,11 @@ Both signatures must be produced together. Native rendering binds the canonical
 response to the exact lease, linked digest and review hash, then publishes lazy
 QR matrices. Concealment and exact acknowledgement precede replacement. The
 120-second review grant continues through signing and response without renewal;
-preflight scan/stop/validation retain their separate native phase limits. The post-approval PIN-authorized protected read has its own bounded native signing phase.
+preflight scan/stop/validation retain their separate native phase limits. The post-approval authorized protected read has its own bounded native signing phase.
 
 ## Protected local-account scan admission
 
-The Android native adapter accepts a purpose-specific version/id start after camera permission and checks native process viewing readiness without retrieving protected material. After the camera stops, the complete viewing identity validates ownership and produces the immutable review. The exact operation/handle and original native deadline remain authoritative; a stale cancellation cannot reset a replacement, and unconfirmed cleanup blocks further custody. After approval, signing performs its separate fresh PIN-authorized protected read, compares the complete identity and generation, and revalidates the original request before signing. Native covers remain until the matching hidden-content acknowledgement.
+The Android native adapter accepts a purpose-specific version/id start after camera permission and checks native process viewing readiness without retrieving protected material. After the camera stops, the complete viewing identity validates ownership and produces the immutable review. The exact operation/handle and original native deadline remain authoritative; a stale cancellation cannot reset a replacement, and unconfirmed cleanup blocks further custody. After approval, signing performs its separate fresh authorized protected read, compares the complete identity and generation, and revalidates the original request before signing. Native covers remain until the matching hidden-content acknowledgement.
 
 This adapter does not change the QR wire format or authorize signing. iOS also binds the process-viewing generation into a native id/handle/deadline owner and process-wide camera registry. Exact view/handle/generation checks gate frame dispatch and final review handoff. Capture, inactivity, expiry and disposal synchronously cover/revoke private presentation before exact cancellation. Its cancellation request and hidden-frame acknowledgement are distinct calls: an early ACK cannot retire an active presentation, and a matching terminal ACK waits for native worker cleanup.
 
@@ -312,8 +312,8 @@ not require a wire-version change:
   native validation; scanning must not silently consume it;
 - reserve a bounded keyless scan/review owner before capture and retain its
   exclusivity, replay protection and phase deadlines; start the
-  PIN-authorized protected read and signing lease only at deliberate signing
-  PIN authorization, and keep transaction expiry height separate from all
+  authorized protected read and signing lease only at deliberate signing
+  vault authorization, and keep transaction expiry height separate from all
   monotonic UI deadlines.
 
 `vault-protocol` exports the pure shape and phase calculations from
@@ -439,7 +439,7 @@ implementation and acceptance.
 
 The production request route connects deliberate approval, fresh native protected retrieval, one-use signing and exact-lease conversion to a strict Flutter matrix parser. Raw response CBOR and the native lease never enter Dart. The display matches the immutable account commitment and request/review/effect hashes, retains its captured Untimed policy or expires within the original timed request deadline and uses the same bounded module player as account export. A user scan acknowledgement or discard clears the module buffers before exact revoke, a rendered hidden frame and native hidden ACK; only successful cleanup permits handoff guidance or another request.
 
-Full integration remains outstanding: sensor-backed camera composition, protected phrase viewing, physical PIN-authorized protected reads, Vizor account import and birthday-height policy, a distinct Vizor signer kind and bounded Vizor adapter, signature verification against the original PCZT in that paired app flow, separate Vizor regression checks, physical screen-to-camera exchange and maximum-size measurements, and test-chain submission with independent confirmation. Receive ownership has software app evidence on both platforms; this does not establish Vizor or physical acceptance. Vizor's Keystone batch wire is different from this envelope; sharing PCZT/UR libraries does not establish application compatibility. No signed response is faked to bypass these requirements.
+Full integration remains outstanding: sensor-backed camera composition, protected phrase viewing, physical authorized protected reads, Vizor account import and birthday-height policy, a distinct Vizor signer kind and bounded Vizor adapter, signature verification against the original PCZT in that paired app flow, separate Vizor regression checks, physical screen-to-camera exchange and maximum-size measurements, and test-chain submission with independent confirmation. Receive ownership has software app evidence on both platforms; this does not establish Vizor or physical acceptance. Vizor's Keystone batch wire is different from this envelope; sharing PCZT/UR libraries does not establish application compatibility. No signed response is faked to bypass these requirements.
 
 ## Modeled camera replay
 

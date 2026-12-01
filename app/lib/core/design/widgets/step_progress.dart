@@ -26,6 +26,32 @@ class StepPosition {
   double get value => index + fraction.clamp(0.0, 1.0);
 }
 
+/// The shared progress positions for vault creation and restoration.
+enum SetupStage {
+  prepare('Prepare'),
+  lock('Lock'),
+  backup('Back up');
+
+  const SetupStage(this.label);
+  final String label;
+
+  StepPosition at(double fraction) => StepPosition(
+    index: index,
+    count: SetupStage.values.length,
+    fraction: fraction,
+    label: label,
+  );
+}
+
+/// Positions within the Lock segment, synchronized to the native displays.
+abstract final class SetupLockProgress {
+  static const double unlockMethod = 0.25;
+  static const double setPin = 0.5;
+  static const double confirmPin = 0.75;
+  static const double setPassword = 0.6;
+  static const double biometrics = 1.0;
+}
+
 /// Carries the last rendered progress across pages within one setup.
 class SetupProgressScope extends StatefulWidget {
   const SetupProgressScope({
@@ -92,6 +118,7 @@ class _StepProgressState extends State<StepProgress> {
         ?.owner;
     final from = _from ??= history?.progress ?? 0;
     return Semantics(
+      container: true,
       label:
           'Step ${widget.position.index + 1} of $count'
           '${widget.position.label == null ? '' : ': ${widget.position.label}'}',

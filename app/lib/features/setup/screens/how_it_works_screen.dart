@@ -49,8 +49,8 @@ class HowItWorksScreen extends StatelessWidget {
             SizedBox(height: 28),
             _Feature(
               leading: SymbolTile(icon: VaultIcons.pin, size: LogoSize.lm),
-              title: 'Unique PIN for each vault',
-              body: "On the PIN lock, enter a vault's unique PIN to open the vault you need.",
+              title: 'A unique PIN or password',
+              body: "Enter a vault’s PIN or password to open that vault.",
             ),
           ]
         : const [

@@ -111,7 +111,7 @@ typedef struct VaultNativeFinishResult {
 } VaultNativeFinishResult;
 
 /* Direct-native multi-wallet custody only. Eight u32-BE-length-prefixed fields:
- * root, document, counter, PIN, material, boot[16]+milliseconds[8], token[32], kind.
+ * root, document, counter, credential, material, boot[16]+milliseconds[8], token[32], kind.
  * No field/result may enter Flutter/JSON/logs. Return packet: outcome u32 BE,
  * wait u64 BE, token[32], then counter/document/extra as u32-BE-length fields.
  * Commands: 0 root,1 empty,2 reserve,3 probe,4 durable ACK,5 fresh read,6 lock,7 hint,
@@ -119,11 +119,13 @@ typedef struct VaultNativeFinishResult {
  * 11 selected presentation cache,12 fresh-root presentation write,13 selection binding,
  * 14 stage draft addition (consume original draft only after exact durable ACK),
  * 15 selected session epoch,16 capacity,17 transfer setup authority,18 claim setup,
- * 19 selected wallet-start height preview.
+ * 19 selected wallet-start height preview,20 onboarding reminder,21 selected summary,
+ * 22 selected credential identity.
  * Command 8 optionally validates counter field 2 with clock field 5 before reconciliation.
- * Outcome: 0 ok,1 mismatch,2 unavailable PIN,3 full,4 delay,5 storage,6 stale,
+ * Outcome: 0 ok,1 mismatch,2 unavailable credential,3 full,4 delay,5 storage,6 stale,
  * 7 pending (never user success),8 invalid input. Free with vault_mobile_free.
- * Kind: 1 unlock,3 old PIN,4 new PIN,5 selected-wallet delete,6 check new PIN.
+ * Kind: 1 unlock,3 old credential,4 new credential,5 selected-wallet delete,
+ * 6 check new credential.
  * Kind [6,1] uses the same charged check before recovery starts. The exact
  * native setup owner holds the checked slot key until command 14, cancel or
  * Lock. Command 14 begins a fresh bounded staging deadline.
@@ -138,6 +140,11 @@ typedef struct VaultNativeFinishResult {
  * No token, document, checkpoint, protected read or PIN reservation is produced.
  * Command 12 field 6 must equal the editor-captured selected session epoch.
  * Command 15: selected session epoch only (8-byte little-endian); no input fields.
+ * Successful command 3 Open/old credential/delete/reauthorize and command 14
+ * setup staging return extra = method byte (1 PIN,2 password) + wallet id[16].
+ * This identity is provisional until command 4 ACK and grants no access by itself.
+ * Command 22 takes no fields and returns that 17-byte identity for the base selected
+ * vault, including while a hidden passphrase context is active. Mutation fences apply.
  * These process-local epochs are not wallet IDs and do not survive Lock/reopen.
  * Command 12 fields: root,document,counter,empty,name UTF8,clock,session8,avatar byte.
  * Its clock is required only for conservative recovery of an absent auxiliary counter.

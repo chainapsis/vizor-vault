@@ -36,7 +36,7 @@ abstract final class ShellCopy {
   static const viewRecoveryWords = 'View secret passphrase';
   static const troubleUnlocking = 'Trouble unlocking?';
   static const reviewRecoverySteps = 'Review recovery steps';
-  static const changePasscode = 'Change passcode';
+  static const changePasscode = 'Change PIN or password';
   static const lockWallet = 'Lock vault';
   static const addAnotherWallet = 'Add more vaults';
   static const removeThisWallet = 'Remove this vault';

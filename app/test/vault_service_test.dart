@@ -317,6 +317,65 @@ void main() {
     }
   });
 
+  test('unlock settings exposes only current credential metadata', () async {
+    final reply = {
+      'version': 1,
+      'method': 'password',
+      'biometricName': 'Touch ID',
+      'biometricEnabled': true,
+      'biometricAvailable': false,
+    };
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'readVaultUnlockSettings');
+      expect(call.arguments, isNull);
+      return reply;
+    });
+    final settings = await PlatformVaultClient().readUnlockSettings();
+    expect(settings.credentialLabel, 'Password');
+    expect(settings.biometricName, 'Touch ID');
+    expect(settings.biometricEnabled, isTrue);
+    expect(settings.biometricAvailable, isFalse);
+
+    for (final invalid in [
+      {...reply, 'walletId': 'private'},
+      {...reply, 'version': 1.0},
+      {...reply, 'method': 'device'},
+      {...reply, 'biometricName': 'Unknown'},
+      {...reply, 'biometricEnabled': 1},
+    ]) {
+      messenger.setMockMethodCallHandler(channel, (_) async => invalid);
+      await expectLater(
+        PlatformVaultClient().readUnlockSettings(),
+        fails('invalid_vault_unlock_settings'),
+      );
+    }
+  });
+
+  test(
+    'biometric configuration sends no data and requires a terminal result',
+    () async {
+      for (final status in ['configured', 'cancelled']) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'configureVaultBiometrics');
+          expect(call.arguments, isNull);
+          return {'version': 1, 'status': status};
+        });
+        await PlatformVaultClient().configureBiometrics();
+      }
+      for (final result in [
+        null,
+        {'version': 1, 'status': 'pending'},
+        {'version': 1, 'status': 'configured', 'unexpected': true},
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => result);
+        await expectLater(
+          PlatformVaultClient().configureBiometrics(),
+          fails('invalid_biometric_configuration_result'),
+        );
+      }
+    },
+  );
+
   test('inspection codes accept only fixed values bound to a failed state', () {
     for (final code in VaultInspectionCode.values) {
       final parsed = VaultInventory.fromNative(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -87,11 +89,17 @@ void main() {
     await tester.tap(find.text('Done'));
     expect(closed, 1);
   });
-  testWidgets('Lock Vault is available and Change passcode remains held', (
+  testWidgets('Settings exposes lock and native vault security actions', (
     tester,
   ) async {
     final rig = RetirementRig();
     addTearDown(rig.dispose);
+    rig.vault.unlockSettings = const VaultUnlockSettings(
+      usesPassword: true,
+      biometricName: 'Face ID',
+      biometricEnabled: false,
+      biometricAvailable: true,
+    );
     await rig.app.refreshInventory();
     rig.app.selectSection(AppSection.settings);
     await tester.pumpWidget(
@@ -102,8 +110,16 @@ void main() {
     );
     await tester.pumpAndSettle();
     final lock = vaultControl(VaultSemanticIds.settingsLockWallet);
-    expect(vaultControl(VaultSemanticIds.settingsChangePasscode), findsNothing);
-    expect(find.text('Change passcode'), findsNothing);
+    final change = vaultControl(VaultSemanticIds.settingsChangePasscode);
+    final biometrics = vaultControl(VaultSemanticIds.settingsBiometrics);
+    final unlockMethod = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+    expect(tester.widget<Semantics>(unlockMethod).properties.enabled, isTrue);
+    expect(
+      find.descendant(of: unlockMethod, matching: find.text('Password')),
+      findsOneWidget,
+    );
+    expect(change, findsNothing);
+    expect(biometrics, findsNothing);
     expect(find.text('Protected by'), findsNothing);
     expect(tester.widget<Semantics>(lock).properties.enabled, isTrue);
     expect(
@@ -116,5 +132,42 @@ void main() {
     );
     await tester.ensureVisible(lock);
     expect(lock.hitTestable(), findsOneWidget);
+
+    String? changeId;
+    rig.vault.onChangePasscode = (id) async {
+      changeId = id;
+      return PasscodeChangeOutcome.changed;
+    };
+    var biometricConfigurations = 0;
+    final nativeFinish = Completer<void>();
+    rig.vault.onConfigureBiometrics = () async {
+      biometricConfigurations++;
+      await nativeFinish.future;
+      rig.vault.unlockSettings = const VaultUnlockSettings(
+        usesPassword: true,
+        biometricName: 'Face ID',
+        biometricEnabled: true,
+        biometricAvailable: true,
+      );
+    };
+    await tester.ensureVisible(unlockMethod);
+    await tester.tap(unlockMethod);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Semantics>(change).properties.enabled, isTrue);
+    expect(tester.widget<Semantics>(biometrics).properties.enabled, isTrue);
+    expect(find.text('Change password'), findsOneWidget);
+    await tester.ensureVisible(change);
+    await tester.tap(change);
+    await tester.pumpAndSettle();
+    expect(changeId, isNotNull);
+    expect(find.text('Vault unlock credential changed.'), findsOneWidget);
+    await tester.ensureVisible(biometrics);
+    await tester.tap(biometrics);
+    await tester.pump();
+    expect(biometricConfigurations, 1);
+    expect(tester.widget<Semantics>(biometrics).properties.toggled, isFalse);
+    nativeFinish.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<Semantics>(biometrics).properties.toggled, isTrue);
   });
 }

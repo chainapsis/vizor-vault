@@ -810,7 +810,7 @@ abstract final class ScreenCopy {
   static const nothingWasSigned = 'Nothing was signed.';
   static const otherWalletRefusal = 'This request is for another wallet';
   static const otherWalletRefusalDetail =
-      "Lock Vault and unlock with that wallet's PIN, then scan again.";
+      "Lock Vault and enter that wallet’s PIN or password, then scan again.";
   static const lockVault = 'Lock Vault';
   static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';
