@@ -4528,6 +4528,120 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertTrue(statuses.isEmpty)
   }
 
+  func testBiometricEnrollmentMarkerWriteFailureRequiresProtectedItemCleanup() throws {
+    var identityBytes = Data([IOSWalletCredentialMethod.pin.rawValue])
+    identityBytes.append(contentsOf: (16..<32).map(UInt8.init))
+    let identity = try identityBytes.withUnsafeBytes {
+      try IOSWalletCredentialIdentity($0.bindMemory(to: UInt8.self))
+    }
+    var addStatuses: [OSStatus] = [errSecSuccess, errSecNotAvailable]
+    var deleteStatuses: [OSStatus] = [
+      errSecItemNotFound, errSecItemNotFound, errSecNotAvailable,
+    ]
+    var deletedServices: [String] = []
+    let biometrics = IOSVaultBiometrics(
+      addItem: { _ in addStatuses.removeFirst() },
+      deleteItem: { query in
+        let values = query as! [String: Any]
+        deletedServices.append(values[kSecAttrService as String] as! String)
+        return deleteStatuses.removeFirst()
+      })
+
+    XCTAssertThrowsError(try biometrics.storeEnrollment(
+      identity, domainState: Data(repeating: 0xA5, count: 32))) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+      }
+    XCTAssertEqual(deletedServices, [
+      "com.keplr.vizor.vault.biometric.v1",
+      "com.keplr.vizor.vault.biometric.marker.v1",
+      "com.keplr.vizor.vault.biometric.v1",
+    ], "Rollback must stop before deleting the marker when the protected item remains")
+    XCTAssertTrue(addStatuses.isEmpty)
+    XCTAssertTrue(deleteStatuses.isEmpty)
+  }
+
+  func testSetupBindCancellationWithFailedRetirementPropagatesStorage() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-bind-cleanup-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var bound: [IOSWalletCredentialIdentity] = []
+    var retired: [IOSWalletCredentialIdentity] = []
+    let store = IOSMultiWalletStore(
+      files: files(directory),
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()),
+      bindBiometricEnrollment: { _, identity, _ in
+        bound.append(identity)
+        throw IOSVaultFailure.cancelled
+      },
+      retireBiometricEnrollment: { identity in
+        retired.append(identity)
+        throw IOSVaultFailure.storage
+      })
+    try store.prepareEmptyStore()
+    let passcode = pin([1, 2, 3, 4, 5, 6])
+    let checked = try store.authorizeDraftPIN(
+      passcode, interactiveSetup: true, current: { true })
+    assertOK(checked)
+    let draft = try publicRestoredDraft()
+
+    XCTAssertThrowsError(try store.commitAuthorizedDraft(
+      authorization: checked.continuation, draftToken: draft.token, answers: draft.answers,
+      metadata: try walletAdditionMetadata(origin: 2),
+      biometricEnrollment: IOSVaultBiometrics.PendingEnrollment(domainState: Data([1])),
+      current: { true })) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+      }
+    XCTAssertEqual(bound.count, 1)
+    XCTAssertEqual(retired, bound)
+  }
+
+  func testSetupFailedACKStillAttemptsBoundBiometricRetirementAndTokenCleanup() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-ack-cleanup-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var operationCurrent = true
+    var bound: [IOSWalletCredentialIdentity] = []
+    var retired: [IOSWalletCredentialIdentity] = []
+    let store = IOSMultiWalletStore(
+      files: files(directory),
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()),
+      bindBiometricEnrollment: { _, identity, _ in
+        bound.append(identity)
+        operationCurrent = false
+      },
+      retireBiometricEnrollment: { identity in
+        retired.append(identity)
+        throw IOSVaultFailure.storage
+      })
+    try store.prepareEmptyStore()
+    let passcode = pin([6, 5, 4, 3, 2, 1])
+    let checked = try store.authorizeDraftPIN(
+      passcode, interactiveSetup: true, current: { true })
+    assertOK(checked)
+    let draft = try publicRestoredDraft()
+
+    XCTAssertThrowsError(try store.commitAuthorizedDraft(
+      authorization: checked.continuation, draftToken: draft.token, answers: draft.answers,
+      metadata: try walletAdditionMetadata(origin: 2),
+      biometricEnrollment: IOSVaultBiometrics.PendingEnrollment(domainState: Data([2])),
+      current: { operationCurrent })) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+      }
+    XCTAssertEqual(bound.count, 1)
+    XCTAssertEqual(retired, bound)
+    XCTAssertThrowsError(try store.selectedCredentialIdentity()) {
+      // The failed cleanup already surfaced as storage above. The store then
+      // remains locked, so a direct identity read has no selected credential.
+      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+    }
+  }
+
   func testSelectedDeletionPropagatesExactBiometricRetirementFailureBeforeACK() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }

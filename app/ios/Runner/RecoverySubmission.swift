@@ -62,6 +62,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   ) throws -> IOSWalletAttemptResult
   private let cleanupLock: () throws -> Void
   private let abortDraft: (VaultNativeToken) -> UInt32
+  private let retireBiometricEnrollment: (IOSWalletCredentialIdentity) throws -> Void
   private let lifetime = Lifetime()
   private var use: IOSVaultStorageGate.Use?
   private var proof: IOSVaultAnswers?
@@ -76,6 +77,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var started = false
   private var running = false
   private var closed = false
+  private var cleanupResult: Result<Void, IOSVaultFailure>?
   private var deferredPINFailure: IOSVaultFailure?
   private var pendingBiometricEnrollment: IOSVaultBiometrics.PendingEnrollment?
   private var stagedBiometricIdentity: IOSWalletCredentialIdentity?
@@ -103,6 +105,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     addDraft = { _, _, _, _ in throw IOSVaultFailure.invalidInput }
     cleanupLock = { try store.lockUntilSettled() }
     abortDraft = vault_custody_abort
+    retireBiometricEnrollment = { try IOSVaultBiometrics.shared.retire($0) }
   }
 
   #if DEBUG
@@ -115,7 +118,11 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       IOSWalletPIN, IOSVaultAnswers, VaultNativeToken, @escaping () -> Bool
     ) throws -> IOSWalletAttemptResult,
     cleanupLock: @escaping () throws -> Void,
-    abortDraft: @escaping (VaultNativeToken) -> UInt32 = { _ in 0 }
+    abortDraft: @escaping (VaultNativeToken) -> UInt32 = { _ in 0 },
+    stagedBiometricIdentity: IOSWalletCredentialIdentity? = nil,
+    retireBiometricEnrollment: @escaping (
+      IOSWalletCredentialIdentity
+    ) throws -> Void = { try IOSVaultBiometrics.shared.retire($0) }
   ) {
     authorizePIN = nil
     commitAuthorized = nil
@@ -126,6 +133,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     self.addDraft = addDraft
     self.cleanupLock = cleanupLock
     self.abortDraft = abortDraft
+    self.stagedBiometricIdentity = stagedBiometricIdentity
+    self.retireBiometricEnrollment = retireBiometricEnrollment
   }
   #endif
 
@@ -481,8 +490,9 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
 
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
-    if closed { completion(.success(())); return }
+    if let cleanupResult { completion(cleanupResult); return }
     cleanupWaiters.append(completion)
+    if closed { return }
     lifetime.revoke()
     pinController?.interrupt()
     if !running { finish(.failure(.cancelled)) }
@@ -524,11 +534,9 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     let callback = terminal ?? setupReady
     terminal = nil
     setupReady = nil
-    let waiters = cleanupWaiters
-    cleanupWaiters.removeAll()
     pinController?.finishPresentation(revealing: false)
     pinController = nil
-    worker.async { [cleanupLock, abortDraft] in
+    worker.async { [self, cleanupLock, abortDraft] in
       var cleanupOK = true
       if !consumed, let current = token {
         let status = abortDraft(current)
@@ -537,16 +545,25 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       if case .failure = result {
         do { try cleanupLock() } catch { cleanupOK = false }
         if let stagedBiometricIdentity {
-          do { try IOSVaultBiometrics.shared.retire(stagedBiometricIdentity) }
+          do { try retireBiometricEnrollment(stagedBiometricIdentity) }
           catch { cleanupOK = false }
         }
       }
       withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
       DispatchQueue.main.async {
-        if cleanupOK { use?.close() } else { use?.block(); use?.close() }
-        let final: Result<Void, IOSVaultFailure> = cleanupOK ? result : .failure(.storage)
+        let storageFailed: Bool
+        if case .failure(.storage) = result { storageFailed = true }
+        else { storageFailed = !cleanupOK }
+        if storageFailed { use?.block() }
+        use?.close()
+        let final: Result<Void, IOSVaultFailure> = storageFailed ? .failure(.storage) : result
+        let cleanupResult: Result<Void, IOSVaultFailure> = storageFailed
+          ? .failure(.storage) : .success(())
+        self.cleanupResult = cleanupResult
+        let waiters = self.cleanupWaiters
+        self.cleanupWaiters.removeAll()
         callback?(final)
-        waiters.forEach { $0(cleanupOK ? .success(()) : .failure(.storage)) }
+        waiters.forEach { $0(cleanupResult) }
       }
     }
   }

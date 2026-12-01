@@ -1080,6 +1080,9 @@ final class IOSMultiWalletStore {
   private let clock: () throws -> Data
   private let authenticateBiometricEnrollment:
     (IOSWalletCredentialIdentity, @escaping () -> Bool) throws -> Bool
+  private let bindBiometricEnrollment: (
+    IOSVaultBiometrics.PendingEnrollment, IOSWalletCredentialIdentity, () -> Bool
+  ) throws -> Void
   private let retireBiometricEnrollment: (IOSWalletCredentialIdentity) throws -> Void
   private let ackDeadline: TimeInterval = 120
   private let rootInspectionLock = NSRecursiveLock()
@@ -1093,6 +1096,11 @@ final class IOSMultiWalletStore {
     ) throws -> Bool = {
       try IOSVaultBiometrics.shared.authenticateIfEnabled($0, current: $1)
     },
+    bindBiometricEnrollment: @escaping (
+      IOSVaultBiometrics.PendingEnrollment, IOSWalletCredentialIdentity, () -> Bool
+    ) throws -> Void = {
+      try IOSVaultBiometrics.shared.bind($0, to: $1, current: $2)
+    },
     retireBiometricEnrollment: @escaping (IOSWalletCredentialIdentity) throws -> Void = {
       try IOSVaultBiometrics.shared.retire($0)
     }
@@ -1101,6 +1109,7 @@ final class IOSMultiWalletStore {
     self.roots = roots
     self.clock = clock
     self.authenticateBiometricEnrollment = authenticateBiometricEnrollment
+    self.bindBiometricEnrollment = bindBiometricEnrollment
     self.retireBiometricEnrollment = retireBiometricEnrollment
   }
 
@@ -1662,12 +1671,12 @@ final class IOSMultiWalletStore {
         if let biometricEnrollment {
           guard let identity else { throw IOSVaultFailure.storage }
           do {
-            try IOSVaultBiometrics.shared.bind(
-              biometricEnrollment, to: identity, current: current)
+            try bindBiometricEnrollment(biometricEnrollment, identity, current)
             boundBiometricIdentity = identity
           } catch {
-            try? IOSVaultBiometrics.shared.retire(identity)
-            throw error
+            do { try retireBiometricEnrollment(identity) }
+            catch { throw IOSVaultFailure.storage }
+            throw (error as? IOSVaultFailure) ?? IOSVaultFailure.storage
           }
         }
         let result = try acknowledge(committed, token: staged.token, current: current)
@@ -1676,7 +1685,7 @@ final class IOSMultiWalletStore {
           boundBiometricIdentity = nil
         } else {
           if let identity = boundBiometricIdentity {
-            try IOSVaultBiometrics.shared.retire(identity)
+            try retireBiometricEnrollment(identity)
           }
           boundBiometricIdentity = nil
         }
@@ -1685,12 +1694,22 @@ final class IOSMultiWalletStore {
           continuation: result.continuation, credentialIdentity: identity)
       }
     } catch {
-      if let boundBiometricIdentity { try? IOSVaultBiometrics.shared.retire(boundBiometricIdentity) }
-      guard !pendingToken.isEmpty else { throw error }
-      do { try releasePending(
-        pendingToken, expectedUnchangedDocument: releaseExpectedDocument) }
-      catch { throw (error as? IOSVaultFailure) ?? .storage }
-      throw error
+      let primaryFailure = error
+      var cleanupFailed = false
+      if let boundBiometricIdentity {
+        do { try retireBiometricEnrollment(boundBiometricIdentity) }
+        catch { cleanupFailed = true }
+      }
+      if !pendingToken.isEmpty {
+        do {
+          try releasePending(
+            pendingToken, expectedUnchangedDocument: releaseExpectedDocument)
+        } catch {
+          cleanupFailed = true
+        }
+      }
+      if cleanupFailed { throw IOSVaultFailure.storage }
+      throw primaryFailure
     }
   }
 

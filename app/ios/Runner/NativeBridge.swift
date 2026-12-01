@@ -253,6 +253,21 @@ final class NativeBridge {
     }
   }
 
+  static func settleWalletAttemptOwnership(
+    _ result: Result<IOSWalletAttemptResult, IOSVaultFailure>,
+    owner: IOSVaultStorageGate.Owner,
+    use: IOSVaultStorageGate.Use,
+    retainOwnershipWhen: ((IOSWalletAttemptResult) -> Bool)?
+  ) -> (IOSVaultStorageGate.Owner, IOSVaultStorageGate.Use)? {
+    if case .failure(.storage) = result { use.block() }
+    if case .success(let value) = result, retainOwnershipWhen?(value) == true {
+      return (owner, use)
+    }
+    use.close()
+    owner.close()
+    return nil
+  }
+
   private let rustQueue = DispatchQueue(label: "com.keplr.vizor.vault.native-rust")
   private let lifecycleGate = IOSLifecycleGate()
   private let cameraAdmissions = IOSCameraAdmissionRegistry()
@@ -1047,13 +1062,17 @@ final class NativeBridge {
     requestId: String? = nil,
     walletName: String? = nil,
     from presenter: UIViewController,
-    completion: @escaping (Result<IOSWalletAttemptResult, IOSVaultFailure>) -> Void
+    retainOwnershipWhen: ((IOSWalletAttemptResult) -> Bool)? = nil,
+    completion: @escaping (
+      Result<IOSWalletAttemptResult, IOSVaultFailure>,
+      IOSVaultStorageGate.Owner?, IOSVaultStorageGate.Use?
+    ) -> Void
   ) {
     precondition(Thread.isMainThread)
     guard walletAttempt == nil, lifecycleGate.ticketIfActive() != nil,
           presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
           !presenter.isBeingDismissed, !presenter.isBeingPresented else {
-      completion(.failure(.busy)); return
+      completion(.failure(.busy), nil, nil); return
     }
     let owner: IOSVaultStorageGate.Owner
     let use: IOSVaultStorageGate.Use
@@ -1061,7 +1080,7 @@ final class NativeBridge {
       owner = try storageGate.reserveOwner()
       do { use = try owner.acquireUse() } catch { owner.close(); throw error }
     } catch {
-      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
+      completion(.failure((error as? IOSVaultFailure) ?? .storage), nil, nil); return
     }
     let store = multiWallet
     let selectedMethod: IOSWalletCredentialMethod
@@ -1069,7 +1088,7 @@ final class NativeBridge {
       selectedMethod = kind == .unlock ? .pin : try store.selectedCredentialIdentity().method
     } catch {
       use.close(); owner.close()
-      completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
+      completion(.failure((error as? IOSVaultFailure) ?? .storage), nil, nil); return
     }
     let revokedSuccessCleanup: (() throws -> Void)? = kind == .unlock
       ? { try store.lock() }
@@ -1096,21 +1115,21 @@ final class NativeBridge {
     walletAttempt = flow
     walletAttemptKind = kind
     walletAttemptRequestId = requestId
-    let releaseOwnership: () -> Void = { [weak self, weak flow] in
-      guard let self else { use.block(); use.close(); owner.close(); return }
+    let clearFlowState: () -> Bool = { [weak self, weak flow] in
+      guard let self else { use.block(); return false }
       if self.walletAttempt === flow {
         self.walletAttempt = nil
         self.walletAttemptKind = nil
         self.walletAttemptRequestId = nil
       }
-      use.close(); owner.close()
+      return true
     }
     flow.start { result in
-      // An accepted protected operation that reports storage uncertainty must
-      // fault its exact gate owner before that owner is drained and released.
-      if case .failure(.storage) = result { use.block() }
-      releaseOwnership()
-      completion(result)
+      let canTransfer = clearFlowState()
+      let retained = Self.settleWalletAttemptOwnership(
+        result, owner: owner, use: use,
+        retainOwnershipWhen: canTransfer ? retainOwnershipWhen : nil)
+      completion(result, retained?.0, retained?.1)
     }
   }
 
@@ -2261,31 +2280,19 @@ final class NativeBridge {
         result(Self.flutterError(code: "vault_storage", message: "The selected vault is unavailable.")); return
       }
       beginWalletAttempt(
-        kind: .oldPasscode, purpose: .authorize, from: presenter
-      ) { outcome in
+        kind: .oldPasscode, purpose: .authorize, from: presenter,
+        retainOwnershipWhen: {
+          $0.outcome == .ok && $0.continuation.count == 32
+        }
+      ) { outcome, settingsOwner, settingsUse in
         guard case .success(let attempt) = outcome, attempt.outcome == .ok,
-              attempt.continuation.count == 32 else {
+              attempt.continuation.count == 32,
+              let settingsOwner, let settingsUse else {
           switch outcome {
           case .failure(let failure):
             result(Self.biometricSettingsResponse(.failure(failure)))
           default:
             result(["version": 1, "status": "cancelled"])
-          }
-          return
-        }
-        let settingsOwner: IOSVaultStorageGate.Owner
-        let settingsUse: IOSVaultStorageGate.Use
-        do {
-          settingsOwner = try self.storageGate.reserveOwner()
-          do { settingsUse = try settingsOwner.acquireUse() }
-          catch { settingsOwner.close(); throw error }
-        } catch {
-          self.rustQueue.async {
-            try? self.multiWallet.releasePending(attempt.continuation)
-            DispatchQueue.main.async {
-              result(Self.flutterError(
-                code: "vault_busy", message: "Biometric settings are unavailable now."))
-            }
           }
           return
         }
@@ -2391,7 +2398,7 @@ final class NativeBridge {
       beginWalletAttempt(
         kind: .delete, purpose: .delete, requestId: id,
         walletName: selectedName, from: presenter
-      ) { outcome in
+      ) { outcome, _, _ in
         switch outcome {
         case .success(let attempt) where attempt.outcome == .ok:
           self.qrPresentation?.revokeAll()
@@ -3296,7 +3303,7 @@ final class NativeBridge {
       }
       beginWalletAttempt(
         kind: .unlock, purpose: .unlock, from: presenter
-      ) { outcome in
+      ) { outcome, _, _ in
         switch outcome {
         case .success(let attempt) where attempt.outcome == .ok:
           let opened = self.inspectVaultObservation()

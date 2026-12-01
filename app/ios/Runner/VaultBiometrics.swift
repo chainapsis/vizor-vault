@@ -8,6 +8,7 @@ import Security
 final class IOSVaultBiometrics {
   static let shared = IOSVaultBiometrics()
 
+  private let addItem: (CFDictionary) -> OSStatus
   private let deleteItem: (CFDictionary) -> OSStatus
 
   final class PendingEnrollment {
@@ -15,7 +16,7 @@ final class IOSVaultBiometrics {
     private let lock = NSLock()
     private var consumed = false
 
-    fileprivate init(domainState: Data) { self.domainState = domainState }
+    init(domainState: Data) { self.domainState = domainState }
 
     fileprivate func consume() throws {
       lock.lock(); defer { lock.unlock() }
@@ -27,7 +28,11 @@ final class IOSVaultBiometrics {
   private let protectedService = "com.keplr.vizor.vault.biometric.v1"
   private let markerService = "com.keplr.vizor.vault.biometric.marker.v1"
 
-  init(deleteItem: @escaping (CFDictionary) -> OSStatus = SecItemDelete) {
+  init(
+    addItem: @escaping (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) },
+    deleteItem: @escaping (CFDictionary) -> OSStatus = SecItemDelete
+  ) {
+    self.addItem = addItem
     self.deleteItem = deleteItem
   }
 
@@ -231,7 +236,7 @@ final class IOSVaultBiometrics {
     }
   }
 
-  private func storeEnrollment(
+  func storeEnrollment(
     _ identity: IOSWalletCredentialIdentity,
     domainState: Data
   ) throws {
@@ -242,22 +247,22 @@ final class IOSVaultBiometrics {
       nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .biometryCurrentSet, &controlError
     ) else { throw IOSVaultFailure.storage }
     var secret = Data(count: 32)
+    defer { secret.resetBytes(in: 0..<secret.count) }
     let randomStatus = secret.withUnsafeMutableBytes {
       SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!)
     }
     guard randomStatus == errSecSuccess else { throw IOSVaultFailure.storage }
-    defer { secret.resetBytes(in: 0..<secret.count) }
     var protected = query(service: protectedService, account: account)
     protected[kSecAttrAccessControl as String] = access
     protected[kSecValueData as String] = secret
-    guard SecItemAdd(protected as CFDictionary, nil) == errSecSuccess else {
+    guard addItem(protected as CFDictionary) == errSecSuccess else {
       throw IOSVaultFailure.storage
     }
     var marker = query(service: markerService, account: account)
     marker[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     marker[kSecValueData as String] = domainState
-    guard SecItemAdd(marker as CFDictionary, nil) == errSecSuccess else {
-      _ = SecItemDelete(query(service: protectedService, account: account) as CFDictionary)
+    guard addItem(marker as CFDictionary) == errSecSuccess else {
+      try retire(identity)
       throw IOSVaultFailure.storage
     }
   }
