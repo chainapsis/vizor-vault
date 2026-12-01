@@ -25,6 +25,10 @@ import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/pressable.dart';
+import '../../../core/design/widgets/balanced_text.dart';
+import '../../../core/design/widgets/warn_mark.dart';
+import '../../../core/design/motion/swap.dart';
+import '../../../core/design/haptics.dart';
 import '../../connectivity/widgets/connection_signal_panel.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
@@ -340,7 +344,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 _Row(
                   icon: VaultIcons.add,
-                  title: 'Add more vaults',
+                  title: 'Add another vault',
                   value: count == null ? null : '$count of 5',
                   identifier: VaultSemanticIds.settingsAddWallet,
                   onPressed: controller.canManageWallet && count != 5
@@ -349,7 +353,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 _Row(
                   icon: VaultIcons.lock,
-                  title: 'Lock Vault',
+                  title: 'Lock Vizor Vault',
                   identifier: VaultSemanticIds.settingsLockWallet,
                   chevron: false,
                   onPressed: controller.canManageWallet
@@ -399,6 +403,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? 'Offline'
                       : 'Check manually',
                   pressedValueColor: c.ink,
+                  valueWeight: activeConnections || offlineChecked
+                      ? FontWeight.w600
+                      : null,
+                  valueMark: activeConnections
+                      ? const WarnMark()
+                      : offlineChecked
+                      ? Icon(VaultIcons.shield, size: 20, color: c.ok)
+                      : null,
                   valueColor: activeConnections
                       ? c.warnInk
                       : offlineChecked
@@ -501,7 +513,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             gap,
             _Section(
-              footer: 'Removes only $walletName. Other wallets stay.',
+              footer: 'Removes only $walletName. Other vaults stay.',
               children: [
                 _Row(
                   icon: VaultIcons.delete,
@@ -576,7 +588,7 @@ class _Section extends StatelessWidget {
         if (footer != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
-            child: Text(
+            child: BalancedText(
               footer!,
               style: t.callout.copyWith(color: c.inkSecondary),
             ),
@@ -665,6 +677,8 @@ class _Row extends StatelessWidget {
     this.pressedTitleColor,
     this.valueColor,
     this.pressedValueColor,
+    this.valueMark,
+    this.valueWeight,
     this.chevron = true,
     this.onPressed,
   });
@@ -677,6 +691,8 @@ class _Row extends StatelessWidget {
   final Color? pressedTitleColor;
   final Color? valueColor;
   final Color? pressedValueColor;
+  final Widget? valueMark;
+  final FontWeight? valueWeight;
   final bool chevron;
   final VoidCallback? onPressed;
 
@@ -695,47 +711,148 @@ class _Row extends StatelessWidget {
         color: pressed ? c.surfaceSunken : c.surface,
         constraints: const BoxConstraints(minHeight: 60),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-        child: Row(
-          children: [
-            if (icon case final glyph?) ...[
-              SizedBox(
-                width: 26,
-                child: Icon(glyph, size: 24, color: iconColor ?? c.ink),
-              ),
-              const SizedBox(width: 14),
-            ],
-            Expanded(
-              child: Text(
-                title,
-                style: t.body.copyWith(
+        child: LayoutBuilder(
+          builder: (context, outer) {
+            final leading = icon == null
+                ? null
+                : SizedBox(
+                    width: 26,
+                    child: Icon(icon, size: 24, color: iconColor ?? c.ink),
+                  );
+            final trailing = chevron
+                ? Icon(VaultIcons.chevronRight, size: 24, color: c.inkSecondary)
+                : null;
+            var longest = 0.0;
+            for (final word in title.split(RegExp(r'\s+'))) {
+              final painter = TextPainter(
+                text: TextSpan(
+                  text: word,
+                  style: t.callout.copyWith(
+                    fontWeight: MediaQuery.boldTextOf(context)
+                        ? FontWeight.bold
+                        : FontWeight.w500,
+                  ),
+                ),
+                textScaler: MediaQuery.textScalerOf(context),
+                textDirection: Directionality.of(context),
+              )..layout();
+              if (painter.width > longest) longest = painter.width;
+              painter.dispose();
+            }
+            final narrow =
+                longest >
+                outer.maxWidth -
+                    (leading == null ? 0 : 40) -
+                    (trailing == null ? 0 : 30);
+            final content = LayoutBuilder(
+              builder: (context, box) {
+                final titleStyle = t.callout.copyWith(
                   fontWeight: FontWeight.w500,
                   color:
                       (pressed ? pressedTitleColor : null) ??
                       titleColor ??
                       c.ink,
-                ),
-              ),
-            ),
-            if (value case final text?) ...[
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  text,
-                  textAlign: TextAlign.end,
-                  style: t.body.copyWith(
-                    color:
-                        (pressed ? pressedValueColor : null) ??
-                        valueColor ??
-                        c.inkSecondary,
+                );
+                final valueStyle = t.callout.copyWith(
+                  fontWeight: valueWeight,
+                  color:
+                      (pressed ? pressedValueColor : null) ??
+                      valueColor ??
+                      c.inkSecondary,
+                );
+                double widthOf(String text, TextStyle style) {
+                  final painter = TextPainter(
+                    text: TextSpan(
+                      text: text,
+                      style: style.copyWith(
+                        fontWeight: MediaQuery.boldTextOf(context)
+                            ? FontWeight.bold
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    textScaler: MediaQuery.textScalerOf(context),
+                    textDirection: Directionality.of(context),
+                  )..layout();
+                  final width = painter.width;
+                  painter.dispose();
+                  return width;
+                }
+
+                final label = Text(title, style: titleStyle);
+                final text = value;
+                if (text == null) return label;
+                final markWidth = valueMark == null ? 0.0 : 26.0;
+                final naturalValue = widthOf(text, valueStyle) + markWidth;
+                final valueWidth = naturalValue.clamp(0.0, 132.0);
+                final titleWidth = box.maxWidth - valueWidth - 12;
+                final largestWord = title
+                    .split(RegExp(r'\s+'))
+                    .map((word) => widthOf(word, titleStyle))
+                    .fold(0.0, (a, b) => a > b ? a : b);
+                final stacked =
+                    titleWidth < largestWord ||
+                    (MediaQuery.textScalerOf(context).scale(16) > 20 &&
+                        widthOf(title, titleStyle) + naturalValue + 12 >
+                            box.maxWidth);
+                Widget valueView() => Swap(
+                  alignment: stacked
+                      ? AlignmentDirectional.centerStart
+                      : AlignmentDirectional.centerEnd,
+                  child: Row(
+                    key: ValueKey((text, valueColor)),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (valueMark != null) ...[
+                        ExcludeSemantics(child: valueMark!),
+                        const SizedBox(width: 6),
+                      ],
+                      Flexible(
+                        child: Text(
+                          text,
+                          textAlign: stacked ? TextAlign.start : TextAlign.end,
+                          style: valueStyle,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ),
-            ],
-            if (chevron) ...[
-              const SizedBox(width: 6),
-              Icon(VaultIcons.chevronRight, size: 24, color: c.inkSecondary),
-            ],
-          ],
+                );
+                if (stacked) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [label, const SizedBox(height: 8), valueView()],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: label),
+                    const SizedBox(width: 12),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 132),
+                      child: valueView(),
+                    ),
+                  ],
+                );
+              },
+            );
+            if (narrow) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [?leading, const Spacer(), ?trailing]),
+                  const SizedBox(height: 8),
+                  content,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                if (leading != null) ...[leading, const SizedBox(width: 14)],
+                Expanded(child: content),
+                if (trailing != null) ...[const SizedBox(width: 6), trailing],
+              ],
+            );
+          },
         ),
       ),
     );
@@ -779,7 +896,24 @@ class _BoolRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final flip = onChanged;
+    void feel(bool next) {
+      if (iconColor != null && next) {
+        Haptics.warning();
+      } else {
+        Haptics.toggle(next);
+      }
+    }
+
+    final changed = onChanged;
+    final flip = changed == null
+        ? null
+        : (bool next) {
+            feel(next);
+            changed(next);
+          };
+    final switchFlip = Theme.of(context).platform == TargetPlatform.iOS
+        ? changed
+        : flip;
     return Semantics(
       identifier: identifier,
       label: title,
@@ -795,42 +929,32 @@ class _BoolRow extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 60),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(18, 12, 14, 12),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 26,
-                  child: Icon(icon, size: 24, color: iconColor ?? c.ink),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: context.type.body.copyWith(
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      if (detail case final subtitle?)
-                        Text(
-                          subtitle,
-                          style: context.type.callout.copyWith(
-                            color: c.inkSecondary,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Stack(
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final style = context.type.callout;
+                final scaler = MediaQuery.textScalerOf(context);
+                var widestWord = 0.0;
+                for (final word in [
+                  title,
+                  ?detail,
+                ].join(' ').split(RegExp(r'\s+'))) {
+                  final painter = TextPainter(
+                    text: TextSpan(text: word, style: style),
+                    textScaler: scaler,
+                    textDirection: Directionality.of(context),
+                  )..layout();
+                  if (painter.width > widestWord) widestWord = painter.width;
+                  painter.dispose();
+                }
+                // Current Material3 adaptive control: 60pt width plus 4pt padding per side.
+                final stacked = widestWord > box.maxWidth - 26 - 14 - 10 - 68;
+                final control = Stack(
                   alignment: Alignment.center,
                   children: [
                     Switch.adaptive(
                       value: value,
                       activeTrackColor: c.ok,
-                      onChanged: flip,
+                      onChanged: switchFlip,
                     ),
                     if (changing)
                       const IgnorePointer(
@@ -840,8 +964,54 @@ class _BoolRow extends StatelessWidget {
                         ),
                       ),
                   ],
-                ),
-              ],
+                );
+                final label = Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: style.copyWith(fontWeight: FontWeight.w500),
+                    ),
+                    if (detail case final subtitle?)
+                      Text(
+                        subtitle,
+                        style: style.copyWith(color: c.inkSecondary),
+                      ),
+                    if (stacked) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: control,
+                      ),
+                    ],
+                  ],
+                );
+                return Row(
+                  crossAxisAlignment: stacked
+                      ? CrossAxisAlignment.start
+                      : CrossAxisAlignment.center,
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.only(
+                        top: stacked
+                            ? ((scaler.scale(22) - 24) / 2).clamp(
+                                0,
+                                double.infinity,
+                              )
+                            : 0,
+                      ),
+                      child: SizedBox(
+                        width: 26,
+                        child: Icon(icon, size: 24, color: iconColor ?? c.ink),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(child: label),
+                    if (!stacked) ...[const SizedBox(width: 10), control],
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -978,15 +1148,16 @@ class _OfflineCheck extends StatelessWidget {
         String label,
         ConnectionSetting? state, {
         String? active,
+        bool safeWhenOn = false,
       }) => switch (state) {
         ConnectionSetting.on => StatusRow(
           label: label,
-          state: CheckState.warn,
+          state: safeWhenOn ? CheckState.ok : CheckState.warn,
           value: active ?? 'On',
         ),
         ConnectionSetting.off => StatusRow(
           label: label,
-          state: CheckState.ok,
+          state: safeWhenOn ? CheckState.warn : CheckState.ok,
           value: 'Off',
         ),
         _ => StatusRow(
@@ -1035,21 +1206,30 @@ class _OfflineCheck extends StatelessWidget {
                   ? ConnectionSignal.active
                   : ConnectionSignal.manual,
             ),
-            const SizedBox(height: 20),
-            Text(
-              heading,
-              textAlign: TextAlign.center,
-              style: ios ? context.type.title : context.type.title2,
+            const SizedBox(height: 24),
+            Swap(
+              duration: VaultMotion.base,
+              rise: 4,
+              child: BalancedText(
+                heading,
+                key: ValueKey(heading),
+                textAlign: TextAlign.center,
+                style: context.type.title2.copyWith(color: c.ink),
+              ),
             ),
             const SizedBox(height: 10),
-            Text(
-              ios
-                  ? 'iPhone lets Vault see two of these. Check the other three in Control Center.'
-                  : clean
-                  ? 'No network, Location Services or Bluetooth found.'
-                  : 'Turn on Airplane mode. Turn off Location Services and Bluetooth.',
-              textAlign: TextAlign.center,
-              style: context.type.body.copyWith(color: c.inkSecondary),
+            Swap(
+              duration: VaultMotion.base,
+              child: BalancedText(
+                key: ValueKey((ios, clean, blocking)),
+                ios
+                    ? 'iPhone lets Vault see two of these. Check the other three in Control Center.'
+                    : clean
+                    ? 'No network, Location Services or Bluetooth found.'
+                    : 'Turn on Airplane mode. Turn off Location Services and Bluetooth.',
+                textAlign: TextAlign.center,
+                style: context.type.body.copyWith(color: c.inkSecondary),
+              ),
             ),
           ],
         ),
@@ -1064,7 +1244,7 @@ class _OfflineCheck extends StatelessWidget {
               locationRow,
               if (!ios) ...[
                 radio('Bluetooth', data?.bluetooth),
-                radio('Airplane mode', data?.airplaneMode),
+                radio('Airplane mode', data?.airplaneMode, safeWhenOn: true),
               ],
             ],
           ),

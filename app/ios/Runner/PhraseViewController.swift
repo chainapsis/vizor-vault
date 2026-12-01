@@ -42,6 +42,7 @@ final class IOSPhraseViewController: UIViewController {
   private let column = UIStackView()
   private let header = UIStackView()
   private let dock = UIStackView()
+  private var dockBottom: NSLayoutConstraint?
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
   var testScreenFocus: ((UIView) -> Void)?
@@ -75,29 +76,31 @@ final class IOSPhraseViewController: UIViewController {
     view.backgroundColor = IOSRecoveryStyle.ground
     view.accessibilityViewIsModal = true
     column.axis = .vertical
-    column.spacing = 20
+    column.spacing = 16
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.alwaysBounceVertical = false
     for stack in [header, dock] { stack.axis = .vertical; stack.translatesAutoresizingMaskIntoConstraints = false }
     view.addSubview(header); view.addSubview(scroll); view.addSubview(dock)
     scroll.addSubview(column)
+    let dockBottom = dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+    self.dockBottom = dockBottom
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
       header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-      header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-      header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-      scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4),
-      scroll.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -16),
-      dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-      dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-      dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
-      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
-      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
+      header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10),
+      header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -10),
+      scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
+      scroll.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -4),
+      dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+      dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+      dockBottom,
+      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
+      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
       column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
-      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
-      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
+      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -40),
+      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
     ])
     shield.backgroundColor = IOSRecoveryStyle.ground
     shield.translatesAutoresizingMaskIntoConstraints = false
@@ -199,6 +202,7 @@ final class IOSPhraseViewController: UIViewController {
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    dockBottom?.constant = -max(16 - view.safeAreaInsets.bottom, 0)
     if started, !closed, attachedWindow !== view.window || attachedScene !== view.window?.windowScene {
       finish(.failure(.unavailable))
     }
@@ -345,28 +349,26 @@ final class IOSPhraseViewController: UIViewController {
     guard displayIsSafe() else { failPresentation(phase: "phrase-render"); return }
     guard let words, words.wordIndex(at: 0) != nil else { finish(.failure(.cancelled)); return }
     clearColumn()
-    let header = IOSRecoveryTitleBar(title: "", actionLabel: IOSNativeCopy.hideRecoveryWords, leading: true) { [weak self] in
+    let header = IOSPhraseTitleBar { [weak self] in
       self?.finish(.success(()))
     }
-    header.control.setImage(IOSVaultIcon.close.image, for: .normal)
     header.control.accessibilityIdentifier = IOSNativeAccessibilityID.phraseClose
     self.header.addArrangedSubview(header)
+    let heading = header.titleLabel
+    heading.accessibilityIdentifier = IOSNativeAccessibilityID.phraseScreen
     if let name = pinWallet?.name {
-      let eyebrow = IOSNativeTextLabel(role: IOSVaultFoundation.callout)
+      let eyebrow = IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(
+        size: 16, lineHeight: 21, weight: .semibold, tracking: -0.31, tabular: true))
       eyebrow.text = name
       eyebrow.textAlignment = .center
       eyebrow.textColor = IOSRecoveryStyle.secondary
       column.addArrangedSubview(eyebrow)
-      column.setCustomSpacing(8, after: eyebrow)
+      column.setCustomSpacing(34, after: eyebrow)
     }
-    let intro = IOSSeedPhraseIntro(body: IOSNativeCopy.writeDownRecoveryWordsPaper)
-    let heading = intro.titleLabel
-    heading.accessibilityIdentifier = IOSNativeAccessibilityID.phraseScreen
-    column.addArrangedSubview(intro)
     column.addArrangedSubview(IOSSeedPhraseCard(title: nil, cells: (0..<24).map {
       IOSPhraseWordView(words, dictionary, $0)
     }, readOnlyPhrase: true))
-    column.addArrangedSubview(IOSNativeDashedNotice(text: IOSNativeCopy.writeDownRecoveryWordsWarning,
+    column.addArrangedSubview(IOSNativeDashedNotice(text: IOSNativeCopy.phraseWarning,
       identifier: nil))
     let done = button(IOSNativeCopy.doneViewing, filled: true) { [weak self] in
       self?.finish(.success(()))
@@ -464,10 +466,114 @@ final class IOSPhraseViewController: UIViewController {
   }
   private func button(_ title: String, filled: Bool, action: @escaping () -> Void) -> UIButton {
     let button = IOSRecoveryButton(title: title, filled: filled)
-    button.heightAnchor.constraint(greaterThanOrEqualToConstant: filled ? 50 : 48).isActive = true
+    button.useTypography(IOSVaultFoundation.headline)
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: filled ? 54 : 48).isActive = true
     button.addAction(UIAction { [weak self] _ in if self?.closed == false { action() } }, for: .touchUpInside)
     return button
   }
+}
+
+private final class IOSPhraseTitleBar: UIView {
+  let titleLabel = IOSNativeTextLabel(role: IOSVaultFoundation.headline)
+  let control = IOSPhraseCloseButton()
+
+  init(action: @escaping () -> Void) {
+    super.init(frame: .zero)
+    titleLabel.text = IOSNativeCopy.phraseTitle
+    titleLabel.textColor = IOSRecoveryStyle.heading
+    titleLabel.textAlignment = .center
+    titleLabel.numberOfLines = 0
+    titleLabel.lineBreakMode = .byWordWrapping
+    titleLabel.accessibilityTraits.insert(.header)
+    titleLabel.accessibilityLabel = IOSNativeCopy.phraseTitle
+    control.accessibilityLabel = IOSNativeCopy.hideRecoveryWords
+    control.addAction(UIAction { [weak self] _ in
+      guard self?.superview != nil else { return }
+      action()
+    }, for: .touchUpInside)
+    for child in [titleLabel, control] { child.translatesAutoresizingMaskIntoConstraints = false; addSubview(child) }
+    NSLayoutConstraint.activate([
+      heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+      heightAnchor.constraint(greaterThanOrEqualTo: titleLabel.heightAnchor, constant: 16),
+      titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+      titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 48),
+      titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -48),
+      control.leadingAnchor.constraint(equalTo: leadingAnchor),
+      control.centerYAnchor.constraint(equalTo: centerYAnchor),
+      control.widthAnchor.constraint(equalToConstant: 48),
+      control.heightAnchor.constraint(equalToConstant: 48),
+    ])
+  }
+  required init?(coder: NSCoder) { nil }
+}
+
+/// The visual responds to UIKit's normal button state; the 48-point control
+/// and its existing click/cancellation behavior never scale or intercept touches.
+private final class IOSPhraseCloseButton: UIButton {
+  private let surface = UIView()
+  private var pressAnimator: UIViewPropertyAnimator?
+
+  init() {
+    super.init(frame: .zero)
+    surface.isUserInteractionEnabled = false
+    surface.backgroundColor = IOSRecoveryStyle.base
+    surface.layer.cornerRadius = 20
+    surface.layer.shadowColor = UIColor.black.cgColor
+    surface.layer.shadowRadius = 2
+    surface.layer.shadowOffset = CGSize(width: 0, height: 1)
+    surface.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(surface)
+    let icon = UIImageView(image: IOSVaultIcon.close.image)
+    icon.tintColor = IOSRecoveryStyle.heading
+    icon.contentMode = .scaleAspectFit
+    icon.translatesAutoresizingMaskIntoConstraints = false
+    surface.addSubview(icon)
+    NSLayoutConstraint.activate([
+      surface.centerXAnchor.constraint(equalTo: centerXAnchor),
+      surface.centerYAnchor.constraint(equalTo: centerYAnchor),
+      surface.widthAnchor.constraint(equalToConstant: 40),
+      surface.heightAnchor.constraint(equalToConstant: 40),
+      icon.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+      icon.centerYAnchor.constraint(equalTo: surface.centerYAnchor),
+      icon.widthAnchor.constraint(equalToConstant: 20),
+      icon.heightAnchor.constraint(equalToConstant: 20),
+    ])
+    updateShadow()
+  }
+
+  override var isHighlighted: Bool {
+    didSet {
+      guard isHighlighted != oldValue else { return }
+      let reduceMotion = UIAccessibility.isReduceMotionEnabled
+      let currentTransform = surface.layer.presentation()?.affineTransform() ?? surface.transform
+      let currentFill = surface.layer.presentation()?.backgroundColor.map { UIColor(cgColor: $0) } ?? surface.backgroundColor
+      if pressAnimator?.state == .active { pressAnimator?.stopAnimation(true) }
+      pressAnimator = nil
+      surface.transform = currentTransform
+      surface.backgroundColor = currentFill
+      let highlighted = isHighlighted
+      let update = { [weak self] in
+        guard let self else { return }
+        self.surface.transform = highlighted && !reduceMotion ? CGAffineTransform(scaleX: 0.92, y: 0.92) : .identity
+        self.surface.backgroundColor = highlighted ? IOSRecoveryStyle.disabledFill : IOSRecoveryStyle.base
+      }
+      if reduceMotion { UIView.performWithoutAnimation(update); return }
+      let timing = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.23, y: 1),
+        controlPoint2: CGPoint(x: 0.32, y: 1))
+      let animator = UIViewPropertyAnimator(duration: Double(IOSVaultFoundation.pressMillis) / 1000,
+        timingParameters: timing)
+      animator.addAnimations(update)
+      pressAnimator = animator
+      animator.startAnimation()
+    }
+  }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    updateShadow()
+  }
+  private func updateShadow() { surface.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0 : 0.08 }
+  required init?(coder: NSCoder) { nil }
 }
 private final class IOSPhraseWordView: IOSSecretWordCell {
   init(_ words: IOSPhraseWords, _ dictionary: [String], _ position: Int) {

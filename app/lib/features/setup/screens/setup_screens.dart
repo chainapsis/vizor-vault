@@ -700,7 +700,17 @@ class _WalletNamePageState extends State<WalletNamePage> {
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
               child: Column(
                 children: [
-                  AccountAvatarImage(avatar: _avatar, size: 72),
+                  SizedBox.square(
+                    dimension: 72,
+                    child: Swap(
+                      scale: .9,
+                      child: AccountAvatarImage(
+                        key: ValueKey(_avatar),
+                        avatar: _avatar,
+                        size: 72,
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 24),
                   VaultIdentifiedSemantics(
                     identifier: VaultSemanticIds.settingsNameInput,
@@ -721,7 +731,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
                         focusedBorder: InputBorder.none,
                         filled: false,
                         contentPadding: EdgeInsets.zero,
-                        hintText: 'Wallet name',
+                        hintText: 'Vault name',
                         hintStyle: nameStyle.copyWith(
                           color: c.onDarkCard.withValues(alpha: .6),
                         ),
@@ -735,8 +745,9 @@ class _WalletNamePageState extends State<WalletNamePage> {
         ),
         const SizedBox(height: 12),
         Center(
-          child: Text(
+          child: BalancedText(
             'Shown only on this phone.',
+            textAlign: TextAlign.center,
             style: t.callout.copyWith(color: c.inkSecondary),
           ),
         ),
@@ -757,6 +768,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
             shape: RoundedSuperellipseBorder(
               borderRadius: BorderRadius.circular(VaultRadius.card),
             ),
+            shadows: VaultShadows.raised(c),
           ),
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -779,12 +791,23 @@ class _WalletNamePageState extends State<WalletNamePage> {
                         scale: .92,
                         onPressed: _saving || !canPickPicture
                             ? null
-                            : () => setState(() {
-                                _avatar = picture;
-                                _pictureChosen = true;
-                                _error = null;
-                              }),
-                        child: Container(
+                            : () {
+                                if (picture == _avatar &&
+                                    (avatars.available || _pictureChosen)) {
+                                  return;
+                                }
+                                Haptics.pick();
+                                setState(() {
+                                  _avatar = picture;
+                                  _pictureChosen = true;
+                                  _error = null;
+                                });
+                              },
+                        child: AnimatedContainer(
+                          duration: VaultMotion.reduced(context)
+                              ? Duration.zero
+                              : VaultMotion.quick,
+                          curve: VaultMotion.easeOut,
                           width: cell,
                           height: cell,
                           alignment: Alignment.center,

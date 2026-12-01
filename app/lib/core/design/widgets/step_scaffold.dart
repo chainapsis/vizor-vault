@@ -387,17 +387,24 @@ class _TopBar extends StatelessWidget {
 
 /// Round back button. On iOS the edge swipe  does the same.
 class BackChevron extends StatelessWidget {
-  const BackChevron({super.key, this.onPressed});
+  const BackChevron({
+    super.key,
+    this.onPressed,
+    this.identifier = VaultSemanticIds.actionBack,
+    this.semanticLabel = ShellCopy.back,
+  });
 
   final VoidCallback? onPressed;
+  final String identifier;
+  final String semanticLabel;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final apple = Theme.of(context).platform == TargetPlatform.iOS;
     return Pressable(
-      identifier: VaultSemanticIds.actionBack,
-      semanticLabel: ShellCopy.back,
+      identifier: identifier,
+      semanticLabel: semanticLabel,
       scale: 0.92,
       onPressed: onPressed ?? () => Navigator.of(context).maybePop(),
       builder: (context, pressed) => SizedBox.square(

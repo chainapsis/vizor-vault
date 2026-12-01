@@ -52,7 +52,7 @@ abstract final class ScreenCopy {
   static const locationSettingsAdvice =
       'Location Services is in Settings › Privacy & Security.';
   static const turnOffLocationServices = 'Turn off Location Services.';
-  static const ignoreAndProceed = 'Ignore and proceed';
+  static const ignoreAndProceed = 'Ignore until Vizor Vault locks';
   static const offlineWarningIgnored = 'Ignored until your wallet locks.';
   static const locationServices = 'Location Services';
   static const readinessResult = 'Readiness check result';
@@ -437,13 +437,13 @@ abstract final class ScreenCopy {
       'Check that the restored account and receiving address match your existing account. Retire the old signer only after verifying recovery.';
 
   // Wallet retirement.
-  static const removingWallet = 'Removing wallet…';
-  static const checkWalletRemoval = 'Check wallet removal';
+  static const removingWallet = 'Removing vault…';
+  static const checkWalletRemoval = 'Check vault removal';
   static const removeThisWallet = 'Remove this vault?';
   static String removingWalletDescription(String account) =>
       'Keep this app open while this phone removes $account.';
   static const removalUnconfirmed =
-      'Wallet removal could not be confirmed. Check this vault before trying again.';
+      'Vault removal could not be confirmed. Check this vault before trying again.';
   static String removeWalletDescription(String account) =>
       'This removes $account from this phone. Keep its secret passphrase to restore it.';
   static const removeWallet = 'Remove vault';
@@ -452,7 +452,7 @@ abstract final class ScreenCopy {
   static const exposedWordsMoveFunds =
       'Words may be exposed? Move your funds first';
   static const removalCancelled = 'Removal cancelled';
-  static const walletRemains = 'Your wallet remains on this phone.';
+  static const walletRemains = 'Your vault remains on this phone.';
   static const removalNeedsAttention = 'Removal needs attention';
   static const checkRemovalAgain = 'Check removal again';
   static const slideToRemove = 'Slide to remove';

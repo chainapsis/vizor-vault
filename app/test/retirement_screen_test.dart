@@ -74,6 +74,10 @@ void main() {
         await t.pumpAndSettle();
         final badge = find.byType(ResultBadge);
         expect(t.widget<ResultBadge>(badge).tone, ResultTone.danger);
+        expect(
+          t.getTopLeft(badge).dy,
+          closeTo(t.getBottomLeft(find.byType(AppBar)).dy + 16, .01),
+        );
         final mark = find.descendant(
           of: badge,
           matching: find.byIcon(VaultIcons.close),
@@ -84,7 +88,7 @@ void main() {
         final colors = t.element(track).colors;
         expect(
           (t.widget<DecoratedBox>(track).decoration as BoxDecoration).color,
-          colors.surfaceSunken,
+          Color.alphaBlend(colors.dangerWash, colors.surfaceSunken),
         );
         expect(t.widget<MetalKnob>(knob).destructive, isTrue);
         final ring = find.descendant(
@@ -208,7 +212,7 @@ void main() {
             await tester.pump();
             expect(service.launches, hasLength(1));
             expect(app.retirementBusy, isTrue);
-            expect(find.text('Removing wallet…'), findsOneWidget);
+            expect(find.text('Removing vault…'), findsOneWidget);
             expect(find.text('Remove this vault?'), findsNothing);
             expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
             expect(
@@ -237,7 +241,7 @@ void main() {
             await tester.pumpAndSettle();
             expect(find.text('Removal cancelled'), findsOneWidget);
             expect(
-              find.text('Your wallet remains on this phone.'),
+              find.text('Your vault remains on this phone.'),
               findsOneWidget,
             );
             expect(

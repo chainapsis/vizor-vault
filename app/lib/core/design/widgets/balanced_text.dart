@@ -198,8 +198,18 @@ class _BalancedState extends State<_Balanced> {
     // shared out exactly (their whole width over the lines) and the widest
     // line as the text falls by itself, so the search starts there: a few
     // layouts, not a dozen.
-    var low = math.max(0.0, natural.total / natural.lines - 1);
+    // Balancing may shorten a line, but must not turn a fitting word into
+    // character fragments at a larger system text size.
+    var widestWord = 0.0;
+    for (final word in bound.split(RegExp(r'\s+'))) {
+      widestWord = math.max(widestWord, _measure(word, double.infinity).width);
+    }
+    var low = math.max(
+      math.min(widestWord, maxWidth),
+      natural.total / natural.lines - 1,
+    );
     var high = math.min(maxWidth, natural.width.ceilToDouble() + 1);
+    high = math.max(low, high);
     for (var i = 0; i < 12 && high - low > 1; i++) {
       final mid = (low + high) / 2;
       if (_measure(bound, mid).lines <= natural.lines) {

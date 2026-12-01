@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/design/appearance/app_appearance_client.dart';
@@ -99,8 +101,8 @@ const _groups = <String, List<(String, String, IconData?)>>{
   'Vault': [
     ('Show secret passphrase', VaultSemanticIds.phraseEntry, VaultIcons.key),
     ('Open hidden vault', VaultSemanticIds.passphraseEntry, VaultIcons.layers),
-    ('Add more vaults', VaultSemanticIds.settingsAddWallet, VaultIcons.add),
-    ('Lock Vault', VaultSemanticIds.settingsLockWallet, VaultIcons.lock),
+    ('Add another vault', VaultSemanticIds.settingsAddWallet, VaultIcons.add),
+    ('Lock Vizor Vault', VaultSemanticIds.settingsLockWallet, VaultIcons.lock),
   ],
   'Security': [
     ('Unlock method', VaultSemanticIds.settingsUnlockMethod, VaultIcons.pin),
@@ -213,6 +215,48 @@ void main() {
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
   );
+
+  testWidgets('enlarged switch explanation keeps complete words', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      captureViewports.firstWhere((v) => v.name == '320-200-light'),
+    );
+    final text = find.text(ShellCopy.appliesToNewQRExchanges);
+    final phrase = tester.renderObject<RenderParagraph>(
+      find.text('Show secret passphrase'),
+    );
+    const phraseLabel = 'Show secret passphrase';
+    final phraseStart = phraseLabel.indexOf('passphrase');
+    expect(
+      phrase.getBoxesForSelection(
+        TextSelection(
+          baseOffset: phraseStart,
+          extentOffset: phraseLabel.length,
+        ),
+      ),
+      hasLength(1),
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(text);
+    final offset = ShellCopy.appliesToNewQRExchanges.indexOf('exchanges');
+    expect(offset, greaterThanOrEqualTo(0));
+    expect(
+      paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: offset, extentOffset: offset + 9),
+      ),
+      hasLength(1),
+    );
+    final control = find.descendant(
+      of: vaultControl(VaultSemanticIds.settingsQrAutoClose),
+      matching: find.byType(Switch),
+    );
+    expect(
+      tester.getTopLeft(control).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(text).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   test(
     'Settings value, description and destructive role pairs meet 4.5 to 1',

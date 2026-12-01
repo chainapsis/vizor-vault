@@ -36,7 +36,16 @@ enum NativePolishCapture {
     Profile(name: "compact-dark", width: 320, height: 740, style: .dark, category: .accessibilityLarge),
   ]
   static var n1Profiles: [Profile] { rules ? rulesProfiles : remainingBoards ? remainingBoardProfiles : (canvas390 ? canvasProfiles : defaultN1Profiles) }
-  static let remainingBoardProfiles = [
+  static var remainingBoardProfiles: [Profile] {
+    if ProcessInfo.processInfo.environment["VAULT_CAPTURE_IPAD"] == "1" {
+      return [
+        Profile(name: "ipad-light", width: 1024, height: 1366, style: .light, category: .large),
+        Profile(name: "ipad-dark", width: 1024, height: 1366, style: .dark, category: .large),
+      ]
+    }
+    return phoneBoardProfiles
+  }
+  private static let phoneBoardProfiles = [
     Profile(name: "393-light", width: 393, height: 852, style: .light, category: .large),
     Profile(name: "393-dark", width: 393, height: 852, style: .dark, category: .large),
     Profile(name: "375-105-light", width: 375, height: 812, style: .light, category: .extraLarge),

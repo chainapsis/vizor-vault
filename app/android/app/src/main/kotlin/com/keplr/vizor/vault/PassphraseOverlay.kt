@@ -1,13 +1,22 @@
 package com.keplr.vizor.vault
 
 import android.app.Activity
+import android.content.Context
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.os.Looper
 import android.text.InputType
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.Layout
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.View
@@ -34,10 +43,8 @@ internal class AndroidPassphraseOverlay(
     private val headingInk = style.heading
     private val bodyInk = style.secondary
     private val errorInk = android.graphics.Color.parseColor(if (AppAppearance.isDark(context)) "#ED9FA7" else "#963E49")
-    private val fieldFill = style.base
     private val buttonFill = style.control
     private val buttonInk = style.onControl
-    private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -51,10 +58,9 @@ internal class AndroidPassphraseOverlay(
         resources.getString(R.string.native_passphrase_confirmation_field),
         resources.getString(R.string.native_passphrase_confirmation_hint),
     ).apply { id = R.id.vault_native_passphrase_confirmation }
-    private val status = NativeVizorText(context, 16f, 22f).apply {
+    private val status = NativeVizorText(context, VaultFoundationTokens.callout.copy(weight = 500)).apply {
         id = R.id.vault_native_passphrase_status
         textSize = 16f
-        typeface = regular
         setTextColor(bodyInk)
         isSaveEnabled = false
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -89,8 +95,29 @@ internal class AndroidPassphraseOverlay(
         resources.getString(R.string.native_cancel), ground, headingInk,
         icon = R.drawable.vault_icon_back) { close() }.apply {
         id = R.id.vault_native_passphrase_cancel
+        background = HiddenBackDrawable(context)
+        setImageDrawable(null)
+        elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
+        stateListAnimator = null
     }
-    private val header = NativeVizorHeader(context, null, cancel, leading = true).apply { setPadding(dp(16), 0, dp(16), 0) }
+    private val header = FrameLayout(context).apply {
+        setPadding(dp(10), 0, dp(10), 0)
+        minimumHeight = dp(52)
+        isSaveEnabled = false
+        addView(NativeVizorText(context, VaultFoundationTokens.headline).apply {
+            text = resources.getString(R.string.native_passphrase_title)
+            setTextColor(headingInk)
+            gravity = Gravity.CENTER
+            isAccessibilityHeading = true
+            isSaveEnabled = false
+            maxLines = Int.MAX_VALUE; ellipsize = null
+            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+            hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+            marginStart = dp(48); marginEnd = dp(48); topMargin = dp(8); bottomMargin = dp(8)
+        })
+        addView(cancel, LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
+    }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private var closing = false
     private var accepted = false
@@ -113,9 +140,11 @@ internal class AndroidPassphraseOverlay(
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
             val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
             setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            actionDock.setPadding(dp(24), dp(4), dp(24),
+                if (ime.bottom > bars.bottom) dp(16) else maxOf(dp(16) - bars.bottom, 0))
             insets
         }
-        column.setPadding(dp(16), dp(20), dp(16), dp(16))
+        column.setPadding(dp(24), dp(16), dp(24), dp(40))
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -124,43 +153,31 @@ internal class AndroidPassphraseOverlay(
             scroll,
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f),
         )
-        actionDock.setPadding(dp(16), dp(16), dp(16), dp(16))
+        actionDock.setPadding(dp(24), dp(4), dp(24), dp(16))
         content.addView(
             actionDock,
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT),
         )
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         column.addView(
-            NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
-                text = resources.getString(R.string.native_passphrase_title)
-                gravity = Gravity.CENTER
-                setTextColor(headingInk)
-                isAccessibilityHeading = true
-                isSaveEnabled = false
-            },
-        )
-        column.addView(
             NativeVizorText(context, VaultFoundationTokens.body).apply {
                 text = resources.getString(R.string.native_passphrase_body)
                 gravity = Gravity.CENTER
                 setTextColor(bodyInk)
                 isSaveEnabled = false
+                balancePublicCopy()
             },
-            rowParams(12),
+            rowParams(0),
         )
-        column.addView(fieldLabel(resources.getString(R.string.native_passphrase_field), first), rowParams(24))
-        column.addView(first, rowParams(8))
-        column.addView(fieldLabel(
-            resources.getString(R.string.native_passphrase_confirmation_field),
-            confirmation,
-        ), rowParams(16))
-        column.addView(confirmation, rowParams(8))
-        column.addView(status, rowParams(12))
+        column.addView(inputCard(resources.getString(R.string.native_passphrase_field), first), rowParams(28))
+        column.addView(inputCard(resources.getString(R.string.native_passphrase_confirmation_field), confirmation), rowParams(12))
+        column.addView(FrameLayout(context).apply {
+            minimumHeight = dp(34)
+            isSaveEnabled = false
+            addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
+        }, rowParams(0))
         column.addView(spaceWarning, rowParams(18))
-        column.addView(NativeDashedNotice(
-            context, R.string.native_passphrase_typo_note,
-            NativeVizorGlyph.WARNING_CIRCLE, style.warning, View.NO_ID,
-        ), rowParams(18))
+        column.addView(warningNotice(), rowParams(0))
         val fieldWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -287,7 +304,7 @@ internal class AndroidPassphraseOverlay(
         status.setTextColor(if (error) errorInk else bodyInk)
         status.setPadding(0, 0, 0, 0)
         status.background = null
-        status.lineBoxSp = if (error) 20f else 21f
+        status.lineBoxSp = 22f
         status.compoundDrawablePadding = dp(8)
         status.setCompoundDrawablesRelative(if (error)
             nativeVizorGlyph(context, NativeVizorGlyph.WARNING, errorInk).drawable.apply { setBounds(0, 0, dp(18), dp(18)) }
@@ -355,16 +372,23 @@ internal class AndroidPassphraseOverlay(
             filterTouchesWhenObscured = true
             contentDescription = purpose
             SensitiveAccessibility.protect(this) { purpose }
-            textSize = 16f
-            typeface = regular
+            textSize = 17f
+            typeface = VaultFoundationTokens.body.typeface()
+            letterSpacing = nativeLogicalTracking(context, -0.41f, textSize)
             setTextColor(headingInk)
-            setHintTextColor(bodyInk)
+            setHintTextColor(if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.inkTertiary
+                else VaultFoundationTokens.Light.inkTertiary)
             backgroundTintList = null
-            background = inputSurface()
-            minHeight = dp(52)
+            background = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+            includeFontPadding = false
+            val lineHeight = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                24f, resources.displayMetrics)
+            setLineSpacing((lineHeight - paint.fontSpacing).coerceAtLeast(0f), 1f)
+            minHeight = kotlin.math.ceil(lineHeight).toInt() + dp(8)
+            minimumHeight = 0
             minimumWidth = 0
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setPadding(0, dp(4), 0, dp(4))
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId != EditorInfo.IME_ACTION_DONE || hasRequiredInput()) false
                 else { submit(); true }
@@ -386,24 +410,61 @@ internal class AndroidPassphraseOverlay(
         }
     }
 
-    private fun fieldLabel(value: String, field: EditText) = NativeVizorText(context, 16f, 22f).apply {
+    private fun fieldLabel(value: String, field: EditText) = NativeVizorText(context, VaultFoundationTokens.footnote).apply {
         text = value
         setTextColor(bodyInk)
         isSaveEnabled = false
         labelFor = field.id
-        typeface = medium
+    }
+
+    private fun inputCard(label: String, field: EditText) = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(10), dp(8), dp(8))
+        background = inputSurface()
+        setAddStatesFromChildren(true)
+        elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
+        isSaveEnabled = false
+        addView(fieldLabel(label, field), rowParams(0))
+        addView(field, rowParams(0))
+        addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) { view.background.jumpToCurrentState() }
+        })
+    }
+
+    private fun warningNotice() = FrameLayout(context).apply {
+        isSaveEnabled = false
+        val dark = AppAppearance.isDark(context)
+        val density = resources.displayMetrics.density
+        val warn = if (dark) VaultFoundationTokens.Dark.warn else VaultFoundationTokens.Light.warn
+        val onWarn = if (dark) VaultFoundationTokens.Dark.onWarn else VaultFoundationTokens.Light.onWarn
+        addView(NativeDashedNotice(context, R.string.native_passphrase_typo_note,
+            NativeVizorGlyph.WARNING_CIRCLE, android.graphics.Color.TRANSPARENT, View.NO_ID),
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        val backingSize = kotlin.math.round(24 * 0.62f * density).toInt()
+        addView(View(context).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(onWarn) }
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            translationY = 14 * density - backingSize / 2f
+            isSaveEnabled = false
+        }, LayoutParams(backingSize, backingSize, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        val glyphSize = kotlin.math.round(24 * 1.2f * density).toInt()
+        addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING_CIRCLE, warn).apply {
+            translationY = 14 * density - glyphSize / 2f
+        }, LayoutParams(glyphSize, glyphSize, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
     }
 
     private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(context).apply {
         text = label
-        textSize = 16f
-        typeface = medium
+        textSize = 17f
+        typeface = VaultFoundationTokens.headline.typeface()
+        letterSpacing = nativeLogicalTracking(context, -0.41f, textSize)
         isAllCaps = false
         if (primary) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(headingInk)
         backgroundTintList = null
         background = if (primary) nativeVizorPrimaryBackground(context) else nativeRecoveryControl(ground, headingInk, dp(NativeUiRadii.PILL).toFloat(), dp(2))
         stateListAnimator = null; elevation = 0f; translationZ = 0f
-        minHeight = dp(56)
+        minHeight = dp(54)
         minimumWidth = 0
         gravity = if (primary) Gravity.CENTER else Gravity.START
         setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -417,15 +478,7 @@ internal class AndroidPassphraseOverlay(
         LayoutParams.WRAP_CONTENT,
     ).apply { topMargin = dp(top) }
 
-    private fun inputSurface() = StateListDrawable().apply {
-        fun surface(stroke: Int, width: Int) = GradientDrawable().apply {
-            setColor(fieldFill)
-            cornerRadius = dp(12).toFloat()
-            setStroke(dp(width), stroke)
-        }
-        addState(intArrayOf(android.R.attr.state_enabled, android.R.attr.state_focused), surface(headingInk, 2))
-        addState(intArrayOf(), surface(style.raised, 1))
-    }
+    private fun inputSurface() = HiddenInputSurfaceDrawable(context)
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
@@ -441,4 +494,151 @@ internal fun hasPassphraseSpaceWarning(value: CharSequence): Boolean {
         offset += Character.charCount(codePoint)
     }
     return previousSpace
+}
+
+/** A public focus border observes the card's existing drawable state, never the secret editor. */
+private class HiddenInputSurfaceDrawable(context: Context) : Drawable() {
+    private val density = context.resources.displayMetrics.density
+    private val style = NativeVizorStyle(context)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var focused = false
+    private var borderColor = android.graphics.Color.TRANSPARENT
+    private var drawableAlpha = 255
+    private var animator: ValueAnimator? = null
+
+    override fun isStateful() = true
+
+    override fun onStateChange(state: IntArray): Boolean {
+        val next = android.R.attr.state_enabled in state && android.R.attr.state_focused in state
+        if (focused == next) return false
+        focused = next
+        animator?.cancel()
+        val target = if (focused) style.heading else android.graphics.Color.TRANSPARENT
+        if (!isVisible || !ValueAnimator.areAnimatorsEnabled()) {
+            borderColor = target; invalidateSelf(); return true
+        }
+        animator = ValueAnimator.ofArgb(borderColor, target).apply {
+            duration = VaultFoundationTokens.quickMillis
+            interpolator = android.view.animation.PathInterpolator(0.23f, 1f, 0.32f, 1f)
+            addUpdateListener {
+                borderColor = it.animatedValue as Int
+                invalidateSelf()
+            }
+            start()
+        }
+        return true
+    }
+
+    override fun draw(canvas: Canvas) {
+        val rect = android.graphics.RectF(bounds)
+        paint.style = Paint.Style.FILL
+        paint.color = style.base; paint.alpha = drawableAlpha
+        canvas.drawRoundRect(rect, 16 * density, 16 * density, paint)
+        val stroke = 3 * density
+        rect.inset(stroke / 2, stroke / 2)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = stroke
+        paint.color = borderColor
+        paint.alpha = android.graphics.Color.alpha(borderColor) * drawableAlpha / 255
+        canvas.drawRoundRect(rect, 16 * density - stroke / 2, 16 * density - stroke / 2, paint)
+    }
+
+    override fun getOutline(outline: Outline) { outline.setRoundRect(bounds, 16 * density) }
+
+    override fun jumpToCurrentState() {
+        animator?.cancel(); animator = null
+        borderColor = if (focused) style.heading else android.graphics.Color.TRANSPARENT
+        invalidateSelf()
+    }
+
+    override fun setVisible(visible: Boolean, restart: Boolean): Boolean {
+        if (!visible) jumpToCurrentState()
+        return super.setVisible(visible, restart)
+    }
+
+    override fun setAlpha(alpha: Int) { drawableAlpha = alpha; invalidateSelf() }
+    override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter; invalidateSelf() }
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+// Public Back artwork follows native drawable state; no touch dispatch is replaced.
+private class HiddenBackDrawable(context: Context) : Drawable() {
+    private val density = context.resources.displayMetrics.density
+    private val style = NativeVizorStyle(context)
+    private val sunken = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.surfaceSunken
+        else VaultFoundationTokens.Light.surfaceSunken
+    private val icon = requireNotNull(context.getDrawable(R.drawable.vault_icon_back)).mutate().apply {
+        setTint(style.heading)
+    }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val evaluator = ArgbEvaluator()
+    private var phase = 0f
+    private var pressed = false
+    private var drawableAlpha = 255
+    private var animator: ValueAnimator? = null
+
+    override fun isStateful() = true
+
+    override fun onStateChange(state: IntArray): Boolean {
+        val next = android.R.attr.state_pressed in state && android.R.attr.state_enabled in state
+        if (pressed == next) { invalidateSelf(); return true }
+        pressed = next
+        animator?.cancel()
+        val target = if (pressed) 1f else 0f
+        if (!isVisible || !ValueAnimator.areAnimatorsEnabled()) {
+            phase = target; invalidateSelf(); (callback as? View)?.invalidateOutline(); return true
+        }
+        animator = ValueAnimator.ofFloat(phase, target).apply {
+            duration = VaultFoundationTokens.pressMillis
+            interpolator = android.view.animation.PathInterpolator(0.23f, 1f, 0.32f, 1f)
+            addUpdateListener {
+                phase = it.animatedValue as Float
+                invalidateSelf()
+                (callback as? View)?.invalidateOutline()
+            }
+            start()
+        }
+        return true
+    }
+
+    override fun draw(canvas: Canvas) {
+        val cx = bounds.exactCenterX(); val cy = bounds.exactCenterY()
+        val scale = if (ValueAnimator.areAnimatorsEnabled()) 1f - 0.08f * phase else 1f
+        paint.style = Paint.Style.FILL
+        paint.color = evaluator.evaluate(phase, style.base, sunken) as Int
+        paint.alpha = drawableAlpha
+        canvas.drawCircle(cx, cy, 20f * density * scale, paint)
+        if (android.R.attr.state_focused in state) {
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f * density
+            paint.color = style.heading
+            paint.alpha = drawableAlpha
+            canvas.drawCircle(cx, cy, 19f * density * scale, paint)
+        }
+        val halfIcon = 10f * density * scale
+        icon.setBounds((cx - halfIcon).toInt(), (cy - halfIcon).toInt(),
+            (cx + halfIcon).toInt(), (cy + halfIcon).toInt())
+        icon.draw(canvas)
+    }
+
+    override fun getOutline(outline: Outline) {
+        val radius = 20f * density * (if (ValueAnimator.areAnimatorsEnabled()) 1f - 0.08f * phase else 1f)
+        outline.setOval((bounds.exactCenterX() - radius).toInt(), (bounds.exactCenterY() - radius).toInt(),
+            (bounds.exactCenterX() + radius).toInt(), (bounds.exactCenterY() + radius).toInt())
+    }
+
+    override fun jumpToCurrentState() {
+        animator?.cancel(); animator = null
+        phase = if (pressed) 1f else 0f
+        invalidateSelf()
+    }
+
+    override fun setVisible(visible: Boolean, restart: Boolean): Boolean {
+        if (!visible) jumpToCurrentState()
+        return super.setVisible(visible, restart)
+    }
+    override fun setAlpha(alpha: Int) { drawableAlpha = alpha; icon.alpha = alpha; invalidateSelf() }
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        paint.colorFilter = colorFilter; icon.colorFilter = colorFilter; invalidateSelf()
+    }
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
 }

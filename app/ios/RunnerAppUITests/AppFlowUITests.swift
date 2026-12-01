@@ -4231,7 +4231,7 @@ final class AppFlowUITests: XCTestCase {
       expectedPublic: true
     )
     recordDesignScreen("vault-recovery-grid.png")
-    reveal(identifier: "vault.native.phrase.done"); XCTAssertEqual(element(identifier: "vault.native.phrase.done").label, "Done viewing")
+    reveal(identifier: "vault.native.phrase.done"); XCTAssertEqual(element(identifier: "vault.native.phrase.done").label, "Hide")
     XCTAssertTrue(element(identifier: "vault.native.phrase.done").isHittable && element(identifier: "vault.native.phrase.done").isEnabled)
     tap(identifier: "vault.native.phrase.done")
     XCTAssertTrue(element(identifier: "vault.native.phrase.screen")

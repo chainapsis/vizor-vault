@@ -5,8 +5,16 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.ColorFilter
+import android.graphics.Outline
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Layout
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -41,7 +49,7 @@ internal class AndroidPhraseOverlay(
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val header = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val dock = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(16))
+        orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(4), dp(24), dp(16))
     }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
@@ -69,9 +77,10 @@ internal class AndroidPhraseOverlay(
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
             setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            dock.setPadding(dp(24), dp(4), dp(24), maxOf(dp(16) - bars.bottom, 0))
             insets
         }
-        header.setPadding(dp(16), 0, dp(16), 0)
+        header.setPadding(dp(10), 0, dp(10), 0)
         column.setPadding(dp(24), dp(24), dp(24), dp(40))
         column.gravity = Gravity.CENTER
         scroll.isSaveEnabled = false
@@ -147,11 +156,41 @@ internal class AndroidPhraseOverlay(
         header.removeAllViews()
         dock.removeAllViews()
         column.gravity = Gravity.TOP
-        column.setPadding(dp(16), dp(20), dp(16), dp(16))
+        column.setPadding(dp(24), dp(16), dp(24), dp(40))
         val close = nativeSecretWordClose(activity, resources.getString(R.string.native_phrase_hide), ground, heading) {
             if (!closing) finish(Result.success(Unit))
+        }.apply {
+            background = PhraseCloseDrawable(context)
+            setImageDrawable(null)
+            elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
+            stateListAnimator = null
+            setPadding(dp(14), dp(14), dp(14), dp(14))
         }
-        header.addView(NativeRecoveryTitleBar(context, "", close, leading = true))
+        val title = NativeVizorText(context, VaultFoundationTokens.headline).apply {
+            id = R.id.vault_native_phrase_title
+            text = resources.getString(R.string.native_phrase_title)
+            contentDescription = text
+            setTextColor(heading)
+            gravity = Gravity.CENTER
+            isAccessibilityHeading = true
+            isSaveEnabled = false
+            setSingleLine(false)
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+            breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+            hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+        }
+        phraseHeading = title
+        header.addView(FrameLayout(context).apply {
+            minimumHeight = dp(52)
+            isSaveEnabled = false
+            addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+                marginStart = dp(48); marginEnd = dp(48)
+                topMargin = dp(8); bottomMargin = dp(8)
+            })
+            addView(close, LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
+        })
+        var hasEyebrow = false
         runCatching { WalletPresentation.readForContext(coordinator.passphraseContextKind()) }
             .getOrNull()?.let { presentation ->
                 val name = presentation.name ?: presentation.copySessionBytes().let { session ->
@@ -161,19 +200,18 @@ internal class AndroidPhraseOverlay(
                     } finally { session.fill(0) }
                 }
                 if (name != null) {
-                    column.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
+                    column.addView(NativeVizorText(context, VaultFoundationTokens.footnote).apply {
                         text = name
+                        typeface = VaultFoundationTokens.headline.typeface()
                         gravity = Gravity.CENTER
                         setTextColor(style.secondary)
                         isSaveEnabled = false
                     }, rowParams(0))
+                    hasEyebrow = true
                 }
             }
-        val intro = NativeSeedPhraseIntroduction(context)
-        phraseHeading = intro.title.apply { id = R.id.vault_native_phrase_title }
-        column.addView(intro, rowParams(8))
         column.addView(NativeSeedPhraseCard(activity, null,
-            List(24) { WordView(it) }, readOnlyPhrase = true), rowParams(20))
+            List(24) { WordView(it) }, readOnlyPhrase = true), rowParams(if (hasEyebrow) 34 else 0))
         column.addView(NativeDashedNotice(context, text = R.string.native_phrase_warning,
             identifier = View.NO_ID), rowParams(16))
         dock.visibility = View.VISIBLE
@@ -221,11 +259,13 @@ internal class AndroidPhraseOverlay(
     }
 
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(context).apply {
-        text = label; textSize = 16f; typeface = medium; isAllCaps = false
+        text = label; textSize = 17f; typeface = VaultFoundationTokens.headline.typeface(); isAllCaps = false
+        letterSpacing = nativeLogicalTracking(context, -0.41f, textSize)
         if (filled) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(heading)
         backgroundTintList = null
         background = if (filled) nativeVizorPrimaryBackground(context) else nativeRecoveryControl(ground, heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
-        minHeight = dp(if (filled) 50 else 48); minimumWidth = 0; gravity = Gravity.CENTER
+        stateListAnimator = null; elevation = 0f; translationZ = 0f
+        minHeight = dp(if (filled) 54 else 48); minimumWidth = 0; gravity = Gravity.CENTER
         setPadding(dp(12), dp(12), dp(12), dp(12)); isSaveEnabled = false; filterTouchesWhenObscured = true
         setOnClickListener { if (!closing) action() }
     }
@@ -245,6 +285,88 @@ internal class AndroidPhraseOverlay(
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
     private fun color(value: String) = android.graphics.Color.parseColor(value)
+}
+
+/** Only public artwork animates. Framework pressed state and the 48dp hit target remain authoritative. */
+private class PhraseCloseDrawable(context: Context) : Drawable() {
+    private val density = context.resources.displayMetrics.density
+    private val style = NativeVizorStyle(context)
+    private val sunken = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.surfaceSunken
+        else VaultFoundationTokens.Light.surfaceSunken
+    private val icon = requireNotNull(context.getDrawable(R.drawable.vault_icon_close)).mutate().apply {
+        setTint(style.heading)
+    }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val evaluator = ArgbEvaluator()
+    private var phase = 0f
+    private var pressed = false
+    private var drawableAlpha = 255
+    private var animator: ValueAnimator? = null
+
+    override fun isStateful() = true
+
+    override fun onStateChange(state: IntArray): Boolean {
+        val next = android.R.attr.state_pressed in state && android.R.attr.state_enabled in state
+        if (pressed == next) { invalidateSelf(); return true }
+        pressed = next
+        animator?.cancel()
+        val target = if (pressed) 1f else 0f
+        if (!isVisible || !ValueAnimator.areAnimatorsEnabled()) {
+            phase = target; invalidateSelf(); (callback as? View)?.invalidateOutline(); return true
+        }
+        animator = ValueAnimator.ofFloat(phase, target).apply {
+            duration = VaultFoundationTokens.pressMillis
+            interpolator = android.view.animation.PathInterpolator(0.23f, 1f, 0.32f, 1f)
+            addUpdateListener {
+                phase = it.animatedValue as Float
+                invalidateSelf()
+                (callback as? View)?.invalidateOutline()
+            }
+            start()
+        }
+        return true
+    }
+
+    override fun draw(canvas: Canvas) {
+        val cx = bounds.exactCenterX(); val cy = bounds.exactCenterY()
+        val scale = if (ValueAnimator.areAnimatorsEnabled()) 1f - 0.08f * phase else 1f
+        paint.style = Paint.Style.FILL
+        paint.color = evaluator.evaluate(phase, style.base, sunken) as Int
+        paint.alpha = drawableAlpha
+        canvas.drawCircle(cx, cy, 20f * density * scale, paint)
+        if (android.R.attr.state_focused in state) {
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = 2f * density
+            paint.color = style.heading
+            paint.alpha = drawableAlpha
+            canvas.drawCircle(cx, cy, 19f * density * scale, paint)
+        }
+        val halfIcon = 10f * density * scale
+        icon.setBounds((cx - halfIcon).toInt(), (cy - halfIcon).toInt(),
+            (cx + halfIcon).toInt(), (cy + halfIcon).toInt())
+        icon.draw(canvas)
+    }
+
+    override fun getOutline(outline: Outline) {
+        val radius = 20f * density * (if (ValueAnimator.areAnimatorsEnabled()) 1f - 0.08f * phase else 1f)
+        outline.setOval((bounds.exactCenterX() - radius).toInt(), (bounds.exactCenterY() - radius).toInt(),
+            (bounds.exactCenterX() + radius).toInt(), (bounds.exactCenterY() + radius).toInt())
+    }
+
+    override fun jumpToCurrentState() {
+        animator?.cancel(); animator = null
+        phase = if (pressed) 1f else 0f
+        invalidateSelf()
+    }
+
+    override fun setVisible(visible: Boolean, restart: Boolean): Boolean {
+        if (!visible) jumpToCurrentState()
+        return super.setVisible(visible, restart)
+    }
+    override fun setAlpha(alpha: Int) { drawableAlpha = alpha; icon.alpha = alpha; invalidateSelf() }
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        paint.colorFilter = colorFilter; icon.colorFilter = colorFilter; invalidateSelf()
+    }
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
 internal object NativePhraseAccessibility {

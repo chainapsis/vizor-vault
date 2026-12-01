@@ -159,35 +159,93 @@ class StatusRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: LayoutBuilder(
-        builder: (context, constraints) => Row(
-          children: [
-            StatusGlyph(state),
-            const SizedBox(width: 14),
-            Expanded(
-              child: BalancedText(label, style: t.body.copyWith(color: c.ink)),
-            ),
-            if (value != null) ...[
-              const SizedBox(width: 12),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: constraints.maxWidth * .46,
-                ),
-                child: Swap(
+        builder: (context, constraints) {
+          final labelStyle = t.body.copyWith(color: c.ink);
+          final valueStyle = t.callout.copyWith(
+            color: valueColor,
+            fontWeight: FontWeight.w600,
+          );
+          double textWidth(String text, TextStyle style) {
+            final defaults = DefaultTextStyle.of(context).style;
+            var effective = defaults.merge(style);
+            if (MediaQuery.boldTextOf(context)) {
+              effective = effective.copyWith(fontWeight: FontWeight.bold);
+            }
+            final painter = TextPainter(
+              text: TextSpan(text: text, style: effective),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+            )..layout();
+            final width = painter.width;
+            painter.dispose();
+            return width;
+          }
+
+          double widestWord(String text, TextStyle style) {
+            var widest = 0.0;
+            for (final word in text.split(RegExp(r'\s+'))) {
+              final width = textWidth(word, style);
+              if (width > widest) widest = width;
+            }
+            return widest;
+          }
+
+          final valueWidth = value == null
+              ? 0.0
+              : textWidth(
+                  value!,
+                  valueStyle,
+                ).clamp(0.0, constraints.maxWidth * .46);
+          final stacked =
+              value != null &&
+              (widestWord(value!, valueStyle) > valueWidth ||
+                  widestWord(label, labelStyle) >
+                      constraints.maxWidth - 26 - 14 - 12 - valueWidth);
+          final labelText = BalancedText(label, style: labelStyle);
+          final valueText = value == null
+              ? null
+              : Swap(
                   alignment: Alignment.centerRight,
                   child: Text(
                     value!,
                     key: ValueKey(value),
                     textAlign: TextAlign.end,
-                    style: t.callout.copyWith(
-                      color: valueColor,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: valueStyle,
                   ),
+                );
+          if (stacked) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    StatusGlyph(state),
+                    const SizedBox(width: 14),
+                    Expanded(child: labelText),
+                  ],
                 ),
-              ),
+                const SizedBox(height: 8),
+                valueText!,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              StatusGlyph(state),
+              const SizedBox(width: 14),
+              Expanded(child: labelText),
+              if (value != null) ...[
+                const SizedBox(width: 12),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * .46,
+                  ),
+                  child: valueText,
+                ),
+              ],
             ],
-          ],
-        ),
+          );
+        },
       ),
     );
   }

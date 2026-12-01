@@ -777,7 +777,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Done viewing"
+            "value": "Hide"
           }
         }
       }
@@ -832,7 +832,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Anyone with these words can spend your funds. Keep them private and in order. Do not photograph or share this screen."
+            "value": "Anyone who sees these words can take your funds."
           }
         }
       }

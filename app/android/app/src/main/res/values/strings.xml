@@ -33,11 +33,11 @@
     <string name="native_passphrase_too_long">This extra word is too long. Enter a shorter one.</string>
     <string name="native_passphrase_try_passcode_again">Try passcode again</string>
     <string name="native_passphrase_typo_note">Any extra word opens a vault. A typo opens an empty one.</string>
-    <string name="native_phrase_done">Done viewing</string>
+    <string name="native_phrase_done">Hide</string>
     <string name="native_phrase_expiry">This screen closes automatically.</string>
     <string name="native_phrase_hide">Hide secret passphrase</string>
     <string name="native_phrase_title">Your Secret Passphrase</string>
-    <string name="native_phrase_warning">Anyone with these words can spend your funds. Keep them private and in order. Do not photograph or share this screen.</string>
+    <string name="native_phrase_warning">Anyone who sees these words can take your funds.</string>
     <string name="native_recovery_backup_confirmed">Backup confirmed</string>
     <string name="native_recovery_backup_confirmed_body">Protect your vault on this device to finish setup. Keep your written backup somewhere safe.</string>
     <string name="native_recovery_entry_progress">%1$d of 24 words entered · Word %2$d</string>
