@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.nio.ByteBuffer
 
 class WalletCredentialTest {
     private fun storageFailure(body: () -> Unit) {
@@ -81,6 +82,105 @@ class WalletCredentialTest {
         assertTrue(aliasId.all { it == 0.toByte() })
     }
 
+    @Test fun pendingCleanupRetainsRecordWhenAliasDeletionIsUnconfirmed() {
+        val aliasId = ByteArray(16) { 12 }
+        val walletId = ByteArray(16) { 13 }
+        var recordDeleted = false
+
+        storageFailure {
+            strictlyClosePendingBiometricMaterial(
+                aliasId,
+                walletId,
+                recordIsOwned = { true },
+                deleteAlias = {},
+                aliasStillExists = { true },
+                deleteRecord = { recordDeleted = true },
+                recordStillExists = { true },
+            )
+        }
+
+        assertFalse(recordDeleted)
+        assertTrue(aliasId.all { it == 0.toByte() })
+        assertTrue(walletId.all { it == 0.toByte() })
+    }
+
+    @Test fun stagedCancellationDeletesBeforeLatePromptCanTransferOwnership() {
+        val aliasId = ByteArray(16) { 14 }
+        var cancelled = 0
+        val operation = AndroidVaultBiometrics.EnrollmentOperation(
+            aliasId, "test-alias", deleteKey = {}, blockCustody = { fail("clean cancellation blocked custody") })
+        operation.attach(AutoCloseable { cancelled++ })
+
+        operation.close()
+        val pending = operation.transfer(
+            null, WalletCredentialMethod.PASSWORD, ByteArray(12), ByteArray(48))
+
+        assertNull(pending)
+        assertEquals(1, cancelled)
+        assertTrue(aliasId.all { it == 0.toByte() })
+    }
+
+    @Test fun failedStagedCleanupNeverReturnsAFalseReceiptOnRepeatedClose() {
+        val aliasId = ByteArray(16) { 15 }
+        var cancelled = 0
+        var blocked = 0
+        val operation = AndroidVaultBiometrics.EnrollmentOperation(
+            aliasId,
+            "test-alias",
+            deleteKey = { throw java.io.IOException("injected keystore failure") },
+            blockCustody = { blocked++ },
+        )
+        operation.attach(AutoCloseable { cancelled++ })
+
+        storageFailure { operation.close() }
+        storageFailure { operation.close() }
+
+        assertEquals(1, cancelled)
+        assertEquals(1, blocked)
+        assertTrue(aliasId.all { it == 0.toByte() })
+    }
+
+    @Test fun failedPendingCleanupNeverReturnsAFalseReceiptOnRepeatedClose() {
+        val aliasId = ByteArray(16) { 16 }
+        val iv = ByteArray(12) { 17 }
+        val ciphertext = ByteArray(48) { 18 }
+        var blocked = 0
+        val pending = AndroidVaultBiometrics.PendingEnrollment(
+            null, WalletCredentialMethod.PASSWORD, aliasId, iv, ciphertext,
+            cleanupMaterial = { _, _ -> throw java.io.IOException("injected binding cleanup failure") },
+            blockCustody = { blocked++ },
+        )
+
+        storageFailure { pending.close() }
+        storageFailure { pending.close() }
+
+        assertEquals(1, blocked)
+        assertTrue(aliasId.all { it == 0.toByte() })
+        assertTrue(iv.all { it == 0.toByte() })
+        assertTrue(ciphertext.all { it == 0.toByte() })
+    }
+
+    @Test fun failedBindingWriteRetainsExactWalletIdentityForRollback() {
+        val walletId = ByteArray(16) { 19 }
+        var rolledBackWallet: ByteArray? = null
+        val pending = AndroidVaultBiometrics.PendingEnrollment(
+            null, WalletCredentialMethod.PASSWORD,
+            ByteArray(16) { 20 }, ByteArray(12), ByteArray(48),
+            cleanupMaterial = { _, owned -> rolledBackWallet = owned?.copyOf() },
+            blockCustody = { fail("confirmed rollback must not block custody") },
+            writeBinding = { _, _, _, _ -> throw VaultFailure(VaultFailureCode.STORAGE) },
+        )
+        val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, walletId.copyOf())
+
+        storageFailure { pending.bind(binding) }
+        pending.close()
+
+        assertTrue(rolledBackWallet!!.contentEquals(walletId))
+        binding.close()
+        rolledBackWallet?.fill(0)
+        walletId.fill(0)
+    }
+
     @Test fun storageOutcomeNeverAuthorizesCoordinatorCommit() {
         assertEquals(VaultFailureCode.STORAGE,
             biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.STORAGE)?.code)
@@ -103,5 +203,38 @@ class WalletCredentialTest {
         storageFailure { processGate.reserveOwner() }
         use.close()
         owner.close()
+    }
+
+    @Test fun lifecycleSettlementWaitsForTheCredentialAttemptReceipt() {
+        val state = BiometricConfigurationAttemptState()
+
+        state.start()
+        assertNull(state.settle("cancelled"))
+        assertEquals("cancelled", state.finish())
+        assertEquals("configured", state.settle("configured"))
+    }
+
+    @Test fun staleSuccessfulAuthorizationIsExactlyCancelledAndErased() {
+        val token = ByteArray(32) { (it + 1).toByte() }
+        val packet = ByteBuffer.allocate(44).putInt(0).putLong(0).put(token).array()
+        var cancelled: ByteArray? = null
+
+        assertTrue(releaseStaleBiometricAuthorization(packet) {
+            cancelled = it.copyOf()
+            true
+        })
+
+        assertTrue(cancelled!!.contentEquals(token))
+        assertTrue(packet.all { it == 0.toByte() })
+        token.fill(0)
+        cancelled?.fill(0)
+    }
+
+    @Test fun staleAuthorizationCancellationRefusalFailsClosedAndErases() {
+        val packet = ByteBuffer.allocate(44).putInt(0).putLong(0)
+            .put(ByteArray(32) { 3 }).array()
+
+        assertFalse(releaseStaleBiometricAuthorization(packet) { false })
+        assertTrue(packet.all { it == 0.toByte() })
     }
 }

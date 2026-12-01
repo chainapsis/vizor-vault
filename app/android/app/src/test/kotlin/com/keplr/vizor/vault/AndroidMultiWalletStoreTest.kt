@@ -506,6 +506,62 @@ class AndroidMultiWalletStoreTest {
     }
 
     @Test
+    fun creationClosePropagatesStagedBiometricCleanupFailureAndBlocksItsUse() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        val pending = AndroidVaultBiometrics.PendingEnrollment(
+            activity, WalletCredentialMethod.PASSWORD,
+            ByteArray(16) { 21 }, ByteArray(12), ByteArray(48),
+            cleanupMaterial = { _, _ -> throw java.io.IOException("injected staged cleanup failure") },
+            blockCustody = { fixture.blockGate() },
+        )
+        val creation = fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf())
+        creation.attachSetupBiometric(pending)
+
+        expect(VaultFailureCode.STORAGE) { creation.close() }
+
+        assertTrue(fixture.hasCleanupFault)
+        fixture.close()
+    }
+
+    @Test
+    fun failedSetupAcknowledgementRetiresItsBoundBiometricDuringClose() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        var cleanupWallet: ByteArray? = null
+        val pending = AndroidVaultBiometrics.PendingEnrollment(
+            activity, WalletCredentialMethod.PIN,
+            ByteArray(16) { 22 }, ByteArray(12), ByteArray(48),
+            cleanupMaterial = { _, wallet -> cleanupWallet = wallet?.copyOf() },
+            writeBinding = { _, _, _, _ -> },
+        )
+        val lifetime = activeLifetime()
+        val ticket = lifetime.reserve()
+        val authorization = fixture.store.prepareCreation(AndroidVaultProfile.TEE, PIN.copyOf()).use {
+            it.authorizeSetupPIN(lifetime, ticket)
+        }
+        fixture.wallet.ackOutcome = 1
+        val creation = fixture.store.prepareAuthorizedCreation(authorization)
+        authorization.fill(0)
+        creation.attachSetupBiometric(pending)
+
+        try {
+            expect(VaultFailureCode.STORAGE) {
+                creation.confirmAndPersist(
+                    creation.cipher, ByteArray(32) { 9 }, ByteArray(0), lifetime, ticket)
+            }
+        } finally {
+            lifetime.cancel(ticket)
+            creation.close()
+        }
+
+        assertTrue(cleanupWallet!!.contentEquals(fixture.wallet.credentialIdentity.copyOfRange(1, 17)))
+        assertTrue(fixture.files.hasCustodyUncertainty())
+        cleanupWallet?.fill(0)
+        fixture.close()
+    }
+
+    @Test
     fun firstWriterFailureCanBeReconciledAndRetriedInTheSameProcess() {
         val fixture = fixture()
         var failFirstWrite = true
@@ -1175,6 +1231,9 @@ class AndroidMultiWalletStoreTest {
         fun retireOwner() {
             owner.close()
         }
+
+        fun blockGate() = gate.block()
+        val hasCleanupFault get() = gate.hasCleanupFault
 
         fun assertReplacementOwnerAvailable() {
             gate.reserveOwner().close()

@@ -87,6 +87,37 @@ internal fun strictlyDeleteBiometricBinding(
     }
 }
 
+internal fun strictlyClosePendingBiometricMaterial(
+    aliasId: ByteArray,
+    walletId: ByteArray?,
+    recordIsOwned: () -> Boolean,
+    deleteAlias: () -> Unit,
+    aliasStillExists: () -> Boolean,
+    deleteRecord: () -> Unit,
+    recordStillExists: () -> Boolean,
+) {
+    var cleanupFailed = false
+    val ownsRecord = try { walletId != null && recordIsOwned() }
+    catch (_: Exception) { cleanupFailed = true; false }
+    var aliasRemoved = false
+    try {
+        deleteAlias()
+        aliasRemoved = !aliasStillExists()
+        if (!aliasRemoved) cleanupFailed = true
+    } catch (_: Exception) {
+        cleanupFailed = true
+    }
+    if (aliasRemoved && ownsRecord) try {
+        deleteRecord()
+        if (recordStillExists()) cleanupFailed = true
+    } catch (_: Exception) {
+        cleanupFailed = true
+    }
+    aliasId.fill(0)
+    walletId?.fill(0)
+    if (cleanupFailed) throw VaultFailure(VaultFailureCode.STORAGE)
+}
+
 internal object AndroidVaultBiometrics {
     enum class Outcome { NOT_CONFIGURED, SUCCESS, CANCELLED, INVALIDATED, UNAVAILABLE, STORAGE }
 
@@ -205,26 +236,28 @@ internal object AndroidVaultBiometrics {
         activity: Activity,
         binding: WalletCredentialBinding,
         completed: (Outcome) -> Unit,
-    ): CancellationSignal? {
+    ): EnrollmentOperation? {
         try { disable(activity, binding.walletId) } catch (_: Exception) {
             completed(Outcome.STORAGE)
             return null
         }
         return try { beginEnrollment(activity, binding.method) { outcome, pending ->
             if (outcome != Outcome.SUCCESS || pending == null) {
-                pending?.close()
-                completed(outcome)
+                val cleanup = runCatching { pending?.close() }
+                completed(if (cleanup.isFailure) Outcome.STORAGE else outcome)
                 return@beginEnrollment
             }
-            try {
+            val enrolled = try {
                 pending.bind(binding)
                 pending.commit()
-                completed(Outcome.SUCCESS)
+                Outcome.SUCCESS
             } catch (failure: Exception) {
-                pending.close()
-                completed(if ((failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
-                    Outcome.STORAGE else Outcome.UNAVAILABLE)
+                val cleanup = runCatching { pending.close() }
+                if (cleanup.isFailure ||
+                    (failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
+                    Outcome.STORAGE else Outcome.UNAVAILABLE
             }
+            completed(enrolled)
         } } catch (failure: Exception) {
             completed(if ((failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
                 Outcome.STORAGE else Outcome.UNAVAILABLE)
@@ -241,7 +274,7 @@ internal object AndroidVaultBiometrics {
         activity: Activity,
         method: WalletCredentialMethod,
         completed: (Outcome, PendingEnrollment?) -> Unit,
-    ): CancellationSignal? {
+    ): EnrollmentOperation? {
         if (!isAvailable(activity) || activity.packageName.endsWith(".e2e") &&
             activity.intent.getBooleanExtra("vaultBiometricVisualAvailable", false)) {
             completed(Outcome.UNAVAILABLE, null)
@@ -250,59 +283,154 @@ internal object AndroidVaultBiometrics {
         val aliasId = ByteArray(ALIAS_ID_BYTES).also(SecureRandom()::nextBytes)
         val keyName = alias(aliasId)
         val key = try { generateHardwareKey(keyName) }
-        catch (_: Exception) {
-            aliasId.fill(0); completed(Outcome.UNAVAILABLE, null); return null
+        catch (failure: Exception) {
+            finishEnrollmentFailure(keyName, aliasId, failure, completed)
+            return null
         }
         val cipher = try {
             Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) }
-        } catch (_: Exception) {
-            runCatching { keyStore().deleteEntry(keyName) }
-            aliasId.fill(0); completed(Outcome.UNAVAILABLE, null); return null
+        } catch (failure: Exception) {
+            finishEnrollmentFailure(keyName, aliasId, failure, completed)
+            return null
         }
-        return prompt(activity, cipher, "Confirm biometrics for this vault") { outcome, authenticated ->
+        val operation = EnrollmentOperation(aliasId, keyName)
+        val delivered = AtomicBoolean(false)
+        fun deliver(outcome: Outcome, pending: PendingEnrollment?) {
+            if (!delivered.compareAndSet(false, true)) {
+                if (runCatching { pending?.close() }.isFailure)
+                    AndroidVaultStorageGate.process.block()
+                return
+            }
+            try { completed(outcome, pending) }
+            catch (_: Exception) {
+                runCatching { pending?.close() }
+                AndroidVaultStorageGate.process.block()
+            }
+        }
+        return try {
+            val signal = prompt(activity, cipher, "Confirm biometrics for this vault") { outcome, authenticated ->
             if (outcome != Outcome.SUCCESS || authenticated == null) {
-                runCatching { keyStore().deleteEntry(keyName) }
-                aliasId.fill(0)
-                completed(outcome, null)
+                val cleanup = runCatching { operation.close() }
+                deliver(if (cleanup.isFailure) Outcome.STORAGE else outcome, null)
                 return@prompt
             }
             val challenge = ByteArray(CHALLENGE_BYTES)
+            var ciphertext: ByteArray? = null
+            var iv: ByteArray? = null
             try {
                 SecureRandom().nextBytes(challenge)
-                val ciphertext = authenticated.doFinal(challenge)
-                completed(Outcome.SUCCESS, PendingEnrollment(
-                    activity.applicationContext, method, aliasId,
-                    authenticated.iv.copyOf(), ciphertext,
-                ))
-            } catch (_: Exception) {
-                runCatching { keyStore().deleteEntry(keyName) }
-                aliasId.fill(0)
-                completed(Outcome.UNAVAILABLE, null)
+                ciphertext = authenticated.doFinal(challenge)
+                iv = authenticated.iv.copyOf()
+            } catch (failure: Exception) {
+                val cleanup = runCatching { operation.close() }
+                deliver(if (cleanup.isFailure ||
+                        (failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
+                    Outcome.STORAGE else Outcome.UNAVAILABLE, null)
             } finally { challenge.fill(0) }
+            val encrypted = ciphertext
+            val initializationVector = iv
+            if (encrypted != null && initializationVector != null) {
+                val pending = operation.transfer(
+                    activity.applicationContext, method, initializationVector, encrypted)
+                if (pending == null) {
+                    initializationVector.fill(0); encrypted.fill(0)
+                    deliver(Outcome.CANCELLED, null)
+                } else deliver(Outcome.SUCCESS, pending)
+            }
+            }
+            operation.attach(AutoCloseable { signal.cancel() })
+            operation
+        } catch (failure: Exception) {
+            val cleanup = runCatching { operation.close() }
+            deliver(if (cleanup.isFailure ||
+                    (failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
+                Outcome.STORAGE else Outcome.UNAVAILABLE, null)
+            null
+        }
+    }
+
+    internal class EnrollmentOperation(
+        private val aliasId: ByteArray,
+        private val keyName: String,
+        private val deleteKey: (String) -> Unit = ::deleteKeyStrict,
+        private val blockCustody: () -> Unit = { AndroidVaultStorageGate.process.block() },
+    ) : AutoCloseable {
+        private var cancellation: AutoCloseable? = null
+        private var settled = false
+        private var transferred = false
+        private var cleanupFailed = false
+
+        @Synchronized fun attach(value: AutoCloseable) {
+            if (!settled) {
+                cancellation = value
+                return
+            }
+            try { value.close() } catch (_: Exception) {
+                cleanupFailed = true
+                blockCustody()
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            }
+        }
+
+        @Synchronized fun transfer(
+            context: Context?,
+            method: WalletCredentialMethod,
+            iv: ByteArray,
+            ciphertext: ByteArray,
+        ): PendingEnrollment? {
+            if (settled) return null
+            settled = true
+            transferred = true
+            cancellation = null
+            return PendingEnrollment(context, method, aliasId, iv, ciphertext)
+        }
+
+        @Synchronized override fun close() {
+            if (settled) {
+                if (cleanupFailed) throw VaultFailure(VaultFailureCode.STORAGE)
+                return
+            }
+            settled = true
+            val ownedCancellation = cancellation.also { cancellation = null }
+            var clean = transferred
+            if (!transferred && runCatching { deleteKey(keyName) }.isSuccess) clean = true
+            if (runCatching { ownedCancellation?.close() }.isFailure) clean = false
+            aliasId.fill(0)
+            if (!clean) {
+                cleanupFailed = true
+                blockCustody()
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            }
         }
     }
 
     internal class PendingEnrollment(
-        private val context: Context,
+        private val context: Context?,
         val method: WalletCredentialMethod,
         private val aliasId: ByteArray,
         private val iv: ByteArray,
         private val ciphertext: ByteArray,
+        private val cleanupMaterial: ((ByteArray, ByteArray?) -> Unit)? = null,
+        private val blockCustody: () -> Unit = { AndroidVaultStorageGate.process.block() },
+        private val writeBinding: ((WalletCredentialBinding, ByteArray, ByteArray, ByteArray) -> Unit)? = null,
     ) : AutoCloseable {
         private val settled = AtomicBoolean(false)
+        private var cleanupFailed = false
         private var boundWalletId: ByteArray? = null
 
         @Synchronized fun bind(binding: WalletCredentialBinding) {
             check(!settled.get())
             if (binding.method != method) throw VaultFailure(VaultFailureCode.BINDING_MISMATCH)
             boundWalletId?.let { current ->
-                if (exactEquals(current, binding.walletId)) return
-                removeRecordIfOwned(current)
+                if (context != null && exactEquals(current, binding.walletId) &&
+                    recordOwnedBy(context, current)) return
+                if (context != null) removeRecordIfOwned(current)
                 current.fill(0)
                 boundWalletId = null
             }
-            writeRecord(context, binding.walletId, aliasId, iv, ciphertext)
             boundWalletId = binding.walletId.copyOf()
+            if (writeBinding != null) writeBinding.invoke(binding, aliasId, iv, ciphertext)
+            else writeRecord(checkNotNull(context), binding.walletId, aliasId, iv, ciphertext)
         }
 
         @Synchronized fun commit() {
@@ -312,19 +440,55 @@ internal object AndroidVaultBiometrics {
         }
 
         @Synchronized override fun close() {
-            if (!settled.compareAndSet(false, true)) return
-            val exactAlias = aliasId.copyOf()
-            boundWalletId?.let { walletId -> runCatching { removeRecordIfOwned(walletId) } }
-            runCatching { keyStore().deleteEntry(alias(exactAlias)) }
-            exactAlias.fill(0)
-            eraseOwnedBytes()
+            if (!settled.compareAndSet(false, true)) {
+                if (cleanupFailed) throw VaultFailure(VaultFailureCode.STORAGE)
+                return
+            }
+            val walletId = boundWalletId?.copyOf()
+            val keyName = alias(aliasId)
+            try {
+                if (cleanupMaterial != null) cleanupMaterial.invoke(aliasId, walletId)
+                else {
+                    val exactContext = checkNotNull(context)
+                    val store = keyStore()
+                    strictlyClosePendingBiometricMaterial(
+                        aliasId = aliasId,
+                        walletId = walletId,
+                        recordIsOwned = { walletId != null && recordOwnedBy(exactContext, walletId) },
+                        deleteAlias = { store.deleteEntry(keyName) },
+                        aliasStillExists = { store.containsAlias(keyName) },
+                        deleteRecord = { walletId?.let { Files.deleteIfExists(recordPath(exactContext, it)) } },
+                        recordStillExists = { walletId != null && recordExists(exactContext, walletId) },
+                    )
+                }
+            } catch (failure: Exception) {
+                aliasId.fill(0); walletId?.fill(0)
+                cleanupFailed = true
+                blockCustody()
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            } finally {
+                walletId?.fill(0)
+                eraseOwnedBytes()
+            }
         }
 
         private fun removeRecordIfOwned(walletId: ByteArray) {
+            val exactContext = checkNotNull(context)
+            if (!recordOwnedBy(exactContext, walletId)) return
+            val path = recordPath(exactContext, walletId)
+            try {
+                Files.deleteIfExists(path)
+                if (recordExists(exactContext, walletId)) throw VaultFailure(VaultFailureCode.STORAGE)
+            } catch (failure: Exception) {
+                if (failure is VaultFailure) throw failure
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            }
+        }
+
+        private fun recordOwnedBy(context: Context, walletId: ByteArray): Boolean {
             val current = readRecord(context, walletId)
-            val matches = current != null && exactEquals(current.aliasId, aliasId)
-            current?.close()
-            if (matches) Files.deleteIfExists(recordPath(context, walletId))
+            return try { current != null && exactEquals(current.aliasId, aliasId) }
+            finally { current?.close() }
         }
 
         private fun eraseOwnedBytes() {
@@ -383,18 +547,41 @@ internal object AndroidVaultBiometrics {
             generator.init(builder.build())
             return generator.generateKey()
         }
-        val key = try { generate(true) } catch (_: Exception) {
-            runCatching { keyStore().deleteEntry(name) }
+        val key = try { generate(true) } catch (failure: Exception) {
+            try { deleteKeyStrict(name) } catch (_: Exception) {
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            }
+            if ((failure as? VaultFailure)?.code == VaultFailureCode.STORAGE) throw failure
             generate(false)
         }
         val factory = javax.crypto.SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
         val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
         if (info.securityLevel !in setOf(KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
                 KeyProperties.SECURITY_LEVEL_STRONGBOX)) {
-            keyStore().deleteEntry(name)
+            deleteKeyStrict(name)
             throw IllegalStateException("Biometric key is not hardware-backed")
         }
         return key
+    }
+
+    private fun deleteKeyStrict(name: String) {
+        val store = keyStore()
+        store.deleteEntry(name)
+        if (store.containsAlias(name)) throw VaultFailure(VaultFailureCode.STORAGE)
+    }
+
+    private fun finishEnrollmentFailure(
+        keyName: String,
+        aliasId: ByteArray,
+        failure: Exception?,
+        completed: (Outcome, PendingEnrollment?) -> Unit,
+        cleanOutcome: Outcome = Outcome.UNAVAILABLE,
+    ) {
+        val cleanup = runCatching { deleteKeyStrict(keyName) }
+        aliasId.fill(0)
+        if (cleanup.isFailure) AndroidVaultStorageGate.process.block()
+        val storage = cleanup.isFailure || (failure as? VaultFailure)?.code == VaultFailureCode.STORAGE
+        completed(if (storage) Outcome.STORAGE else cleanOutcome, null)
     }
 
     private fun invalidated(
@@ -431,14 +618,24 @@ internal object AndroidVaultBiometrics {
         require(aliasId.size == ALIAS_ID_BYTES)
         require(iv.size == IV_BYTES && ciphertext.size == CHALLENGE_BYTES + 16)
         val path = recordPath(context, walletId)
-        Files.createDirectories(path.parent)
         val temporary = path.resolveSibling(path.fileName.toString() + ".new")
         val bytes = ByteBuffer.allocate(1 + ALIAS_ID_BYTES + IV_BYTES + ciphertext.size)
             .put(RECORD_VERSION).put(aliasId).put(iv).put(ciphertext).array()
         try {
+            Files.createDirectories(path.parent)
             Files.write(temporary, bytes)
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally { bytes.fill(0); Files.deleteIfExists(temporary) }
+        } catch (_: Exception) {
+            throw VaultFailure(VaultFailureCode.STORAGE)
+        } finally {
+            bytes.fill(0)
+            try {
+                Files.deleteIfExists(temporary)
+                if (recordExists(temporary)) throw VaultFailure(VaultFailureCode.STORAGE)
+            } catch (_: Exception) {
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            }
+        }
     }
 
     private class Record(
@@ -466,6 +663,13 @@ internal object AndroidVaultBiometrics {
 
     private fun recordPath(context: Context, walletId: ByteArray) =
         context.noBackupFilesDir.toPath().resolve("vault-biometric-v1").resolve(hex(walletId))
+    private fun recordExists(context: Context, walletId: ByteArray) = recordExists(recordPath(context, walletId))
+    private fun recordExists(path: java.nio.file.Path): Boolean = try {
+        Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
+        true
+    } catch (_: NoSuchFileException) {
+        false
+    }
     private fun alias(aliasId: ByteArray) = PREFIX + hex(aliasId)
     private fun exactEquals(left: ByteArray, right: ByteArray): Boolean {
         if (left.size != right.size) return false

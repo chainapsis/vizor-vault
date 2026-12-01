@@ -840,19 +840,20 @@ internal class AndroidVaultCoordinator(
     ): Boolean {
         scheduler.requireMain()
         if ((setupAuthorization == null && walletCredentialMethod(passcode) == null) || token.size != 32 || answers.isNotEmpty()) {
-            setupBiometric?.close()
-            completion(Result.failure(VaultFailure(VaultFailureCode.CORRUPT)))
+            val clean = closeRejectedSetupBiometric(setupBiometric)
+            completion(Result.failure(VaultFailure(if (clean) VaultFailureCode.CORRUPT else VaultFailureCode.STORAGE)))
             return false
         }
         if (deadline <= scheduler.now() || deadline - scheduler.now() > 300_000) {
-            setupBiometric?.close()
-            completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
+            val clean = closeRejectedSetupBiometric(setupBiometric)
+            completion(Result.failure(VaultFailure(if (clean) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE)))
             return false
         }
         val viewing = try { beginViewingInstall() }
         catch (failure: Exception) {
-            setupBiometric?.close()
-            completion(Result.failure(stableFailure(failure)))
+            val clean = closeRejectedSetupBiometric(setupBiometric)
+            completion(Result.failure(if (clean) stableFailure(failure)
+                else VaultFailure(VaultFailureCode.STORAGE)))
             return false
         }
         val intent = Intent.Create(
@@ -872,19 +873,20 @@ internal class AndroidVaultCoordinator(
     ): Boolean {
         scheduler.requireMain()
         if ((setupAuthorization == null && walletCredentialMethod(passcode) == null) || token.size != 32) {
-            setupBiometric?.close()
-            completion(Result.failure(VaultFailure(VaultFailureCode.CORRUPT)))
+            val clean = closeRejectedSetupBiometric(setupBiometric)
+            completion(Result.failure(VaultFailure(if (clean) VaultFailureCode.CORRUPT else VaultFailureCode.STORAGE)))
             return false
         }
         if (deadline <= scheduler.now() || deadline - scheduler.now() > 300_000) {
-            setupBiometric?.close()
-            completion(Result.failure(VaultFailure(VaultFailureCode.EXPIRED)))
+            val clean = closeRejectedSetupBiometric(setupBiometric)
+            completion(Result.failure(VaultFailure(if (clean) VaultFailureCode.EXPIRED else VaultFailureCode.STORAGE)))
             return false
         }
         val viewing = try { beginViewingInstall() }
         catch (failure: Exception) {
-            setupBiometric?.close()
-            completion(Result.failure(stableFailure(failure)))
+            val clean = closeRejectedSetupBiometric(setupBiometric)
+            completion(Result.failure(if (clean) stableFailure(failure)
+                else VaultFailure(VaultFailureCode.STORAGE)))
             return false
         }
         return start(Intent.Create(
@@ -1635,7 +1637,7 @@ internal class AndroidVaultCoordinator(
             reserved?.let { lifetime.cancel(it.ticket) }
             if (reserved != null && !releaseNative(intent)) cleanupFault = true
             reserved?.let(::closeReservation)
-            intent.erase()
+            eraseIntent(intent, reserved?.owner)
             completion(Result.failure(VaultFailure(if (cleanupFault) VaultFailureCode.STORAGE else VaultFailureCode.BUSY)))
             return false
         }
@@ -1649,7 +1651,7 @@ internal class AndroidVaultCoordinator(
                     if (!releaseNative(intent)) cleanupFault = true
                     closeReservation(it)
                 }
-                intent.erase()
+                eraseIntent(intent, pending?.owner)
                 completion(Result.failure(if (cleanupFault) VaultFailure(VaultFailureCode.STORAGE) else stableFailure(failure)))
                 return false
             }
@@ -2117,7 +2119,7 @@ internal class AndroidVaultCoordinator(
                     current.prompt = null
                     val callback = current.completion
                     current.completion = null
-                    current.intent.erase()
+                    eraseIntent(current.intent, current.reservation.owner)
                     closeReservation(current.reservation)
                     callback?.invoke(Result.success(null))
                     notifyCleanupWaiters()
@@ -2145,12 +2147,11 @@ internal class AndroidVaultCoordinator(
         cleanupsPending++
         try {
             scheduler.worker {
-                val closed = runCatching {
-                    prepared?.close()
-                    current.intent.erase()
-                    closeReservation(current.reservation)
-                }
-                val committed = closed.isSuccess && admission.transition { viewing.commit() }
+                var closed = true
+                if (runCatching { prepared?.close() }.isFailure) closed = false
+                if (!eraseIntent(current.intent, current.reservation.owner)) closed = false
+                closeReservation(current.reservation)
+                val committed = closed && admission.transition { viewing.commit() }
                 if (!committed) {
                     viewing.cancel()
                     cleanupFault = true
@@ -2166,7 +2167,7 @@ internal class AndroidVaultCoordinator(
         } catch (_: Exception) {
             retainUnverified(current, current.reservation.owner)
             prepared?.let(unverifiedCleanup::add)
-            current.intent.erase()
+            eraseIntent(current.intent, current.reservation.owner)
             closeReservation(current.reservation)
             if (!runCatching { viewing.cancel() }.getOrDefault(false)) cleanupFault = true
             cleanupFault = true
@@ -2201,8 +2202,9 @@ internal class AndroidVaultCoordinator(
         }
         try {
             scheduler.worker {
-                if (runCatching { credentialAttempt?.close(); prepared?.close() }.isFailure) cleanupFault = true
-                current.intent.erase()
+                if (runCatching { credentialAttempt?.close() }.isFailure) cleanupFault = true
+                if (runCatching { prepared?.close() }.isFailure) cleanupFault = true
+                eraseIntent(current.intent, current.reservation.owner)
                 closeReservation(current.reservation)
                 scheduler.main { finished() }
             }
@@ -2265,39 +2267,33 @@ internal class AndroidVaultCoordinator(
         val callback = current.completion
         current.completion = null
         try { scheduler.worker {
-            val cleanup = runCatching {
-                credentialAttempt?.close()
-                prepared?.close()
-                current.walletAuthorization.getAndSet(null)?.let { authorization ->
-                    try {
-                        if (!walletAuthorizationCancel(authorization)) {
-                            throw VaultFailure(VaultFailureCode.STORAGE)
-                        }
-                    } finally {
-                        authorization.fill(0)
-                    }
-                }
-                if (!preserveNative && current.intent is Intent.RoundSign && !releaseNative(current.intent, reason)) {
-                    throw VaultFailure(VaultFailureCode.STORAGE)
-                }
-                val passphrase = current.intent as? Intent.PassphraseOpen
-                if (passphrase != null) {
-                    val status = admission.transition { sessions.cancelPassphrase(passphrase.token) }
-                    if (status !in setOf(0, 5, 6, 15)) throw VaultFailure(VaultFailureCode.STORAGE)
-                }
+            var cleaned = true
+            if (runCatching { credentialAttempt?.close() }.isFailure) cleaned = false
+            if (runCatching { prepared?.close() }.isFailure) cleaned = false
+            current.walletAuthorization.getAndSet(null)?.let { authorization ->
+                try {
+                    if (runCatching { walletAuthorizationCancel(authorization) }.getOrDefault(false).not())
+                        cleaned = false
+                } finally { authorization.fill(0) }
             }
-            current.intent.erase()
-            if (cleanup.isFailure) cleanupFault = true
+            if (!preserveNative && current.intent is Intent.RoundSign && !releaseNative(current.intent, reason))
+                cleaned = false
+            val passphrase = current.intent as? Intent.PassphraseOpen
+            if (passphrase != null && runCatching {
+                    admission.transition { sessions.cancelPassphrase(passphrase.token) }
+                }.getOrNull() !in setOf(0, 5, 6, 15)) cleaned = false
+            if (!eraseIntent(current.intent, current.reservation.owner)) cleaned = false
+            if (!cleaned) cleanupFault = true
             closeReservation(current.reservation)
             scheduler.main {
                 cleanupsPending--
                 // Cancellation cannot report a harmless close once a document may have changed.
                 if(uncertainCreation)cleanupFault=true
-                val cleaned = cleanupResult()
-                cleanupCompletion?.invoke(cleaned)
+                val cleanup = cleanupResult()
+                cleanupCompletion?.invoke(cleanup)
                 notifyCleanupWaiters()
                 if (failure != null) callback?.invoke(Result.failure(
-                    if (cleaned.isFailure) VaultFailure(VaultFailureCode.STORAGE, failure.diagnostic)
+                    if (cleanup.isFailure) VaultFailure(VaultFailureCode.STORAGE, failure.diagnostic)
                     else checkNotNull(terminalFailure),
                 ))
             }
@@ -2395,6 +2391,25 @@ internal class AndroidVaultCoordinator(
         cleanupFault = true
         owner.block()
         unverifiedCleanup.add(resource)
+    }
+
+    private fun closeRejectedSetupBiometric(
+        enrollment: AndroidVaultBiometrics.PendingEnrollment?,
+    ): Boolean = try {
+        enrollment?.close()
+        true
+    } catch (_: Exception) {
+        cleanupFault = true
+        false
+    }
+
+    private fun eraseIntent(intent: Intent, owner: AndroidVaultStorageGate.Owner?): Boolean = try {
+        intent.erase()
+        true
+    } catch (_: Exception) {
+        cleanupFault = true
+        owner?.block()
+        false
     }
 
     private fun cleanupResult(): Result<Unit> = if (cleanupFault) {

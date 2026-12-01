@@ -100,7 +100,7 @@ internal class AndroidRecoveryOverlay(
     private var setupCredentialMethod = WalletCredentialMethod.PIN
     private var wantsBiometrics = false
     private var biometricEnrollment: AndroidVaultBiometrics.PendingEnrollment? = null
-    private var biometricPrompt: android.os.CancellationSignal? = null
+    private var biometricPrompt: AutoCloseable? = null
     private val submission by lazy { AndroidRecoverySubmission(session, profile, coordinator, ::retrySetup) }
     private var restoreProgress: NativeSetupProgress? = null
     private var wordInputNumber: TextView? = null
@@ -779,15 +779,25 @@ internal class AndroidRecoveryOverlay(
             ) { outcome, enrollment ->
                 biometricPrompt = null
                 if (closed) {
-                    enrollment?.close()
+                    if (outcome == AndroidVaultBiometrics.Outcome.STORAGE)
+                        AndroidVaultStorageGate.process.block()
+                    closeBiometricEnrollment(enrollment)
                     return@beginEnrollment
                 }
                 if (outcome == AndroidVaultBiometrics.Outcome.SUCCESS && enrollment != null) {
-                    biometricEnrollment?.close()
+                    if (!closeBiometricEnrollment(biometricEnrollment)) {
+                        closeBiometricEnrollment(enrollment)
+                        finish(failure(VaultFailureCode.STORAGE))
+                        return@beginEnrollment
+                    }
                     biometricEnrollment = enrollment
                     continueAfterSetupLock()
                 } else {
-                    enrollment?.close()
+                    if (!closeBiometricEnrollment(enrollment) ||
+                        outcome == AndroidVaultBiometrics.Outcome.STORAGE) {
+                        finish(failure(VaultFailureCode.STORAGE))
+                        return@beginEnrollment
+                    }
                     android.widget.Toast.makeText(activity,
                         if (outcome == AndroidVaultBiometrics.Outcome.CANCELLED)
                             "Biometric setup was cancelled."
@@ -819,7 +829,8 @@ internal class AndroidRecoveryOverlay(
             try {
                 submission.submit(ByteArray(0), authorization, enrollment) { finish(it) }
             } catch (failure: Exception) {
-                enrollment?.close()
+                if (!closeBiometricEnrollment(enrollment))
+                    throw VaultFailure(VaultFailureCode.STORAGE)
                 throw failure
             }
             if (!closed) render()
@@ -860,8 +871,12 @@ internal class AndroidRecoveryOverlay(
     private fun finish(result: Result<Unit>) {
         if (closed) return
         closed = true
-        biometricPrompt?.cancel(); biometricPrompt = null
-        biometricEnrollment?.close(); biometricEnrollment = null
+        val prompt = biometricPrompt.also { biometricPrompt = null }
+        val enrollment = biometricEnrollment.also { biometricEnrollment = null }
+        val promptClean = runCatching { prompt?.close() }.isSuccess
+        val enrollmentClean = closeBiometricEnrollment(enrollment)
+        val biometricClean = promptClean && enrollmentClean
+        val terminalResult = if (biometricClean) result else failure(VaultFailureCode.STORAGE)
         passcodeOverlay?.close();passcodeOverlay=null
         credentialChoice?.close(); credentialChoice = null
         biometricChoice?.close(); biometricChoice = null
@@ -879,7 +894,7 @@ internal class AndroidRecoveryOverlay(
             hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
             hiddenSiblings.clear()
             NativeEntryMotion.revealFlutter(returnCover)
-            callback?.invoke(if (cleanup.isSuccess) result else failure(VaultFailureCode.STORAGE))
+            callback?.invoke(if (cleanup.isSuccess) terminalResult else failure(VaultFailureCode.STORAGE))
         }
         val retire: () -> Unit = {
             retirementAfterCheck = null
@@ -898,6 +913,16 @@ internal class AndroidRecoveryOverlay(
             retirementAfterCheck = retire
             cancelSetupCheck?.invoke()
         } else retire()
+    }
+
+    private fun closeBiometricEnrollment(
+        enrollment: AndroidVaultBiometrics.PendingEnrollment?,
+    ): Boolean = try {
+        enrollment?.close()
+        true
+    } catch (_: Exception) {
+        AndroidVaultStorageGate.process.block()
+        false
     }
 
     private fun mutate(body: () -> Unit) {

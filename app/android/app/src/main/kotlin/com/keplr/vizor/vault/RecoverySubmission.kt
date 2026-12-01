@@ -49,7 +49,11 @@ internal class AndroidRecoverySubmission(
                 )
             })
         } catch (failure: Exception) {
-            setupBiometric?.close()
+            try { setupBiometric?.close() }
+            catch (_: Exception) {
+                AndroidVaultStorageGate.process.block()
+                throw VaultFailure(VaultFailureCode.STORAGE)
+            }
             throw failure
         }
         ownsCustody = accepted

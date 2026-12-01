@@ -37,6 +37,45 @@ internal fun verifiedCustodyCleanup(outcome: Result<*>, cleanupFault: Boolean): 
         ?.let { it != VaultFailureCode.STORAGE } == true
 }
 
+internal fun releaseStaleBiometricAuthorization(
+    packet: ByteArray?,
+    cancel: (ByteArray) -> Boolean,
+): Boolean {
+    if (packet == null) return true
+    var token: ByteArray? = null
+    return try {
+        if (packet.size != 44) return false
+        val source = ByteBuffer.wrap(packet)
+        val status = source.int
+        source.long
+        token = ByteArray(32).also(source::get)
+        if (status != 0) true
+        else if (token.all { it == 0.toByte() }) false
+        else cancel(token)
+    } catch (_: Exception) {
+        false
+    } finally {
+        token?.fill(0)
+        packet.fill(0)
+    }
+}
+
+internal class BiometricConfigurationAttemptState {
+    private var pending = false
+    private var deferredStatus: String? = null
+
+    fun start() { check(!pending); pending = true }
+    fun finish(): String? {
+        pending = false
+        return deferredStatus.also { deferredStatus = null }
+    }
+    fun settle(status: String): String? {
+        if (!pending) return status
+        if (deferredStatus == null) deferredStatus = status
+        return null
+    }
+}
+
 internal fun vaultLauncherIntent(component: ComponentName): Intent = Intent(Intent.ACTION_MAIN).apply {
     this.component = component
     addCategory(Intent.CATEGORY_LAUNCHER)
@@ -702,9 +741,10 @@ open class MainActivity : FlutterActivity() {
         val settled = java.util.concurrent.atomic.AtomicBoolean(false)
         var revoked = false
         var authorization = ByteArray(0)
+        val attemptState = BiometricConfigurationAttemptState()
         var credentialOverlay: WalletCredentialOverlay? = null
         var confirmationOverlay: WalletBiometricConfirmationOverlay? = null
-        var prompt: android.os.CancellationSignal? = null
+        var prompt: AutoCloseable? = null
     }
     private var biometricConfiguration: BiometricConfigurationOwner? = null
     private var vaultInspectEpoch=0L
@@ -2546,15 +2586,20 @@ open class MainActivity : FlutterActivity() {
         biometricConfiguration = owner
         lateinit var overlay: WalletCredentialOverlay
         val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
-            nativeVault.walletAction(3, credential) { outcome ->
+            owner.attemptState.start()
+            try { nativeVault.walletAction(3, credential) { outcome ->
                 if (biometricConfiguration !== owner || owner.settled.get()) {
-                    outcome.getOrNull()?.fill(0)
-                    reply(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
+                    val clean = releaseStaleBiometricAuthorization(outcome.getOrNull(), WalletNative::cancel)
+                    if (!clean) latchBiometricCleanupFault()
+                    val deferredStatus = owner.attemptState.finish()
+                    try { reply(Result.failure(VaultFailure(if (clean) VaultFailureCode.CANCELLED
+                        else VaultFailureCode.STORAGE))) }
+                    finally { deferredStatus?.let { settleBiometricConfiguration(owner, it) } }
                     return@walletAction
                 }
                 val packet = outcome.getOrNull()
-                if (packet == null) reply(Result.failure(outcome.exceptionOrNull()
-                    ?: VaultFailure(VaultFailureCode.NATIVE)))
+                val replyOutcome = if (packet == null) Result.failure(outcome.exceptionOrNull()
+                    ?: VaultFailure(VaultFailureCode.NATIVE))
                 else try {
                     if (packet.size != 44) throw VaultFailure(VaultFailureCode.NATIVE)
                     val source = ByteBuffer.wrap(packet)
@@ -2568,10 +2613,21 @@ open class MainActivity : FlutterActivity() {
                     }
                     owner.authorization.fill(0)
                     owner.authorization = token
-                    reply(Result.success(null))
+                    Result.success(null)
                 } catch (failure: Exception) {
-                    reply(Result.failure(failure))
+                    Result.failure(failure)
                 } finally { packet.fill(0) }
+                val deferredStatus = owner.attemptState.finish()
+                try { reply(replyOutcome) }
+                finally {
+                    deferredStatus?.let { settleBiometricConfiguration(owner, it) }
+                }
+            } } catch (failure: Exception) {
+                val deferredStatus = owner.attemptState.finish()
+                try { reply(Result.failure(failure)) }
+                finally {
+                    deferredStatus?.let { settleBiometricConfiguration(owner, it) }
+                }
             }
         }
         val completed: (Result<ByteArray?>) -> Unit = { outcome ->
@@ -2601,7 +2657,8 @@ open class MainActivity : FlutterActivity() {
                                     "configured" else "cancelled")
                         }
                         if (biometricConfiguration === owner && !owner.settled.get()) owner.prompt = prompt
-                        else prompt?.cancel()
+                        else if (runCatching { prompt?.close() }.isFailure)
+                            latchBiometricCleanupFault()
                     }
                 }
                 owner.confirmationOverlay = confirmation
@@ -2634,42 +2691,53 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun settleBiometricConfiguration(owner: BiometricConfigurationOwner, status: String) {
+        val readyStatus = owner.attemptState.settle(status) ?: return
         if (!owner.settled.compareAndSet(false, true)) return
         val credential = owner.credentialOverlay.also { owner.credentialOverlay = null }
         val confirmation = owner.confirmationOverlay.also { owner.confirmationOverlay = null }
         val prompt = owner.prompt.also { owner.prompt = null }
-        prompt?.cancel()
+        if (runCatching { prompt?.close() }.isFailure) latchBiometricCleanupFault()
         credential?.interrupt(VaultFailure(VaultFailureCode.CANCELLED))
         confirmation?.close()
-        if (status != "configured" && !owner.wasConfigured)
+        if (readyStatus != "configured" && !owner.wasConfigured)
             disableBiometricConfiguration(owner)
         val token = owner.authorization
         owner.authorization = ByteArray(0)
-        probeExecutor.execute {
+        try { probeExecutor.execute {
             val released = token.isEmpty() || runCatching { WalletNative.cancel(token) }.getOrDefault(false)
             token.fill(0)
             accountHandler.post {
-                val current = biometricConfiguration === owner && isForeground && !owner.revoked
-                if (biometricConfiguration === owner) biometricConfiguration = null
-                if (released) {
-                    val configured = status == "configured" && current
-                    val retireEnrollment = if (owner.wasConfigured) configured else !configured
-                    if (retireEnrollment)
-                        disableBiometricConfiguration(owner)
-                    if (AndroidVaultStorageGate.process.hasCleanupFault) owner.result.error("vault_storage",
-                        "Biometric configuration cleanup was not confirmed.", null)
-                    else owner.result.success(mapOf(
-                        "version" to 1, "status" to if (configured) "configured" else "cancelled"
-                    ))
-                } else {
-                    latchBiometricCleanupFault()
-                    if (!owner.wasConfigured)
-                        disableBiometricConfiguration(owner)
-                    owner.result.error("vault_storage",
-                        "Biometric configuration cleanup was not confirmed.", null)
+                try {
+                    val current = biometricConfiguration === owner && isForeground && !owner.revoked
+                    if (biometricConfiguration === owner) biometricConfiguration = null
+                    if (released) {
+                        val configured = readyStatus == "configured" && current
+                        val retireEnrollment = if (owner.wasConfigured) configured else !configured
+                        if (retireEnrollment)
+                            disableBiometricConfiguration(owner)
+                        if (AndroidVaultStorageGate.process.hasCleanupFault) owner.result.error("vault_storage",
+                            "Biometric configuration cleanup was not confirmed.", null)
+                        else owner.result.success(mapOf(
+                            "version" to 1, "status" to if (configured) "configured" else "cancelled"
+                        ))
+                    } else {
+                        latchBiometricCleanupFault()
+                        if (!owner.wasConfigured)
+                            disableBiometricConfiguration(owner)
+                        owner.result.error("vault_storage",
+                            "Biometric configuration cleanup was not confirmed.", null)
+                    }
+                } finally {
+                    owner.binding.close()
                 }
-                owner.binding.close()
             }
+        } } catch (_: Exception) {
+            token.fill(0)
+            latchBiometricCleanupFault()
+            if (biometricConfiguration === owner) biometricConfiguration = null
+            try { owner.result.error("vault_storage",
+                "Biometric configuration cleanup was not confirmed.", null) }
+            finally { owner.binding.close() }
         }
     }
 

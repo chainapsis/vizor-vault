@@ -625,19 +625,23 @@ internal class AndroidMultiWalletStore(
         override fun close() {
             pin.fill(0)
             authorization?.fill(0)
-            envelope?.close()
-            generated?.close()
-            try {
+            var clean = true
+            val enrollment = setupBiometric.also { setupBiometric = null }
+            if (runCatching { enrollment?.close() }.isFailure) clean = false
+            if (runCatching { envelope?.close() }.isFailure) clean = false
+            if (runCatching { generated?.close() }.isFailure) clean = false
+            if (runCatching {
                 if (generatedKey != null && files.rootRecord() == null && files.snapshot().document == null) {
                     keys.deleteCreated(generatedKey)
                     files.clearPrepareOnly(false)
                 }
-            } catch (failure: Exception) {
+            }.isFailure) clean = false
+            if (!clean) {
                 use.block()
-                throw failure
-            } finally {
                 use.close()
+                throw VaultFailure(VaultFailureCode.STORAGE)
             }
+            use.close()
         }
     }
 

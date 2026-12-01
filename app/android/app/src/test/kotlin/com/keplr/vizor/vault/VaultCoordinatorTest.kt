@@ -540,6 +540,31 @@ class VaultCoordinatorTest {
         assertEquals(VaultFailureCode.STORAGE, f.failure())
     }
 
+    @Test fun rejectedSetupReportsStorageWhenStagedBiometricCleanupIsUnconfirmed() {
+        val f = fixture()
+        val pending = AndroidVaultBiometrics.PendingEnrollment(
+            null, WalletCredentialMethod.PASSWORD,
+            ByteArray(16) { 4 }, ByteArray(12), ByteArray(48),
+            cleanupMaterial = { _, _ -> throw java.io.IOException("injected staged cleanup failure") },
+            blockCustody = { f.storageGate.block() },
+        )
+
+        assertFalse(f.coordinator.createConfirmedDraft(
+            AndroidVaultProfile.STRONGBOX,
+            byteArrayOf(1),
+            ByteArray(32) { 7 },
+            ByteArray(0),
+            f.scheduler.now() + 300_000,
+            f::creationRetry,
+            setupBiometric = pending,
+        ) { f.results.add(it) })
+
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+        assertTrue(f.storageGate.hasCleanupFault)
+        try { pending.close(); fail("Failed cleanup must remain failed") }
+        catch (failure: VaultFailure) { assertEquals(VaultFailureCode.STORAGE, failure.code) }
+    }
+
 
     @Test fun matchingSpacePassphrasesReachAuthenticationWithExactRawInput() {
         for (value in listOf(" ", " alpha ", "a\u00a0\u3000b")) {
