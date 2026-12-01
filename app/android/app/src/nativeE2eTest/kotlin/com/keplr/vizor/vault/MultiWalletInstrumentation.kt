@@ -2,7 +2,6 @@ package com.keplr.vizor.vault
 
 import android.app.Activity
 import android.app.Instrumentation
-import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -37,7 +36,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /** Test APK only: actual Rust/JNI and Android ciphertext writer with public BIP39
- * fixtures. The legacy native-flow case keeps its RAM root; actual-keystore-flow
+ * fixtures. The deterministic native-flow case keeps its RAM root; actual-keystore-flow
  * uses AndroidKeyStore and an isolated test-only software-admission seam. */
 class MultiWalletInstrumentation : Instrumentation() {
     private val rows = JSONArray()
@@ -48,8 +47,6 @@ class MultiWalletInstrumentation : Instrumentation() {
     private var removalNamespace: String? = null
     private var retirementStage: String? = null
     private var retirementBackground = false
-    private var walletStartE2eChoice: String? = null
-    private var walletStartE2eAppearance: String? = null
     private fun record(name: String, body: () -> Unit) {
         step = name
         body()
@@ -68,7 +65,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             if (removalPhase == "setup-retirement") {
                 retirementStage = arguments?.getString("stage").also {
                     check(it in setOf("set", "confirm", "masked", "revealed", "quiz", "quiz-complete",
-                        "restore-entry", "restore-review", "wallet-start"))
+                        "restore-entry", "restore-review"))
                 }
                 retirementBackground = when (arguments?.getString("retire")) {
                     "background" -> true
@@ -79,13 +76,6 @@ class MultiWalletInstrumentation : Instrumentation() {
             removalNamespace = arguments?.getString("namespace").also {
                 check(it != null && it.matches(Regex("h1-[a-z0-9-]{1,60}")))
             }
-        }
-        walletStartE2eChoice = arguments?.getString("walletStartChoice")?.also {
-            check(requestedCase == "actual-keystore-flow" && it in setOf("month", "height"))
-        }
-        walletStartE2eAppearance = arguments?.getString("walletStartAppearance")?.also {
-            check(requestedCase == "actual-keystore-flow" && walletStartE2eChoice == "month" &&
-                it in setOf("light", "dark"))
         }
         start()
     }
@@ -155,7 +145,6 @@ class MultiWalletInstrumentation : Instrumentation() {
 
     private fun realKeyStorePolicy() {
         val noAuthAlias = "com.keplr.vizor.vault.e2e.multi-wallet.no-auth.${System.nanoTime()}"
-        val legacyAlias = "com.keplr.vizor.vault.e2e.multi-wallet.legacy-auth.${System.nanoTime()}"
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         fun delete(alias: String) {
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
@@ -226,61 +215,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                     )
             )
 
-            val deviceSecure = targetContext.getSystemService(KeyguardManager::class.java)
-                ?.isDeviceSecure == true
-            if (!deviceSecure) {
-                rows.put(
-                    JSONObject().put("name", "real-android-keystore-legacy-auth-policy")
-                        .put("pass", true)
-                        .put("status", "not-run-device-credential-not-configured")
-                        .put("deviceSecure", false)
-                        .put("authenticationUiInvoked", false)
-                )
-                return
-            }
-
-            step = "real-keystore-legacy-auth-generate"
-            KeyGenerator.getInstance("AES", "AndroidKeyStore").apply {
-                init(
-                    KeyGenParameterSpec.Builder(
-                        legacyAlias,
-                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                    ).setKeySize(256)
-                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                        .setRandomizedEncryptionRequired(true)
-                        .setUserAuthenticationRequired(true)
-                        .setUserAuthenticationParameters(0, KeyProperties.AUTH_DEVICE_CREDENTIAL)
-                        .build()
-                )
-            }.generateKey()
-            step = "real-keystore-legacy-auth-load"
-            keyStore.load(null)
-            val legacy = keyStore.getKey(legacyAlias, null) as? SecretKey
-                ?: error("Legacy AndroidKeyStore alias did not load as SecretKey")
-            val legacyObservation = observeRealKey(legacy)
-            val legacyMatched = matchesRetiredAuthenticatedRootPolicy(
-                AndroidVaultProfile.TEE,
-                legacyObservation,
-            )
-            check(legacyObservation.authenticationRequired)
-            rows.put(
-                JSONObject().put("name", "real-android-keystore-legacy-auth-policy")
-                    .put("pass", true)
-                    .put("status", "observed")
-                    .put("deviceSecure", true)
-                    .put("securityLevel", legacyObservation.securityLevel)
-                    .put("authenticationRequired", legacyObservation.authenticationRequired)
-                    .put("authenticationTypes", legacyObservation.authenticationTypes)
-                    .put("authenticationValiditySeconds", legacyObservation.authenticationValiditySeconds)
-                    .put("hardwareAuthentication", legacyObservation.hardwareAuthentication)
-                    .put("legacyPolicyMatched", legacyMatched)
-                    .put("authenticationUiInvoked", false)
-                    .put("cipherInitialized", false)
-            )
         } finally {
             runCatching { delete(noAuthAlias) }
-            runCatching { delete(legacyAlias) }
         }
     }
 
@@ -306,16 +242,6 @@ class MultiWalletInstrumentation : Instrumentation() {
             onBodyReuse = info.isUserAuthenticationValidWhileOnBody,
         )
     }
-
-    private fun matchesRetiredAuthenticatedRootPolicy(
-        profile: AndroidVaultProfile,
-        key: VaultKeyObservation,
-    ): Boolean = key.apiLevel >= 31 && key.securityLevel == profile.keyLevel &&
-        key.keySize == 256 && key.purposes == AndroidVaultPolicy.PURPOSES &&
-        key.blockModes == setOf("GCM") && key.encryptionPaddings == setOf("NoPadding") &&
-        key.generated && key.nonExportable && key.authenticationRequired &&
-        key.authenticationTypes == 1 && key.authenticationValiditySeconds in setOf(-1, 0) &&
-        key.hardwareAuthentication && !key.onBodyReuse
 
     private fun actualFilesystemTemporaryCleanup() {
         record("actual-filesystem-abandoned-wallet-temporary-cleanup") {
@@ -556,7 +482,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             awaitCondition("setup-public-restore-review") { hasTitle("Check your 24 words") }
         }
         fun testSetupRetirement(stage: String, background: Boolean) {
-            val restoring = stage in setOf("restore-entry", "restore-review", "wallet-start")
+            val restoring = stage in setOf("restore-entry", "restore-review")
             val mode = if (restoring) AndroidRecoverySession.Mode.RESTORE else AndroidRecoverySession.Mode.CREATE
             var result: Result<Unit>? = null
             val case = "setup-retire-$stage-${if (background) "background" else "cancel"}"
@@ -615,18 +541,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                             step = "$case-restore-review"
                             fillPublicRestore()
                         }
-                        if (stage == "wallet-start") {
-                            step = "$case-wallet-start"
-                            primary()
-                            awaitCondition(step) {
-                                result?.exceptionOrNull()?.let { throw it }
-                                runOnMainValue {
-                                    val overlay = visibleRecoveryOverlay(activity)
-                                    recoverySession(overlay).phase == AndroidRecoverySession.Phase.WALLET_START &&
-                                        overlay.findViewById<View>(R.id.vault_native_wallet_start_none)?.isShown == true
-                                }
-                            }
-                        }
                     } else {
                         if (stage != "masked") {
                             onMain { check(descendants(activity.window.decorView).filterIsInstance<Button>()
@@ -683,7 +597,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                 if (phase == "restore") {
                     fillPublicRestore()
                     primary()
-                    chooseActualWalletStart(activity, "h1-public-restore")
                 } else {
                     step = "h1-created-words-masked"
                     awaitCondition(step) { hasTitle("Your Secret Passphrase") }
@@ -782,9 +695,6 @@ class MultiWalletInstrumentation : Instrumentation() {
         record("actual-android-keystore-create-lock-unlock-sign") {
             check(WalletNative.lock())
             check(NativeBridge.signerNetwork() == 1) { "A cold process must start Mainnet" }
-            walletStartE2eAppearance?.let { appearance ->
-                AppAppearance.write(targetContext, AppAppearance.Theme.parse(appearance)!!)
-            }
             val namespace = "actual-system-${System.nanoTime()}"
             val activity = startActivitySync(
                 Intent(targetContext, E2EMainActivity::class.java)
@@ -876,7 +786,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .single { it.isShown && it.id == R.id.vault_native_recovery_primary }
                         .performClick())
                 }
-                val expectedWalletStart = chooseActualWalletStart(activity, "actual-keystore")
+                val expectedWalletStart = WalletStartChoice.None
                 awaitCondition("actual-keystore-create-completion") {
                     activity.recoveryResult != null && !activity.nativeVault.isBusy &&
                         descendants(activity.window.decorView).none {
@@ -1024,7 +934,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .put("testOnlySoftwareAdmission", true)
                         .put("coldNetwork", "mainnet")
                         .put("signingNetwork", "testnet")
-                        .put("walletStartChoice", walletStartE2eChoice ?: "none")
                         .put("walletStartStoredKind", storedWalletStartAfterUnlock.kind)
                         .put("walletStartStoredValue", storedWalletStartAfterUnlock.value)
                         .put("walletStartVerifiedAfterCreate", storedWalletStartAfterCreate == expectedWalletStart)
@@ -1090,204 +999,6 @@ class MultiWalletInstrumentation : Instrumentation() {
         }
     }
 
-    private fun chooseWalletStartNone(activity: E2EMainActivity, prefix: String) {
-        step = "$prefix-wallet-start-choice"
-        awaitCondition("$prefix-wallet-start-ready") {
-            descendants(activity.window.decorView)
-                .filterIsInstance<AndroidRecoveryOverlay>()
-                .singleOrNull { it.isShown }
-                ?.let { overlay ->
-                    val session = AndroidRecoveryOverlay::class.java
-                        .getDeclaredField("recoverySession")
-                        .apply { isAccessible = true }
-                        .get(overlay) as AndroidRecoverySession
-                    session.phase == AndroidRecoverySession.Phase.WALLET_START &&
-                        overlay.findViewById<View>(R.id.vault_native_wallet_start_none)?.isShown == true &&
-                        overlay.findViewById<View>(R.id.vault_native_wallet_start_month)?.isShown == true &&
-                        overlay.findViewById<View>(R.id.vault_native_wallet_start_height)?.isShown == true &&
-                        overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
-                            ?.let { it.isShown && it.isEnabled && it.text.toString() ==
-                                activity.getString(R.string.native_wallet_start_continue) } == true
-                } == true
-        }
-        runOnMainSync {
-            val overlay = descendants(activity.window.decorView)
-                .filterIsInstance<AndroidRecoveryOverlay>()
-                .single { it.isShown }
-            check(overlay.findViewById<View>(R.id.vault_native_wallet_start_none).performClick())
-            check(overlay.findViewById<Button>(R.id.vault_native_recovery_primary).performClick())
-        }
-    }
-
-    private fun chooseActualWalletStart(
-        activity: E2EMainActivity,
-        prefix: String,
-    ): WalletStartChoice {
-        val requested = walletStartE2eChoice
-        if (requested == null) {
-            chooseWalletStartNone(activity, prefix)
-            return WalletStartChoice.None
-        }
-        step = "$prefix-wallet-start-$requested"
-        awaitCondition("$prefix-wallet-start-ready") {
-            descendants(activity.window.decorView)
-                .filterIsInstance<AndroidRecoveryOverlay>()
-                .singleOrNull { it.isShown }
-                ?.let { overlay ->
-                    val session = recoverySession(overlay)
-                    session.phase == AndroidRecoverySession.Phase.WALLET_START &&
-                        overlay.findViewById<View>(R.id.vault_native_wallet_start_none)?.isShown == true &&
-                        overlay.findViewById<View>(R.id.vault_native_wallet_start_month)?.isShown == true &&
-                        overlay.findViewById<View>(R.id.vault_native_wallet_start_height)?.isShown == true
-                } == true
-        }
-        return when (requested) {
-            "month" -> chooseActualWalletStartMonth(activity, prefix)
-            "height" -> chooseActualWalletStartHeight(activity, prefix)
-            else -> error("Unsupported wallet start choice")
-        }
-    }
-
-    private fun chooseActualWalletStartMonth(
-        activity: E2EMainActivity,
-        prefix: String,
-    ): WalletStartChoice.Month {
-        runOnMainSync {
-            val overlay = visibleRecoveryOverlay(activity)
-            check(overlay.findViewById<View>(R.id.vault_native_wallet_start_month).performClick())
-            val picker = overlay.findViewById<View>(R.id.vault_native_wallet_start_month_picker)
-            val primary = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
-            check(recoverySession(overlay).walletStartChoice == WalletStartChoice.None)
-            check(!primary.isEnabled)
-            check(descendants(picker).filterIsInstance<TextView>().any { it.text.isEmpty() })
-        }
-        awaitHostSystemCapture("$prefix-wallet-start-month-empty-system")
-        runOnMainSync {
-            val picker = visibleRecoveryOverlay(activity)
-                .findViewById<View>(R.id.vault_native_wallet_start_month_picker)
-            check(picker.performClick())
-        }
-        awaitCondition("$prefix-wallet-start-month-dialog") {
-            runOnMainValue {
-                walletStartMonthDialog(visibleRecoveryOverlay(activity))?.isShowing == true
-            }
-        }
-        val pickers = runOnMainValue {
-            val overlay = visibleRecoveryOverlay(activity)
-            val dialog = checkNotNull(walletStartMonthDialog(overlay) as? android.app.AlertDialog)
-            descendants(checkNotNull(dialog.window).decorView)
-                .filterIsInstance<NumberPicker>()
-        }
-        val yearPicker = pickers.single { it.contentDescription ==
-            activity.getString(R.string.native_wallet_start_month_year) }
-        val monthPicker = pickers.single { it.contentDescription ==
-            activity.getString(R.string.native_wallet_start_month) }
-        runOnMainSync {
-            val monthInput = descendants(monthPicker).filterIsInstance<EditText>().single()
-            check(monthInput.requestFocus())
-            val march = DateFormatSymbols.getInstance(Locale.getDefault()).months[2]
-            monthInput.setText(march)
-            monthInput.setSelection(monthInput.text.length)
-            val yearInput = descendants(yearPicker).filterIsInstance<EditText>().single()
-            check(yearInput.requestFocus())
-            check(monthPicker.value == 3)
-            yearInput.setText("2023")
-            yearInput.setSelection(yearInput.text.length)
-            val overlay = visibleRecoveryOverlay(activity)
-            val dialog = checkNotNull(walletStartMonthDialog(overlay) as? android.app.AlertDialog)
-            check(dialog.isShowing)
-            check(recoverySession(overlay).walletStartChoice == WalletStartChoice.None)
-        }
-        val pickerCapture = "$prefix-wallet-start-month-picker-${walletStartE2eAppearance ?: "system"}-system"
-        runOnMainSync {
-            activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-            checkNotNull(walletStartMonthDialog(visibleRecoveryOverlay(activity))?.window)
-                .clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        }
-        try {
-            awaitHostSystemCapture(pickerCapture)
-        } finally {
-            runOnMainSync {
-                activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-                walletStartMonthDialog(visibleRecoveryOverlay(activity))?.window
-                    ?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-            }
-        }
-        runOnMainValue {
-            val overlay = visibleRecoveryOverlay(activity)
-            val dialog = checkNotNull(walletStartMonthDialog(overlay) as? android.app.AlertDialog)
-            check(recoverySession(overlay).walletStartChoice == WalletStartChoice.None)
-            check(dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick())
-        }
-        val expected = WalletStartChoice.Month(202303)
-        awaitCondition("$prefix-wallet-start-month-confirmed") {
-            runOnMainValue {
-                val overlay = visibleRecoveryOverlay(activity)
-                recoverySession(overlay).walletStartChoice == expected &&
-                    overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled
-            }
-        }
-        awaitHostSystemCapture("$prefix-wallet-start-month-confirmed-system")
-        captureActivity(activity, "$prefix-wallet-start-month-202303")
-        runOnMainSync {
-            check(visibleRecoveryOverlay(activity)
-                .findViewById<Button>(R.id.vault_native_recovery_primary).performClick())
-        }
-        return expected
-    }
-
-    private fun chooseActualWalletStartHeight(
-        activity: E2EMainActivity,
-        prefix: String,
-    ): WalletStartChoice.Height {
-        runOnMainSync {
-            check(visibleRecoveryOverlay(activity)
-                .findViewById<View>(R.id.vault_native_wallet_start_height).performClick())
-        }
-        awaitCondition("$prefix-wallet-start-height-ime-open") {
-            runOnMainValue {
-                val input = visibleRecoveryOverlay(activity)
-                    .findViewById<EditText>(R.id.vault_native_wallet_start_height_input)
-                input.isShown && input.hasFocus() &&
-                    activity.window.decorView.rootWindowInsets
-                        ?.isVisible(WindowInsets.Type.ime()) == true
-            }
-        }
-        runOnMainSync {
-            val overlay = visibleRecoveryOverlay(activity)
-            val input = overlay.findViewById<EditText>(R.id.vault_native_wallet_start_height_input)
-            input.setText("419200")
-            input.setSelection(input.text.length)
-        }
-        val expected = WalletStartChoice.Height(419_200)
-        awaitCondition("$prefix-wallet-start-height-valid") {
-            runOnMainValue {
-                val overlay = visibleRecoveryOverlay(activity)
-                recoverySession(overlay).walletStartChoice == expected &&
-                    overlay.findViewById<Button>(R.id.vault_native_recovery_primary).isEnabled &&
-                    activity.window.decorView.rootWindowInsets
-                        ?.isVisible(WindowInsets.Type.ime()) == true
-            }
-        }
-        captureActivity(activity, "$prefix-wallet-start-height-ime-app")
-        awaitHostSystemCapture("$prefix-wallet-start-height-ime-system")
-        runOnMainSync {
-            check(visibleRecoveryOverlay(activity)
-                .findViewById<Button>(R.id.vault_native_recovery_primary).performClick())
-        }
-        awaitCondition("$prefix-wallet-start-height-pin-ime-closed") {
-            runOnMainValue {
-                descendants(activity.window.decorView)
-                    .filterIsInstance<WalletPasscodeOverlay>().any { it.isShown } &&
-                    activity.window.decorView.rootWindowInsets
-                        ?.isVisible(WindowInsets.Type.ime()) != true
-            }
-        }
-        captureActivity(activity, "$prefix-wallet-start-height-pin-app")
-        awaitHostSystemCapture("$prefix-wallet-start-height-pin-system")
-        return expected
-    }
-
     private fun visibleRecoveryOverlay(activity: E2EMainActivity): AndroidRecoveryOverlay =
         descendants(activity.window.decorView)
             .filterIsInstance<AndroidRecoveryOverlay>().single { it.isShown }
@@ -1296,40 +1007,10 @@ class MultiWalletInstrumentation : Instrumentation() {
         AndroidRecoveryOverlay::class.java.getDeclaredField("recoverySession")
             .apply { isAccessible = true }.get(overlay) as AndroidRecoverySession
 
-    private fun walletStartMonthDialog(overlay: AndroidRecoveryOverlay): android.app.Dialog? =
-        AndroidRecoveryOverlay::class.java.getDeclaredField("walletStartMonthDialog")
-            .apply { isAccessible = true }.get(overlay) as? android.app.Dialog
-
     private fun <T> runOnMainValue(body: () -> T): T {
         var result: Result<T>? = null
         runOnMainSync { result = runCatching(body) }
         return checkNotNull(result).getOrThrow()
-    }
-
-    private fun captureActivity(activity: E2EMainActivity, name: String) {
-        runOnMainSync {
-            val view = activity.window.decorView
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            try {
-                view.draw(Canvas(bitmap))
-                java.io.File(location, "$name.png").outputStream().use { output ->
-                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
-                }
-            } finally { bitmap.recycle() }
-        }
-    }
-
-    private fun awaitHostSystemCapture(name: String) {
-        val ready = java.io.File(location, "$name.ready").apply { writeText("ready") }
-        val acknowledgement = java.io.File(location, "$name.ack")
-        sendStatus(2, Bundle().apply {
-            putString("walletStartCaptureCheckpoint", ready.absolutePath)
-        })
-        val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
-        while (!acknowledgement.isFile && android.os.SystemClock.elapsedRealtime() < deadline) {
-            android.os.SystemClock.sleep(25)
-        }
-        check(acknowledgement.isFile) { "Host capture was not acknowledged: $name" }
     }
 
     private fun submitPasscode(overlay: WalletPasscodeOverlay) {
@@ -1470,7 +1151,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                 prepared.completeRestoreAndPersist(
                     prepared.cipher,
                     token,
-                    WalletStartChoice.None,
                     lifetime,
                     ticket,
                 ).fill(0)
@@ -1615,20 +1295,29 @@ class MultiWalletInstrumentation : Instrumentation() {
                 }
             }
             val binding = WalletPresentation.binding()
-            record("production-change-does-not-retain-entropy-between-inputs") {
-                val old = action(3, first)
-                check(old.first == 0)
-                try {
-                    val updated = action(4, changed, old.second)
+            try {
+                record("production-change-does-not-retain-entropy-between-inputs") {
+                    val old = action(3, first)
+                    check(old.first == 0)
                     try {
-                        check(updated.first == 0)
+                        val updated = action(4, changed, old.second)
+                        try {
+                            check(updated.first == 0)
+                        } finally {
+                            updated.second.fill(0)
+                        }
                     } finally {
-                        updated.second.fill(0)
+                        old.second.fill(0)
                     }
-                } finally {
-                    old.second.fill(0)
+                    val current = WalletPresentation.binding()
+                    try {
+                        check(binding.contentEquals(current))
+                    } finally {
+                        current.fill(0)
+                    }
                 }
-                check(binding.contentEquals(WalletPresentation.binding()))
+            } finally {
+                binding.fill(0)
             }
             record("production-presentation-writes-through-durable-ack") {
                 val session = WalletPresentation.selectionSessionBytes()
@@ -2043,7 +1732,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                         .single { it.isShown && it.id == R.id.vault_native_recovery_primary }
                     check(action.performClick())
                 }
-                chooseWalletStartNone(activity, "coordinator")
                 awaitCondition("coordinator-first-wallet-completion") {
                     activity.recoveryResult != null && !activity.nativeVault.isBusy &&
                             descendants(activity.window.decorView).none {

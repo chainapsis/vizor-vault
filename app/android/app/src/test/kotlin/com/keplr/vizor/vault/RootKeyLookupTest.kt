@@ -65,7 +65,7 @@ class RootKeyLookupTest {
     @After fun remove() { Security.removeProvider(provider.name) }
 
     @Test fun providerFailureCannotBecomeConfirmedRootAbsence() {
-        val keys = SystemVaultKeys()
+        val keys = SystemVaultKeys(AndroidMultiWalletStore.ROOT_ALIAS)
         FaultingMetadataKeyStoreSpi.unavailable = true
         for (query in listOf<() -> Any?>({ keys.contains() }, { keys.requireAbsent() },
             { keys.load() }, { keys.observationForInventory() })) {
@@ -84,7 +84,7 @@ class RootKeyLookupTest {
     }
 
     @Test fun actualMissingKeyIsDistinctFromQueryFailure() {
-        val keys = SystemVaultKeys()
+        val keys = SystemVaultKeys(AndroidMultiWalletStore.ROOT_ALIAS)
         assertFalse(keys.contains())
         keys.requireAbsent()
         try {

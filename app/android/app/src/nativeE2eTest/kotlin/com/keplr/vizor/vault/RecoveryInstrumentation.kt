@@ -2187,7 +2187,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .filterIsInstance<AndroidPassphraseOverlay>()
                 .single()
             val inputs = passphraseInputs(overlay)
-            check(inputs.map { it.contentDescription.toString() } == listOf("Passphrase", "Enter it again"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Enter it again"))
             checkPassphraseInputPrivacy(inputs)
             inputs[0].setText("Café")
             inputs[1].setText("Cafe\u0301")
@@ -5492,7 +5492,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow {
             val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
             val inputs = passphraseInputs(overlay)
-            check(inputs.map { it.contentDescription.toString() } == listOf("Passphrase", "Enter it again"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Enter it again"))
             checkPassphraseInputPrivacy(inputs)
             inputs[0].setText(publicPassphrase)
             inputs[1].setText(mismatch)
@@ -5517,7 +5517,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(E2EVaultKeys.protectedReads.get() == 1)
         deny(activity)
         await { descendants(activity.window.decorView).filterIsInstance<Button>().any {
-            it.text.toString() == "Try unlocking again" && it.isShown
+            it.text.toString() == "Try passcode again" && it.isShown
         } }
         check(E2EVaultKeys.protectedReads.get() == 1)
         mainNow { check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.UNAVAILABLE) }
@@ -6366,7 +6366,6 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow {
             check(recoveryButton(R.id.vault_native_recovery_primary, "Restore vault").performClick())
         }
-        choosePublicWalletStartNone(activity)
         allow(activity)
         await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
         mainNow { check(activity.recoveryResult!!.isSuccess) }
@@ -6790,7 +6789,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter native phrase back cancellation"
         launch(); allow(activity); assertGrid()
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
-        awaitFlutter("Phrase viewing cancelled.")
+        awaitFlutter("Secret passphrase viewing cancelled.")
         stage = "Flutter native phrase background retirement"
         launch(); allow(activity); assertGrid()
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
@@ -6798,7 +6797,7 @@ class RecoveryInstrumentation : Instrumentation() {
         targetContext.startActivity(fixtureIntent()
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         await { activity.hasWindowFocus() }
-        awaitFlutter("Phrase viewing cancelled.")
+        awaitFlutter("Secret passphrase viewing cancelled.")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
         clickFlutter(FlutterControlId.PHRASE_CLOSE)
         revealFlutter("View secret passphrase")
@@ -7089,8 +7088,8 @@ class RecoveryInstrumentation : Instrumentation() {
             "Review payment", "Review transactions", "Review shielding", "Review migration", "Review internal move",
             "Review transfer", "Show response",
             "Delegate voting power", "Continue voting delegation", "Show to your wallet app",
-            "View in private", "View secret passphrase", "Secret passphrase hidden.", "Phrase viewing cancelled.",
-            "Phrase viewing did not complete. Try again while this app is active.",
+            "View in private", "View secret passphrase", "Secret passphrase hidden.",
+            "Secret passphrase viewing cancelled.", "Secret passphrase viewing did not complete. Try again while this app is active.",
             "The account could not be revealed. Keep your secret passphrase and inspect this device before retrying.",
             "The account could not be revealed. Try again while this app is active.",
             "Custody cleanup could not be confirmed. Close and reopen the app before continuing.")
@@ -7348,7 +7347,7 @@ class RecoveryInstrumentation : Instrumentation() {
             )
         val controls = listOf(
             R.id.vault_native_passphrase_cancel to "Cancel",
-            R.id.vault_native_passphrase_input to "Passphrase",
+            R.id.vault_native_passphrase_input to "Extra word",
             R.id.vault_native_passphrase_confirmation to "Enter it again",
             R.id.vault_native_passphrase_open to "Open",
         )
@@ -7989,8 +7988,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         check(session.commit({ token, _ ->
                             check(checkNotNull(activity.recoveryNativeOverride).abort(token) == 0)
                             true
-                        }, { _, choice ->
-                            check(choice == WalletStartChoice.None)
+                        }, { _ ->
                             false
                         }))
                         val retry: () -> Boolean = { false }
@@ -8149,51 +8147,15 @@ class RecoveryInstrumentation : Instrumentation() {
             record("restore-keep-current-suggestions")
             click(activity, R.id.vault_native_recovery_keep_word)
         }
+        if (polishFg14) {
+            closeRecovery()
+            java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
+            report.putString("polishCatalogDirectory", directory.absolutePath)
+            report.putBoolean("publicFixtureOnly", true)
+            finish(Activity.RESULT_OK, report)
+            return
+        }
         stage = "native catalog $profile restore submit"
-        click(activity, R.id.vault_native_recovery_primary)
-        awaitPublicWalletStart(activity)
-        record("restore-wallet-start-none")
-        click(activity, R.id.vault_native_wallet_start_month)
-        awaitPublicWalletStart(activity)
-        record("restore-wallet-start-month")
-        check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
-        await {
-            descendants(activity.window.decorView).filterIsInstance<Button>().any {
-                it.isShown && it.id == R.id.vault_native_recovery_primary &&
-                    it.text.toString() == activity.getString(R.string.native_recovery_restore_wallet)
-            }
-        }
-        record("restore-wallet-start-back-review")
-        val walletStartHeightOnly = polishFg14 &&
-            polishCaptureIds?.contains("restore-wallet-start-height") == true
-        if (polishFg14 && !walletStartHeightOnly) {
-            closeRecovery()
-            java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
-            report.putString("polishCatalogDirectory", directory.absolutePath)
-            report.putBoolean("publicFixtureOnly", true)
-            finish(Activity.RESULT_OK, report)
-            return
-        }
-        click(activity, R.id.vault_native_recovery_primary)
-        awaitPublicWalletStart(activity)
-        click(activity, R.id.vault_native_wallet_start_height)
-        mainNow {
-            val input = descendants(activity.window.decorView).filterIsInstance<EditText>()
-                .single { it.id == R.id.vault_native_wallet_start_height_input }
-            input.setText("419200")
-            input.setSelection(input.text.length)
-        }
-        awaitPublicWalletStart(activity, expectedChoice = WalletStartChoice.Height(419_200))
-        record("restore-wallet-start-height")
-        if (walletStartHeightOnly) {
-            closeRecovery()
-            java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
-            report.putString("polishCatalogDirectory", directory.absolutePath)
-            report.putBoolean("publicFixtureOnly", true)
-            finish(Activity.RESULT_OK, report)
-            return
-        }
-        click(activity, R.id.vault_native_wallet_start_none)
         click(activity, R.id.vault_native_recovery_primary)
         record("restore-protecting")
         stage = "native catalog $profile restore authorization"
@@ -8810,38 +8772,6 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         click(activity, R.id.vault_native_recovery_primary)
-        choosePublicWalletStartNone(activity)
-    }
-
-    private fun awaitPublicWalletStart(
-        activity: E2EMainActivity,
-        expectedChoice: WalletStartChoice? = null,
-    ) {
-        await {
-            descendants(activity.window.decorView)
-                .filterIsInstance<AndroidRecoveryOverlay>()
-                .singleOrNull { it.isShown }
-                ?.let { overlay ->
-                    val session = AndroidRecoveryOverlay::class.java
-                        .getDeclaredField("recoverySession")
-                        .apply { isAccessible = true }
-                        .get(overlay) as AndroidRecoverySession
-                    session.phase == AndroidRecoverySession.Phase.WALLET_START &&
-                        (expectedChoice == null || session.walletStartChoice == expectedChoice) &&
-                        overlay.findViewById<View>(R.id.vault_native_wallet_start_none)?.isShown == true &&
-                        overlay.findViewById<View>(R.id.vault_native_wallet_start_month)?.isShown == true &&
-                        overlay.findViewById<View>(R.id.vault_native_wallet_start_height)?.isShown == true &&
-                        overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
-                            ?.let { it.isShown && it.text.toString() ==
-                                activity.getString(R.string.native_wallet_start_continue) } == true
-                } == true
-        }
-    }
-
-    private fun choosePublicWalletStartNone(activity: E2EMainActivity) {
-        awaitPublicWalletStart(activity, WalletStartChoice.None)
-        click(activity, R.id.vault_native_wallet_start_none)
-        click(activity, R.id.vault_native_recovery_primary)
     }
 
     private fun enterPublicTestWalletPasscode(
@@ -8914,7 +8844,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun assertRestoreProgress(overlay: AndroidRecoveryOverlay, detail: String) {
         val node = overlay.findViewById<View>(R.id.vault_native_setup_progress).createAccessibilityNodeInfo()
-        check(node.contentDescription == "Step 3 of 5: Back up")
+        check(node.contentDescription == "Step 3 of 6: Back up")
         check(node.stateDescription == detail)
         check(descendants(overlay).filterIsInstance<TextView>().none { it.text.toString() == detail })
     }
@@ -9161,7 +9091,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val overlay = descendants(activity.window.decorView)
                 .filterIsInstance<AndroidPassphraseOverlay>().single()
             val inputs = passphraseInputs(overlay)
-            check(inputs.map { it.contentDescription.toString() } == listOf("Passphrase", "Enter it again"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Enter it again"))
             checkPassphraseInputPrivacy(inputs)
             val open = overlay.findViewById<View>(R.id.vault_native_passphrase_open)
             check(!open.isEnabled)

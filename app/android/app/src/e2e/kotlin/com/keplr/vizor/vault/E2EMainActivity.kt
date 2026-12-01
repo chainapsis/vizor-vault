@@ -1483,12 +1483,6 @@ class E2EMainActivity : MainActivity() {
     @Volatile internal var twoAppRequestFrames: List<String>? = null
     @Volatile internal var lastInventoryState: VaultInventoryState? = null
 
-    internal override fun createRetirementRemoval(): AndroidVaultRemoval {
-        val directory = testRoot.resolve("vault")
-        val keys = testKeys
-        return AndroidVaultRemoval(AndroidVaultStorageGate.process, keys) { NativeVaultRemovalFiles.open(directory) }
-    }
-
     internal override fun inspectNativeInventory(): AndroidVaultInventory {
         inventoryReads.incrementAndGet()
         if (multiWalletStoreMode) {

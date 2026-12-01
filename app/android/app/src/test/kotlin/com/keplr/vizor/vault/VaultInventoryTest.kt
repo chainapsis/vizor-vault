@@ -177,12 +177,7 @@ class VaultInventoryTest {
             AndroidVaultInventory(VaultInventoryState.CORRUPT).wire())
     }
 
-    @Test fun wrappingKeyAliasesContainOnlyTheCanonicalCustodyAlias() {
-        assertEquals("vizor_offline_mainnet_custody_key", VaultKeyAliases.bound)
-        assertEquals(listOf("vizor_offline_mainnet_custody_key"), VaultKeyAliases.known())
-        assertFalse(VaultKeyAliases.known().contains("vizor_offline_vault_mainnet_v2"))
-        assertFalse(VaultKeyAliases.known().contains("vizor_offline_vault_testnet_v2"))
-        assertFalse(VaultKeyAliases.known().contains("vizor_offline_vault_v1"))
+    @Test fun networkWireAcceptsOnlySupportedNetworks() {
         assertEquals(VaultNetwork.MAINNET, VaultNetwork.fromWire(1))
         assertEquals(VaultNetwork.TESTNET, VaultNetwork.fromWire(2))
         for (wire in listOf(0, 3, -1)) {

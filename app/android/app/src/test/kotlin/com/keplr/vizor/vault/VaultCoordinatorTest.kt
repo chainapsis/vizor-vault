@@ -389,7 +389,6 @@ class VaultCoordinatorTest {
                             override fun completeRestoreAndPersist(
                                 authenticated: Cipher?,
                                 token: ByteArray,
-                                walletStart: WalletStartChoice,
                                 lifetime: AndroidVaultLifetime,
                                 ticket: AndroidVaultLifetime.Ticket,
                                 viewingToken: ByteArray?
@@ -1703,12 +1702,11 @@ private fun AndroidVaultStore.coordinatorFixture():VaultProtectedStore {
         override fun completeRestoreAndPersist(
             authenticated: Cipher?,
             token: ByteArray,
-            walletStart: WalletStartChoice,
             lifetime: AndroidVaultLifetime,
             ticket: AndroidVaultLifetime.Ticket,
             viewingToken: ByteArray?,
         ): ByteArray = prepared.completeRestoreAndPersist(
-            prepared.cipher, token, walletStart, lifetime, ticket, viewingToken,
+            prepared.cipher, token, lifetime, ticket, viewingToken,
         )
     }
     fun plain(read: VaultProtectedRead) = object : VaultProtectedRead by read {
