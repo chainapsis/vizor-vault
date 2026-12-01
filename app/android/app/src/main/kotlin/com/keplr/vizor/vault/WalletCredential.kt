@@ -190,7 +190,7 @@ internal object AndroidVaultBiometrics {
     ): CancellationSignal? {
         val walletId = binding.walletId.copyOf()
         val record = try { readRecord(activity, walletId) } catch (_: Exception) {
-            walletId.fill(0); completed(Outcome.UNAVAILABLE); return null
+            walletId.fill(0); completed(Outcome.STORAGE); return null
         } ?: return null.also { walletId.fill(0); completed(Outcome.NOT_CONFIGURED) }
         val cipher = try {
             val key = keyStore().getKey(alias(record.aliasId), null) as? SecretKey ?: run {

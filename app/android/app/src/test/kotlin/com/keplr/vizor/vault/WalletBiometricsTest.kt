@@ -1,0 +1,88 @@
+package com.keplr.vizor.vault
+
+import android.app.Activity
+import java.nio.file.Files
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class WalletBiometricsTest {
+    private lateinit var controller: ActivityController<Activity>
+    private lateinit var activity: Activity
+    private val walletId = ByteArray(16) { 0x35 }
+
+    @Before fun setUp() {
+        controller = Robolectric.buildActivity(Activity::class.java).setup()
+        activity = controller.get()
+    }
+
+    @After fun tearDown() {
+        controller.pause().stop().destroy()
+        walletId.fill(0)
+    }
+
+    @Test fun malformedPresentRecordsReportStorageWithoutRetiringTheBinding() {
+        val path = activity.noBackupFilesDir.toPath().resolve("vault-biometric-v1")
+            .resolve(walletId.joinToString("") { "%02x".format(it.toInt() and 0xff) })
+        Files.createDirectories(path.parent)
+        val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, walletId.copyOf())
+        try {
+            for (record in listOf(ByteArray(0), byteArrayOf(2), ByteArray(77) { 1 })) {
+                Files.write(path, record)
+                assertTrue(AndroidVaultBiometrics.isConfigured(activity, walletId))
+                var outcome: AndroidVaultBiometrics.Outcome? = null
+
+                assertNull(AndroidVaultBiometrics.authenticate(activity, binding, "Synthetic test") { outcome = it })
+
+                assertEquals(AndroidVaultBiometrics.Outcome.STORAGE, outcome)
+                assertTrue(Files.readAllBytes(path).contentEquals(record))
+            }
+            Files.delete(path)
+            Files.createDirectory(path)
+            var outcome: AndroidVaultBiometrics.Outcome? = null
+            assertNull(AndroidVaultBiometrics.authenticate(activity, binding, "Synthetic test") { outcome = it })
+            assertEquals(AndroidVaultBiometrics.Outcome.STORAGE, outcome)
+            assertTrue(Files.isDirectory(path))
+        } finally {
+            Files.deleteIfExists(path)
+            binding.close()
+        }
+    }
+
+    @Test fun absentRecordStillReportsNotConfigured() {
+        val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, walletId.copyOf())
+        try {
+            var outcome: AndroidVaultBiometrics.Outcome? = null
+            assertNull(AndroidVaultBiometrics.authenticate(activity, binding, "Synthetic test") { outcome = it })
+            assertEquals(AndroidVaultBiometrics.Outcome.NOT_CONFIGURED, outcome)
+        } finally { binding.close() }
+    }
+
+    @Test fun expiredAuthorizationCannotDeleteAnExistingBindingOrBeginEnrollment() {
+        val path = activity.noBackupFilesDir.toPath().resolve("vault-biometric-v1")
+            .resolve(walletId.joinToString("") { "%02x".format(it.toInt() and 0xff) })
+        Files.createDirectories(path.parent)
+        val record = byteArrayOf(2)
+        Files.write(path, record)
+        val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, walletId.copyOf())
+        try {
+            var outcome: AndroidVaultBiometrics.Outcome? = null
+            assertNull(AndroidVaultBiometrics.enroll(activity, binding, current = { false }) { outcome = it })
+            assertEquals(AndroidVaultBiometrics.Outcome.CANCELLED, outcome)
+            assertTrue(Files.readAllBytes(path).contentEquals(record))
+        } finally {
+            Files.deleteIfExists(path)
+            binding.close()
+        }
+    }
+}
