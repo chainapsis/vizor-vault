@@ -12,7 +12,7 @@ default = []
 # must construct authorization through their native, operation-bound boundary.
 test-authorization = []
 # Privileged direct-native surface. Only the mobile owner enables this feature.
-native-vault = ["dep:getrandom", "dep:bip39", "dep:subtle", "dep:argon2", "dep:chacha20poly1305"]
+native-vault = ["dep:getrandom", "dep:bip39", "dep:subtle", "dep:argon2", "dep:chacha20poly1305", "dep:sha2_secret", "dep:poly1305"]
 
 [dependencies]
 # Argon2id passcode key derivation for the multi-wallet root and slot keys. RustCrypto; MIT OR Apache-2.0.
@@ -53,6 +53,11 @@ serde = { version = "1", default-features = false, features = ["derive"] }
 serde_with = { version = "3", default-features = false, features = ["alloc"] }
 # SHA-256 review, binding, prefix and context digests. RustCrypto; MIT OR Apache-2.0.
 sha2 = "=0.10.9"
+# Secret activity-key derivation needs hash core/buffer erasure; the public digest stays on 0.10.
+# This version already exists in the locked mobile graph. RustCrypto; MIT OR Apache-2.0.
+sha2_secret = { package = "sha2", version = "=0.11.1", default-features = false, features = ["zeroize"], optional = true }
+# Enable erasure of the existing AEAD's one-time MAC state. RustCrypto; MIT OR Apache-2.0.
+poly1305 = { version = "=0.9.1", default-features = false, features = ["zeroize"], optional = true }
 # Constant-time backup answer comparison. dalek-cryptography; BSD-3-Clause.
 subtle = { version = "=2.6.1", default-features = false, optional = true }
 # Error type derives. MIT OR Apache-2.0.

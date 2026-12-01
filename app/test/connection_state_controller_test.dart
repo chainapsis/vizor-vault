@@ -361,17 +361,21 @@ void main() {
       final source = File(
         'android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt',
       ).readAsStringSync();
-      final handler = source.substring(
-        source.indexOf('.setMethodCallHandler { call, result ->'),
+      final channel = source.indexOf(
+        'MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)',
       );
-      expect(
-        handler.indexOf('ConnectionSettings.handle(this, call, result)'),
-        lessThan(handler.indexOf('if (!qrPreferencePolicyReady')),
+      expect(channel, greaterThanOrEqualTo(0));
+      final handler = source.substring(channel);
+      final dispatch = handler.indexOf(
+        'ConnectionSettings.handle(this, call, result)',
       );
-      expect(
-        handler.indexOf('ConnectionSettings.handle(this, call, result)'),
-        lessThan(handler.indexOf('if (qrPreferenceRequestId != null')),
-      );
+      expect(dispatch, greaterThanOrEqualTo(0));
+      for (final gate in [
+        'if (!qrPreferencePolicyReady',
+        'if (qrPreferenceRequestId != null',
+      ]) {
+        expect(handler.indexOf(gate), greaterThan(dispatch), reason: gate);
+      }
     },
   );
 

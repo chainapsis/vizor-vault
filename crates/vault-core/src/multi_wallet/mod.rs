@@ -5,6 +5,7 @@
 //! publishing its ciphertext and acknowledging durability are platform responsibilities.
 
 mod attempts;
+mod security_log;
 pub use attempts::{
     Attempt, AttemptBudget, AttemptKind, AttemptReservation, Clock, DELAYS_MS, FAILURE_DECAY_MS,
 };
@@ -529,6 +530,7 @@ pub struct SelectedWallet {
     selection: WalletSelection,
     occupied_count: u8,
     key: Box<Zeroizing<[u8; 32]>>,
+    activity_key: Box<Zeroizing<[u8; 32]>>,
     document: [u8; 32],
     presentation: Box<Zeroizing<[u8; WALLET_PRESENTATION_BYTES]>>,
     credential_method: CredentialMethod,
@@ -576,6 +578,7 @@ impl SelectedWallet {
 impl Zeroize for SelectedWallet {
     fn zeroize(&mut self) {
         self.key.zeroize();
+        self.activity_key.zeroize();
         self.presentation.zeroize();
     }
 }
@@ -666,6 +669,7 @@ impl CommittedDocument {
 
 /// An authenticated operation-local snapshot. Never keep an unsealed document between actions.
 pub struct VaultDocument {
+    activity_context: Box<Zeroizing<[u8; 32]>>,
     store: [u8; 16],
     salt: [u8; 16],
     generation: u64,
@@ -760,6 +764,7 @@ impl VaultDocument {
     pub fn empty(root: &RootRecord) -> Result<Self, MultiWalletError> {
         root.key()?;
         Ok(Self {
+            activity_context: security_log::root_context(root)?,
             store: root.store,
             salt: random()?,
             generation: 0,
@@ -872,6 +877,7 @@ impl VaultDocument {
             return Err(MultiWalletError::InvalidDocument);
         }
         let mut value = Self {
+            activity_context: security_log::root_context(root)?,
             store: root.store,
             salt: bytes[36..52].try_into().expect("fixed salt"),
             generation: u64::from_be_bytes(bytes[28..36].try_into().expect("fixed generation")),
@@ -994,6 +1000,11 @@ impl VaultDocument {
                                     selection: self.selection(i),
                                     occupied_count: self.occupied() as u8,
                                     key: owned,
+                                    activity_key: security_log::derive_key(
+                                        &plaintext,
+                                        self.selection(i),
+                                        &self.activity_context,
+                                    ),
                                     document: self.commitment(),
                                     presentation: plaintext.presentation(),
                                     credential_method,
@@ -1102,6 +1113,11 @@ impl VaultDocument {
             selection: self.selection(i),
             occupied_count: self.occupied() as u8,
             key,
+            activity_key: security_log::derive_key(
+                &plaintext,
+                self.selection(i),
+                &self.activity_context,
+            ),
             document: self.commitment(),
             presentation: plaintext.presentation(),
             credential_method: selected.credential_method,
@@ -1236,6 +1252,11 @@ impl VaultDocument {
                 selection: self.selection(i),
                 occupied_count: self.occupied() as u8,
                 key,
+                activity_key: security_log::derive_key(
+                    &plain,
+                    self.selection(i),
+                    &self.activity_context,
+                ),
                 document: self.commitment(),
                 presentation: plain.presentation(),
                 credential_method: prepared.credential_method,
@@ -1359,6 +1380,11 @@ impl VaultDocument {
             selection: self.selection(i),
             occupied_count: self.occupied() as u8,
             key: owned,
+            activity_key: security_log::derive_key(
+                &plaintext,
+                self.selection(i),
+                &self.activity_context,
+            ),
             document: self.commitment(),
             presentation: plaintext.presentation(),
             credential_method: new.method(),

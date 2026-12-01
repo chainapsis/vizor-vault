@@ -1,3 +1,5 @@
+import '../features/settings/native/security_log_client.dart';
+import '../features/settings/native/security_log_signals.dart';
 import '../features/home/state/home_attention.dart';
 import '../core/copy/model_copy.dart';
 import '../core/copy/app_messages.dart';
@@ -262,6 +264,7 @@ class AppController extends ChangeNotifier {
     this.signer, {
     this.connections,
     VaultClient? vaultService,
+    SecurityLogClient? securityLogService,
     SignerNetworkClient? networkService,
     QrAutoCloseClient? qrAutoCloseService,
     OneTimeAddressVerificationClient? oneTimeAddressVerificationService,
@@ -283,7 +286,8 @@ class AppController extends ChangeNotifier {
     Future<void> Function()? waitForHiddenFrame,
     Duration Function()? accountNow,
     AppStage initialStage = AppStage.loading,
-  }) : _vault = vaultService ?? PlatformVaultClient(),
+  }) : securityLog = securityLogService ?? const PlatformSecurityLogClient(),
+       _vault = vaultService ?? PlatformVaultClient(),
        _network = networkService ?? PlatformSignerNetworkClient(),
        qrAutoClose = QrAutoCloseController(
          qrAutoCloseService ?? PlatformQrAutoCloseClient(),
@@ -338,6 +342,8 @@ class AppController extends ChangeNotifier {
           hasLockedVault &&
           _walletContext == WalletContextKind.base,
     )..addListener(_forwardAccountNameChange);
+    addListener(_recordHomeConnectionEvents);
+    connections?.addListener(_recordHomeConnectionEvents);
     signer.addListener(_forwardSignerChange);
     qrAutoClose.addListener(_forwardQrPreferenceChange);
     oneTimeAddressVerification.addListener(_forwardAccountNameChange);
@@ -412,6 +418,34 @@ class AppController extends ChangeNotifier {
   int get walletPresentationEpoch => _walletEntryEpoch;
 
   final ConnectionStateController? connections;
+  final SecurityLogClient securityLog;
+  late final SecurityLogSignals _securitySignals = SecurityLogSignals(
+    securityLog,
+  );
+
+  String? get securityLogSession =>
+      !_disposed &&
+          _active &&
+          stage == AppStage.shell &&
+          _walletEntryState == WalletEntryState.opened &&
+          hasViewingContext &&
+          !hasPassphraseWallet
+      ? WalletSelectionController.latest
+      : null;
+
+  void _recordHomeConnectionEvents() {
+    final observation = connections?.observation;
+    if (_disposed || observation == null) return;
+    _securitySignals.observe(
+      observation,
+      session: _active && hasViewingContext
+          ? WalletSelectionController.latest
+          : null,
+      eligible: stage == AppStage.shell && section == AppSection.home,
+      hidden: hasPassphraseWallet,
+    );
+  }
+
   int? _offlineWarningOverrideEpoch;
 
   bool get ignoredOfflineRisk =>
@@ -431,6 +465,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     _offlineWarningOverrideEpoch = walletEpoch;
+    _securitySignals.ignored(securityLogSession);
     notifyListeners();
   }
 
@@ -3911,6 +3946,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _refreshWalletSummary() async {
     final epoch = walletPresentationEpoch;
+    final previousSession = WalletSelectionController.latest;
     if (!hasViewingContext || hasPassphraseWallet) return;
     try {
       final session = await WalletSelectionController.capture();
@@ -3920,7 +3956,7 @@ class AppController extends ChangeNotifier {
           hasLockedVault &&
           epoch == walletPresentationEpoch &&
           session == WalletSelectionController.latest &&
-          _walletSummary != summary) {
+          (_walletSummary != summary || previousSession != session)) {
         _walletSummary = summary;
         notifyListeners();
       }
@@ -4293,6 +4329,8 @@ class AppController extends ChangeNotifier {
     }
     _resume?.complete();
     _resume = null;
+    removeListener(_recordHomeConnectionEvents);
+    connections?.removeListener(_recordHomeConnectionEvents);
     signer.removeListener(_forwardSignerChange);
     qrAutoClose.removeListener(_forwardQrPreferenceChange);
     qrAutoClose.dispose();

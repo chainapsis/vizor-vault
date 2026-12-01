@@ -2051,7 +2051,10 @@ final class NativeBridge {
     return !scene.screen.isCaptured
   }
 
-  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  private func handle(_ call: FlutterMethodCall, result originalResult: @escaping FlutterResult) {
+    let result = securityLogResult(call, original: originalResult)
+    if handleSecurityLog(call, result: result) { return }
+
     if call.method == "notePresentationActivity" {
       guard IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid presentation activity.")); return
@@ -3611,6 +3614,87 @@ final class NativeBridge {
   private static func qrPreferenceResponse(_ value: IOSQrAutoClosePolicyPublication) -> [String: Any] {
     ["version": 1, "enabled": value.enabled, "revision": value.revision,
      "retryRequired": value.retryRequired]
+  }
+
+  private func securityLogTicket(session expected: String? = nil) -> IOSSecurityLogTicket? {
+    guard lifecycleGate.ticketIfActive() != nil, !vault.hasCleanupFault,
+          vault.passphraseContextKind() == .base else { return nil }
+    do {
+      let session = try multiWallet.selectionSession().wire
+      guard expected == nil || expected == session else { return nil }
+      let identity = try multiWallet.selectedCredentialIdentity()
+      guard try multiWallet.selectionSession().wire == session,
+            vault.passphraseContextKind() == .base, lifecycleGate.ticketIfActive() != nil else { return nil }
+      return IOSSecurityLogTicket(walletID: identity.walletID, session: session)
+    } catch { return nil }
+  }
+  private func securityLogCurrent(_ ticket: IOSSecurityLogTicket) -> Bool {
+    securityLogTicket(session: ticket.session)?.walletID == ticket.walletID
+  }
+  private func securityLogWorkerCurrent(_ ticket: IOSSecurityLogTicket) -> Bool {
+    lifecycleGate.ticketIfActive() != nil && IOSWalletSecurityLog.isCurrent(session: ticket.session, walletID: ticket.walletID)
+  }
+  private func securityLogResult(_ call: FlutterMethodCall, original: @escaping FlutterResult) -> FlutterResult {
+    guard IOSSecurityLogSource.methods.contains(call.method) else { return original }
+    let initial = securityLogTicket()
+    var metadataChanged = true
+    if ["vaultPresentationWrite", "vaultAvatarWrite"].contains(call.method) {
+      metadataChanged = false
+      if initial != nil, let before = try? multiWallet.selectedPresentation(), let args = call.arguments as? [String: Any] {
+        metadataChanged = call.method == "vaultPresentationWrite" ? before.name != args["name"] as? String
+          : (before.avatar == 0 ? nil : String(format: "%02d", before.avatar)) != args["avatar"] as? String
+      }
+    }
+    let previous: Bool? = call.method == "oneTimeAddressVerificationSet" && oneTimeAddressVerification.isInitialized
+      ? (try? oneTimeAddressVerification.read().get()) : nil
+    let deliveredGate = NSLock()
+    var delivered = false
+    return { [weak self] value in
+      deliveredGate.lock(); let first = !delivered; delivered = true; deliveredGate.unlock()
+      if first, let self, let kind = IOSSecurityLogSource.event(method: call.method,
+          arguments: call.arguments, response: value, previousEnabled: previous, metadataChanged: metadataChanged,
+          eligibleAtStart: initial != nil || call.method == "launchRecovery"),
+         let current = call.method == "finishSharedSpend" ? initial :
+            (call.method == "launchRecovery" && initial == nil ? self.securityLogTicket() :
+              IOSSecurityLogSource.completionSession(method: call.method, initial: initial?.session, response: value)
+                .flatMap { self.securityLogTicket(session: $0) }),
+         (initial?.walletID == current.walletID || (call.method == "launchRecovery" && initial == nil)) {
+        IOSWalletSecurityLog.shared.record(walletID: current.walletID, kind: kind, session: current.session) { [weak self] in
+          self?.securityLogWorkerCurrent(current) == true
+        }
+      }
+      original(value)
+    }
+  }
+  private func handleSecurityLog(_ call: FlutterMethodCall, result: @escaping FlutterResult) -> Bool {
+    guard call.method == "securityLogRead" || call.method == "securityLogRecordSignal" else { return false }
+    let signal = call.method == "securityLogRecordSignal"
+    guard let (session, kind) = IOSSecurityLogSource.request(call.arguments, signal: signal) else {
+      result(Self.flutterError(code: "invalid_argument", message: "Invalid local event request.")); return true
+    }
+    guard let ticket = securityLogTicket(session: session) else {
+      result(Self.flutterError(code: "vault_unavailable", message: "Local events are unavailable now.")); return true
+    }
+    if let kind {
+      IOSWalletSecurityLog.shared.record(walletID: ticket.walletID, kind: kind, session: ticket.session) { [weak self] in
+        self?.securityLogWorkerCurrent(ticket) == true
+      }
+      result(nil)
+    } else {
+      IOSWalletSecurityLog.shared.read(walletID: ticket.walletID, session: ticket.session,
+        current: { [weak self] in self?.securityLogWorkerCurrent(ticket) == true }) { [weak self] events in
+        DispatchQueue.main.async {
+          guard let self, self.securityLogCurrent(ticket) else {
+            result(Self.flutterError(code: "vault_cancelled", message: "Local events are unavailable now.")); return
+          }
+          switch events {
+          case .success(let values): result(["version": 1, "session": session, "events": values.map(\.channelValue)])
+          case .failure: result(Self.flutterError(code: "vault_unavailable", message: "Local events could not be read."))
+          }
+        }
+      }
+    }
+    return true
   }
 
   private func avatarContext() -> IOSAvatarContext? {

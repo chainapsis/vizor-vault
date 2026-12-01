@@ -319,11 +319,15 @@ internal class AndroidMultiWalletStore(
         }
     }
 
-    private fun cancelPreparedMutation(token: ByteArray, originalDocument: ByteArray): Boolean {
+    private fun cancelPreparedMutation(
+        token: ByteArray, originalDocument: ByteArray, onExactUnchanged: () -> Unit = {},
+    ): Boolean {
         val proof = files.preparedMutationCancellationProof(originalDocument)
             ?: return wallet.cancel(token)
         return try {
-            wallet.cancel(token, proof) && files.confirmPreparedMutationCancelled(proof)
+            val cancelled = wallet.cancel(token, proof) && files.confirmPreparedMutationCancelled(proof)
+            if (cancelled) onExactUnchanged()
+            cancelled
         } finally { proof.fill(0) }
     }
 
@@ -1333,10 +1337,16 @@ internal class AndroidMultiWalletStore(
                         if (!terminal.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         var documentChanged = false
                         var missingIdentity = false
+                        var logRetirementStarted = false
                         try {
                             val changesDocument = !document.contentEquals(settledCheckpoint.document)
                             if (kind == 5 && changesDocument && binding == null)
                                 throw VaultFailure(VaultFailureCode.STORAGE)
+                            if (kind == 5 && changesDocument) {
+                                lifetime.requireActive(ticket)
+                                logRetirementStarted = true
+                                WalletSecurityLog.forApp(context).retire(checkNotNull(binding).walletId)
+                            }
                             val stored = lifetime.commit(ticket) {
                                 files.commit(settledCheckpoint, document, counter) {
                                     owner.isCurrent && lifetime.isActive(ticket)
@@ -1346,8 +1356,7 @@ internal class AndroidMultiWalletStore(
                                 }
                             }
                             if (kind == 5 && documentChanged) {
-                                retireBiometricEnrollment(binding
-                                    ?: throw VaultFailure(VaultFailureCode.BINDING_MISMATCH))
+                                retireBiometricEnrollment(binding ?: throw VaultFailure(VaultFailureCode.BINDING_MISMATCH))
                             }
                             val result = acknowledge(token, stored, lifetime, ticket)
                             result.use {
@@ -1370,7 +1379,10 @@ internal class AndroidMultiWalletStore(
                                 throw VaultFailure(VaultFailureCode.STORAGE)
                             }
                             val uncertain = files.hasCustodyUncertainty()
-                            if (cancelPreparedMutation(token, originalDocument) && !uncertain) throw error
+                            if (cancelPreparedMutation(token, originalDocument) {
+                                    if (logRetirementStarted && !uncertain)
+                                        WalletSecurityLog.forApp(context).releaseRetirement(checkNotNull(binding).walletId)
+                                } && !uncertain) throw error
                             if (uncertain || files.hasCustodyUncertainty()) {
                                 files.latchUncertainty(); wallet.lock()
                             }

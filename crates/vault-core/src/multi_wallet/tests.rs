@@ -952,3 +952,95 @@ mod robustness {
         }
     }
 }
+
+#[test]
+fn activity_cipher_is_fixed_size_authenticated_and_survives_credential_changes() {
+    let root = RootRecord::generate().unwrap();
+    let mut document = VaultDocument::empty(&root).unwrap();
+    let initial = public_metadata_attempt(&root, AttemptKind::Duplicate, |attempt| {
+        document.add_opened(&pin(), plain(), attempt).unwrap()
+    })
+    .into_parts()
+    .0;
+    let events = [1, 1, 3, 0, 0, 0, 0, 1, 2, 3, 4];
+    let encrypted = initial.seal_activity(&events).unwrap();
+    assert_eq!(encrypted.len(), 211);
+    assert_ne!(
+        encrypted.as_slice(),
+        initial.seal_activity(&events).unwrap().as_slice()
+    );
+    assert_eq!(
+        initial.open_activity(&encrypted).unwrap().as_slice(),
+        events
+    );
+    for index in 0..encrypted.len() {
+        let mut changed = encrypted.clone();
+        changed[index] ^= 1;
+        assert!(initial.open_activity(&changed).is_err());
+    }
+    assert_eq!(
+        initial.seal_activity(&[1, 0]).unwrap().len(),
+        encrypted.len()
+    );
+    for invalid in [&[1, 21][..], &[1, 0, 1], &[1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]] {
+        assert!(initial.seal_activity(invalid).is_err());
+    }
+    let renamed = document
+        .rewrite_presentation(&initial, "another public name", 2)
+        .unwrap();
+    assert_eq!(
+        renamed.open_activity(&encrypted).unwrap().as_slice(),
+        events
+    );
+    let mut change = public_metadata_attempt(&root, AttemptKind::Change, |attempt| {
+        document
+            .begin_passcode_change(renamed.selection(), &pin(), attempt)
+            .unwrap()
+    });
+    let next = Passcode::from_digits(b"123456").unwrap();
+    let changed = public_metadata_attempt(&root, AttemptKind::Duplicate, |attempt| {
+        document
+            .finish_passcode_change(&mut change, &renamed, &next, attempt)
+            .unwrap()
+    });
+    assert_eq!(
+        changed.open_activity(&encrypted).unwrap().as_slice(),
+        events
+    );
+    let mut reopened = public_metadata_attempt(&root, AttemptKind::Unlock, |attempt| {
+        document.unlock(&next, attempt).unwrap()
+    })
+    .into_parts()
+    .0;
+    assert_eq!(
+        reopened.open_activity(&encrypted).unwrap().as_slice(),
+        events
+    );
+    // Same public fixture entropy in another slot cannot decrypt these events.
+    let other = public_metadata_attempt(&root, AttemptKind::Duplicate, |attempt| {
+        document.add_opened(&pin(), plain(), attempt).unwrap()
+    })
+    .into_parts()
+    .0;
+    assert!(other.open_activity(&encrypted).is_err());
+    // Even the same phrase, store ID and wallet ID need the original OS root.
+    let mut alternate_root = RootRecord::generate().unwrap();
+    alternate_root.store = root.store;
+    let wrong_root_key = security_log::derive_key(
+        &plain(),
+        reopened.selection,
+        &security_log::root_context(&alternate_root).unwrap(),
+    );
+    let original_key = std::mem::replace(&mut reopened.activity_key, wrong_root_key);
+    assert!(reopened.open_activity(&encrypted).is_err());
+    reopened.activity_key = original_key;
+    reopened.zeroize();
+    assert!(reopened.activity_key.iter().all(|b| *b == 0));
+    assert!(reopened.open_activity(&encrypted).is_err());
+}
+
+#[test]
+fn activity_hasher_erases_its_secret_state_on_drop() {
+    fn requires_erasure<T: ZeroizeOnDrop>() {}
+    requires_erasure::<sha2_secret::Sha256>();
+}

@@ -1219,6 +1219,25 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     expire_pending(Instant::now())?;
     match command {
         17 | 18 => addition_entry(command, f),
+        23..=25 => {
+            if f[6].len() != 8
+                || f[7].len() != 16
+                || f[4].len() > 211
+                || (command == 25 && !f[4].is_empty())
+                || f.iter()
+                    .enumerate()
+                    .any(|(i, field)| ![4, 6, 7].contains(&i) && !field.is_empty())
+            {
+                return Err(MultiWalletError::InvalidInput);
+            }
+            let value = if command == 25 {
+                selection::activity_is_current(f[6], f[7])?;
+                Zeroizing::new(Vec::new())
+            } else {
+                selection::activity_cipher(f[6], f[7], f[4], command == 23)?
+            };
+            Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &value))
+        }
         21 => {
             if f[6].len() != 8
                 || f.iter()
@@ -1898,6 +1917,51 @@ mod tests {
             (prepared, committed)
         }
     }
+    #[test]
+    fn activity_abi_is_bounded_and_fenced_to_exact_open_vault() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (_, opened) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(opened.code, OK);
+        let session = call(15, [&[]; 8]).extra;
+        let identity = call(22, [&[]; 8]).extra;
+        let fields = [
+            &[][..],
+            &[],
+            &[],
+            &[],
+            &[1, 0],
+            &[],
+            session.as_slice(),
+            &identity[1..],
+        ];
+        let mut current = fields;
+        current[4] = &[];
+        assert_eq!(call(25, current).code, OK);
+        assert_ne!(call(25, fields).code, OK);
+        let encrypted = call(23, fields);
+        assert_eq!(encrypted.code, OK);
+        assert_eq!(encrypted.extra.len(), 211);
+        let mut decrypt = fields;
+        decrypt[4] = &encrypted.extra;
+        assert_eq!(call(24, decrypt).extra.as_slice(), &[1, 0]);
+        let mut wrong = fields;
+        wrong[7] = &[0; 16];
+        assert_ne!(call(23, wrong).code, OK);
+        wrong = fields;
+        wrong[0] = &[1];
+        assert_ne!(call(23, wrong).code, OK);
+        wrong = fields;
+        wrong[4] = &[0; 212];
+        assert_ne!(call(23, wrong).code, OK);
+        call(6, [&[]; 8]);
+        assert_ne!(call(23, fields).code, OK);
+        assert_ne!(call(24, decrypt).code, OK);
+        assert_ne!(call(25, current).code, OK);
+    }
+
     fn admit_next_addition() {
         // Fixture preparation uses the same exact open-selection transfer as native UI.
         assert_eq!(call(17, [&[]; 8]).code, OK);

@@ -1700,7 +1700,9 @@ open class MainActivity : FlutterActivity() {
         oneTimeVerification.bootstrap()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             .also { accountChannel = it }
-            .setMethodCallHandler { call, result ->
+            .setMethodCallHandler { call, originalResult ->
+                val result = securityLogResult(call, originalResult)
+                if (handleSecurityLog(call, result)) return@setMethodCallHandler
                 if (ConnectionSettings.handle(this, call, result)) return@setMethodCallHandler
                 if (!qrPreferencePolicyReady && call.method in setOf(
                         "startUnifiedScan", "startSigningScan", "startVaultAddressScan", "revealAccount", "revealReceiveAddress")) {
@@ -2808,6 +2810,81 @@ open class MainActivity : FlutterActivity() {
 
     private fun latchBiometricCleanupFault() {
         AndroidVaultStorageGate.process.block()
+    }
+
+    private data class SecurityLogTicket(val walletId: ByteArray, val session: String)
+    private val securityLog by lazy { WalletSecurityLog.forApp(this) }
+    private fun securityLogTicket(expected: String? = null): SecurityLogTicket? = runCatching {
+        if (!isForeground || custodyFault || nativeVault.passphraseContextKind() != AndroidPassphraseContextKind.BASE) return null
+        val session = WalletPresentation.read().session
+        if (expected != null && expected != session) return null
+        readSelectedCredentialBinding().use { identity ->
+            if (WalletPresentation.read().session != session || !isForeground || custodyFault ||
+                nativeVault.passphraseContextKind() != AndroidPassphraseContextKind.BASE) return null
+            SecurityLogTicket(identity.walletId.copyOf(), session)
+        }
+    }.getOrNull()
+    private fun securityLogCurrent(ticket: SecurityLogTicket): Boolean {
+        val current = securityLogTicket(ticket.session) ?: return false
+        return try { current.walletId.contentEquals(ticket.walletId) } finally { current.walletId.fill(0) }
+    }
+    private fun securityLogWorkerCurrent(ticket: SecurityLogTicket): Boolean =
+        isForeground && WalletSecurityLog.isCurrent(ticket.session, ticket.walletId)
+    private fun securityLogResult(call: MethodCall, original: MethodChannel.Result): MethodChannel.Result {
+        if (call.method !in SecurityLogSource.methods) return original
+        val initial = securityLogTicket()
+        val before = if (initial != null && call.method in setOf("vaultPresentationWrite", "vaultAvatarWrite"))
+            runCatching { WalletPresentation.read() }.getOrNull() else null
+        val args = call.arguments as? Map<*, *>
+        val metadataChanged = when (call.method) {
+            "vaultPresentationWrite" -> before != null && (before.name ?: "") != args?.get("name")
+            "vaultAvatarWrite" -> before != null && before.avatarId != args?.get("avatar")
+            else -> true
+        }
+        val previous = if (call.method == "oneTimeAddressVerificationSet") runCatching { oneTimeVerification.read() }.getOrNull() else null
+        val delivered = java.util.concurrent.atomic.AtomicBoolean()
+        return object : MethodChannel.Result {
+            override fun success(value: Any?) {
+                if (delivered.compareAndSet(false, true)) {
+                    val kind = SecurityLogSource.event(call.method, call.arguments, value, previous, metadataChanged,
+                        eligibleAtStart = initial != null || call.method == "launchRecovery")
+                    val current = if (kind == null) null else if (call.method == "finishSharedSpend")
+                        initial?.let { SecurityLogTicket(it.walletId.copyOf(), it.session) }
+                        else if (call.method == "launchRecovery" && initial == null) securityLogTicket()
+                        else SecurityLogSource.completionSession(call.method, initial?.session, value)?.let { securityLogTicket(it) }
+                    if (kind != null && current != null && (initial?.walletId?.contentEquals(current.walletId) == true ||
+                        (call.method == "launchRecovery" && initial == null))) {
+                        securityLog.record(current.walletId, kind, current.session) { securityLogWorkerCurrent(current) }
+                    }
+                    initial?.walletId?.fill(0)
+                }
+                original.success(value)
+            }
+            override fun error(code: String, message: String?, details: Any?) { delivered.set(true); initial?.walletId?.fill(0); original.error(code, message, details) }
+            override fun notImplemented() { delivered.set(true); initial?.walletId?.fill(0); original.notImplemented() }
+        }
+    }
+    private fun handleSecurityLog(call: MethodCall, result: MethodChannel.Result): Boolean {
+        if (call.method !in setOf("securityLogRead", "securityLogRecordSignal")) return false
+        val request = SecurityLogSource.request(call.arguments, call.method == "securityLogRecordSignal")
+        if (request == null) { result.error("invalid_argument", "Invalid local event request.", null); return true }
+        val ticket = securityLogTicket(request.first)
+        if (ticket == null) { result.error("vault_unavailable", "Local events are unavailable now.", null); return true }
+        val kind = request.second
+        if (kind != null) {
+            securityLog.record(ticket.walletId, kind, ticket.session) { securityLogWorkerCurrent(ticket) }
+            result.success(null)
+        } else securityLog.readAsync(ticket.walletId, ticket.session, { securityLogWorkerCurrent(ticket) }) { events ->
+            accountHandler.post {
+                try {
+                    if (!securityLogCurrent(ticket)) result.error("vault_cancelled", "Local events are unavailable now.", null)
+                    else events.fold({ values -> result.success(mapOf("version" to 1, "session" to ticket.session,
+                        "events" to values.map(SecurityLogEvent::channelValue))) },
+                        { result.error("vault_unavailable", "Local events could not be read.", null) })
+                } finally { ticket.walletId.fill(0) }
+            }
+        }
+        return true
     }
 
     private fun readPresentation(result:MethodChannel.Result) {

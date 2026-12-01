@@ -315,6 +315,8 @@ final class AppFlowUITests: XCTestCase {
   private var restoreProgressCaptureTheme: String? {
     if name.contains("testRestoreProgressAndAccountLight") { return "light" }
     if name.contains("testRestoreProgressAndAccountDark") { return "dark" }
+    if name.contains("testSecurityLogLight") { return "light" }
+    if name.contains("testSecurityLogDark") { return "dark" }
     return nil
   }
 
@@ -5843,6 +5845,27 @@ final class AppFlowUITests: XCTestCase {
     reveal("Zcash testnet")
     tap(identifier: "vault.account_export.hide")
     waitForLockedHome(selectFixtureNetwork: false)
+  }
+
+  func testSecurityLogLight() throws { try captureSecurityLog() }
+  func testSecurityLogDark() throws { try captureSecurityLog() }
+
+  private func captureSecurityLog() throws {
+    let theme = try XCTUnwrap(restoreProgressCaptureTheme)
+    restoreFixture(deferFixtureNetworkSelection: true)
+    tap(identifier: "vault.settings.entry")
+    wait(identifier: "vault.screen.settings")
+    reveal("Security log")
+    let row = element(identifier: "vault.settings.security_log")
+    XCTAssertTrue(row.isHittable && row.isEnabled)
+    recordDesignScreen("settings-ios-\(theme).png")
+    tap(identifier: "vault.settings.security_log")
+    wait(identifier: "vault.screen.security_log")
+    wait("Vault restored")
+    XCTAssertTrue(element("Local events only. No amounts or addresses stored.").exists)
+    XCTAssertFalse(element("Vault removed").exists)
+    XCTAssertFalse(element("Hidden vault opened").exists)
+    recordDesignScreen("security-log-ios-\(theme).png")
   }
 
   func testRestoreProgressAndAccountLight() throws { try captureRestoreProgressAndAccount() }

@@ -1,0 +1,242 @@
+import 'package:flutter/services.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
+
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/features/settings/screens/settings_screen.dart';
+import 'package:vizor_vault/features/settings/screens/security_log_screen.dart';
+import 'package:vizor_vault/features/settings/native/security_log_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/visual_capture_helpers.dart';
+import 'security_log_test.dart' show RecordingSecurityLog;
+
+void main() {
+  setUpAll(loadCaptureFonts);
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(PlatformCapabilityClient.channel, (
+          call,
+        ) async {
+          if (call.method == 'walletSelectionSession') {
+            return {'version': 1, 'session': WalletSelectionController.latest};
+          }
+          throw MissingPluginException(call.method);
+        });
+  });
+  tearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(PlatformCapabilityClient.channel, null),
+  );
+  WalletSelectionController.observe('0100000000000000');
+  Future<AppController> opened({
+    required RecordingSecurityLog log,
+    bool hidden = false,
+    MemoryVaultService? vault,
+  }) async {
+    final signer = VaultController(CustodyObservationNative());
+    final app = AppController(
+      signer,
+      vaultService:
+          vault ??
+          MemoryVaultService(
+            state: VaultState.locked,
+            profile: 'android-strongbox',
+          ),
+      passphraseService: PassphraseFake()
+        ..selected = hidden
+            ? WalletContextKind.passphrase
+            : WalletContextKind.base,
+      securityLogService: log,
+    );
+    addTearDown(() {
+      app.dispose();
+      signer.dispose();
+    });
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    return app;
+  }
+
+  Future<void> mount(WidgetTester tester, Widget page) async {
+    await tester.pumpWidget(
+      MaterialApp(theme: buildAppTheme(Brightness.light), home: page),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'empty timeline and selected-vault Settings count use the native list',
+    (tester) async {
+      final log = RecordingSecurityLog();
+      final app = await opened(log: log);
+      await mount(
+        tester,
+        SecurityLogScreen(
+          controller: app,
+          session: app.securityLogSession!,
+          epoch: app.walletPresentationEpoch,
+          client: log,
+        ),
+      );
+      expect(
+        tester.widget<Text>(find.text('Security log')).style!.fontSize,
+        17,
+      );
+      expect(find.text('No events yet.'), findsOneWidget);
+      expect(
+        find.text('Vizor Vault keeps the last 20 events.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Local events only. No amounts or addresses stored.'),
+        findsOneWidget,
+      );
+      log.events = [
+        SecurityLogEvent(SecurityEventKind.signed, DateTime.utc(2026, 12, 1)),
+      ];
+      await mount(tester, SettingsScreen(controller: app));
+      expect(find.text('1 event'), findsOneWidget);
+      await tester.ensureVisible(find.text('Security log'));
+      await tester.tap(find.text('Security log'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityLogEntry), findsOneWidget);
+      expect(find.text('Signed request'), findsOneWidget);
+      expect(
+        find.text('Vizor Vault keeps the last 20 events.'),
+        findsOneWidget,
+      );
+    },
+  );
+  testWidgets(
+    'twenty entries preserve native insertion order and render no private request data',
+    (tester) async {
+      final log = RecordingSecurityLog()
+        ..events = List.generate(
+          20,
+          (i) => SecurityLogEvent(
+            i == 0 ? SecurityEventKind.wifi : SecurityEventKind.signed,
+            DateTime.fromMillisecondsSinceEpoch(100 + i, isUtc: true),
+          ),
+        );
+      final app = await opened(log: log);
+      await mount(
+        tester,
+        SecurityLogScreen(
+          controller: app,
+          session: app.securityLogSession!,
+          epoch: app.walletPresentationEpoch,
+          client: log,
+        ),
+      );
+      expect(find.byType(SecurityLogEntry), findsNWidgets(20));
+      expect(
+        tester
+            .widgetList<SecurityLogEntry>(find.byType(SecurityLogEntry))
+            .first
+            .event
+            .kind,
+        SecurityEventKind.wifi,
+      );
+      expect(find.textContaining('ZEC'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets('lock hides a loaded log and rejects late reads', (tester) async {
+    final log = RecordingSecurityLog()
+      ..pendingRead = Completer<List<SecurityLogEvent>>();
+    final app = await opened(log: log);
+    await mount(
+      tester,
+      SecurityLogScreen(
+        controller: app,
+        session: app.securityLogSession!,
+        epoch: app.walletPresentationEpoch,
+        client: log,
+      ),
+    );
+    app.onLifecycle(AppLifecycleState.paused);
+    await tester.pump();
+    log.pendingRead!.complete([
+      SecurityLogEvent(SecurityEventKind.signed, DateTime.utc(2026)),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Signed request'), findsNothing);
+    expect(find.text('Security log'), findsNothing);
+  });
+  testWidgets('hidden Settings has no log row or base-vault count', (
+    tester,
+  ) async {
+    final log = RecordingSecurityLog()
+      ..events = [
+        SecurityLogEvent(SecurityEventKind.signed, DateTime.utc(2026)),
+      ];
+    final app = await opened(log: log, hidden: true);
+    expect(app.securityLogSession, isNull);
+    await mount(tester, SettingsScreen(controller: app));
+    expect(find.text('Security log'), findsNothing);
+    expect(find.text('1 event'), findsNothing);
+  });
+  testWidgets(
+    'credential rotation refreshes the log count even when the vault summary is unchanged',
+    (tester) async {
+      var session = '0100000000000000';
+      Completer<Map<String, Object?>>? pending;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(PlatformCapabilityClient.channel, (
+            call,
+          ) async {
+            if (call.method == 'walletSelectionSession') {
+              return pending?.future ?? {'version': 1, 'session': session};
+            }
+            if (call.method == 'selectedWalletSummary') {
+              return {'version': 2, 'number': 1, 'count': 1};
+            }
+            throw MissingPluginException(call.method);
+          });
+      final log = RecordingSecurityLog()
+        ..expectedSession = session
+        ..events = [
+          SecurityLogEvent(
+            SecurityEventKind.created,
+            DateTime.utc(2026, 12, 1),
+          ),
+        ];
+      final vault = MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      );
+      final app = await opened(log: log, vault: vault);
+      await mount(tester, SettingsScreen(controller: app));
+      expect(find.text('1 event'), findsOneWidget);
+      vault.onChangePasscode = (_) async {
+        session = '0200000000000000';
+        log.expectedSession = session;
+        log.events = [
+          ...log.events,
+          SecurityLogEvent(
+            SecurityEventKind.settings,
+            DateTime.utc(2026, 12, 1),
+          ),
+        ];
+        pending = Completer<Map<String, Object?>>();
+        return PasscodeChangeOutcome.changed;
+      };
+      await app.changeVaultCredential();
+      await tester.pumpAndSettle();
+      expect(find.text('2 events'), findsNothing);
+      pending!.complete({'version': 1, 'session': session});
+      await tester.pumpAndSettle();
+      expect(find.text('2 events'), findsOneWidget);
+    },
+  );
+}
