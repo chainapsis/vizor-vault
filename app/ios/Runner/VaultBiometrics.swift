@@ -221,8 +221,17 @@ final class IOSVaultBiometrics {
       guard let state = context.evaluatedPolicyDomainState else {
         completion(.failure(.cancelled)); return
       }
-      do { try self.storeEnrollment(identity, domainState: state); completion(.success(())) }
-      catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)) }
+      do {
+        try self.storeEnrollment(identity, domainState: state)
+        guard current() else {
+          try self.retire(identity)
+          completion(.failure(.cancelled))
+          return
+        }
+        completion(.success(()))
+      } catch {
+        completion(.failure((error as? IOSVaultFailure) ?? .storage))
+      }
     }
   }
 

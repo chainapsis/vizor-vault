@@ -37,6 +37,18 @@ internal fun verifiedCustodyCleanup(outcome: Result<*>, cleanupFault: Boolean): 
         ?.let { it != VaultFailureCode.STORAGE } == true
 }
 
+internal const val WALLET_AUTHORIZATION_TTL_MS = 120_000L
+
+internal fun walletAuthorizationDeadline(now: Long): Long =
+    Math.addExact(now, WALLET_AUTHORIZATION_TTL_MS)
+
+internal fun walletAuthorizationIsFresh(deadline: Long?, now: Long): Boolean =
+    deadline != null && now < deadline
+
+internal fun walletBiometricSettlementStatus(requested: String, deadline: Long?, now: Long): String =
+    if (requested == "configured" && !walletAuthorizationIsFresh(deadline, now)) "cancelled"
+    else requested
+
 internal fun releaseStaleBiometricAuthorization(
     packet: ByteArray?,
     cancel: (ByteArray) -> Boolean,
@@ -741,6 +753,8 @@ open class MainActivity : FlutterActivity() {
         val settled = java.util.concurrent.atomic.AtomicBoolean(false)
         var revoked = false
         var authorization = ByteArray(0)
+        var authorizationDeadline: Long? = null
+        var authorizationExpiry: Runnable? = null
         val attemptState = BiometricConfigurationAttemptState()
         var credentialOverlay: WalletCredentialOverlay? = null
         var confirmationOverlay: WalletBiometricConfirmationOverlay? = null
@@ -2586,6 +2600,7 @@ open class MainActivity : FlutterActivity() {
         biometricConfiguration = owner
         lateinit var overlay: WalletCredentialOverlay
         val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
+            val attemptDeadline = walletAuthorizationDeadline(SystemClock.elapsedRealtime())
             owner.attemptState.start()
             try { nativeVault.walletAction(3, credential) { outcome ->
                 if (biometricConfiguration !== owner || owner.settled.get()) {
@@ -2613,6 +2628,8 @@ open class MainActivity : FlutterActivity() {
                     }
                     owner.authorization.fill(0)
                     owner.authorization = token
+                    owner.authorizationDeadline = attemptDeadline
+                    scheduleBiometricAuthorizationExpiry(owner)
                     Result.success(null)
                 } catch (failure: Exception) {
                     Result.failure(failure)
@@ -2634,24 +2651,32 @@ open class MainActivity : FlutterActivity() {
             owner.credentialOverlay = null
             if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE)
                 latchBiometricCleanupFault()
-            if (outcome.isFailure || biometricConfiguration !== owner || !isForeground) {
+            if (outcome.isFailure || biometricConfiguration !== owner || !isForeground ||
+                !biometricAuthorizationIsFresh(owner)) {
                 settleBiometricConfiguration(owner, "cancelled")
             } else if (!owner.wasConfigured && !AndroidVaultBiometrics.isAvailable(this)) {
                 settleBiometricConfiguration(owner, "cancelled")
             } else {
                 val confirmation = WalletBiometricConfirmationOverlay(this, !owner.wasConfigured) { confirmed ->
                     owner.confirmationOverlay = null
-                    if (!confirmed || biometricConfiguration !== owner || !isForeground) {
+                    if (!confirmed || biometricConfiguration !== owner || !isForeground ||
+                        !biometricAuthorizationIsFresh(owner)) {
                         settleBiometricConfiguration(owner, "cancelled")
                     } else if (owner.wasConfigured) {
                         settleBiometricConfiguration(owner, "configured")
                     } else {
-                        val prompt = AndroidVaultBiometrics.enroll(this, owner.binding) { biometricOutcome ->
+                        val prompt = AndroidVaultBiometrics.enroll(this, owner.binding, current = {
+                            biometricConfiguration === owner && !owner.settled.get() && isForeground &&
+                                biometricAuthorizationIsFresh(owner)
+                        }) { biometricOutcome ->
                             owner.prompt = null
                             if (biometricOutcome == AndroidVaultBiometrics.Outcome.STORAGE)
                                 latchBiometricCleanupFault()
-                            if (biometricConfiguration !== owner || owner.settled.get() || !isForeground) {
+                            if (biometricConfiguration !== owner || owner.settled.get() || !isForeground ||
+                                !biometricAuthorizationIsFresh(owner)) {
                                 disableBiometricConfiguration(owner)
+                                if (biometricConfiguration === owner && !owner.settled.get())
+                                    settleBiometricConfiguration(owner, "cancelled")
                             } else settleBiometricConfiguration(owner,
                                 if (biometricOutcome == AndroidVaultBiometrics.Outcome.SUCCESS)
                                     "configured" else "cancelled")
@@ -2693,13 +2718,21 @@ open class MainActivity : FlutterActivity() {
     private fun settleBiometricConfiguration(owner: BiometricConfigurationOwner, status: String) {
         val readyStatus = owner.attemptState.settle(status) ?: return
         if (!owner.settled.compareAndSet(false, true)) return
+        val effectiveStatus = walletBiometricSettlementStatus(
+            readyStatus,
+            owner.authorizationDeadline,
+            SystemClock.elapsedRealtime(),
+        )
+        owner.authorizationExpiry?.let(accountHandler::removeCallbacks)
+        owner.authorizationExpiry = null
+        owner.authorizationDeadline = null
         val credential = owner.credentialOverlay.also { owner.credentialOverlay = null }
         val confirmation = owner.confirmationOverlay.also { owner.confirmationOverlay = null }
         val prompt = owner.prompt.also { owner.prompt = null }
         if (runCatching { prompt?.close() }.isFailure) latchBiometricCleanupFault()
         credential?.interrupt(VaultFailure(VaultFailureCode.CANCELLED))
         confirmation?.close()
-        if (readyStatus != "configured" && !owner.wasConfigured)
+        if (effectiveStatus != "configured" && !owner.wasConfigured)
             disableBiometricConfiguration(owner)
         val token = owner.authorization
         owner.authorization = ByteArray(0)
@@ -2711,7 +2744,7 @@ open class MainActivity : FlutterActivity() {
                     val current = biometricConfiguration === owner && isForeground && !owner.revoked
                     if (biometricConfiguration === owner) biometricConfiguration = null
                     if (released) {
-                        val configured = readyStatus == "configured" && current
+                        val configured = effectiveStatus == "configured" && current
                         val retireEnrollment = if (owner.wasConfigured) configured else !configured
                         if (retireEnrollment)
                             disableBiometricConfiguration(owner)
@@ -2747,6 +2780,25 @@ open class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
             latchBiometricCleanupFault()
         }
+    }
+
+    private fun biometricAuthorizationIsFresh(owner: BiometricConfigurationOwner): Boolean =
+        walletAuthorizationIsFresh(owner.authorizationDeadline, SystemClock.elapsedRealtime())
+
+    private fun scheduleBiometricAuthorizationExpiry(owner: BiometricConfigurationOwner) {
+        owner.authorizationExpiry?.let(accountHandler::removeCallbacks)
+        val deadline = owner.authorizationDeadline ?: return
+        val expiry = Runnable {
+            if (biometricConfiguration === owner && !owner.settled.get() &&
+                !walletAuthorizationIsFresh(deadline, SystemClock.elapsedRealtime())) {
+                settleBiometricConfiguration(owner, "cancelled")
+            }
+        }
+        owner.authorizationExpiry = expiry
+        accountHandler.postDelayed(
+            expiry,
+            (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0),
+        )
     }
 
     private fun latchBiometricCleanupFault() {

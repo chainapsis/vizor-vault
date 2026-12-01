@@ -181,6 +181,50 @@ class WalletCredentialTest {
         walletId.fill(0)
     }
 
+    @Test fun enrollmentExpiryDuringBindingRetiresTheExactMaterialBeforeCancellation() {
+        val walletId = ByteArray(16) { 23 }
+        val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, walletId.copyOf())
+        var current = true
+        var retiredWallet: ByteArray? = null
+        val pending = AndroidVaultBiometrics.PendingEnrollment(
+            null, WalletCredentialMethod.PASSWORD,
+            ByteArray(16) { 24 }, ByteArray(12), ByteArray(48),
+            writeBinding = { _, _, _, _ -> current = false },
+            cleanupMaterial = { _, owned -> retiredWallet = owned?.copyOf() },
+            blockCustody = { fail("Confirmed retirement must not block custody") },
+        )
+        try {
+            assertEquals(AndroidVaultBiometrics.Outcome.CANCELLED,
+                AndroidVaultBiometrics.completeEnrollment(binding, pending) { current })
+            assertTrue(retiredWallet!!.contentEquals(walletId))
+        } finally {
+            pending.close(); binding.close(); retiredWallet?.fill(0); walletId.fill(0)
+        }
+    }
+
+    @Test fun enrollmentExpiryWithUnconfirmedRetirementReportsStorageAndBlocksCustody() {
+        val gate = AndroidVaultStorageGate()
+        val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, ByteArray(16) { 25 })
+        var current = true
+        var retirementAttempted = false
+        val pending = AndroidVaultBiometrics.PendingEnrollment(
+            null, WalletCredentialMethod.PASSWORD,
+            ByteArray(16) { 26 }, ByteArray(12), ByteArray(48),
+            writeBinding = { _, _, _, _ -> current = false },
+            cleanupMaterial = { _, _ ->
+                retirementAttempted = true
+                throw java.io.IOException("Injected retirement failure")
+            },
+            blockCustody = gate::block,
+        )
+        try {
+            assertEquals(AndroidVaultBiometrics.Outcome.STORAGE,
+                AndroidVaultBiometrics.completeEnrollment(binding, pending) { current })
+            assertTrue(retirementAttempted)
+            assertTrue(gate.hasCleanupFault)
+        } finally { binding.close() }
+    }
+
     @Test fun storageOutcomeNeverAuthorizesCoordinatorCommit() {
         assertEquals(VaultFailureCode.STORAGE,
             biometricOutcomeFailure(AndroidVaultBiometrics.Outcome.STORAGE)?.code)
@@ -212,6 +256,22 @@ class WalletCredentialTest {
         assertNull(state.settle("cancelled"))
         assertEquals("cancelled", state.finish())
         assertEquals("configured", state.settle("configured"))
+    }
+
+    @Test fun biometricSettingsFreshnessKeepsTheOriginalNativeAuthorizationDeadline() {
+        val admittedAt = 4_000L
+        val deadline = walletAuthorizationDeadline(admittedAt)
+
+        assertEquals(admittedAt + 120_000L, deadline)
+        assertTrue(walletAuthorizationIsFresh(deadline, deadline - 1))
+        assertEquals("configured",
+            walletBiometricSettlementStatus("configured", deadline, deadline - 1))
+        assertFalse(walletAuthorizationIsFresh(deadline, deadline))
+        assertEquals("cancelled",
+            walletBiometricSettlementStatus("configured", deadline, deadline))
+        assertEquals("cancelled",
+            walletBiometricSettlementStatus("cancelled", deadline, admittedAt))
+        assertFalse(walletAuthorizationIsFresh(null, admittedAt))
     }
 
     @Test fun staleSuccessfulAuthorizationIsExactlyCancelledAndErased() {

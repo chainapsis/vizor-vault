@@ -235,8 +235,10 @@ internal object AndroidVaultBiometrics {
     fun enroll(
         activity: Activity,
         binding: WalletCredentialBinding,
+        current: () -> Boolean,
         completed: (Outcome) -> Unit,
     ): EnrollmentOperation? {
+        if (!current()) { completed(Outcome.CANCELLED); return null }
         try { disable(activity, binding.walletId) } catch (_: Exception) {
             completed(Outcome.STORAGE)
             return null
@@ -247,22 +249,30 @@ internal object AndroidVaultBiometrics {
                 completed(if (cleanup.isFailure) Outcome.STORAGE else outcome)
                 return@beginEnrollment
             }
-            val enrolled = try {
-                pending.bind(binding)
-                pending.commit()
-                Outcome.SUCCESS
-            } catch (failure: Exception) {
-                val cleanup = runCatching { pending.close() }
-                if (cleanup.isFailure ||
-                    (failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
-                    Outcome.STORAGE else Outcome.UNAVAILABLE
-            }
-            completed(enrolled)
+            completed(completeEnrollment(binding, pending, current))
         } } catch (failure: Exception) {
             completed(if ((failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
                 Outcome.STORAGE else Outcome.UNAVAILABLE)
             null
         }
+    }
+
+    internal fun completeEnrollment(
+        binding: WalletCredentialBinding,
+        pending: PendingEnrollment,
+        current: () -> Boolean,
+    ): Outcome = try {
+        if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
+        pending.bind(binding)
+        if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
+        pending.commit()
+        Outcome.SUCCESS
+    } catch (failure: Exception) {
+        val cleanup = runCatching { pending.close() }
+        if (cleanup.isFailure || (failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
+            Outcome.STORAGE
+        else if ((failure as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
+            Outcome.CANCELLED else Outcome.UNAVAILABLE
     }
 
     /**

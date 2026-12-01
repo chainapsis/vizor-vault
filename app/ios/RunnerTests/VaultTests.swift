@@ -2220,6 +2220,63 @@ final class VaultTests: XCTestCase {
     }
   }
 
+  func testBiometricSettingsKeepsTheSuccessfulCredentialAttemptsOriginalDeadline() throws {
+    var now: TimeInterval = 10
+    let lifetime = NativeBridge.WalletAuthorizationDeadline(now: { now })
+
+    lifetime.beginCredentialAttempt()
+    XCTAssertEqual(lifetime.successfulAttemptDeadline, 130)
+
+    // A mismatch may be retried; only the attempt that eventually succeeds is
+    // carried forward to confirmation and LocalAuthentication.
+    now = 40
+    lifetime.beginCredentialAttempt()
+    let successful = lifetime.successfulAttemptDeadline
+    XCTAssertEqual(successful, 160)
+
+    now = 159.999
+    XCTAssertTrue(lifetime.isCurrent(try XCTUnwrap(successful)))
+    now = 160
+    XCTAssertFalse(lifetime.isCurrent(try XCTUnwrap(successful)))
+  }
+
+  func testBiometricSettingsCloseRevokesTheOriginalAuthorization() throws {
+    let now: TimeInterval = 20
+    let lifetime = NativeBridge.WalletAuthorizationDeadline(now: { now })
+    lifetime.beginCredentialAttempt()
+    let deadline = try XCTUnwrap(lifetime.successfulAttemptDeadline)
+    XCTAssertTrue(lifetime.isCurrent(deadline))
+    lifetime.close()
+    XCTAssertFalse(lifetime.isCurrent(deadline))
+    XCTAssertNil(lifetime.successfulAttemptDeadline)
+  }
+
+  func testExpiredBiometricEnableRetiresExactIdentityBeforeReply() throws {
+    var bytes = Data([IOSWalletCredentialMethod.password.rawValue])
+    bytes.append(contentsOf: (48..<64).map(UInt8.init))
+    let identity = try bytes.withUnsafeBytes {
+      try IOSWalletCredentialIdentity($0.bindMemory(to: UInt8.self))
+    }
+    var retired: [IOSWalletCredentialIdentity] = []
+
+    let current = NativeBridge.settleExpiredBiometricEnable(
+      .success(()), identity: identity, current: true,
+      retire: { retired.append($0) })
+    XCTAssertNil(current.failure)
+    XCTAssertTrue(retired.isEmpty)
+
+    let expired = NativeBridge.settleExpiredBiometricEnable(
+      .success(()), identity: identity, current: false,
+      retire: { retired.append($0) })
+    XCTAssertEqual(expired.failure, .cancelled)
+    XCTAssertEqual(retired, [identity])
+
+    let cleanupFailed = NativeBridge.settleExpiredBiometricEnable(
+      .success(()), identity: identity, current: false,
+      retire: { _ in throw IOSVaultFailure.storage })
+    XCTAssertEqual(cleanupFailed.failure, .storage)
+  }
+
   func testWalletAttemptOwnershipTransferClosesOrFaultsTheExactLease() throws {
     func scope() throws -> (
       IOSVaultStorageGate, IOSVaultStorageGate.Owner, IOSVaultStorageGate.Use

@@ -215,6 +215,44 @@ struct IOSAppE2ERuntimeSnapshot {
 #endif
 
 final class NativeBridge {
+  /// Mirrors Rust's 120-second change authorization without extending it at
+  /// the confirmation alert or biometric prompt. Native starts slightly
+  /// earlier, immediately before the credential submission enters the store.
+  final class WalletAuthorizationDeadline {
+    static let duration: TimeInterval = 120
+
+    private let lock = NSLock()
+    private let now: () -> TimeInterval
+    private var candidate: TimeInterval?
+    private var terminal = false
+
+    init(now: @escaping () -> TimeInterval = IOSMonotonicClock.now) {
+      self.now = now
+    }
+
+    func beginCredentialAttempt() {
+      lock.lock(); defer { lock.unlock() }
+      guard !terminal else { return }
+      candidate = now() + Self.duration
+    }
+
+    var successfulAttemptDeadline: TimeInterval? {
+      lock.lock(); defer { lock.unlock() }
+      return terminal ? nil : candidate
+    }
+
+    func isCurrent(_ deadline: TimeInterval) -> Bool {
+      lock.lock(); defer { lock.unlock() }
+      return !terminal && now() < deadline
+    }
+
+    func close() {
+      lock.lock()
+      terminal = true
+      lock.unlock()
+    }
+  }
+
   static func handlesAppAppearanceMethod(_ method: String) -> Bool {
     method == "appAppearanceRead" || method == "appAppearanceWrite"
   }
@@ -250,6 +288,21 @@ final class NativeBridge {
     case .failure(let failure):
       return flutterError(
         code: failure.channelCode, message: "Biometric settings could not be changed.")
+    }
+  }
+
+  static func settleExpiredBiometricEnable(
+    _ configured: Result<Void, IOSVaultFailure>,
+    identity: IOSWalletCredentialIdentity,
+    current: Bool,
+    retire: (IOSWalletCredentialIdentity) throws -> Void
+  ) -> Result<Void, IOSVaultFailure> {
+    guard case .success = configured, !current else { return configured }
+    do {
+      try retire(identity)
+      return .failure(.cancelled)
+    } catch {
+      return .failure(.storage)
     }
   }
 
@@ -1062,6 +1115,7 @@ final class NativeBridge {
     requestId: String? = nil,
     walletName: String? = nil,
     from presenter: UIViewController,
+    credentialAttemptStarted: (() -> Void)? = nil,
     retainOwnershipWhen: ((IOSWalletAttemptResult) -> Bool)? = nil,
     completion: @escaping (
       Result<IOSWalletAttemptResult, IOSVaultFailure>,
@@ -1107,6 +1161,7 @@ final class NativeBridge {
       },
       attempt: { pin, current in
         guard use.isCurrent, current() else { throw IOSVaultFailure.cancelled }
+        credentialAttemptStarted?()
         return try store.perform(
           kind: kind, pin: pin,
           current: { use.isCurrent && current() })
@@ -2279,8 +2334,10 @@ final class NativeBridge {
       catch {
         result(Self.flutterError(code: "vault_storage", message: "The selected vault is unavailable.")); return
       }
+      let authorizationLifetime = WalletAuthorizationDeadline()
       beginWalletAttempt(
         kind: .oldPasscode, purpose: .authorize, from: presenter,
+        credentialAttemptStarted: authorizationLifetime.beginCredentialAttempt,
         retainOwnershipWhen: {
           $0.outcome == .ok && $0.continuation.count == 32
         }
@@ -2300,17 +2357,25 @@ final class NativeBridge {
         let finishSettings: (Any) -> Void = { reply in
           guard !settingsFinished else { return }
           settingsFinished = true
+          authorizationLifetime.close()
           settingsUse.close()
           settingsOwner.close()
           result(reply)
+        }
+        guard let authorizationDeadline = authorizationLifetime.successfulAttemptDeadline else {
+          finishSettings(["version": 1, "status": "cancelled"]); return
         }
         self.rustQueue.async {
           do {
             guard settingsUse.isCurrent else { throw IOSVaultFailure.cancelled }
             try self.multiWallet.releasePending(attempt.continuation)
+            guard authorizationLifetime.isCurrent(authorizationDeadline) else {
+              throw IOSVaultFailure.cancelled
+            }
             let enabled = try IOSVaultBiometrics.shared.isEnabled(identity)
             DispatchQueue.main.async {
               guard self.lifecycleGate.isCurrent(settingsTicket),
+                    authorizationLifetime.isCurrent(authorizationDeadline),
                     presenter.viewIfLoaded?.window != nil,
                     presenter.presentedViewController == nil else {
                 finishSettings(["version": 1, "status": "cancelled"]); return
@@ -2329,17 +2394,35 @@ final class NativeBridge {
               confirmation.addAction(UIAlertAction(
                 title: action, style: enabled ? .destructive : .default
               ) { _ in
+                guard authorizationLifetime.isCurrent(authorizationDeadline) else {
+                  finishSettings(["version": 1, "status": "cancelled"]); return
+                }
+                let settingsCurrent = {
+                  self.lifecycleGate.isCurrent(settingsTicket) &&
+                    authorizationLifetime.isCurrent(authorizationDeadline) &&
+                    settingsUse.isCurrent &&
+                    (try? self.multiWallet.selectedCredentialIdentity()) == identity
+                }
                 IOSVaultBiometrics.shared.configure(
                   identity, enable: !enabled,
-                  current: {
-                    self.lifecycleGate.isCurrent(settingsTicket) &&
-                      settingsUse.isCurrent &&
-                      (try? self.multiWallet.selectedCredentialIdentity()) == identity
-                  }
+                  current: settingsCurrent
                 ) { configured in
                   DispatchQueue.main.async {
-                    finishSettings(Self.biometricSettingsResponse(
-                      configured, settingsUse: settingsUse))
+                    guard !enabled, case .success = configured,
+                          !settingsCurrent() else {
+                      finishSettings(Self.biometricSettingsResponse(
+                        configured, settingsUse: settingsUse))
+                      return
+                    }
+                    self.rustQueue.async {
+                      let settled = Self.settleExpiredBiometricEnable(
+                        configured, identity: identity, current: false,
+                        retire: IOSVaultBiometrics.shared.retire)
+                      DispatchQueue.main.async {
+                        finishSettings(Self.biometricSettingsResponse(
+                          settled, settingsUse: settingsUse))
+                      }
+                    }
                   }
                 }
               })
