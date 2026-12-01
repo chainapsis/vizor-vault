@@ -75,8 +75,8 @@ zcash_script = { package = "zakura-zcash-script", version = "=0.0.1", default-fe
 zip32 = { version = "=0.2.1", default-features = false }
 # One-time IVK key ids for refund and one-time receive inputs. zakura-core/wallet-libraries; MIT OR Apache-2.0.
 one_time_ivk = { package = "zakura-one-time-ivk", version = "=0.0.1-rc5" }
-# Clears owned seed, key, signature and payload buffers on drop. RustCrypto; Apache-2.0 OR MIT.
-zeroize = "1"
+# Clears owned seed, key, signature and payload buffers on drop; 1.9.1 keeps Zeroizing Debug output opaque. RustCrypto; Apache-2.0 OR MIT.
+zeroize = "1.9.1"
 
 [dev-dependencies]
 # Property tests for multi-wallet storage, attempt budgets and request binding. MIT OR Apache-2.0.

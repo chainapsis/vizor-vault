@@ -24,8 +24,8 @@ vault-protocol = { path = "../vault-protocol" }
 serde = { version = "1", features = ["derive"] }
 # Writes and strictly re-validates review and display JSON. serde-rs; MIT OR Apache-2.0.
 serde_json = "1"
-# Clears owned secret and private buffers on drop. RustCrypto; Apache-2.0 OR MIT.
-zeroize = "1"
+# Clears owned secret and private buffers on drop; 1.9.1 keeps Zeroizing Debug output opaque. RustCrypto; Apache-2.0 OR MIT.
+zeroize = "1.9.1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 # JNI bindings for the Android native bridge entry points. jni-rs; MIT OR Apache-2.0.
