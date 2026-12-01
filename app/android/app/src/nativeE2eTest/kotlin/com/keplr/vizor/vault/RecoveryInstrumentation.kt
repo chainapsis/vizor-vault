@@ -6670,10 +6670,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val overlay = descendants(activity.window.decorView).filterIsInstance<WalletPasscodeOverlay>().single()
             val headings = descendants(overlay).filterIsInstance<TextView>()
                 .filter { it.isShown && it.isAccessibilityHeading }.map { it.text.toString() }.toSet()
-            check(headings == setOf(
-                activity.getString(R.string.native_retirement_title),
-                activity.getString(R.string.native_wallet_remove),
-            ))
+            check(headings == setOf("Enter this vault’s PIN"))
             check(descendants(overlay).filterIsInstance<TextView>().any {
                 it.text.toString() == activity.getString(R.string.native_wallet_remove_body, "Vault 1")
             })

@@ -678,9 +678,9 @@ class RecoveryInputPresentationTest {
             assertTrue(descendants(deletion).filterIsInstance<TextView>().any {
                 it.text == "This removes this vault from this phone."
             })
-            assertTrue(descendants(deletion).filterIsInstance<TextView>().any {
-                it.text == activity.getString(R.string.native_retirement_title)
-            })
+            val deletionHeadings = descendants(deletion).filterIsInstance<TextView>()
+                .filter { it.isShown && it.isAccessibilityHeading && it.text.isNotEmpty() }
+            assertEquals(listOf("Enter this vault’s PIN"), deletionHeadings.map { it.text.toString() })
             deletion.close()
             shadowOf(Looper.getMainLooper()).idle()
         } finally {
@@ -1475,6 +1475,13 @@ class RecoveryInputPresentationTest {
             val progress = overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
             assertEquals("Step 3 of 6: Back up", progress.contentDescription)
             assertEquals(0.08f, progress.fraction, 0.001f)
+            fun subtitle(copy: String) = descendants(overlay).filterIsInstance<TextView>()
+                .single { it.text.toString() == copy }
+            fun headerPosition(label: View) = IntArray(2).also(label::getLocationInWindow).toList() + label.width
+            val entryTitle = overlay.findViewById<TextView>(R.id.vault_native_recovery_title)
+            val entrySubtitle = subtitle("Enter your 24 words in order.")
+            val entryTitlePosition = headerPosition(entryTitle)
+            val entrySubtitlePosition = headerPosition(entrySubtitle)
             assertNoInputTimer(overlay)
             val ordinal = progress.stateDescription
             input.setText("zzzzzzzz")
@@ -1535,10 +1542,18 @@ class RecoveryInputPresentationTest {
             val title = overlay.findViewById<TextView>(R.id.vault_native_recovery_title)
             assertEquals("Check your 24 words", title.text.toString())
             assertTrue(title.isAccessibilityHeading)
+            val reviewSubtitle = subtitle("Compare with your paper, in order. Tap a word to fix it.")
+            assertEquals(entryTitlePosition, headerPosition(title))
+            assertEquals(entrySubtitlePosition, headerPosition(reviewSubtitle))
+            assertEquals(Gravity.CENTER, reviewSubtitle.gravity)
+            assertEquals(entrySubtitle.typeface, reviewSubtitle.typeface)
+            assertEquals(entrySubtitle.textSize, reviewSubtitle.textSize)
+            assertEquals(entrySubtitle.currentTextColor, reviewSubtitle.currentTextColor)
             val phraseCard = descendants(overlay).filterIsInstance<NativeSeedPhraseCard>().single()
-            val column = title.parent as ViewGroup
+            val titleSlot = title.parent as View
+            val column = titleSlot.parent as ViewGroup
             assertSame(column, phraseCard.parent)
-            assertTrue(column.indexOfChild(title) < column.indexOfChild(phraseCard))
+            assertTrue(column.indexOfChild(titleSlot) < column.indexOfChild(phraseCard))
             assertEquals(0, native.restores)
             descendants(overlay).filterIsInstance<NativeSecretWordCell>().first().performClick()
             val edit = descendants(overlay).filterIsInstance<EditText>().single()
