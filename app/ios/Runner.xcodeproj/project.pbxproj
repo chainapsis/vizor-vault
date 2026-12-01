@@ -12,6 +12,7 @@
 		C02120000000000100000002 /* ConnectionPathMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000002 /* ConnectionPathMonitorTests.swift */; };
 		7D4D57414C00000100000001 /* MultiWallet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000001 /* MultiWallet.swift */; };
 		7D4D57414C00000100000002 /* MultiWalletPinViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000002 /* MultiWalletPinViewController.swift */; };
+		7D42494F4D00000100000001 /* VaultBiometrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D42494F4D00000200000001 /* VaultBiometrics.swift */; };
 		7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000003 /* MultiWalletTests.swift */; };
 		7D5345414C00000100000092 /* QrAutoClosePreferenceTransactionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */; };
 		D2C0A1100000000100000001 /* NativeCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000001 /* NativeCopy.swift */; };
@@ -120,6 +121,7 @@
 		C02120000000000200000002 /* ConnectionPathMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitorTests.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000001 /* MultiWallet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWallet.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000002 /* MultiWalletPinViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWalletPinViewController.swift; sourceTree = "<group>"; };
+		7D42494F4D00000200000001 /* VaultBiometrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultBiometrics.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000003 /* MultiWalletTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWalletTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrAutoClosePreferenceTransactionTests.swift; sourceTree = "<group>"; };
 		D2C0A1100000000200000001 /* NativeCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCopy.swift; sourceTree = "<group>"; };
@@ -333,6 +335,7 @@
 				A52500000000000200000001 /* ScanPreviewPresentation.swift */,
 				7D4D57414C00000200000001 /* MultiWallet.swift */,
 				7D4D57414C00000200000002 /* MultiWalletPinViewController.swift */,
+				7D42494F4D00000200000001 /* VaultBiometrics.swift */,
 				7D5345414C00000200000003 /* VaultStore.swift */,
 				7D5345414C00000200000043 /* SharedSpendCoordinator.swift */,
 				7D5345414C00000200000025 /* VaultExpectation.swift */,
@@ -643,6 +646,7 @@
 				A52500000000000100000001 /* ScanPreviewPresentation.swift in Sources */,
 				7D4D57414C00000100000001 /* MultiWallet.swift in Sources */,
 				7D4D57414C00000100000002 /* MultiWalletPinViewController.swift in Sources */,
+				7D42494F4D00000100000001 /* VaultBiometrics.swift in Sources */,
 				7D5345414C00000100000003 /* VaultStore.swift in Sources */,
 				7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */,
 				7D5345414C00000100000025 /* VaultExpectation.swift in Sources */,
@@ -997,6 +1001,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "$(VAULT_E2E_ENTITLEMENTS_$(VAULT_APP_TEST_CONDITIONS))";
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
@@ -1016,6 +1021,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(VAULT_APP_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				VAULT_APP_BUNDLE_IDENTIFIER = com.keplr.vizor.vault;
+				VAULT_E2E_ENTITLEMENTS_VAULT_APP_E2E = AppE2E/RunnerAppE2E.entitlements;
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG $(VAULT_APP_TEST_CONDITIONS)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";

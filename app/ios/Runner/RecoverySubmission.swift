@@ -49,7 +49,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   }
 
   private let authorizePIN: ((IOSWalletPIN, @escaping () -> Bool) throws -> IOSWalletAttemptResult)?
-  private let commitAuthorized: ((Data, IOSVaultAnswers, VaultNativeToken, @escaping () -> Bool) throws -> IOSWalletAttemptResult)?
+  private let commitAuthorized: ((Data, IOSVaultAnswers, VaultNativeToken,
+    IOSVaultBiometrics.PendingEnrollment?, @escaping () -> Bool) throws -> IOSWalletAttemptResult)?
   private var setupReady: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var authorization: Data?
   private let storageOwner: IOSVaultStorageGate.Owner
@@ -61,6 +62,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   ) throws -> IOSWalletAttemptResult
   private let cleanupLock: () throws -> Void
   private let abortDraft: (VaultNativeToken) -> UInt32
+  private let retireBiometricEnrollment: (IOSWalletCredentialIdentity) throws -> Void
   private let lifetime = Lifetime()
   private var use: IOSVaultStorageGate.Use?
   private var proof: IOSVaultAnswers?
@@ -75,7 +77,11 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var started = false
   private var running = false
   private var closed = false
+  private var cleanupResult: Result<Void, IOSVaultFailure>?
   private var deferredPINFailure: IOSVaultFailure?
+  private var pendingBiometricEnrollment: IOSVaultBiometrics.PendingEnrollment?
+  private var stagedBiometricIdentity: IOSWalletCredentialIdentity?
+  private var setupWantsBiometrics = false
 
   init(
     store: IOSMultiWalletStore,
@@ -86,10 +92,11 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     authorizePIN = { pin, current in
       try store.authorizeDraftPIN(pin, interactiveSetup: true, current: current)
     }
-    commitAuthorized = { authorization, proof, token, current in
+    commitAuthorized = { authorization, proof, token, enrollment, current in
       try store.commitAuthorizedDraft(
         authorization: authorization, draftToken: token, answers: proof,
-        metadata: proof.additionMetadata, current: current)
+        metadata: proof.additionMetadata, biometricEnrollment: enrollment,
+        current: current)
     }
     self.storageOwner = storageOwner
     self.worker = worker
@@ -98,6 +105,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     addDraft = { _, _, _, _ in throw IOSVaultFailure.invalidInput }
     cleanupLock = { try store.lockUntilSettled() }
     abortDraft = vault_custody_abort
+    retireBiometricEnrollment = { try IOSVaultBiometrics.shared.retire($0) }
   }
 
   #if DEBUG
@@ -110,7 +118,11 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       IOSWalletPIN, IOSVaultAnswers, VaultNativeToken, @escaping () -> Bool
     ) throws -> IOSWalletAttemptResult,
     cleanupLock: @escaping () throws -> Void,
-    abortDraft: @escaping (VaultNativeToken) -> UInt32 = { _ in 0 }
+    abortDraft: @escaping (VaultNativeToken) -> UInt32 = { _ in 0 },
+    stagedBiometricIdentity: IOSWalletCredentialIdentity? = nil,
+    retireBiometricEnrollment: @escaping (
+      IOSWalletCredentialIdentity
+    ) throws -> Void = { try IOSVaultBiometrics.shared.retire($0) }
   ) {
     authorizePIN = nil
     commitAuthorized = nil
@@ -121,6 +133,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     self.addDraft = addDraft
     self.cleanupLock = cleanupLock
     self.abortDraft = abortDraft
+    self.stagedBiometricIdentity = stagedBiometricIdentity
+    self.retireBiometricEnrollment = retireBiometricEnrollment
   }
   #endif
 
@@ -177,11 +191,16 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       worker.async {
         let result: Result<Void, IOSVaultFailure>
         do {
-          let value = try commitAuthorized(authorization, proof, token) {
+          let value = try commitAuthorized(
+            authorization, proof, token, self.pendingBiometricEnrollment
+          ) {
             self.lifetime.isCurrent && self.use?.isCurrent == true &&
               IOSMonotonicClock.now() < deadline
           }
-          if value.outcome == .ok { result = .success(()) }
+          if value.outcome == .ok {
+            self.stagedBiometricIdentity = value.credentialIdentity
+            result = .success(())
+          }
           else { result = .failure(IOSMultiWalletStore.failure(for: value.outcome)) }
         } catch IOSWalletDraftAdditionError.retryablePrecommitStorage {
           result = .failure(.unavailable)
@@ -235,7 +254,15 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           self.waitingForPasscodeResume = true
           self.passcodeBackHandler?()
         case .failure(let failure): self.finish(.failure(failure))
-        case .success(let pin): self.firstPIN = pin; self.presentConfirmation()
+        case .success(let pin):
+          guard let activeController = self.pinController else {
+            pin.erase()
+            self.finish(.failure(.cancelled))
+            return
+          }
+          self.setupWantsBiometrics = activeController.setupWantsBiometrics
+          if pin.method == .password { self.runAvailabilityCheck(pin: pin) }
+          else { self.firstPIN = pin; self.presentConfirmation() }
         }
       }
       pinController = controller
@@ -247,7 +274,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     guard lifetime.isCurrent, let firstPIN else { finish(.failure(.cancelled)); return }
     do {
       let controller = try presentPINPhase(
-        .confirm, .none,
+        .confirm, .none, credentialMethod: firstPIN.method,
         phaseBackAction: { [weak self] in
           guard let self, self.lifetime.isCurrent, !self.running else { return }
           self.firstPIN?.erase()
@@ -324,39 +351,87 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       presentSetPIN(feedback: .delayed(milliseconds: result.delayMilliseconds))
     case .ok:
       guard result.continuation.count == 32, result.continuation.contains(where: { $0 != 0 }),
-            let pinController, let ready = setupReady else {
+            let ready = setupReady else {
         finish(.failure(.storage)); return
       }
       authorization = result.continuation
-      pinController.finishPresentation(revealing: false)
-      pinController.dismiss(animated: false) {
-        self.pinController = nil
-        guard self.lifetime.isCurrent, !self.closed else { return }
-        self.setupReady = nil
-        ready(.success(()))
-      }
+      if setupWantsBiometrics { presentBiometricChoice(ready: ready) }
+      else { finishBiometricChoice(ready: ready) }
     default:
       finish(.failure(IOSMultiWalletStore.failure(for: result.outcome)))
+    }
+  }
+
+  private func presentBiometricChoice(
+    ready: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    guard let pinController, lifetime.isCurrent, !closed else {
+      finish(.failure(.cancelled)); return
+    }
+    pinController.presentSetupBiometricChoice(
+      use: { [weak self] in
+      guard let self else { return }
+      IOSVaultBiometrics.shared.prepareEnrollment(
+        current: { self.lifetime.isCurrent && !self.closed }
+      ) { result in
+        DispatchQueue.main.async {
+          switch result {
+          case .success(let enrollment):
+            self.pendingBiometricEnrollment = enrollment
+            self.finishBiometricChoice(ready: ready)
+          case .failure:
+            self.presentBiometricFailure(ready: ready)
+          }
+        }
+      }
+      },
+      notNow: { [weak self] in self?.finishBiometricChoice(ready: ready) })
+  }
+
+  private func presentBiometricFailure(
+    ready: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    guard let pinController, lifetime.isCurrent, !closed else {
+      finish(.failure(.cancelled)); return
+    }
+    pinController.showSetupBiometricFailure()
+  }
+
+  private func finishBiometricChoice(
+    ready: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    guard let pinController, lifetime.isCurrent, !closed else {
+      finish(.failure(.cancelled)); return
+    }
+    pinController.finishPresentation(revealing: false)
+    pinController.dismiss(animated: false) {
+      self.pinController = nil
+      guard self.lifetime.isCurrent, !self.closed else { return }
+      self.setupReady = nil
+      ready(.success(()))
     }
   }
 
   private func presentPINPhase(
     _ purpose: IOSWalletPINPurpose,
     _ feedback: IOSWalletPINFeedback,
+    credentialMethod: IOSWalletCredentialMethod = .pin,
     phaseBackAction: (() -> Void)? = nil,
     completion: @escaping IOSWalletPINViewController.Completion
   ) throws -> IOSWalletPINViewController {
     if let pinController {
       pinController.replace(
         purpose: purpose, feedback: feedback,
-        phaseBackAction: phaseBackAction, completion: completion)
+        phaseBackAction: phaseBackAction, credentialMethod: credentialMethod,
+        completion: completion)
       return pinController
     }
     let controller = try presentPIN(purpose, feedback, completion)
     if phaseBackAction != nil {
       controller.replace(
         purpose: purpose, feedback: feedback,
-        phaseBackAction: phaseBackAction, completion: completion)
+        phaseBackAction: phaseBackAction, credentialMethod: credentialMethod,
+        completion: completion)
     }
     return controller
   }
@@ -415,8 +490,9 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
 
   func cancelRecovery(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     precondition(Thread.isMainThread)
-    if closed { completion(.success(())); return }
+    if let cleanupResult { completion(cleanupResult); return }
     cleanupWaiters.append(completion)
+    if closed { return }
     lifetime.revoke()
     pinController?.interrupt()
     if !running { finish(.failure(.cancelled)) }
@@ -449,17 +525,18 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     var token = token
     self.token = nil
     let consumed = consumed
+    let stagedBiometricIdentity = stagedBiometricIdentity
+    self.stagedBiometricIdentity = nil
+    pendingBiometricEnrollment = nil
     let use = use
     self.use = nil
     authorization = nil
     let callback = terminal ?? setupReady
     terminal = nil
     setupReady = nil
-    let waiters = cleanupWaiters
-    cleanupWaiters.removeAll()
     pinController?.finishPresentation(revealing: false)
     pinController = nil
-    worker.async { [cleanupLock, abortDraft] in
+    worker.async { [self, cleanupLock, abortDraft] in
       var cleanupOK = true
       if !consumed, let current = token {
         let status = abortDraft(current)
@@ -467,13 +544,26 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       }
       if case .failure = result {
         do { try cleanupLock() } catch { cleanupOK = false }
+        if let stagedBiometricIdentity {
+          do { try retireBiometricEnrollment(stagedBiometricIdentity) }
+          catch { cleanupOK = false }
+        }
       }
       withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
       DispatchQueue.main.async {
-        if cleanupOK { use?.close() } else { use?.block(); use?.close() }
-        let final: Result<Void, IOSVaultFailure> = cleanupOK ? result : .failure(.storage)
+        let storageFailed: Bool
+        if case .failure(.storage) = result { storageFailed = true }
+        else { storageFailed = !cleanupOK }
+        if storageFailed { use?.block() }
+        use?.close()
+        let final: Result<Void, IOSVaultFailure> = storageFailed ? .failure(.storage) : result
+        let cleanupResult: Result<Void, IOSVaultFailure> = storageFailed
+          ? .failure(.storage) : .success(())
+        self.cleanupResult = cleanupResult
+        let waiters = self.cleanupWaiters
+        self.cleanupWaiters.removeAll()
         callback?(final)
-        waiters.forEach { $0(cleanupOK ? .success(()) : .failure(.storage)) }
+        waiters.forEach { $0(cleanupResult) }
       }
     }
   }

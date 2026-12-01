@@ -241,7 +241,7 @@ def build_command(simulator, build):
         "xcodebuild", "-workspace", "app/ios/Runner.xcworkspace", "-scheme", "RunnerAppE2E",
         "-configuration", "Debug", "-sdk", "iphonesimulator",
         "-destination", f"platform=iOS Simulator,id={simulator}", "-derivedDataPath", str(build),
-        "CODE_SIGNING_ALLOWED=NO", "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
+        "CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-", "VAULT_APP_TEST_CONDITIONS=VAULT_APP_E2E",
         f"VAULT_APP_BUNDLE_IDENTIFIER={PACKAGE}", f"VAULT_E2E_FIXTURE_NETWORK={TESTNET_FIXTURE_NETWORK}",
         "VAULT_NATIVE_PRODUCER_CORPUS=source-parts",
         "-parallel-testing-enabled", "NO",
