@@ -689,6 +689,77 @@ private final class RetirementTestPresenter: UIViewController {
 }
 
 final class VaultTests: XCTestCase {
+  func testBiometricPolicyAvailabilityClassifiesOnlyKnownNonStorageFailures() {
+    func error(_ code: LAError.Code, domain: String = LAError.errorDomain) -> NSError {
+      NSError(domain: domain, code: code.rawValue)
+    }
+
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+      error(.biometryNotEnrolled), current: true), .retireEnrollment)
+    for code: LAError.Code in [.appCancel, .systemCancel, .userCancel, .authenticationFailed] {
+      XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+        error(code), current: true), .cancelled)
+    }
+    for code: LAError.Code in [.biometryLockout, .notInteractive] {
+      XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+        error(code), current: true), .unavailable)
+    }
+    for code: LAError.Code in [.biometryNotAvailable, .passcodeNotSet, .invalidContext] {
+      XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+        error(code), current: true), .storage)
+    }
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+      error(.biometryNotEnrolled, domain: "unexpected"), current: true), .storage)
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(nil, current: true), .storage)
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+      error(.invalidContext), current: false), .cancelled)
+
+    for code: LAError.Code in [.appCancel, .systemCancel, .userCancel, .authenticationFailed] {
+      XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+        error(code), current: true), .cancelled)
+    }
+    for code: LAError.Code in [
+      .biometryNotEnrolled, .biometryNotAvailable, .passcodeNotSet,
+      .biometryLockout, .notInteractive,
+    ] {
+      XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+        error(code), current: true), .unavailable)
+    }
+    XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+      error(.invalidContext), current: true), .storage)
+    XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+      error(.biometryNotEnrolled, domain: "unexpected"), current: true), .storage)
+    XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+      nil, current: true), .storage)
+    XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+      error(.invalidContext), current: false), .cancelled)
+  }
+
+  func testMissingBiometricPolicyDomainStateBlocksTheExactStorageOwner() throws {
+    let failure: IOSVaultFailure
+    do {
+      _ = try IOSVaultBiometrics.validatedPolicyDomainState(nil)
+      XCTFail("Missing policy domain state was accepted")
+      return
+    } catch {
+      failure = try XCTUnwrap(error as? IOSVaultFailure)
+    }
+    XCTAssertEqual(failure, .storage)
+    XCTAssertThrowsError(try IOSVaultBiometrics.validatedPolicyDomainState(Data())) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    let use = try owner.acquireUse()
+    XCTAssertNil(NativeBridge.settleWalletAttemptOwnership(
+      .failure(failure), owner: owner, use: use, retainOwnershipWhen: nil))
+    XCTAssertTrue(gate.hasCleanupFault)
+    XCTAssertThrowsError(try gate.reserveOwner()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+  }
+
   private func walletAdditionMetadata(origin: UInt8) throws -> Data {
     try IOSWalletAdditionMetadata(
       origin: origin, setupMonth: "2026-11", walletStart: .none).bytes

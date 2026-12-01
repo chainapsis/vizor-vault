@@ -362,6 +362,7 @@ class VaultCoordinatorTest {
         val passcodePresenter = TestWalletPasscodePresenter()
         val biometricPresenter = TestWalletBiometricPresenter()
         var walletCredentialAction: VaultCredentialAction? = null
+        var walletCredentialActionFactory: ((Int, ByteArray, ByteArray) -> VaultProtectedRead)? = null
         val admission = AndroidRustAdmission()
         val cameras = CameraAdmissionRegistry()
         var retryableCreationFailures = 0
@@ -429,7 +430,8 @@ class VaultCoordinatorTest {
                         kind: Int,
                         passcode: ByteArray,
                         authorization: ByteArray,
-                    ): VaultProtectedRead = walletCredentialAction
+                    ): VaultProtectedRead = walletCredentialActionFactory?.invoke(kind, passcode, authorization)
+                        ?: walletCredentialAction
                         ?: base.prepareWalletAction(kind, passcode, authorization)
                 }
             },
@@ -538,6 +540,86 @@ class VaultCoordinatorTest {
         assertEquals(0, commits)
         assertTrue(f.storageGate.hasCleanupFault)
         assertEquals(VaultFailureCode.STORAGE, f.failure())
+    }
+
+    @Test fun passcodeChangeExpiryAfterPreparationCancelsExactAuthorizationWithoutCommit() {
+        val f = fixture()
+        val deadline = f.scheduler.now() + 50
+        val authorization = ByteArray(32) { 6 }
+        var commits = 0
+        var closes = 0
+        var attemptCloses = 0
+        var ownedAuthorization: ByteArray? = null
+        f.walletCredentialActionFactory = { kind, _, owned ->
+            assertEquals(4, kind)
+            ownedAuthorization = owned
+            object : VaultCredentialAction {
+                override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                override fun prepareFirstFactor(
+                    authenticated: Cipher?,
+                    lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket,
+                ): VaultCredentialAttempt {
+                    lifetime.requireActive(ticket)
+                    f.scheduler.clock = deadline
+                    return object : VaultCredentialAttempt {
+                        override val binding: WalletCredentialBinding? = null
+                        override fun commit(
+                            lifetime: AndroidVaultLifetime,
+                            ticket: AndroidVaultLifetime.Ticket,
+                        ): ByteArray {
+                            commits++
+                            return ByteArray(0)
+                        }
+                        override fun close() { attemptCloses++ }
+                    }
+                }
+                override fun finish(
+                    authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket,
+                ): ByteArray = error("Credential action must use its prepared attempt")
+                override fun close() {
+                    closes++
+                    owned.fill(0)
+                }
+            }
+        }
+
+        assertTrue(f.coordinator.walletAction(
+            4, "Replacement1!".encodeToByteArray(), authorization, deadline = deadline,
+        ) { f.results.add(it) })
+        f.scheduler.drain()
+
+        assertEquals(VaultFailureCode.EXPIRED, f.failure())
+        assertEquals(0, commits)
+        assertEquals(1, closes)
+        assertEquals(1, attemptCloses)
+        assertTrue(checkNotNull(ownedAuthorization).all { it == 0.toByte() })
+        assertTrue(authorization.all { it == 6.toByte() })
+    }
+
+    @Test fun expiredPasscodeChangeDeadlineIsRejectedBeforeCustodyAdmission() {
+        val f = fixture()
+        var prepares = 0
+        f.walletCredentialActionFactory = { _, _, _ ->
+            prepares++
+            error("Expired authorization must not prepare custody")
+        }
+
+        assertFalse(f.coordinator.walletAction(
+            4, "Replacement1!".encodeToByteArray(), ByteArray(32) { 7 },
+        ) { f.results.add(it) })
+        assertEquals(VaultFailureCode.INVALID_INPUT, f.failure())
+        f.results.clear()
+
+        assertFalse(f.coordinator.walletAction(
+            4, "Replacement1!".encodeToByteArray(), ByteArray(32) { 7 },
+            deadline = f.scheduler.now(),
+        ) { f.results.add(it) })
+
+        assertEquals(VaultFailureCode.EXPIRED, f.failure())
+        assertEquals(0, prepares)
+        assertTrue(f.owner.isCurrent)
     }
 
     @Test fun rejectedSetupReportsStorageWhenStagedBiometricCleanupIsUnconfirmed() {

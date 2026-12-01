@@ -7,8 +7,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.nio.ByteBuffer
+import java.security.KeyStoreException
+import javax.crypto.AEADBadTagException
 
 class WalletCredentialTest {
+    @Test fun missingBiometricCipherCannotAuthorizeThePreparedAction() {
+        assertEquals(AndroidVaultBiometrics.Outcome.STORAGE,
+            AndroidVaultBiometrics.authenticationResult(AndroidVaultBiometrics.Outcome.SUCCESS, false))
+        assertEquals(AndroidVaultBiometrics.Outcome.SUCCESS,
+            AndroidVaultBiometrics.authenticationResult(AndroidVaultBiometrics.Outcome.SUCCESS, true))
+        assertEquals(AndroidVaultBiometrics.Outcome.CANCELLED,
+            AndroidVaultBiometrics.authenticationResult(AndroidVaultBiometrics.Outcome.CANCELLED, false))
+    }
+
+    @Test fun unclassifiedProviderAndAuthenticationTagFailuresCannotRetireTheFactor() {
+        for (failure in listOf(KeyStoreException("Injected provider failure"), AEADBadTagException())) {
+            assertEquals(AndroidVaultBiometrics.Outcome.STORAGE,
+                AndroidVaultBiometrics.providerFailure(failure))
+        }
+    }
+
     private fun storageFailure(body: () -> Unit) {
         try {
             body()

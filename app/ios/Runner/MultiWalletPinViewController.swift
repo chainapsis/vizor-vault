@@ -2042,12 +2042,14 @@ final class IOSWalletPasscodeChangeFlow {
   private let newAttempt: Attempt
   private let release: (Data) throws -> Void
   private let oldMethod: IOSWalletCredentialMethod
+  private let monotonicNow: () -> TimeInterval
   private let lock = NSLock()
   private var generation: UInt64 = 1
   private var running = false
   private var closed = false
   private var firstNewPIN: IOSWalletPIN?
   private var authorization = Data()
+  private var authorizationDeadline: TimeInterval?
   private weak var controller: IOSWalletPINViewController?
   private var terminal: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var cleanupWaiters: [() -> Void] = []
@@ -2058,10 +2060,12 @@ final class IOSWalletPasscodeChangeFlow {
     store: IOSMultiWalletStore,
     oldMethod: IOSWalletCredentialMethod = .pin,
     worker: DispatchQueue,
+    monotonicNow: @escaping () -> TimeInterval = IOSMonotonicClock.now,
     presenter: @escaping Presenter
   ) {
     self.worker = worker
     self.oldMethod = oldMethod
+    self.monotonicNow = monotonicNow
     self.presenter = presenter
     oldAttempt = { pin, _, current in
       try store.perform(kind: .oldPasscode, pin: pin, current: current)
@@ -2077,12 +2081,14 @@ final class IOSWalletPasscodeChangeFlow {
   #if DEBUG
   init(
     worker: DispatchQueue,
+    monotonicNow: @escaping () -> TimeInterval = IOSMonotonicClock.now,
     presenter: @escaping Presenter,
     oldAttempt: @escaping Attempt,
     newAttempt: @escaping Attempt,
     release: @escaping (Data) throws -> Void
   ) {
     self.worker = worker; self.presenter = presenter
+    self.monotonicNow = monotonicNow
     self.oldMethod = .pin
     self.oldAttempt = oldAttempt; self.newAttempt = newAttempt; self.release = release
   }
@@ -2152,30 +2158,34 @@ final class IOSWalletPasscodeChangeFlow {
   private func receivedOldPIN(_ result: Result<IOSWalletPIN, IOSVaultFailure>) {
     switch result {
     case .failure(let failure): cancelFromPresentedPIN(failure)
-    case .success(let pin): run(
-      pin, authorization: Data(), attempt: oldAttempt, commitsChange: false
-    ) { [weak self] result in
-      guard let self else { return }
-      switch result {
-      case .success(let value) where value.outcome == .ok && value.continuation.count == 32:
-        self.authorization = value.continuation
-        self.presentNewPIN()
-      case .success(let value) where value.outcome == .mismatch:
-        self.present(
-          .unlock,
-          feedback: value.delayMilliseconds > 0
-            ? .delayed(milliseconds: value.delayMilliseconds) : .mismatch,
-          credentialMethod: self.oldMethod,
-          handler: self.receivedOldPIN)
-      case .success(let value) where value.outcome == .delayed:
-        self.present(
-          .unlock, feedback: .delayed(milliseconds: value.delayMilliseconds), credentialMethod: self.oldMethod,
-          handler: self.receivedOldPIN)
-      case .success(let value):
-        self.cleanupAndFinish(.failure(IOSMultiWalletStore.failure(for: value.outcome)))
-      case .failure(let failure): self.cleanupAndFinish(.failure(failure))
+    case .success(let pin):
+      let candidateDeadline = monotonicNow() + 120
+      run(
+        pin, authorization: Data(), deadline: candidateDeadline,
+        attempt: oldAttempt, commitsChange: false
+      ) { [weak self] result in
+        guard let self else { return }
+        switch result {
+        case .success(let value) where value.outcome == .ok && value.continuation.count == 32:
+          self.authorization = value.continuation
+          self.authorizationDeadline = candidateDeadline
+          self.presentNewPIN()
+        case .success(let value) where value.outcome == .mismatch:
+          self.present(
+            .unlock,
+            feedback: value.delayMilliseconds > 0
+              ? .delayed(milliseconds: value.delayMilliseconds) : .mismatch,
+            credentialMethod: self.oldMethod,
+            handler: self.receivedOldPIN)
+        case .success(let value) where value.outcome == .delayed:
+          self.present(
+            .unlock, feedback: .delayed(milliseconds: value.delayMilliseconds),
+            credentialMethod: self.oldMethod, handler: self.receivedOldPIN)
+        case .success(let value):
+          self.cleanupAndFinish(.failure(IOSMultiWalletStore.failure(for: value.outcome)))
+        case .failure(let failure): self.cleanupAndFinish(.failure(failure))
+        }
       }
-    }
     }
   }
 
@@ -2214,11 +2224,13 @@ final class IOSWalletPasscodeChangeFlow {
         self.firstNewPIN = nil
         self.run(
           firstNewPIN, authorization: self.authorization,
+          deadline: self.authorizationDeadline,
           attempt: self.newAttempt, commitsChange: true
         ) { result in
           switch result {
           case .success(let value) where value.outcome == .ok:
             self.authorization.removeAll(keepingCapacity: false)
+            self.authorizationDeadline = nil
             self.cleanupAndFinish(.success(()))
           case .success(let value) where value.outcome == .duplicate && value.continuation.count == 32:
             self.authorization = value.continuation
@@ -2237,6 +2249,7 @@ final class IOSWalletPasscodeChangeFlow {
   private func run(
     _ pin: IOSWalletPIN,
     authorization: Data,
+    deadline: TimeInterval?,
     attempt: @escaping Attempt,
     commitsChange: Bool,
     completion: @escaping (Result<IOSWalletAttemptResult, IOSVaultFailure>) -> Void
@@ -2249,17 +2262,22 @@ final class IOSWalletPasscodeChangeFlow {
     worker.async { [weak self] in
       guard let self else { pin.erase(); return }
       let result: Result<IOSWalletAttemptResult, IOSVaultFailure>
-      do { result = .success(try attempt(pin, authorization) { self.isCurrent(ticket) }) }
+      let current = {
+        self.isCurrent(ticket) && deadline.map { self.monotonicNow() < $0 } == true
+      }
+      do { result = .success(try attempt(pin, authorization, current)) }
       catch { result = .failure((error as? IOSVaultFailure) ?? .storage) }
       pin.erase()
       DispatchQueue.main.async {
         self.lock.lock(); self.running = false
-        let current = !self.closed && self.generation == ticket
+        let current = !self.closed && self.generation == ticket &&
+          (deadline.map { self.monotonicNow() < $0 } == true)
         self.lock.unlock()
         if current { completion(result) }
         else if case .success(let value) = result,
                 value.outcome == .ok, commitsChange {
           self.authorization.removeAll(keepingCapacity: false)
+          self.authorizationDeadline = nil
           self.cleanupAndFinish(.success(()))
         } else if case .success(let value) = result,
                   value.outcome == .ok {
@@ -2307,6 +2325,7 @@ final class IOSWalletPasscodeChangeFlow {
     let resultWaiters = cancellationResultWaiters
     cancellationResultWaiters.removeAll()
     let token = authorization; authorization.removeAll(keepingCapacity: false)
+    authorizationDeadline = nil
     lock.unlock()
     firstNewPIN?.erase(); firstNewPIN = nil
     controller?.finishPresentation()

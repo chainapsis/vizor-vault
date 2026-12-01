@@ -911,13 +911,25 @@ internal class AndroidVaultCoordinator(
         passcode: ByteArray,
         authorization: ByteArray = ByteArray(0),
         concealExpired: () -> Unit = {},
+        deadline: Long? = null,
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         scheduler.requireMain()
-        if(kind !in setOf(1,3,4,5) || walletCredentialMethod(passcode)==null){
+        if(kind !in setOf(1,3,4,5) || walletCredentialMethod(passcode)==null || kind == 4 && deadline == null){
             completion(Result.failure(VaultFailure(VaultFailureCode.INVALID_INPUT)));return false
         }
-        return start(Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf(),concealExpired),completion)
+        val now = scheduler.now()
+        if (deadline != null && (deadline <= now || deadline - now > 120_000)) {
+            completion(Result.failure(VaultFailure(
+                if (deadline <= now) VaultFailureCode.EXPIRED else VaultFailureCode.INVALID_INPUT
+            )))
+            return false
+        }
+        return start(
+            Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf(),concealExpired),
+            completion,
+            deadline = deadline ?: now + 120_000,
+        )
     }
 
     fun viewingInventoryFailure(): VaultFailureCode? =
@@ -1937,11 +1949,11 @@ internal class AndroidVaultCoordinator(
                     result.getOrNull()?.let { closeLater(it, current.reservation.owner) }
                     return@main
                 }
+                result.getOrNull()?.let(current.credentialAttempt::set)
                 val failure = activeFailure(current.ticket)
                     ?: result.exceptionOrNull()?.let(::stableFailure)
                 if (failure != null) { retire(current, failure); return@main }
                 val attempt = result.getOrThrow()
-                current.credentialAttempt.set(attempt)
                 val binding = attempt.binding
                 if (binding == null || !biometricPresenter.isConfigured(binding)) {
                     commitCredentialAction(current, attempt)

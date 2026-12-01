@@ -859,6 +859,7 @@ internal class AndroidMultiWalletStore(
                                             authorized.use {
                                                 if (authorized.outcome != 0) throw walletRefusal(authorized)
                                                 acknowledged = true
+                                                if (binding == null) rejectMissingCredentialIdentity()
                                                 grant = authorized.token.copyOf()
                                             }
                                             lifetime.requireActive(ticket)
@@ -1323,6 +1324,7 @@ internal class AndroidMultiWalletStore(
                     ): ByteArray {
                         if (!terminal.compareAndSet(false, true)) throw VaultFailure(VaultFailureCode.CANCELLED)
                         var documentChanged = false
+                        var missingIdentity = false
                         try {
                             val changesDocument = !document.contentEquals(settledCheckpoint.document)
                             if (kind == 5 && changesDocument && binding == null)
@@ -1342,11 +1344,19 @@ internal class AndroidMultiWalletStore(
                             val result = acknowledge(token, stored, lifetime, ticket)
                             result.use {
                                 if (documentChanged && result.outcome != 0) throw VaultFailure(VaultFailureCode.STORAGE)
+                                if (result.outcome == 0 && kind != 4 && binding == null) {
+                                    missingIdentity = true
+                                    throw VaultFailure(VaultFailureCode.STORAGE)
+                                }
                                 val output = ByteBuffer.allocate(44).putInt(result.outcome).putLong(result.waitMs)
                                     .put(result.token).array()
                                 return output
                             }
                         } catch (error: Exception) {
+                            if (missingIdentity) {
+                                if (documentChanged) files.latchUncertainty()
+                                rejectMissingCredentialIdentity()
+                            }
                             if (documentChanged) {
                                 files.latchUncertainty(); wallet.lock()
                                 throw VaultFailure(VaultFailureCode.STORAGE)
@@ -1371,6 +1381,13 @@ internal class AndroidMultiWalletStore(
                 }
             }
         }
+    }
+
+    private fun rejectMissingCredentialIdentity(): Nothing {
+        owner.block()
+        try { wallet.lockUntilSettled() }
+        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        throw VaultFailure(VaultFailureCode.STORAGE)
     }
 
     private fun sameDocument(a: AndroidWalletFiles.Snapshot, b: AndroidWalletFiles.Snapshot) =

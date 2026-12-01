@@ -8,6 +8,14 @@ import Security
 final class IOSVaultBiometrics {
   static let shared = IOSVaultBiometrics()
 
+  enum PolicyAvailabilityDisposition: Equatable {
+    case retireEnrollment, cancelled, unavailable, storage
+  }
+
+  enum EnrollmentPolicyDisposition: Equatable {
+    case cancelled, unavailable, storage
+  }
+
   private let addItem: (CFDictionary) -> OSStatus
   private let deleteItem: (CFDictionary) -> OSStatus
 
@@ -74,6 +82,56 @@ final class IOSVaultBiometrics {
     ]
   }
 
+  static func policyAvailabilityDisposition(
+    _ error: NSError?, current: Bool
+  ) -> PolicyAvailabilityDisposition {
+    guard current else { return .cancelled }
+    guard let error, error.domain == LAError.errorDomain,
+          let code = LAError.Code(rawValue: error.code) else { return .storage }
+    switch code {
+    case .biometryNotEnrolled:
+      return .retireEnrollment
+    case .appCancel, .systemCancel, .userCancel, .authenticationFailed:
+      return .cancelled
+    case .biometryLockout, .notInteractive:
+      return .unavailable
+    default:
+      return .storage
+    }
+  }
+
+  static func validatedPolicyDomainState(_ state: Data?) throws -> Data {
+    guard let state, !state.isEmpty else { throw IOSVaultFailure.storage }
+    return state
+  }
+
+  static func enrollmentPolicyDisposition(
+    _ error: NSError?, current: Bool
+  ) -> EnrollmentPolicyDisposition {
+    guard current else { return .cancelled }
+    guard let error, error.domain == LAError.errorDomain,
+          let code = LAError.Code(rawValue: error.code) else { return .storage }
+    switch code {
+    case .appCancel, .systemCancel, .userCancel, .authenticationFailed:
+      return .cancelled
+    case .biometryNotEnrolled, .biometryNotAvailable, .passcodeNotSet,
+         .biometryLockout, .notInteractive:
+      return .unavailable
+    default:
+      return .storage
+    }
+  }
+
+  private static func enrollmentFailure(
+    _ error: NSError?, current: Bool
+  ) -> IOSVaultFailure {
+    switch enrollmentPolicyDisposition(error, current: current) {
+    case .cancelled: return .cancelled
+    case .unavailable: return .unavailable
+    case .storage: return .storage
+    }
+  }
+
   func isEnabled(_ identity: IOSWalletCredentialIdentity) throws -> Bool {
     try marker(identity) != nil
   }
@@ -113,16 +171,19 @@ final class IOSVaultBiometrics {
     context.touchIDAuthenticationAllowableReuseDuration = 0
     var policyError: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError) else {
-      if let code = policyError.flatMap({ LAError.Code(rawValue: $0.code) }),
-         code == .biometryNotEnrolled {
+      switch Self.policyAvailabilityDisposition(policyError, current: current()) {
+      case .retireEnrollment:
         try retire(identity)
         return true
+      case .cancelled:
+        throw IOSVaultFailure.cancelled
+      case .unavailable:
+        throw IOSVaultFailure.unavailable
+      case .storage:
+        throw IOSVaultFailure.storage
       }
-      throw IOSVaultFailure.cancelled
     }
-    guard let currentState = context.evaluatedPolicyDomainState else {
-      throw IOSVaultFailure.cancelled
-    }
+    let currentState = try Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState)
     if currentState != enrolledState {
       try retire(identity)
       return true
@@ -160,17 +221,23 @@ final class IOSVaultBiometrics {
     var error: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
       watch.finish()
-      completion(.failure(.unavailable)); return
+      completion(.failure(Self.enrollmentFailure(error, current: current()))); return
     }
     context.evaluatePolicy(
       .deviceOwnerAuthenticationWithBiometrics,
       localizedReason: "Turn on biometric confirmation for this vault"
-    ) { success, _ in
+    ) { success, error in
       watch.finish()
-      guard success, current(), let state = context.evaluatedPolicyDomainState else {
-        completion(.failure(.cancelled)); return
+      guard current() else { completion(.failure(.cancelled)); return }
+      guard success else {
+        completion(.failure(Self.enrollmentFailure(error as NSError?, current: true))); return
       }
-      completion(.success(PendingEnrollment(domainState: state)))
+      do {
+        let state = try Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState)
+        completion(.success(PendingEnrollment(domainState: state)))
+      } catch {
+        completion(.failure(.storage))
+      }
     }
   }
 
@@ -182,8 +249,11 @@ final class IOSVaultBiometrics {
     guard current() else { throw IOSVaultFailure.cancelled }
     let context = LAContext()
     var error: NSError?
-    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error),
-          context.evaluatedPolicyDomainState == pending.domainState else {
+    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+      throw Self.enrollmentFailure(error, current: current())
+    }
+    let state = try Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState)
+    guard state == pending.domainState else {
       throw IOSVaultFailure.cancelled
     }
     try pending.consume()
@@ -210,18 +280,19 @@ final class IOSVaultBiometrics {
     var error: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
       watch.finish()
-      completion(.failure(.unavailable)); return
+      completion(.failure(Self.enrollmentFailure(error, current: current()))); return
     }
     context.evaluatePolicy(
       .deviceOwnerAuthenticationWithBiometrics,
       localizedReason: "Turn on biometric confirmation for this vault"
-    ) { success, _ in
+    ) { success, error in
       watch.finish()
-      guard success, current() else { completion(.failure(.cancelled)); return }
-      guard let state = context.evaluatedPolicyDomainState else {
-        completion(.failure(.cancelled)); return
+      guard current() else { completion(.failure(.cancelled)); return }
+      guard success else {
+        completion(.failure(Self.enrollmentFailure(error as NSError?, current: true))); return
       }
       do {
+        let state = try Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState)
         try self.storeEnrollment(identity, domainState: state)
         guard current() else {
           try self.retire(identity)

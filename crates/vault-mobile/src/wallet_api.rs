@@ -394,7 +394,10 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
     };
     let handle = token()?;
     let result = response(OK, 0, handle, reservation.checkpoint(), &[], &[]);
-    gate.entry_deadline = Some(Instant::now() + SESSION_TIMEOUT);
+    gate.entry_deadline = Some(match &operation {
+        Operation::Change(auth) => auth.deadline,
+        _ => Instant::now() + SESSION_TIMEOUT,
+    });
     gate.entry = Some((
         handle,
         Entry::Reserved(Reserved {
@@ -3651,6 +3654,76 @@ mod tests {
             &auth.token,
         );
         assert_eq!(done.code, OK);
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn duplicate_change_retry_preserves_the_original_authorization_deadline() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (first, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        admit_next_addition();
+        let (second, done) = round(
+            &root,
+            &first.doc,
+            &first.counter,
+            b"123456",
+            material().as_slice(),
+            6,
+            &[],
+        );
+        assert_eq!(done.code, OK);
+        let (authorized, authorization) =
+            round(&root, &second.doc, &second.counter, b"123456", &[], 3, &[]);
+        assert_eq!(authorization.code, OK);
+        let original_deadline = gate().unwrap().change.as_ref().unwrap().1.deadline;
+
+        let (unchanged, duplicate) = round(
+            &root,
+            &authorized.doc,
+            &authorized.counter,
+            b"012345",
+            &[],
+            4,
+            &authorization.token,
+        );
+        assert_eq!(duplicate.code, DUPLICATE);
+        assert_eq!(unchanged.doc, authorized.doc);
+        assert_eq!(
+            gate().unwrap().change.as_ref().unwrap().1.deadline,
+            original_deadline
+        );
+
+        let now = clock();
+        let reserved = call(
+            2,
+            [
+                &root,
+                &unchanged.doc,
+                &unchanged.counter,
+                &[],
+                &[],
+                &now,
+                &duplicate.token,
+                &[4],
+            ],
+        );
+        assert_eq!(reserved.code, OK);
+        let active_gate = gate().unwrap();
+        assert_eq!(active_gate.entry_deadline, Some(original_deadline));
+        assert!(matches!(
+            active_gate.entry.as_ref(),
+            Some((_, Entry::Reserved(Reserved {
+                operation: Operation::Change(Authorization { deadline, .. }),
+                ..
+            }))) if *deadline == original_deadline
+        ));
+        drop(active_gate);
+        expire_pending(original_deadline).unwrap();
+        assert!(gate().unwrap().entry.is_none());
         call(6, [&[]; 8]);
     }
 

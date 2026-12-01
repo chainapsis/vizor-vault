@@ -9,13 +9,13 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
 import java.security.KeyStore
 import java.security.SecureRandom
-import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -121,6 +121,23 @@ internal fun strictlyClosePendingBiometricMaterial(
 internal object AndroidVaultBiometrics {
     enum class Outcome { NOT_CONFIGURED, SUCCESS, CANCELLED, INVALIDATED, UNAVAILABLE, STORAGE }
 
+    internal fun providerFailure(failure: Exception): Outcome =
+        if (failure is UserNotAuthenticatedException) Outcome.UNAVAILABLE else Outcome.STORAGE
+
+    internal fun authenticationResult(outcome: Outcome, hasCipher: Boolean): Outcome =
+        if (outcome == Outcome.SUCCESS && !hasCipher) Outcome.STORAGE else outcome
+
+    internal fun promptFailure(errorCode: Int): Outcome = when (errorCode) {
+        BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
+        BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> Outcome.CANCELLED
+        BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
+        BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS,
+        BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT,
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Outcome.UNAVAILABLE
+        else -> Outcome.STORAGE
+    }
+
     private const val PREFIX = "com.keplr.vizor.vault.biometric.v1."
     private const val RECORD_VERSION: Byte = 2
     private const val ALIAS_ID_BYTES = 16
@@ -203,10 +220,10 @@ internal object AndroidVaultBiometrics {
         } catch (_: KeyPermanentlyInvalidatedException) {
             record.close()
             return invalidated(activity, walletId) { walletId.fill(0); completed(it) }
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
             record.close()
             walletId.fill(0)
-            completed(Outcome.UNAVAILABLE); return null
+            completed(providerFailure(failure)); return null
         }
         return prompt(activity, cipher, reason) { result, authenticated ->
             if (result != Outcome.SUCCESS || authenticated == null) {
@@ -217,18 +234,16 @@ internal object AndroidVaultBiometrics {
             val plaintext = try { authenticated.doFinal(record.ciphertext) }
             catch (_: KeyPermanentlyInvalidatedException) {
                 record.close(); completeInvalidation(activity, walletId, completed); return@prompt
-            } catch (_: AEADBadTagException) {
-                record.close(); completeInvalidation(activity, walletId, completed); return@prompt
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 record.close()
                 walletId.fill(0)
-                completed(Outcome.UNAVAILABLE); return@prompt
+                completed(providerFailure(failure)); return@prompt
             }
             record.close()
             val valid = plaintext.size == CHALLENGE_BYTES && plaintext.any { it != 0.toByte() }
             plaintext.fill(0)
             if (valid) { walletId.fill(0); completed(Outcome.SUCCESS) }
-            else completeInvalidation(activity, walletId, completed)
+            else { walletId.fill(0); completed(Outcome.STORAGE) }
         }
     }
 
@@ -251,8 +266,7 @@ internal object AndroidVaultBiometrics {
             }
             completed(completeEnrollment(binding, pending, current))
         } } catch (failure: Exception) {
-            completed(if ((failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
-                Outcome.STORAGE else Outcome.UNAVAILABLE)
+            completed(providerFailure(failure))
             null
         }
     }
@@ -269,10 +283,9 @@ internal object AndroidVaultBiometrics {
         Outcome.SUCCESS
     } catch (failure: Exception) {
         val cleanup = runCatching { pending.close() }
-        if (cleanup.isFailure || (failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
-            Outcome.STORAGE
+        if (cleanup.isFailure) Outcome.STORAGE
         else if ((failure as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
-            Outcome.CANCELLED else Outcome.UNAVAILABLE
+            Outcome.CANCELLED else providerFailure(failure)
     }
 
     /**
@@ -333,9 +346,7 @@ internal object AndroidVaultBiometrics {
                 iv = authenticated.iv.copyOf()
             } catch (failure: Exception) {
                 val cleanup = runCatching { operation.close() }
-                deliver(if (cleanup.isFailure ||
-                        (failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
-                    Outcome.STORAGE else Outcome.UNAVAILABLE, null)
+                deliver(if (cleanup.isFailure) Outcome.STORAGE else providerFailure(failure), null)
             } finally { challenge.fill(0) }
             val encrypted = ciphertext
             val initializationVector = iv
@@ -352,9 +363,7 @@ internal object AndroidVaultBiometrics {
             operation
         } catch (failure: Exception) {
             val cleanup = runCatching { operation.close() }
-            deliver(if (cleanup.isFailure ||
-                    (failure as? VaultFailure)?.code == VaultFailureCode.STORAGE)
-                Outcome.STORAGE else Outcome.UNAVAILABLE, null)
+            deliver(if (cleanup.isFailure) Outcome.STORAGE else providerFailure(failure), null)
             null
         }
     }
@@ -518,7 +527,7 @@ internal object AndroidVaultBiometrics {
         fun finish(outcome: Outcome, authenticated: Cipher?) {
             if (!settled.compareAndSet(false, true)) return
             if (cancellation.isCanceled) completed(Outcome.CANCELLED, null)
-            else completed(outcome, authenticated)
+            else completed(authenticationResult(outcome, authenticated != null), authenticated)
         }
         val prompt = BiometricPrompt.Builder(activity)
             .setTitle("Unlock Vizor Vault")
@@ -533,12 +542,7 @@ internal object AndroidVaultBiometrics {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    val outcome = when (errorCode) {
-                        BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
-                        BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> Outcome.CANCELLED
-                        else -> Outcome.UNAVAILABLE
-                    }
-                    finish(outcome, null)
+                    finish(promptFailure(errorCode), null)
                 }
             })
         return cancellation
@@ -583,15 +587,13 @@ internal object AndroidVaultBiometrics {
     private fun finishEnrollmentFailure(
         keyName: String,
         aliasId: ByteArray,
-        failure: Exception?,
+        failure: Exception,
         completed: (Outcome, PendingEnrollment?) -> Unit,
-        cleanOutcome: Outcome = Outcome.UNAVAILABLE,
     ) {
         val cleanup = runCatching { deleteKeyStrict(keyName) }
         aliasId.fill(0)
         if (cleanup.isFailure) AndroidVaultStorageGate.process.block()
-        val storage = cleanup.isFailure || (failure as? VaultFailure)?.code == VaultFailureCode.STORAGE
-        completed(if (storage) Outcome.STORAGE else cleanOutcome, null)
+        completed(if (cleanup.isFailure) Outcome.STORAGE else providerFailure(failure), null)
     }
 
     private fun invalidated(

@@ -1,6 +1,8 @@
 package com.keplr.vizor.vault
 
 import android.app.Activity
+import android.hardware.biometrics.BiometricPrompt
+import android.security.keystore.UserNotAuthenticatedException
 import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -29,6 +31,27 @@ class WalletBiometricsTest {
     @After fun tearDown() {
         controller.pause().stop().destroy()
         walletId.fill(0)
+    }
+
+    @Test fun onlyDocumentedTransientBiometricFailuresRemainRetryable() {
+        assertEquals(AndroidVaultBiometrics.Outcome.UNAVAILABLE,
+            AndroidVaultBiometrics.providerFailure(UserNotAuthenticatedException()))
+        for (code in listOf(BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
+                BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS,
+                BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT,
+                BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+                BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT)) {
+            assertEquals(AndroidVaultBiometrics.Outcome.UNAVAILABLE, AndroidVaultBiometrics.promptFailure(code))
+        }
+        assertEquals(AndroidVaultBiometrics.Outcome.CANCELLED,
+            AndroidVaultBiometrics.promptFailure(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED))
+        for (code in listOf(BiometricPrompt.BIOMETRIC_ERROR_NO_SPACE,
+                BiometricPrompt.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED,
+                BiometricPrompt.BIOMETRIC_ERROR_VENDOR,
+                BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
+                BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT, Int.MAX_VALUE)) {
+            assertEquals(AndroidVaultBiometrics.Outcome.STORAGE, AndroidVaultBiometrics.promptFailure(code))
+        }
     }
 
     @Test fun malformedPresentRecordsReportStorageWithoutRetiringTheBinding() {

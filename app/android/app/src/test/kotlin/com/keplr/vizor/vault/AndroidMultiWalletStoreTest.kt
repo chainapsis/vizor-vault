@@ -348,6 +348,41 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun successfulCredentialAuthorizationWithoutIdentityBlocksCustody() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.wallet.credentialIdentity = ByteArray(0)
+
+        fixture.expectActionFailure(VaultFailureCode.STORAGE, kind = 3)
+
+        assertEquals(1, fixture.wallet.acknowledgeCalls)
+        assertTrue(fixture.hasCleanupFault)
+        assertTrue(fixture.wallet.lockCount > 0)
+        fixture.close()
+    }
+
+    @Test fun successfulReadAuthorizationWithoutIdentityCannotReadOrSign() {
+        val fixture = fixture()
+        fixture.installRootAndDocument()
+        fixture.wallet.credentialIdentity = ByteArray(0)
+        val prepared = fixture.store.prepareRoundSigning(ByteArray(32) { 0x42 }, ByteArray(32) { 0x52 }) {}
+        val lifetime = activeLifetime()
+        val ticket = lifetime.reserve()
+        try {
+            expect(VaultFailureCode.STORAGE) {
+                prepared.finishWithPasscode(PIN.copyOf(), lifetime, ticket)
+            }
+            assertTrue(fixture.hasCleanupFault)
+            assertTrue(fixture.wallet.lockCount > 0)
+            assertEquals(0, fixture.wallet.authorizedSelectedReads)
+            assertEquals(0, fixture.native.roundFinishes)
+        } finally {
+            lifetime.cancel(ticket)
+            prepared.close()
+            fixture.close()
+        }
+    }
+
     @Test
     fun documentCommitFollowedByAStaleAckIsStorageUncertaintyNotCancellation() {
         val fixture = fixture()
