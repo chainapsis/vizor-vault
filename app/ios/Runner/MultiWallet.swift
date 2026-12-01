@@ -1078,17 +1078,30 @@ final class IOSMultiWalletStore {
   let files: IOSWalletFiles
   let roots: IOSWalletRootStore
   private let clock: () throws -> Data
+  private let authenticateBiometricEnrollment:
+    (IOSWalletCredentialIdentity, @escaping () -> Bool) throws -> Bool
+  private let retireBiometricEnrollment: (IOSWalletCredentialIdentity) throws -> Void
   private let ackDeadline: TimeInterval = 120
   private let rootInspectionLock = NSRecursiveLock()
 
   init(
     files: IOSWalletFiles = .forApp(),
     roots: IOSWalletRootStore = IOSWalletRootStore(),
-    clock: @escaping () throws -> Data = IOSWalletNative.clock
+    clock: @escaping () throws -> Data = IOSWalletNative.clock,
+    authenticateBiometricEnrollment: @escaping (
+      IOSWalletCredentialIdentity, @escaping () -> Bool
+    ) throws -> Bool = {
+      try IOSVaultBiometrics.shared.authenticateIfEnabled($0, current: $1)
+    },
+    retireBiometricEnrollment: @escaping (IOSWalletCredentialIdentity) throws -> Void = {
+      try IOSVaultBiometrics.shared.retire($0)
+    }
   ) {
     self.files = files
     self.roots = roots
     self.clock = clock
+    self.authenticateBiometricEnrollment = authenticateBiometricEnrollment
+    self.retireBiometricEnrollment = retireBiometricEnrollment
   }
 
   private func acknowledge(
@@ -1348,16 +1361,25 @@ final class IOSMultiWalletStore {
         let identity = try prepared.withExtra(IOSWalletCredentialIdentity.init)
         commitSnapshot = try files.checkpoint(
           reservedSnapshot, bytes: prepared.counter, current: current)
-        biometricEnrollmentRetired = try IOSVaultBiometrics.shared.authenticateIfEnabled(
-          identity, current: current)
+        biometricEnrollmentRetired = try authenticateBiometricEnrollment(identity, current)
         authenticatedIdentity = identity
+      }
+      if kind == .delete, prepared.document != reservedSnapshot.document,
+         authenticatedIdentity == nil {
+        throw IOSVaultFailure.storage
       }
       let committed = try files.commit(
         commitSnapshot, document: prepared.document, counter: prepared.counter, current: current)
-      let result = try acknowledge(committed, token: prepared.token, current: current)
-      if kind == .delete, result.outcome == .ok, let authenticatedIdentity {
-        try? IOSVaultBiometrics.shared.retire(authenticatedIdentity)
+      // Keep the factor until the removal document is durable, but require its
+      // exact cleanup before Rust can publish a successful removal ACK.
+      if kind == .delete, let authenticatedIdentity {
+        do {
+          try retireBiometricEnrollment(authenticatedIdentity)
+        } catch {
+          throw (error as? IOSVaultFailure) ?? IOSVaultFailure.storage
+        }
       }
+      let result = try acknowledge(committed, token: prepared.token, current: current)
       pendingToken.removeAll(keepingCapacity: false)
       return IOSWalletAttemptResult(
         outcome: result.outcome, delayMilliseconds: result.delayMilliseconds,

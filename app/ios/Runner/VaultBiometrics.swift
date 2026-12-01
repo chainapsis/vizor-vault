@@ -8,6 +8,8 @@ import Security
 final class IOSVaultBiometrics {
   static let shared = IOSVaultBiometrics()
 
+  private let deleteItem: (CFDictionary) -> OSStatus
+
   final class PendingEnrollment {
     fileprivate let domainState: Data
     private let lock = NSLock()
@@ -24,6 +26,10 @@ final class IOSVaultBiometrics {
 
   private let protectedService = "com.keplr.vizor.vault.biometric.v1"
   private let markerService = "com.keplr.vizor.vault.biometric.marker.v1"
+
+  init(deleteItem: @escaping (CFDictionary) -> OSStatus = SecItemDelete) {
+    self.deleteItem = deleteItem
+  }
 
   private final class ContextWatch {
     private let lock = NSLock()
@@ -218,7 +224,7 @@ final class IOSVaultBiometrics {
   func retire(_ identity: IOSWalletCredentialIdentity) throws {
     let account = try account(identity.walletID)
     for service in [protectedService, markerService] {
-      let status = SecItemDelete(query(service: service, account: account) as CFDictionary)
+      let status = deleteItem(query(service: service, account: account) as CFDictionary)
       guard status == errSecSuccess || status == errSecItemNotFound else {
         throw IOSVaultFailure.storage
       }

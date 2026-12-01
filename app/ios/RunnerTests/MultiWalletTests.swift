@@ -4490,6 +4490,84 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertTrue(try additionFiles.startupHint())
   }
 
+  func testBiometricRetirementFailsClosedAndRetriesAfterPartialKeychainDeletion() throws {
+    var identityBytes = Data([IOSWalletCredentialMethod.password.rawValue])
+    identityBytes.append(contentsOf: (0..<16).map(UInt8.init))
+    let identity = try identityBytes.withUnsafeBytes {
+      try IOSWalletCredentialIdentity($0.bindMemory(to: UInt8.self))
+    }
+    var statuses: [OSStatus] = [
+      errSecSuccess, errSecNotAvailable,
+      errSecItemNotFound, errSecSuccess,
+    ]
+    var deletedServices: [String] = []
+    var deletedAccounts: [String] = []
+    let biometrics = IOSVaultBiometrics { query in
+      let values = query as! [String: Any]
+      deletedServices.append(values[kSecAttrService as String] as! String)
+      deletedAccounts.append(values[kSecAttrAccount as String] as! String)
+      return statuses.removeFirst()
+    }
+
+    XCTAssertThrowsError(try biometrics.retire(identity)) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+    XCTAssertEqual(deletedServices, [
+      "com.keplr.vizor.vault.biometric.v1",
+      "com.keplr.vizor.vault.biometric.marker.v1",
+    ])
+
+    XCTAssertNoThrow(try biometrics.retire(identity))
+    XCTAssertEqual(deletedServices, [
+      "com.keplr.vizor.vault.biometric.v1",
+      "com.keplr.vizor.vault.biometric.marker.v1",
+      "com.keplr.vizor.vault.biometric.v1",
+      "com.keplr.vizor.vault.biometric.marker.v1",
+    ])
+    XCTAssertEqual(Set(deletedAccounts), ["000102030405060708090a0b0c0d0e0f"])
+    XCTAssertTrue(statuses.isEmpty)
+  }
+
+  func testSelectedDeletionPropagatesExactBiometricRetirementFailureBeforeACK() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("multi-wallet-retire-failure-\(UUID().uuidString)",
+                              isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let walletFiles = files(directory)
+    var authenticatedIdentities: [IOSWalletCredentialIdentity] = []
+    var retiredIdentities: [IOSWalletCredentialIdentity] = []
+    let store = IOSMultiWalletStore(
+      files: walletFiles,
+      roots: IOSWalletRootStore(keychain: MultiWalletRoot64Keychain()),
+      authenticateBiometricEnrollment: { identity, current in
+        XCTAssertTrue(current())
+        authenticatedIdentities.append(identity)
+        return false
+      },
+      retireBiometricEnrollment: { identity in
+        retiredIdentities.append(identity)
+        throw NSError(domain: "BiometricRetirementFailure", code: Int(errSecNotAvailable))
+      })
+    try store.prepareEmptyStore()
+    let walletPIN = pin([1, 2, 3, 4, 5, 6])
+    assertOK(try addPublicWallet(to: store, pin: walletPIN, origin: 2))
+    let authenticatedIdentity = try store.selectedCredentialIdentity()
+
+    XCTAssertThrowsError(try store.perform(
+      kind: .delete, pin: walletPIN, current: { true })) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+      }
+    XCTAssertEqual(authenticatedIdentities, [authenticatedIdentity])
+    XCTAssertEqual(retiredIdentities, [authenticatedIdentity])
+    XCTAssertFalse(try walletFiles.startupHint(),
+      "The committed last-wallet deletion stays durable when cleanup fails before ACK")
+    XCTAssertThrowsError(try store.selectedCredentialIdentity()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .cancelled)
+    }
+  }
+
   func testActualCABIAndIOSWalletFilesPreserveOtherWalletAfterSelectedDeletion() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
