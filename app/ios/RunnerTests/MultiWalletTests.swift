@@ -4508,16 +4508,21 @@ final class MultiWalletTests: XCTestCase {
     let originalBinding = try store.selectedBinding()
 
     try store.lock()
+    let originalDocument = try walletFiles.snapshot().document
     var writes = 0
     walletFiles.testStage = { stage in
       guard case .written = stage else { return }
       writes += 1
-      if writes == 2 { throw IOSVaultFailure.storage }
+      // Reservation and pre-biometric checkpoints precede the commit counter.
+      // Fail that commit's temp write to exercise its no-document-write proof.
+      if writes == 3 { throw IOSVaultFailure.storage }
     }
     XCTAssertThrowsError(try store.perform(
       kind: .unlock, pin: walletPIN, current: { true })) {
         XCTAssertEqual($0 as? IOSVaultFailure, .unavailable)
       }
+    XCTAssertEqual(writes, 3)
+    XCTAssertEqual(try walletFiles.snapshot().document, originalDocument)
     walletFiles.testStage = nil
     assertOK(try store.perform(
       kind: .unlock, pin: walletPIN, current: { true }))
