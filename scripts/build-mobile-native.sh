@@ -11,7 +11,13 @@ case "$lane" in
   android)
     task_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
     task_ndk="${ANDROID_NDK_HOME:-$task_sdk/ndk/28.2.13676358}"
-    task_toolchain="$task_ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+    task_host_os="$(uname -s)"
+    case "$task_host_os" in
+      Darwin) task_ndk_host="darwin-x86_64" ;;
+      Linux) task_ndk_host="linux-x86_64" ;;
+      *) printf 'Unsupported Android NDK host OS: %s\n' "$task_host_os" >&2; exit 1 ;;
+    esac
+    task_toolchain="$task_ndk/toolchains/llvm/prebuilt/$task_ndk_host/bin"
     task_target="aarch64-linux-android"
     test -x "$task_toolchain/aarch64-linux-android30-clang" || {
       echo "Android NDK 28.2.13676358 is required; set ANDROID_NDK_HOME for an explicit alternative." >&2
