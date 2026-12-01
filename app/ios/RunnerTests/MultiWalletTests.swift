@@ -5066,6 +5066,22 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(keychain.protectedCopyCount, 3,
       "The separate stage must read the protected root fresh exactly once")
     XCTAssertTrue(try store.files.startupHint())
+    let presentation = try store.selectedPresentation()
+    let words = presentation.name.split(separator: " ", omittingEmptySubsequences: false)
+    XCTAssertEqual(words.count, 2)
+    XCTAssertTrue(Set([
+      "Windborne", "Steadfast", "Dutiful", "Valiant", "Clever", "Radiant", "Resolute",
+      "Gentle", "Stalwart", "Vigilant", "Dawnlit", "Moonlit", "Trailwise", "Silver",
+      "Emerald", "Amber", "Ivory", "Mistbound", "Loyal", "Kindred",
+    ]).contains(String(words.first ?? "")))
+    XCTAssertTrue(Set([
+      "Protector", "Wardbearer", "Defender", "Banneret", "Wayfinder", "Pathfinder",
+      "Steward", "Herald", "Falconer", "Castellan", "Observer", "Envoy", "Voyager",
+      "Scholar", "Artificer", "Caretaker", "Captain", "Smith", "Trailguard", "Pioneer",
+    ]).contains(String(words.last ?? "")))
+    XCTAssertTrue((1...15).contains(presentation.avatar))
+    XCTAssertEqual(try store.selectedPresentation(), presentation,
+      "The generated persona must be part of the committed wallet presentation")
   }
 
   func testReleasePendingUsesExactOldDocumentProofForVerifiedNoWrite() throws {

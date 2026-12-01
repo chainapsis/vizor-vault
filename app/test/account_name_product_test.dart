@@ -107,14 +107,14 @@ void main() {
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
   );
 
-  testWidgets('Home renders only the saved local alias', (tester) async {
+  testWidgets('Home renders the saved generated vault name', (tester) async {
     final names = ProductAccountDisplayNameStore(
-      stored: AccountDisplayName.fromLocalInput('Main'),
+      stored: AccountDisplayName.fromLocalInput('Mistbound Trailguard'),
     );
 
     await pumpLockedProduct(tester, names);
 
-    expect(find.text('Main'), findsOneWidget);
+    expect(find.text('Mistbound Trailguard'), findsOneWidget);
     expect(names.loads, 1);
     expect(tester.takeException(), isNull);
   });
@@ -145,10 +145,19 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Settings saves a custom alias and Home uses it', (tester) async {
-    final names = ProductAccountDisplayNameStore();
+  testWidgets('Settings renames a generated vault name and Home uses it', (
+    tester,
+  ) async {
+    final names = ProductAccountDisplayNameStore(
+      stored: AccountDisplayName.fromLocalInput('Mistbound Trailguard'),
+    );
     await pumpLockedProduct(tester, names);
+    expect(find.text('Mistbound Trailguard'), findsOneWidget);
     await openAccountNameEditor(tester);
+    expect(
+      tester.widget<TextField>(_nameInput).controller!.text,
+      'Mistbound Trailguard',
+    );
 
     await tester.enterText(_nameInput, 'Main');
     await tester.tap(_saveName);

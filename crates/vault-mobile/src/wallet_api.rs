@@ -21,6 +21,51 @@ const STALE: u32 = 6;
 const PENDING: u32 = 7;
 const INVALID: u32 = 8;
 const EMPTY_TOKEN: [u8; 32] = [0; 32];
+const VAULT_NAME_ADJECTIVES: [&str; 20] = [
+    "Windborne",
+    "Steadfast",
+    "Dutiful",
+    "Valiant",
+    "Clever",
+    "Radiant",
+    "Resolute",
+    "Gentle",
+    "Stalwart",
+    "Vigilant",
+    "Dawnlit",
+    "Moonlit",
+    "Trailwise",
+    "Silver",
+    "Emerald",
+    "Amber",
+    "Ivory",
+    "Mistbound",
+    "Loyal",
+    "Kindred",
+];
+const VAULT_NAME_ARCHETYPES: [&str; 20] = [
+    "Protector",
+    "Wardbearer",
+    "Defender",
+    "Banneret",
+    "Wayfinder",
+    "Pathfinder",
+    "Steward",
+    "Herald",
+    "Falconer",
+    "Castellan",
+    "Observer",
+    "Envoy",
+    "Voyager",
+    "Scholar",
+    "Artificer",
+    "Caretaker",
+    "Captain",
+    "Smith",
+    "Trailguard",
+    "Pioneer",
+];
+const VAULT_AVATAR_COUNT: usize = 15;
 
 static GATE: OnceLock<Mutex<Gate>> = OnceLock::new();
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
@@ -196,6 +241,32 @@ fn token() -> Result<[u8; 32], MultiWalletError> {
         return Err(MultiWalletError::Random);
     }
     Ok(token)
+}
+fn random_index(upper: usize) -> Result<usize, MultiWalletError> {
+    let accepted = 256 - (256 % upper);
+    loop {
+        let mut value = [0];
+        getrandom::fill(&mut value).map_err(|_| MultiWalletError::Random)?;
+        let value = usize::from(value[0]);
+        if value < accepted {
+            return Ok(value % upper);
+        }
+    }
+}
+fn vault_persona_name(adjective: usize, archetype: usize) -> String {
+    format!(
+        "{} {}",
+        VAULT_NAME_ADJECTIVES[adjective], VAULT_NAME_ARCHETYPES[archetype]
+    )
+}
+fn random_vault_presentation() -> Result<(String, u8), MultiWalletError> {
+    let name = vault_persona_name(
+        random_index(VAULT_NAME_ADJECTIVES.len())?,
+        random_index(VAULT_NAME_ARCHETYPES.len())?,
+    );
+    let avatar = u8::try_from(random_index(VAULT_AVATAR_COUNT)? + 1)
+        .map_err(|_| MultiWalletError::Overflow)?;
+    Ok((name, avatar))
 }
 fn fields(bytes: &[u8]) -> Result<[&[u8]; 8], MultiWalletError> {
     let mut remaining = bytes;
@@ -983,7 +1054,8 @@ fn finish_addition(
         let material = vault_core::native_vault::VerifiedVaultCustody::from_protected_payload(f[4])
             .map_err(|_| MultiWalletError::InvalidDocument)?
             .derive_network_material(NetworkId::Mainnet);
-        let mut plaintext = WalletPlaintext::from_material(material, "", 0)?;
+        let (name, avatar) = random_vault_presentation()?;
+        let mut plaintext = WalletPlaintext::from_material(material, &name, avatar)?;
         if !f[7].is_empty() {
             let (origin, month, start) = setup_metadata(f[7])?;
             plaintext.set_setup(origin, Some(month))?;
@@ -1476,6 +1548,22 @@ mod tests {
             .protected_payload()
             .unwrap()
     }
+    fn presentation_name_avatar(bytes: &[u8]) -> (String, u8) {
+        assert_eq!(bytes.len(), 154);
+        let name_len = usize::from(u16::from_be_bytes(bytes[..2].try_into().unwrap()));
+        let name = std::str::from_utf8(&bytes[2..2 + name_len])
+            .unwrap()
+            .to_owned();
+        (name, bytes[130])
+    }
+    fn assert_generated_presentation(bytes: &[u8]) -> (String, u8) {
+        let (name, avatar) = presentation_name_avatar(bytes);
+        let (adjective, archetype) = name.split_once(' ').unwrap();
+        assert!(VAULT_NAME_ADJECTIVES.contains(&adjective));
+        assert!(VAULT_NAME_ARCHETYPES.contains(&archetype));
+        assert!((1..=VAULT_AVATAR_COUNT as u8).contains(&avatar));
+        (name, avatar)
+    }
 
     fn copied_native(result: VaultNativeFinishResult) -> Zeroizing<Vec<u8>> {
         assert_eq!(result.status, VaultNativeStatus::Ok);
@@ -1487,6 +1575,22 @@ mod tests {
         // SAFETY: This exact successful allocation is returned once.
         unsafe { crate::vault_mobile_free(result.response) };
         bytes
+    }
+
+    #[test]
+    fn every_vizor_vault_persona_combination_is_unique_and_within_native_bounds() {
+        let mut names = std::collections::BTreeSet::new();
+        for adjective in 0..VAULT_NAME_ADJECTIVES.len() {
+            for archetype in 0..VAULT_NAME_ARCHETYPES.len() {
+                let name = vault_persona_name(adjective, archetype);
+                assert!(name.is_ascii());
+                assert!(name.chars().count() <= 48);
+                assert!(name.len() <= 128);
+                assert!(!name.chars().any(char::is_control));
+                assert!(names.insert(name));
+            }
+        }
+        assert_eq!(names.len(), 400);
     }
 
     #[test]
@@ -1604,6 +1708,7 @@ mod tests {
         assert_eq!(done.code, OK);
         let presentation = call(11, [&[]; 8]).extra;
         assert_eq!(presentation.len(), 154);
+        assert_generated_presentation(&presentation);
         assert_eq!(presentation[132], SetupOrigin::Created as u8);
         assert_eq!(&presentation[133..141], b"\x012026-11");
         assert_eq!(&presentation[141..146], &[0; 5]);
@@ -1613,6 +1718,112 @@ mod tests {
         );
         assert_eq!(preview.code, OK);
         assert_eq!(preview.extra.as_slice(), 3493200u32.to_be_bytes());
+        call(6, [&[]; 8]);
+    }
+
+    #[test]
+    fn setup_persona_survives_hidden_context_reopen_and_rename() {
+        let _serial = crate::global_c_abi_test_guard();
+        call(6, [&[]; 8]);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (mut added, done) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let original = call(11, [&[]; 8]).extra;
+        let (_, avatar) = assert_generated_presentation(&original);
+
+        call(6, [&[]; 8]);
+        let (opened, unlocked) = round(&root, &added.doc, &added.counter, b"012345", &[], 1, &[]);
+        assert_eq!(unlocked.code, OK);
+        added.counter = opened.counter;
+        let reopened = call(11, [&[]; 8]).extra;
+        assert_eq!(&reopened[..131], &original[..131]);
+
+        let hidden = crate::vault_passphrase_context_begin();
+        assert_eq!(hidden.status, VaultNativeStatus::Ok);
+        let passphrase = b"hidden";
+        // SAFETY: Both immutable passphrase buffers remain readable for this call.
+        assert_eq!(
+            unsafe {
+                crate::vault_passphrase_context_submit(
+                    hidden.context,
+                    passphrase.as_ptr(),
+                    passphrase.len(),
+                    passphrase.as_ptr(),
+                    passphrase.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        let hidden_material = material();
+        // SAFETY: The protected fixture remains readable for this call.
+        assert_eq!(
+            unsafe {
+                crate::vault_custody_passphrase_context_prepare(
+                    hidden.context,
+                    hidden_material.as_ptr(),
+                    hidden_material.len(),
+                )
+            },
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            crate::vault_passphrase_context_commit(hidden.context),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(call(11, [&[]; 8]).code, STALE);
+        let closing = crate::vault_passphrase_context_close_begin();
+        assert_eq!(closing.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            crate::vault_passphrase_context_close_commit(closing.close),
+            VaultNativeStatus::Ok
+        );
+        let after_hidden = call(11, [&[]; 8]).extra;
+        assert_eq!(&after_hidden[..131], &original[..131]);
+
+        let renamed = b"Renamed public fixture";
+        let staged = call(
+            12,
+            [
+                &root,
+                &added.doc,
+                &added.counter,
+                &[],
+                renamed,
+                &clock(),
+                &call(15, [&[]; 8]).extra,
+                &[avatar],
+            ],
+        );
+        assert_eq!(staged.code, PENDING);
+        assert_eq!(&call(11, [&[]; 8]).extra[..131], &original[..131]);
+        let committed = call(
+            4,
+            [
+                &[],
+                &staged.doc,
+                &staged.counter,
+                &[],
+                &[],
+                &[],
+                &staged.token,
+                &[],
+            ],
+        );
+        assert_eq!(committed.code, OK);
+        let shown = call(11, [&[]; 8]).extra;
+        assert_eq!(
+            presentation_name_avatar(&shown),
+            ("Renamed public fixture".to_owned(), avatar)
+        );
+
+        call(6, [&[]; 8]);
+        let (_, unlocked) = round(&root, &staged.doc, &staged.counter, b"012345", &[], 1, &[]);
+        assert_eq!(unlocked.code, OK);
+        assert_eq!(
+            presentation_name_avatar(&call(11, [&[]; 8]).extra),
+            ("Renamed public fixture".to_owned(), avatar)
+        );
         call(6, [&[]; 8]);
     }
     fn round(
@@ -4367,6 +4578,7 @@ mod tests {
         );
         assert_selected_payload_readable(&root, &added.doc, &mut added.counter);
         assert_eq!(call(13, [&[]; 8]).code, OK);
+        let original_presentation = call(11, [&[]; 8]).extra;
         let staged = call(
             12,
             [
@@ -4382,7 +4594,7 @@ mod tests {
         );
         assert_eq!(staged.code, PENDING);
         let before = call(11, [&[]; 8]);
-        assert_eq!(&before.extra[..2], &[0, 0]);
+        assert_eq!(&before.extra[..131], &original_presentation[..131]);
         let done = call(
             4,
             [
