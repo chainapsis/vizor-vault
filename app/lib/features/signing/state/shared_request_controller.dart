@@ -306,8 +306,6 @@ final class SharedRequestController extends ChangeNotifier {
   int uniqueFragments = 0;
   int expectedFragments = 0;
 
-  int _freshResponseSerial = 0;
-  int get freshResponseSerial => _freshResponseSerial;
   int _protectedReadSerial = 0;
   int get protectedReadSerial => _protectedReadSerial;
   PrivateCloseOutcome? _settledOutcome;
@@ -1287,7 +1285,6 @@ final class SharedRequestController extends ChangeNotifier {
     required String operationId,
     SharedReviewReady? review,
     Duration? deadline,
-    bool fromFreshApproval = false,
   }) {
     if (!_matchesResponseAuthority(
           current,
@@ -1325,7 +1322,6 @@ final class SharedRequestController extends ChangeNotifier {
     );
     _retainedResponseDeadline = _deadline;
     _retainedResponseLifetime = pending.lifetime;
-    if (fromFreshApproval) ++_freshResponseSerial;
     _notify();
   }
 
@@ -1457,7 +1453,6 @@ final class SharedRequestController extends ChangeNotifier {
         generation: generation,
         operationId: operationId,
         deadline: responseDeadline,
-        fromFreshApproval: true,
       );
     } catch (failure) {
       _recordProtectedReadReturn(current, failure: failure);

@@ -63,11 +63,9 @@ void main() {
 
     expect(controller.phase, RequestPhase.reviewing);
     expect(controller.review, isA<SharedRoundReviewReady>());
-    expect(controller.freshResponseSerial, 0);
     await controller.approve();
     expect(controller.phase, RequestPhase.responded);
     expect(controller.approvalAttempt, 0);
-    expect(controller.freshResponseSerial, 1);
     final finish = service.channelCalls.lastWhere(
       (call) => call.method == 'finishSharedSpend',
     );

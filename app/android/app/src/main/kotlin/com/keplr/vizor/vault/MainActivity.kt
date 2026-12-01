@@ -733,7 +733,7 @@ open class MainActivity : FlutterActivity() {
         return mapOf("version" to 1, "network" to network, "epoch" to epoch)
     }
 
-    private fun switchNetwork(target: VaultNetwork, expectedSession: ByteArray, result: MethodChannel.Result) {
+    internal fun switchNetwork(target: VaultNetwork, expectedSession: ByteArray, result: MethodChannel.Result) {
         if (!isForeground || custodyBusy || nativeScope != null || cameraAdmissions.hasOwner) {
             expectedSession.fill(0)
             result.error(if (isForeground) "vault_busy" else "vault_inactive", "Finish the current step before switching networks.", null)
@@ -1613,6 +1613,11 @@ open class MainActivity : FlutterActivity() {
         }
     }
 
+    internal open fun handleFixtureChannelCall(
+        call: MethodCall,
+        result: MethodChannel.Result,
+    ): Boolean = false
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         qrAutoClose.read()
@@ -1638,6 +1643,7 @@ open class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (AppAppearance.handle(this, call, result)) return@setMethodCallHandler
+                if (handleFixtureChannelCall(call, result)) return@setMethodCallHandler
                 if (handleWalletAvatar(call, result)) return@setMethodCallHandler
                 if (handleQrPreferenceCall(call, result)) return@setMethodCallHandler
                 if (call.method == "appVersion") {
@@ -1894,15 +1900,6 @@ open class MainActivity : FlutterActivity() {
                         else try { result.success(runtimeNetworkState()) }
                         catch (_: Exception) { result.error("vault_native", "Network could not be checked.", null) }
                     }
-                    "networkSwitch" -> {
-                        val args = call.arguments as? Map<*, *>
-                        val target = (args?.get("target") as? Int)?.let { runCatching { VaultNetwork.fromWire(it) }.getOrNull() }
-                        val session = PresentationRequest.session(args, setOf("version", "target", "session"))
-                        val sessionBytes = session?.let(PresentationRequest::sessionBytes)
-                        if (args == null || target == null || sessionBytes == null || target == VaultNetwork.selected()) {
-                            result.error("invalid_argument", "Invalid network selection.", null)
-                        } else switchNetwork(target, sessionBytes, result)
-                    }
                     "selectedWalletSummary" -> {
                         val session = PresentationRequest.session(
                             call.arguments, setOf("version", "session"),
@@ -1912,20 +1909,6 @@ open class MainActivity : FlutterActivity() {
                         } else try {
                             val (number, count) = WalletPresentation.selectedWalletSummary(session)
                             result.success(mapOf("version" to 2, "number" to number, "count" to count))
-                        } catch (_: Exception) {
-                            result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
-                        } finally { session.fill(0) }
-                    }
-                    "walletOnboardingReminder" -> {
-                        val args = call.arguments as? Map<*, *>
-                        val session = PresentationRequest.session(args, setOf("version", "session", "action"))
-                            ?.let(PresentationRequest::sessionBytes)
-                        val action = args?.get("action") as? Int
-                        if (!isForeground || session == null || action == null || action !in 0..2) {
-                            result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
-                        } else try {
-                            result.success(mapOf("version" to 2,
-                                "pending" to WalletPresentation.onboardingReminder(session, action)))
                         } catch (_: Exception) {
                             result.error("vault_inactive", "Wallet presentation is unavailable now.", null)
                         } finally { session.fill(0) }

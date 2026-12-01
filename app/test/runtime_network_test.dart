@@ -1,5 +1,4 @@
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
-import 'package:vizor_vault/core/copy/vault_copy.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,7 +6,6 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -18,7 +16,6 @@ import 'support/vault_semantic_finders.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
-import 'support/visual_capture_helpers.dart' show precacheVisibleImages;
 
 void main() {
   WalletSelectionController.observe('0100000000000000');
@@ -143,7 +140,6 @@ void main() {
     expect(identical(app.inventory, original), isTrue);
     expect(app.hasLockedVault, isTrue);
     expect(kSignerNetwork, 'mainnet');
-    expect(AppCopy.optional(app.networkMessage), isNull);
   });
 
   test(
@@ -176,7 +172,6 @@ void main() {
           expect(app.stage, AppStage.shell);
           expect(app.section, AppSection.settings);
           expect(app.hasLockedVault, isTrue);
-          expect(AppCopy.optional(app.networkMessage), isNotNull);
         }
       }
     },
@@ -196,8 +191,6 @@ void main() {
     expect(app.stage, AppStage.shell);
     expect(app.section, AppSection.settings);
     expect(app.hasLockedVault, isTrue);
-    expect(app.networkFailure, isNotNull);
-    expect(AppCopy.optional(app.networkMessage), isNotNull);
   });
 
   test('an empty target still leaves the shell for Welcome', () async {
@@ -299,61 +292,6 @@ void main() {
       expect(calls.where((call) => call.method == 'networkState'), isEmpty);
     },
   );
-
-  testWidgets('successful Settings switch stays on Settings', (tester) async {
-    final signer = VaultController(CustodyObservationNative());
-    addTearDown(signer.dispose);
-    await tester.pumpWidget(
-      VaultApp(
-        controller: signer,
-        vaultService: MemoryVaultService(
-          state: VaultState.locked,
-          profile: 'android-strongbox',
-        ),
-        passphraseService: PassphraseFake(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await precacheVisibleImages(tester);
-    await tester.pumpAndSettle();
-    expect(find.byType(HomeScreen), findsOneWidget);
-    expect(
-      vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
-      findsOneWidget,
-    );
-    await tester.tap(
-      vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
-    );
-    await tester.pumpAndSettle();
-    await precacheVisibleImages(tester);
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsScreen), findsOneWidget);
-    final mainnet = vaultControl(VaultSemanticIds.settingsNetworkMainnet);
-    final testnet = vaultControl(VaultSemanticIds.settingsNetworkTestnetOption);
-    await tester.ensureVisible(mainnet);
-    await tester.pumpAndSettle();
-    expect(tester.widget<Semantics>(mainnet).properties.selected, isTrue);
-    await tester.tap(mainnet);
-    await tester.pumpAndSettle();
-    expect(calls.where((call) => call.method == 'networkSwitch'), isEmpty);
-    for (final (target, network) in [
-      (testnet, 'testnet'),
-      (mainnet, 'mainnet'),
-    ]) {
-      await tester.ensureVisible(target);
-      await tester.pumpAndSettle();
-      expect(target.hitTestable(), findsOneWidget);
-      await tester.tap(target);
-      await tester.pumpAndSettle();
-      await precacheVisibleImages(tester);
-      await tester.pumpAndSettle();
-      expect(kSignerNetwork, network);
-      expect(find.byType(SettingsScreen), findsOneWidget);
-      expect(find.byType(HomeScreen), findsNothing);
-      expect(tester.widget<Semantics>(target).properties.selected, isTrue);
-    }
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
 
   testWidgets('empty Welcome has no Settings route', (tester) async {
     final app = controller(MemoryVaultService());

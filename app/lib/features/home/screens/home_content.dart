@@ -26,11 +26,9 @@ class HomeContent extends StatelessWidget {
     this.scanBusy = false,
     this.scrollStorageKey,
     this.passphraseClose,
-    this.testnet = false,
     this.warning,
     this.admittedWithRisk = false,
     this.hasNetworkPath = false,
-    this.reminder,
     this.unavailable,
   });
 
@@ -41,12 +39,11 @@ class HomeContent extends StatelessWidget {
   final VoidCallback? onConnect;
   final VoidCallback? onAddress;
   final VoidCallback? passphraseClose;
-  final bool testnet, animateEntrance, scanBusy;
+  final bool animateEntrance, scanBusy;
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
   final bool admittedWithRisk;
   final bool hasNetworkPath;
-  final Widget? reminder;
   final Widget? unavailable;
 
   @override
@@ -56,9 +53,7 @@ class HomeContent extends StatelessWidget {
     final availableHeight =
         MediaQuery.sizeOf(context).height -
         MediaQuery.paddingOf(context).vertical;
-    final compactNotices =
-        availableHeight <= 812 && (warning != null || reminder != null);
-    final bothNotices = compactNotices && warning != null && reminder != null;
+    final compactNotices = availableHeight <= 812 && warning != null;
     return ColoredBox(
       color: colors.canvas,
       child: Stack(
@@ -83,11 +78,7 @@ class HomeContent extends StatelessWidget {
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
                       24,
-                      bothNotices
-                          ? 16
-                          : compactNotices
-                          ? 23
-                          : 39,
+                      compactNotices ? 23 : 39,
                       24,
                       16,
                     ),
@@ -129,15 +120,6 @@ class HomeContent extends StatelessWidget {
                                                 ),
                                               ),
                                             ),
-                                            if (testnet) ...[
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                'Testnet',
-                                                style: type.footnote.copyWith(
-                                                  color: colors.warnInk,
-                                                ),
-                                              ),
-                                            ],
                                           ],
                                         ),
                                       ),
@@ -234,9 +216,7 @@ class HomeContent extends StatelessWidget {
                               ),
                             ),
                             SizedBox(
-                              height: bothNotices
-                                  ? 12
-                                  : compactNotices
+                              height: compactNotices
                                   ? 16
                                   : warning == null
                                   ? 36
@@ -248,29 +228,15 @@ class HomeContent extends StatelessWidget {
                               ExcludeSemantics(
                                 child: SizedBox(
                                   key: const ValueKey('home-lock-artwork'),
-                                  width: bothNotices
-                                      ? 150
-                                      : compactNotices
-                                      ? 186
-                                      : 228,
-                                  height: bothNotices
-                                      ? 188
-                                      : compactNotices
-                                      ? 234
-                                      : 286,
+                                  width: compactNotices ? 186 : 228,
+                                  height: compactNotices ? 234 : 286,
                                   child: const CustomPaint(
                                     painter: _FlatLock(),
                                   ),
                                 ),
                               ),
                             if (unavailable == null) ...[
-                              SizedBox(
-                                height: bothNotices
-                                    ? 22
-                                    : compactNotices
-                                    ? 47
-                                    : 71,
-                              ),
+                              SizedBox(height: compactNotices ? 47 : 71),
                               Reveal(
                                 enabled: animateEntrance,
                                 index: 1,
@@ -305,11 +271,6 @@ class HomeContent extends StatelessWidget {
                                 ),
                               ),
                             ],
-                            if (reminder != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 16),
-                                child: reminder!,
-                              ),
                           ],
                         ),
                         Padding(

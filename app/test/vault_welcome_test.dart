@@ -8,7 +8,6 @@ import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:flutter/rendering.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -58,17 +57,6 @@ void main() {
             expect(find.text('Vizor Vault'), findsOneWidget);
             expect(find.bySemanticsLabel('Vizor Vault'), findsOneWidget);
             final mark = find.byType(VaultLogoMetal);
-            final testnet = find.text('Zcash testnet');
-            expect(
-              testnet,
-              kSignerNetwork == 'testnet' ? findsOneWidget : findsNothing,
-            );
-            if (kSignerNetwork == 'testnet') {
-              expect(
-                t.getRect(testnet).bottom,
-                lessThanOrEqualTo(t.getRect(mark).top),
-              );
-            }
             final subtitle = find.text(
               'Offline transaction signer for Vizor Wallet',
             );
@@ -191,7 +179,9 @@ void main() {
       );
     }
   }
-  testWidgets('Welcome keeps actual Testnet warning and Back route', (t) async {
+  testWidgets('Welcome hides Testnet chrome for a fixture and keeps Back', (
+    t,
+  ) async {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var network = 2;
@@ -222,17 +212,9 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Zcash testnet'), findsOneWidget);
-    final scope = t.widget<VaultScopeLine>(find.byType(VaultScopeLine));
-    expect(scope.cautionLabels, contains('Zcash testnet'));
-    expect(
-      t.widget<Text>(find.text('Zcash testnet')).style!.color,
-      AppColors.warning,
-    );
-    expect(
-      t.getRect(find.text('Zcash testnet')).center.dx,
-      closeTo(t.getRect(find.text('Vizor Vault')).center.dx, .01),
-    );
+    expect(kSignerNetwork, 'testnet');
+    expect(find.text('Zcash testnet'), findsNothing);
+    expect(find.bySemanticsLabel('Zcash testnet'), findsNothing);
     await t.tap(vaultControl(VaultSemanticIds.actionBack));
     expect(backs, 1);
   });

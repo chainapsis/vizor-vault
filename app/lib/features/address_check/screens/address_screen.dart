@@ -402,9 +402,7 @@ String? _verdictBody(AddressVerification result, String account) =>
           account,
         ),
         AddressVerdict.unsupported => ScreenCopy.addressUnsupportedBody,
-        AddressVerdict.wrongNetwork => ScreenCopy.wrongAddressNetworkBody(
-          _networkLabel(result.detectedNetwork),
-        ),
+        AddressVerdict.wrongNetwork => ScreenCopy.wrongAddressNetworkBody,
         AddressVerdict.unavailableNetwork => ScreenCopy.addressRegtestBody,
       };
 
@@ -465,12 +463,6 @@ String _addressKindLabel(AddressVerification result) => switch (result.kind) {
   AddressKind.tex => ScreenCopy.texAddress,
   AddressKind.sapling => ScreenCopy.addressResultShielded,
   AddressKind.sprout => ScreenCopy.shieldedAddress,
-};
-
-String _networkLabel(AddressNetwork network) => switch (network) {
-  AddressNetwork.mainnet => ScreenCopy.mainnet,
-  AddressNetwork.testnet => ScreenCopy.testnet,
-  AddressNetwork.regtest => ScreenCopy.regtest,
 };
 
 class _AddressWell extends StatelessWidget {

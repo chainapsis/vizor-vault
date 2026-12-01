@@ -6,12 +6,6 @@ abstract final class AppCopy {
   static const passphraseWallet = 'Hidden vault';
   static const walletUnavailable = 'Vault unavailable';
 
-  static String? networkName(AppNetworkTarget? target) => switch (target) {
-    AppNetworkTarget.mainnet => 'Mainnet',
-    AppNetworkTarget.testnet => 'Testnet',
-    null => null,
-  };
-
   static String message(AppMessage message) => switch (message) {
     AppMessage.appearanceLoadFailed =>
       'Theme could not be loaded. Choose it again.',
@@ -26,10 +20,6 @@ abstract final class AppCopy {
       'Vault setup completed. Keep your secret passphrase safe.',
     AppMessage.appSettingsUnavailable =>
       "Couldn't open app settings. Open this app's settings manually.",
-    AppMessage.networkBusy =>
-      'Finish the current step, then switch networks again.',
-    AppMessage.networkChangeFailed =>
-      'The network could not be changed. Try again.',
     AppMessage.setupUnverified => 'Vault setup could not be confirmed. Keep your secret passphrase and check this vault before continuing.',
     AppMessage.establishedWalletMissing => 'The vault on this phone is no longer available. Keep your secret passphrase before choosing a recovery option.',
     AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your secret passphrase and check this vault before continuing.',

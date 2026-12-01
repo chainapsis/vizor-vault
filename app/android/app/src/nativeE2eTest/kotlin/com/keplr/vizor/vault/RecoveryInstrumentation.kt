@@ -357,7 +357,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             check(!retirementAuthPath) { "The obsolete single-wallet retirement fixture is unavailable." }
             if (sensitiveAccessibilityBaseline) { runSensitiveAccessibilityBaseline(report); return }
-            selectFixtureNetworkThroughSettings(report)
+            configureFixtureNetwork(report)
             creationFilesystemNonce?.let { nonce ->
                 report.putString("creationFilesystemReport", CreationFilesystemProbe.run(targetContext, nonce).toString())
                 finish(Activity.RESULT_OK, report)
@@ -828,7 +828,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun selectFixtureNetworkThroughSettings(report: Bundle) {
+    private fun configureFixtureNetwork(report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         check(NativeBridge.signerNetwork() == 1) { "A cold process must start Mainnet" }
         val fixtureNetwork = canonicalPairedSource?.network ?: when {
@@ -841,7 +841,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(fixtureNetwork in setOf("mainnet", "testnet"))
         fixtureNetworkTarget = if (fixtureNetwork == "mainnet") 1 else 2
         fixtureNetworkReport = report
-        recordFixtureNetworkSelection(selectedThroughSettings = false)
+        recordFixtureNetworkSelection(activatedByFixture = false)
     }
 
     /** No Flutter wallet exists in these native-component fixtures. Exercise
@@ -875,12 +875,12 @@ class RecoveryInstrumentation : Instrumentation() {
         } finally { payload.fill(0) }
     }
 
-    private fun recordFixtureNetworkSelection(selectedThroughSettings: Boolean) {
+    private fun recordFixtureNetworkSelection(activatedByFixture: Boolean) {
         fixtureNetworkReport?.putString("runtimeNetworkEntry", JSONObject()
             .put("coldNetwork", "mainnet")
             .put("fixtureNetwork", if (fixtureNetworkTarget == 1) "mainnet" else "testnet")
             .put("observedRuntimeNetwork", if (NativeBridge.signerNetwork() == 1) "mainnet" else "testnet")
-            .put("selectedThroughSettings", selectedThroughSettings).toString())
+            .put("activatedByFixture", activatedByFixture).toString())
     }
 
     private fun selectFixtureNetworkAfterWalletReady() {
@@ -890,24 +890,13 @@ class RecoveryInstrumentation : Instrumentation() {
         check(activity.lastInventoryState == VaultInventoryState.LOCKED)
         fixtureNetworkSelectionRunning = true
         try {
-            openFlutterSettings()
-            awaitFlutterScreen(FlutterScreenId.SETTINGS)
-            scrollFlutterToTop()
-            revealFlutter("Testnet")
-            clickFlutter(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION)
-            await { NativeBridge.signerNetwork() == fixtureNetworkTarget }
-            awaitFlutterScreen(FlutterScreenId.SETTINGS)
-            revealFlutter("Testnet")
-            await {
-                val selected = flutterNode(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION)
-                val mainnet = flutterNode(FlutterControlId.SETTINGS_NETWORK_MAINNET)
-                selected?.isSelected == true && mainnet?.isSelected == false &&
-                    NativeBridge.signerNetwork() == fixtureNetworkTarget
-            }
-            clickFlutter(FlutterControlId.ACTION_BACK)
-            awaitFlutter("Testnet")
+            val result = java.util.concurrent.atomic.AtomicReference<Boolean?>()
+            mainNow { activity.activateFixtureNetwork(fixtureNetworkTarget, result::set) }
+            await { result.get() != null }
+            check(result.get() == true && NativeBridge.signerNetwork() == fixtureNetworkTarget)
+            awaitFlutterScreen(FlutterScreenId.HOME)
             revealFlutter("Scan request")
-            recordFixtureNetworkSelection(selectedThroughSettings = true)
+            recordFixtureNetworkSelection(activatedByFixture = true)
         } finally { fixtureNetworkSelectionRunning = false }
     }
 
@@ -2720,16 +2709,9 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { activity.unifiedCaptures.completeRejected(activity) }
         openFlutterSettings()
         awaitFlutterScreen(FlutterScreenId.SETTINGS)
-        revealFlutter("Testnet")
-        val option = flutterNode(FlutterControlId.SETTINGS_NETWORK_TESTNET_OPTION, action = true)
-            ?: error("Network selection is not enabled after cancelled scan")
-        check(option.isEnabled && option.isVisibleToUser && option.isSelected)
-        revealFlutter("Mainnet")
-        clickFlutter(FlutterControlId.SETTINGS_NETWORK_MAINNET)
-        await {
-            NativeBridge.signerNetwork() == 1 &&
-                flutterNode(FlutterControlId.SETTINGS_NETWORK_MAINNET)?.isSelected == true
-        }
+        check(NativeBridge.signerNetwork() == fixtureNetworkTarget)
+        val settings = checkNotNull(flutterScreenNode(FlutterScreenId.SETTINGS))
+        check(flutterTextNode(settings, "Network") == null)
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitSigningRoundHome(expectedOwners = 0)
         check(E2EVaultKeys.protectedReads.get() == reads)
@@ -2741,7 +2723,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("addressCameraXCoverage", false)
             .put("cases", results)
             .put("syntheticLogicalHandoffs", mainNowResult { activity.unifiedCaptures.snapshot() })
-            .put("unknownCancelled", true).put("settingsAndNetworkEnabled", true)
+            .put("unknownCancelled", true).put("settingsAccessibleAfterCancel", true)
             .put("additionalProtectedReads", E2EVaultKeys.protectedReads.get() - reads)
             .put("finalNative", mainNowResult { activity.unifiedRuntimeDiagnostic() }).toString())
         finish(Activity.RESULT_OK, report)
@@ -2954,7 +2936,7 @@ class RecoveryInstrumentation : Instrumentation() {
         var failureType: String? = null
         var failureDiagnostic: JSONObject? = null
         try {
-            selectFixtureNetworkThroughSettings(report)
+            configureFixtureNetwork(report)
             val activity = startActivitySync(Intent(targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("vaultWalkthroughR3", true)
                 .putExtra("vaultCameraPath", scenario == "permission-settings")) as E2EMainActivity

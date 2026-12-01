@@ -53,7 +53,6 @@ void main() {
             'session': '0500000000000000',
           },
           'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-          'walletOnboardingReminder' => {'version': 2, 'pending': false},
           'qrAutoCloseRead' => {
             'version': 1,
             'enabled': false,

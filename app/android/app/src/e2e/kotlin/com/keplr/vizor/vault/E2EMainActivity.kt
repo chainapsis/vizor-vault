@@ -5,6 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Bundle
 import androidx.camera.view.PreviewView
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.ByteBuffer
@@ -685,6 +688,43 @@ class E2EMainActivity : MainActivity() {
     private var appFaultReplacementCamera: CameraAdmission? = null
     private val appFaultPauseReplacementFrames = AtomicBoolean()
     @Volatile internal var recoveryNativeOverride: RecoveryNative? = null
+
+    private var fixtureNetworkChannel: MethodChannel? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        fixtureNetworkChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger, "com.keplr.vizor.vault/fixture-network",
+        )
+    }
+
+    internal fun activateFixtureNetwork(target: Int, completion: (Boolean) -> Unit) {
+        check(packageName == "com.keplr.vizor.vault.e2e" && target in 1..2)
+        val channel = checkNotNull(fixtureNetworkChannel)
+        channel.invokeMethod("activate", target, object : MethodChannel.Result {
+            override fun success(result: Any?) = completion(result == target)
+            override fun error(code: String, message: String?, details: Any?) = completion(false)
+            override fun notImplemented() = completion(false)
+        })
+    }
+
+    internal override fun handleFixtureChannelCall(
+        call: MethodCall,
+        result: MethodChannel.Result,
+    ): Boolean {
+        if (call.method != "networkSwitch") return false
+        val args = call.arguments as? Map<*, *>
+        val target = (args?.get("target") as? Int)?.let { runCatching { VaultNetwork.fromWire(it) }.getOrNull() }
+        val session = PresentationRequest.session(args, setOf("version", "target", "session"))
+            ?.let(PresentationRequest::sessionBytes)
+        if (target == null || session == null || target == VaultNetwork.selected()) {
+            session?.fill(0)
+            result.error("invalid_argument", "Invalid fixture network.", null)
+        } else {
+            switchNetwork(target, session, result)
+        }
+        return true
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         appFaultScenario

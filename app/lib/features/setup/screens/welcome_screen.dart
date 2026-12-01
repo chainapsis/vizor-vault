@@ -4,9 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/wallet/signer_network_client.dart';
 import '../../../core/design/theme/app_theme.dart';
-import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/ascii_field.dart';
 import '../../../core/design/widgets/vault_logo.dart';
@@ -15,8 +13,7 @@ import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/widgets/step_scaffold.dart' show BackChevron, Dock;
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/motion/reveal.dart';
-import '../../../core/design/widgets/vault_components.dart'
-    show VaultScopeLine, VaultSurface;
+import '../../../core/design/widgets/vault_components.dart' show VaultSurface;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 class WelcomeScreen extends StatelessWidget {
@@ -88,15 +85,6 @@ class WelcomeScreen extends StatelessWidget {
                                       ),
                                       child: BackChevron(onPressed: onBack),
                                     ),
-                                  ),
-                                if (kSignerNetwork == 'testnet')
-                                  VaultScopeLine(
-                                    labels: [
-                                      signerNetworkState.signerNetworkLabel,
-                                    ],
-                                    cautionLabels: {
-                                      signerNetworkState.signerNetworkLabel,
-                                    },
                                   ),
                                 Expanded(
                                   child: Padding(

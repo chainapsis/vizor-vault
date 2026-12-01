@@ -12,7 +12,6 @@ import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'support/design_capture.dart';
 
 Widget _home({
-  String networkLabel = 'Zcash mainnet',
   Brightness brightness = Brightness.light,
   double scale = 1,
   TextScaler? textScaler,
@@ -33,10 +32,6 @@ Widget _home({
     child: Scaffold(
       body: HomePresentation(
         header: const SafeArea(child: Text('Account 0')),
-        network: HomeNetworkChip(
-          label: networkLabel,
-          caution: networkLabel == 'Zcash testnet',
-        ),
         connect: HomeActionTile(
           label: 'Connect wallet',
           icon: VaultGlyph.link,
@@ -173,69 +168,7 @@ void main() {
         brightness == Brightness.light ? Brightness.dark : Brightness.light,
       );
     });
-    testWidgets(
-      'Mainnet text and Testnet caution keep readable roles in $brightness',
-      (t) async {
-        viewport(t);
-        Widget subject(String label, bool caution) => MaterialApp(
-          theme: buildAppTheme(brightness),
-          home: Scaffold(
-            body: HomeNetworkChip(label: label, caution: caution),
-          ),
-        );
-        final semantics = t.ensureSemantics();
-        await t.pumpWidget(subject('Zcash Mainnet', false));
-        final mainnet = t.widget<Text>(find.text('Zcash Mainnet'));
-        final mainnetContext = t.element(find.byType(HomeNetworkChip));
-        expect(mainnet.style!.color, mainnetContext.positiveText);
-        expect(find.bySemanticsLabel('Zcash Mainnet'), findsOneWidget);
-        final theme = Theme.of(t.element(find.byType(HomeNetworkChip)));
-        for (final ground in [
-          theme.scaffoldBackgroundColor,
-          theme.colorScheme.surface,
-        ]) {
-          final inkLuminance = mainnet.style!.color!.computeLuminance();
-          final groundLuminance = ground.computeLuminance();
-          final contrast = inkLuminance > groundLuminance
-              ? (inkLuminance + .05) / (groundLuminance + .05)
-              : (groundLuminance + .05) / (inkLuminance + .05);
-          expect(contrast, greaterThanOrEqualTo(4.5));
-        }
-        await t.pumpWidget(subject('Zcash Testnet', true));
-        expect(find.bySemanticsLabel('Zcash Testnet'), findsOneWidget);
-        expect(
-          t.widget<Text>(find.text('Zcash Testnet')).style!.color,
-          t.element(find.byType(HomeNetworkChip)).warningMark,
-        );
-        semantics.dispose();
-      },
-    );
   }
-  testWidgets('compact Testnet keeps one caution label in the semantics tree', (
-    t,
-  ) async {
-    viewport(t, const Size(320, 740));
-    final semantics = t.ensureSemantics();
-    try {
-      await t.pumpWidget(
-        _home(
-          logicalSize: const Size(320, 740),
-          scale: 2,
-          networkLabel: 'Zcash testnet',
-        ),
-      );
-      await t.pumpAndSettle();
-      expect(find.bySemanticsLabel('Zcash testnet'), findsOneWidget);
-      final network = t.widget<HomeNetworkChip>(find.byType(HomeNetworkChip));
-      expect(network.caution, isTrue);
-      expect(
-        t.widget<Text>(find.text('Zcash testnet')).style!.color,
-        t.element(find.text('Zcash testnet')).warningMark,
-      );
-    } finally {
-      semantics.dispose();
-    }
-  });
 
   testWidgets(
     'flat Home gives the two shortcuts equal frames and centers Scan',

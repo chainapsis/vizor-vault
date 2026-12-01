@@ -152,15 +152,6 @@ pub(super) struct ViewingOwner {
     pub(super) closing_round: Option<round_api::ClosingRoundMarker>,
     pub(super) round_worker_claims: usize,
     pub(super) round_worker_fault: bool,
-    // Local onboarding presentation for the current process. The exact slot
-    // binding prevents a lock, slot reuse or hidden selection from borrowing it.
-    onboarding_reminders: [Option<OnboardingReminderKey>; vault_core::multi_wallet::SLOT_COUNT],
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct OnboardingReminderKey {
-    store: [u8; 16],
-    wallet: [u8; 16],
 }
 
 #[derive(Clone)]

@@ -82,8 +82,6 @@ abstract final class ScreenCopy {
   static const connectSetupDetail =
       'Vizor Vault signs. Vizor sees your balance and sends. Connect them once.';
   static const later = 'Later';
-  static const getStarted = 'Get started';
-  static const signYourFirstTransaction = 'Sign your first transaction';
   static const connectVizorWallet = 'Connect Vizor Wallet';
   static const readyShowMyQr = "I'm ready, show my QR code";
   static const connectStepWalletOne = '1 Vizor Wallet';
@@ -182,7 +180,7 @@ abstract final class ScreenCopy {
   static const scanKeepCameraGuidance =
       "Keep the camera on your wallet app's QR until it finishes.";
   static const wrongNetworkCause =
-      'This request uses a different network. Match the network in Vault Settings and your wallet app.';
+      'This request uses a different network. Use the same network as this vault in your wallet app, then scan again.';
   static const selectedOnPhone = 'Selected on this phone';
   static const scanResponse = 'Show to Vizor Wallet';
   static const responseSendingInstruction =
@@ -357,11 +355,11 @@ abstract final class ScreenCopy {
   static const addressUnsupportedBody =
       "This phone can't check this address. Ask your wallet app for a supported receiving address.";
   static const addressRegtestBody =
-      "This address is for Regtest, which Vault can't check. Show a Mainnet or Testnet address in your wallet app.";
+      "This address is for Regtest, which Vault can't check. Show an address for the current network in your wallet app.";
   static String addressMixedMismatchBody(String account) =>
       "Part of this address isn't from $account. Check the account in your wallet app before using it.";
-  static String wrongAddressNetworkBody(String _) =>
-      'This address uses a different network. Match the network in Vault Settings and your wallet app.';
+  static const wrongAddressNetworkBody =
+      'This address uses a different network. Use a receiving address for this vault’s network.';
   static const matchesThisAccount = 'Matches this account';
   static const changeAddressComponent = 'Change address';
   static const doesNotMatchThisAccount = "Doesn't match this account";
@@ -382,9 +380,6 @@ abstract final class ScreenCopy {
   static const publicAddress = 'Public address';
   static const shieldedAddress = 'Shielded address';
   static const noTransparentMemo = 'None (transparent)';
-  static const mainnet = 'Mainnet';
-  static const testnet = 'Testnet';
-  static const regtest = 'Regtest';
   static const checkedAddress = 'Checked address';
 
   // Recovery-word viewing and recovery guidance.

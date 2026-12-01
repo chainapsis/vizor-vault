@@ -51,11 +51,11 @@ void main() {
     );
     expect(
       ScreenCopy.wrongNetworkCause,
-      'This request uses a different network. Match the network in Vault Settings and your wallet app.',
+      'This request uses a different network. Use the same network as this vault in your wallet app, then scan again.',
     );
     expect(
-      ScreenCopy.wrongAddressNetworkBody('Mainnet'),
-      'This address uses a different network. Match the network in Vault Settings and your wallet app.',
+      ScreenCopy.wrongAddressNetworkBody,
+      'This address uses a different network. Use a receiving address for this vault’s network.',
     );
   });
 

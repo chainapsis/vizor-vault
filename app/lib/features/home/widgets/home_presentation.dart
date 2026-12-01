@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/balanced_title.dart';
 import '../../../core/design/theme/design_tokens.dart'
@@ -9,52 +8,10 @@ import '../../../core/design/theme/design_tokens.dart'
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart' show VaultShadows;
 import '../../../core/design/widgets/pressable.dart';
-import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-
-class HomeConnectionReminder extends StatelessWidget {
-  const HomeConnectionReminder({super.key, required this.onConnect});
-
-  final VoidCallback? onConnect;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    identifier: VaultSemanticIds.homeConnectionReminder,
-    container: true,
-    child: GroupCard(
-      dividerIndent: 16,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Text(ScreenCopy.getStarted, style: context.type.headline),
-          ),
-        ),
-        VaultButton.plain(
-          label: ScreenCopy.connectVizor,
-          icon: const VaultIcon(VaultGlyph.link, size: 18),
-          onPressed: onConnect,
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Text(
-              ScreenCopy.signYourFirstTransaction,
-              style: context.type.callout.copyWith(
-                color: context.colors.inkSecondary,
-              ),
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
 
 bool _compactHome(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
@@ -72,18 +29,16 @@ class HomePresentation extends StatelessWidget {
   const HomePresentation({
     super.key,
     required this.header,
-    required this.network,
     required this.connect,
     required this.receive,
     required this.scan,
     this.connectionAction,
-    this.connectionReminder,
     this.headerHasBadge = false,
     this.firstRun = false,
     this.onDismissIntroduction,
   });
-  final Widget header, network, connect, receive, scan;
-  final Widget? connectionAction, connectionReminder;
+  final Widget header, connect, receive, scan;
+  final Widget? connectionAction;
   final bool headerHasBadge;
   final bool firstRun;
   final VoidCallback? onDismissIntroduction;
@@ -132,13 +87,7 @@ class HomePresentation extends StatelessWidget {
                           height: accountHeight + badgeHeight,
                           child: header,
                         ),
-                        const SizedBox(height: 8),
-                        Center(child: network),
                         const SizedBox(height: 20),
-                        if (connectionReminder case final reminder?) ...[
-                          reminder,
-                          const SizedBox(height: 16),
-                        ],
                         SizedBox(
                           key: const ValueKey('home-vault-card'),
                           height: compact ? 284 : 332,
@@ -452,20 +401,4 @@ class HomeDialButton extends StatelessWidget {
       ],
     );
   }
-}
-
-class HomeNetworkChip extends StatelessWidget {
-  const HomeNetworkChip({super.key, required this.label, this.caution = false});
-  final String label;
-  final bool caution;
-  @override
-  Widget build(BuildContext context) => Text(
-    label,
-    textAlign: TextAlign.center,
-    maxLines: 2,
-    style: context.type.callout.copyWith(
-      fontWeight: FontWeight.w500,
-      color: caution ? context.warningMark : context.positiveText,
-    ),
-  );
 }

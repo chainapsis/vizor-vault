@@ -6,7 +6,6 @@ import 'controller_messages.dart';
 
 /// Product-shell labels and templates. Preserve spacing and punctuation here.
 abstract final class ShellCopy {
-  static const networkTransitionPlaceholder = '—';
   static const changingQRSetting = 'Changing QR setting';
   static const profileImage = 'Profile image';
   static const defaultProfileImage = 'Default';
@@ -139,11 +138,8 @@ abstract final class ShellCopy {
   static const loading = 'Loading…';
   static const couldnTLoadTapToRetry = 'Couldn’t load. Tap to retry.';
   static const network = 'Network';
-  static const mainnet = 'Mainnet';
-  static const testnet = 'Testnet';
   static const createOrRestoreYourWalletFirst =
       'Create or restore your wallet first.';
-  static const networkSwitch = 'Network switch';
   static const protection = 'Protection';
   static const experimental = 'Experimental';
   static const wallets = 'Wallets';
@@ -167,7 +163,6 @@ abstract final class ShellCopy {
       '$platform · ${physical ? physicallyChecked : checkedByTheApp}';
   static String autoCloseSemantics(String title, String description) =>
       '$title. $description';
-  static String targetNetwork(String? label) => '$label network';
   static String vaultError(String code) => supportCode(code);
   static String diagnostic(String phase, String reason) =>
       'Diagnostic: $phase / $reason';

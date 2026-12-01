@@ -1627,16 +1627,6 @@ final class IOSMultiWalletStore {
     }
   }
 
-  func onboardingReminder(session: IOSWalletSelectionSession, action: UInt8) throws -> Bool {
-    let reply = try IOSWalletNative.call(20, token: session.bytes, kind: Data([action]))
-    defer { reply.close() }
-    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 1,
-          let value = try reply.withExtra({ $0.first }), value <= 1 else {
-      throw IOSVaultFailure.cancelled
-    }
-    return value == 1
-  }
-
   /// Resolves the public selected wallet's effective Mainnet start height in
   /// Rust. The exact selection session prevents a metadata value from being
   /// combined with a replacement selection or hidden context.

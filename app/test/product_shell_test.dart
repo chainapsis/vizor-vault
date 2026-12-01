@@ -756,7 +756,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(intro, findsNothing);
         expect(find.text('Scan request'), findsOneWidget);
-        expect(find.text('Testnet'), findsOneWidget);
+        expect(find.text('Testnet'), findsNothing);
         expect(find.textContaining('Zcash testnet ·'), findsNothing);
         expect(find.text('Create Wallet'), findsNothing);
         expect(find.text('Create wallet'), findsNothing);
@@ -798,7 +798,7 @@ void main() {
       ),
       findsNothing,
     );
-    expect(find.text('Testnet'), findsOneWidget);
+    expect(find.text('Testnet'), findsNothing);
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
@@ -1602,15 +1602,8 @@ void main() {
       expect(find.byType(VaultLockup), findsNothing);
       expect(vaultControl(VaultSemanticIds.settingsEntry), findsOneWidget);
       final account = vaultControl(VaultSemanticIds.homeWalletName);
-      final network = find.text('Testnet');
       expect(
         tester.getRect(account).bottom,
-        lessThan(
-          tester.getRect(find.byKey(const ValueKey('home-lock-artwork'))).top,
-        ),
-      );
-      expect(
-        tester.getRect(network).bottom,
         lessThan(
           tester.getRect(find.byKey(const ValueKey('home-lock-artwork'))).top,
         ),
@@ -1731,12 +1724,11 @@ void main() {
       final account = tester.getRect(
         vaultControl(VaultSemanticIds.homeWalletName),
       );
-      final network = tester.getRect(find.text('Testnet'));
       final hero = tester.getRect(
         find.byKey(const ValueKey('home-lock-artwork')),
       );
-      expect(network.top, greaterThanOrEqualTo(account.bottom + 4));
-      expect(network.bottom, lessThanOrEqualTo(hero.top));
+      expect(account.bottom, lessThanOrEqualTo(hero.top));
+      expect(find.text('Testnet'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -1855,13 +1847,7 @@ void main() {
         await pumpLockedHome(tester);
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
         await tester.pumpAndSettle();
-        for (final title in [
-          'Vault',
-          'Security',
-          'Experimental',
-          'Network',
-          'About',
-        ]) {
+        for (final title in ['Vault', 'Security', 'Experimental', 'About']) {
           await tester.scrollUntilVisible(
             find.text(title),
             120,
@@ -1892,7 +1878,6 @@ void main() {
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pumpAndSettle();
       final profile = vaultControl(VaultSemanticIds.settingsName);
-      final network = vaultControl(VaultSemanticIds.settingsNetwork);
       final about = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
       final experimental = vaultControl(
         VaultSemanticIds.settingsOneTimeAddressVerification,
@@ -1902,17 +1887,11 @@ void main() {
         find.descendant(of: profile, matching: find.text('Name and picture')),
         findsOneWidget,
       );
+      expect(find.text('Network'), findsNothing);
+      expect(find.text('Mainnet'), findsNothing);
+      expect(find.text('Testnet'), findsNothing);
       expect(
-        tester
-            .widget<Semantics>(
-              vaultControl(VaultSemanticIds.settingsNetworkTestnetOption),
-            )
-            .properties
-            .selected,
-        isTrue,
-      );
-      expect(
-        tester.getRect(network).bottom,
+        tester.getRect(profile).bottom,
         lessThan(tester.getRect(about).top),
       );
       await tester.ensureVisible(experimental);

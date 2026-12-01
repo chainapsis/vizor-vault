@@ -381,7 +381,6 @@ class MultiWalletInstrumentation : Instrumentation() {
         fun openCompletedVault() {
             openedHome()
             check(flutterNode("vault.screen.account_export") == null)
-            check(flutterNode("vault.home.connection_reminder") == null)
         }
         fun ordinarySetup(create: Boolean) {
             awaitCondition("h1-empty-welcome-before-setup") {

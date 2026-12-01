@@ -1055,7 +1055,7 @@ void main() {
         'network_mismatch',
         ResultTone.danger,
         ScreenCopy.wrongNetwork,
-        true,
+        false,
       ),
       (
         'unsupported-version',
@@ -4791,23 +4791,29 @@ void main() {
     });
   }
 
-  testWidgets('wrong-network dock keeps six points between its board actions', (
+  testWidgets('wrong-network refusal returns Home without opening Settings', (
     tester,
   ) async {
     final value = rig();
-    await _mountScreen(tester, value, onOpenVaultSettings: () async {});
+    var settingsOpened = 0;
+    await _mountScreen(
+      tester,
+      value,
+      onOpenVaultSettings: () async {
+        settingsOpened++;
+      },
+    );
     await value.controller.close(
       message: SharedRequestController.wrongNetworkMessage,
     );
     await _pumpFrames(tester);
-    final settingsButton = vaultControl(VaultSemanticIds.settingsEntry);
+    expect(vaultControl(VaultSemanticIds.settingsEntry), findsNothing);
     final closeButton = vaultControl(VaultSemanticIds.actionCloseRequest);
-    expect(settingsButton.hitTestable(), findsOneWidget);
     expect(closeButton.hitTestable(), findsOneWidget);
-    expect(
-      tester.getRect(closeButton).top - tester.getRect(settingsButton).bottom,
-      6,
-    );
+    await tester.tap(closeButton);
+    await _pumpFrames(tester);
+    expect(value.exitCalls, 1);
+    expect(settingsOpened, 0);
     expect(tester.takeException(), isNull);
   });
 

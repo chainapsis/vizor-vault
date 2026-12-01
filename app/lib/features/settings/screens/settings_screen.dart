@@ -7,16 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../wallet/native/account_avatar_client.dart';
 import '../../../core/native/app_version_client.dart';
 import '../../connectivity/native/connection_state_client.dart';
-import '../../../core/wallet/signer_network_client.dart';
 import '../../wallet/screens/account_avatar_picker.dart';
 import '../../../app/app_controller.dart';
 import '../../connectivity/state/connection_state_controller.dart';
-import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../setup/screens/setup_screens.dart';
-import '../../../core/design/widgets/task_components.dart'
-    show showVaultDetailsSheet;
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
@@ -46,11 +42,6 @@ typedef _ProfileSummary = ({String name, String detail, AccountAvatar? avatar});
 
 class _SettingsScreenState extends State<SettingsScreen> {
   static const _avatarSize = 56.0;
-  _ProfileSummary? _settledProfile;
-  int? _networkPaintOrigin;
-  bool _successorObserved = false;
-  int _avatarGeneration = 0;
-  ({int epoch, AccountAvatar? avatar})? _warmingAvatar, _decodedAvatar;
   AppController get controller => widget.controller;
   ConnectionStateController? get connections =>
       widget.connectionState ?? controller.connections;
@@ -60,7 +51,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    _observeProfile(controller, add: true);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
   }
 
@@ -68,116 +58,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != controller) {
-      _observeProfile(oldWidget.controller, add: false);
-      _clearNetworkPaint();
-      _settledProfile = null;
-      _observeProfile(controller, add: true);
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
     }
-  }
-
-  @override
-  void dispose() {
-    _observeProfile(controller, add: false);
-    super.dispose();
-  }
-
-  void _observeProfile(AppController app, {required bool add}) {
-    for (final notifier in [app, app.accountNames, app.accountAvatars]) {
-      if (add) {
-        notifier.addListener(_onProfileChanged);
-      } else {
-        notifier.removeListener(_onProfileChanged);
-      }
-    }
-  }
-
-  void _onProfileChanged() {
-    if (controller.accountPresentationBackgrounded ||
-        controller.stage != AppStage.shell ||
-        controller.custodyFault != null) {
-      _settledProfile = null;
-      _clearNetworkPaint();
-      return;
-    }
-    if (controller.networkBusy) {
-      _networkPaintOrigin ??= signerNetworkState.epoch;
-    }
-    if (_networkPaintOrigin != null && _profileLoading) {
-      _successorObserved = true;
-    }
-  }
-
-  bool get _profileLoading =>
-      controller.accountPresentationRefreshing ||
-      controller.accountNames.busy ||
-      controller.accountAvatars.loading;
-
-  // A network transition must publish the successor public name and decoded
-  // image on the same frame. This snapshot never admits an edit.
-  bool _networkPaintPending(BuildContext context) {
-    if (_networkPaintOrigin == null) return false;
-    if (controller.networkBusy || _profileLoading) return true;
-    if (_successorObserved) {
-      final successor = (
-        epoch: signerNetworkState.epoch,
-        avatar: controller.accountAvatar,
-      );
-      if (_decodedAvatar == successor) {
-        _clearNetworkPaint();
-        return false;
-      }
-      if (_warmingAvatar != successor) _warmAvatar(context, successor);
-    }
-    return true;
-  }
-
-  void _warmAvatar(
-    BuildContext context,
-    ({int epoch, AccountAvatar? avatar}) successor,
-  ) {
-    _warmingAvatar = successor;
-    final generation = ++_avatarGeneration;
-    final pixels = (_avatarSize * MediaQuery.devicePixelRatioOf(context))
-        .ceil()
-        .clamp(1, 512);
-    unawaited(
-      precacheImage(
-        ResizeImage.resizeIfNeeded(
-          pixels,
-          pixels,
-          AssetImage((successor.avatar ?? AccountAvatar.profile01).assetPath),
-        ),
-        context,
-        onError: (error, stack) {
-          FlutterError.reportError(
-            FlutterErrorDetails(
-              exception: error,
-              stack: stack,
-              context: ErrorDescription('preparing the Settings profile image'),
-            ),
-          );
-        },
-      ).then((_) {
-        if (!mounted ||
-            generation != _avatarGeneration ||
-            successor.epoch != signerNetworkState.epoch) {
-          return;
-        }
-        setState(() {
-          _warmingAvatar = null;
-          _decodedAvatar = successor;
-        });
-      }),
-    );
-  }
-
-  void _clearNetworkPaint() {
-    _networkPaintOrigin = null;
-    _successorObserved = false;
-    _warmingAvatar = null;
-    _decodedAvatar = null;
-    ++_avatarGeneration;
   }
 
   _ProfileSummary _currentProfile() {
@@ -211,25 +93,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     unawaited(controller.oneTimeAddressVerification.load());
   }
 
-  Future<void> _switchNetwork(bool testnet) async {
-    if (!controller.canSwitchNetwork ||
-        testnet == (kSignerNetwork == 'testnet')) {
-      return;
-    }
-    final epoch = controller.walletPresentationEpoch;
-    try {
-      final session = await controller.captureNetworkEdit();
-      if (!mounted || epoch != controller.walletPresentationEpoch) return;
-      await controller.switchNetwork(
-        testnet,
-        session: session,
-        presentationEpoch: epoch,
-      );
-    } catch (_) {
-      // A rejected selection cannot be replayed against a different wallet.
-    }
-  }
-
   Future<void> _push(Widget screen) async {
     if (!mounted || _pushing || controller.busy) return;
     _pushing = true;
@@ -254,7 +117,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     if (!mounted ||
         epoch != controller.walletPresentationEpoch ||
-        _networkPaintOrigin != null ||
+        controller.networkBusy ||
         controller.section != AppSection.settings ||
         !controller.canManageWallet ||
         !controller.hasViewingContext ||
@@ -276,10 +139,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ]),
     builder: (context, _) {
       final c = context.colors;
-      final profilePending = _networkPaintPending(context);
-      final profile = profilePending
-          ? _settledProfile ?? _currentProfile()
-          : (_settledProfile = _currentProfile());
+      final profile = _currentProfile();
       final walletName = controller.hasPassphraseWallet
           ? 'Hidden vault'
           : controller.homeWalletName;
@@ -314,8 +174,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               avatar: profile.avatar,
               avatarSize: _avatarSize,
               onPressed:
-                  !profilePending &&
-                      controller.canManageWallet &&
+                  controller.canManageWallet &&
                       controller.hasViewingContext &&
                       !controller.hasPassphraseWallet
                   ? () => unawaited(_editProfile())
@@ -467,66 +326,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ),
               ],
-            ),
-            gap,
-            Semantics(
-              identifier: VaultSemanticIds.settingsNetwork,
-              container: true,
-              child: _Section(
-                label: 'Network',
-                footer: 'For every vault on this phone. Vault starts on Mainnet each time it opens.',
-                children: [
-                  for (final testnet in [false, true])
-                    _Row(
-                      title: testnet ? 'Testnet' : 'Mainnet',
-                      identifier: testnet
-                          ? VaultSemanticIds.settingsNetworkTestnetOption
-                          : VaultSemanticIds.settingsNetworkMainnet,
-                      selected: testnet == (kSignerNetwork == 'testnet'),
-                      chevron: false,
-                      onPressed: !profilePending && controller.canSwitchNetwork
-                          ? () => unawaited(_switchNetwork(testnet))
-                          : null,
-                    ),
-                  if (controller.networkMessage case final message?)
-                    Padding(
-                      padding: const EdgeInsets.all(18),
-                      child: Text(AppCopy.message(message)),
-                    ),
-                  if (controller.networkFailure case final failure?)
-                    _Row(
-                      title: ShellCopy.detailsForSupport,
-                      onPressed: () => unawaited(
-                        showVaultDetailsSheet<void>(
-                          context,
-                          title: ShellCopy.networkSwitch,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                ShellCopy.targetNetwork(
-                                  AppCopy.networkName(
-                                    controller.networkTargetLabel,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              Text(ShellCopy.vaultError(failure.code)),
-                              if (failure.diagnostic case final diagnostic?)
-                                Text(
-                                  ShellCopy.diagnostic(
-                                    diagnostic.phase,
-                                    diagnostic.reason,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
             ),
             gap,
             _Section(
@@ -708,7 +507,6 @@ class _Row extends StatelessWidget {
     this.iconColor,
     this.titleColor,
     this.valueColor,
-    this.selected,
     this.chevron = true,
     this.onPressed,
   });
@@ -719,7 +517,6 @@ class _Row extends StatelessWidget {
   final Color? iconColor;
   final Color? titleColor;
   final Color? valueColor;
-  final bool? selected;
   final bool chevron;
   final VoidCallback? onPressed;
 
@@ -729,7 +526,6 @@ class _Row extends StatelessWidget {
     final t = context.type;
     return Pressable(
       identifier: identifier,
-      selected: selected,
       semanticLabel: value == null ? title : '$title, $value',
       scale: 1,
       onPressed: onPressed,
@@ -766,9 +562,7 @@ class _Row extends StatelessWidget {
                 ),
               ),
             ],
-            if (selected == true)
-              Icon(VaultIcons.check, size: 24, color: c.ink)
-            else if (chevron) ...[
+            if (chevron) ...[
               const SizedBox(width: 6),
               Icon(VaultIcons.chevronRight, size: 24, color: c.inkSecondary),
             ],

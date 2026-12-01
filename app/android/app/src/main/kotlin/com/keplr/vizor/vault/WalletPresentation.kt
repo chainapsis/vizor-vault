@@ -120,16 +120,6 @@ internal class WalletPresentation(
             it.extra[0].toInt() to it.extra[1].toInt()
         }
 
-        fun onboardingReminder(session: ByteArray, action: Int): Boolean = WalletNative.call(
-            20, ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0),
-            ByteArray(0), session, byteArrayOf(action.toByte())
-        ).use {
-            if (it.outcome != 0 || it.extra.size != 1 || it.extra[0].toInt() !in 0..1) {
-                throw walletRefusal(it)
-            }
-            it.extra[0] == 1.toByte()
-        }
-
         fun binding(networkToken: ByteArray = ByteArray(0)): ByteArray = WalletNative.call(
             13, ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0),
             ByteArray(0), networkToken

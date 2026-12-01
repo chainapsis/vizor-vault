@@ -115,26 +115,17 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       var enabled = false;
       final methods = <String>[];
-      final onboardingMethods = <String>[];
+      final summaryMethods = <String>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'walletSelectionSession') {
           expect(call.arguments, {'version': 1});
-          onboardingMethods.add(call.method);
+          summaryMethods.add(call.method);
           return {'version': 1, 'session': '0100000000000000'};
         }
         if (call.method == 'selectedWalletSummary') {
           expect(call.arguments, {'version': 2, 'session': '0100000000000000'});
-          onboardingMethods.add(call.method);
+          summaryMethods.add(call.method);
           return {'version': 2, 'number': 1, 'count': 1};
-        }
-        if (call.method == 'walletOnboardingReminder') {
-          expect(call.arguments, {
-            'version': 2,
-            'session': '0100000000000000',
-            'action': 0,
-          });
-          onboardingMethods.add(call.method);
-          return {'version': 2, 'pending': false};
         }
         if (call.method == 'vaultAvatarRead') {
           expect(call.arguments, {'version': 1});
@@ -183,10 +174,9 @@ void main() {
       expect(account.reveals.toSet(), hasLength(3));
       expect(account.cancellations, account.reveals);
       expect(vault.authenticatedInspections, protectedReads);
-      expect(onboardingMethods, [
+      expect(summaryMethods, [
         'walletSelectionSession',
         'selectedWalletSummary',
-        'walletOnboardingReminder',
       ]);
       expect(methods, [
         'oneTimeAddressVerificationRead',

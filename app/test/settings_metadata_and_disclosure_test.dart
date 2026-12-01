@@ -4,24 +4,16 @@ import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/appearance/app_appearance_client.dart';
-import 'package:vizor_vault/core/wallet/signer_network_client.dart';
-import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/disclosure_row.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
-import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
-import 'support/custody_fakes.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
-import 'support/passphrase_fakes.dart';
-import 'support/visual_capture_helpers.dart' show precacheVisibleImages;
 import 'support/vault_semantic_finders.dart';
 
 Widget rowsHost(
@@ -75,7 +67,7 @@ class RowsAppearanceStore implements AppAppearanceClient {
 
 void main() {
   WalletSelectionController.observe('0100000000000000');
-  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
   testWidgets('short metadata values leave remaining width to the label', (
@@ -138,7 +130,7 @@ void main() {
     testWidgets('settings labels and values retain alignment $width/$scale', (
       tester,
     ) async {
-      const values = {'Network': 'Testnet', 'Theme': 'Use device settings'};
+      const values = {'Status': 'Offline', 'Theme': 'Use device settings'};
       await tester.pumpWidget(
         rowsHost(
           Column(
@@ -186,12 +178,12 @@ void main() {
           label: 'Network',
           value: 'Mainnet',
           showChevron: true,
-          semanticsIdentifier: VaultSemanticIds.settingsNetwork,
+          semanticsIdentifier: VaultSemanticIds.settingsProtection,
         ),
       ),
     );
     final node = tester.getSemantics(
-      vaultControl(VaultSemanticIds.settingsNetwork),
+      vaultControl(VaultSemanticIds.settingsProtection),
     );
     expect(
       node,
@@ -288,116 +280,5 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Exact body'), findsNothing);
-  });
-
-  testWidgets('network choices keep keys, selection and shared press', (
-    tester,
-  ) async {
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    const channel = MethodChannel('com.keplr.vizor.vault/native');
-    var network = 1;
-    var epoch = signerNetworkState.epoch + 1;
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-      call,
-    ) async {
-      if (call.method == 'networkState') {
-        return {'version': 1, 'network': network, 'epoch': epoch};
-      }
-      if (call.method == 'walletSelectionSession') {
-        return {'version': 1, 'session': '0100000000000000'};
-      }
-      if (call.method == 'networkSwitch') {
-        network = (call.arguments as Map)['target'] as int;
-        return {'version': 1, 'network': network, 'epoch': ++epoch};
-      }
-      throw MissingPluginException();
-    });
-    addTearDown(
-      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        channel,
-        null,
-      ),
-    );
-    await verifyNativeSignerNetwork();
-    final signer = VaultController(CustodyObservationNative());
-    addTearDown(signer.dispose);
-    await tester.pumpWidget(
-      VaultApp(
-        controller: signer,
-        vaultService: MemoryVaultService(
-          state: VaultState.locked,
-          profile: 'android-strongbox',
-        ),
-        passphraseService: PassphraseFake(),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await precacheVisibleImages(tester);
-    await tester.pumpAndSettle();
-    expect(
-      vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
-      findsOneWidget,
-    );
-    await tester.tap(
-      vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
-    );
-    await tester.pumpAndSettle();
-    final mainnet = vaultControl(VaultSemanticIds.settingsNetworkMainnet);
-    final testnet = vaultControl(VaultSemanticIds.settingsNetworkTestnetOption);
-    await tester.ensureVisible(testnet);
-    await tester.pumpAndSettle();
-    expect(mainnet.hitTestable(), findsOneWidget);
-    expect(testnet.hitTestable(), findsOneWidget);
-    final press = tester.startGesture(tester.getCenter(testnet));
-    final gesture = await press;
-    await tester.pump();
-    final surface = find.descendant(
-      of: testnet,
-      matching: find.byType(AnimatedContainer),
-    );
-    expect(
-      tester.widget<AnimatedContainer>(surface).decoration,
-      isA<BoxDecoration>(),
-    );
-    expect(tester.getSize(testnet).height, greaterThanOrEqualTo(60));
-    await gesture.cancel();
-    await tester.pumpAndSettle();
-    expect(
-      tester.getSemantics(
-        vaultControl(VaultSemanticIds.settingsNetworkMainnet),
-      ),
-      isSemantics(
-        label: 'Mainnet',
-        isSelected: true,
-        isButton: true,
-        hasEnabledState: true,
-        isEnabled: true,
-        hasTapAction: true,
-      ),
-    );
-    final testnetAction = tester.getSemantics(
-      vaultControl(VaultSemanticIds.settingsNetworkTestnetOption),
-    );
-    expect(
-      testnetAction,
-      isSemantics(
-        label: 'Testnet',
-        isSelected: false,
-        isButton: true,
-        hasEnabledState: true,
-        isEnabled: true,
-        hasTapAction: true,
-      ),
-    );
-    tester.binding.renderViews.single.owner!.semanticsOwner!.performAction(
-      testnetAction.id,
-      SemanticsAction.tap,
-    );
-    await tester.pumpAndSettle();
-    await precacheVisibleImages(tester);
-    await tester.pumpAndSettle();
-    expect(kSignerNetwork, 'testnet');
-    expect(tester.widget<Semantics>(testnet).properties.selected, isTrue);
-    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

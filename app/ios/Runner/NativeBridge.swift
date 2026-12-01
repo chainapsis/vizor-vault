@@ -589,6 +589,15 @@ final class NativeBridge {
     guard let ticket = lifecycleGate.ticketIfActive() else { return .inactive }
     return .ready(ticket)
   }
+  #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+  private var fixtureNetworkChannel: FlutterMethodChannel?
+  func activateFixtureNetwork(_ target: Int, complete: @escaping (Bool) -> Void) {
+    guard let fixtureNetworkChannel else { complete(false); return }
+    fixtureNetworkChannel.invokeMethod("activate", arguments: target) { reply in
+      complete(reply as? Int == target)
+    }
+  }
+  #endif
   private var channel: FlutterMethodChannel?
   private lazy var connectionPath = IOSConnectionPathMonitor { [unowned self] snapshot in
     self.channel?.invokeMethod("connectionPathChanged", arguments: snapshot)
@@ -1722,6 +1731,10 @@ final class NativeBridge {
       self?.handle(call, result: result)
     }
     self.channel = channel
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    fixtureNetworkChannel = FlutterMethodChannel(
+      name: "com.keplr.vizor.vault/fixture-network", binaryMessenger: messenger)
+    #endif
     connectionPath.rebind(active: lifecycleGate.ticketIfActive() != nil)
   }
 
@@ -2970,17 +2983,6 @@ final class NativeBridge {
       } catch {
         result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now."))
       }
-    case "walletOnboardingReminder":
-      guard lifecycleGate.ticketIfActive() != nil,
-            let (session, action) = IOSPresentationRequest.onboarding(call.arguments) else {
-        result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now.")); return
-      }
-      do {
-        let pending = try multiWallet.onboardingReminder(session: session, action: action)
-        result(["version": 2, "pending": pending])
-      } catch {
-        result(Self.flutterError(code: "vault_inactive", message: "Wallet presentation is unavailable now."))
-      }
     case "walletSelectionSession":
       guard IOSPresentationRequest.read(call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid wallet selection session request.")); return
@@ -3012,6 +3014,7 @@ final class NativeBridge {
         result(Self.flutterError(code: "invalid_argument", message: "Network inspection takes no arguments.")); return
       }
       result(networkStateResponse())
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     case "networkSwitch":
       guard let args = call.arguments as? [String: Any], args.count == 3,
             args["version"] as? Int == 2, let value = args["target"] as? UInt32,
@@ -3055,6 +3058,7 @@ final class NativeBridge {
           result(Self.flutterError(code: failure.channelCode, message: "The network could not be changed.", diagnostic: diagnostics.wire))
         }
       }
+    #endif
     case "vaultInspect":
       let diagnostics = IOSPhraseDiagnosticTrace()
       diagnostics.mark("inventory")

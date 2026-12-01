@@ -146,27 +146,28 @@ abstract final class ModelCopy {
     VaultProblemKind.cleanupUncertain => 'This step could not be closed safely',
   };
 
-  static String vaultProblemDescription(VaultProblem problem) =>
-      switch (problem.kind) {
-        VaultProblemKind.networkMismatch => 'The selected network could not be verified. Close and reopen the app, then choose your network in Settings.',
-        VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
-          passcodeScreenCaptureActive,
-        VaultProblemKind.unavailable when problem.requiresRestart =>
-          'Close this app completely, then reopen it to check your wallet.',
-        VaultProblemKind.unavailable =>
-          'Return to this app and check wallet access again.',
-        VaultProblemKind.missing => 'Your wallet data could not be found. Keep your secret passphrase and review recovery steps before making changes.',
-        VaultProblemKind.corrupt =>
-          'Keep your secret passphrase before continuing.',
-        VaultProblemKind.inconsistent
-            when problem.inspectionCode ==
-                VaultInspectionCode.iosMarkerMissing =>
-          'This phone still has wallet data from a previous installation. If you have your secret passphrase, remove the wallet from this phone and start again.',
-        VaultProblemKind.inconsistent => 'Your wallet data didn’t pass its check. Keep your secret passphrase before continuing.',
-        VaultProblemKind.profileChanged => 'This phone’s protection changed. Keep your secret passphrase and review recovery steps before using this vault.',
-        VaultProblemKind.setupUnverified => 'The app could not confirm your wallet after setup. Keep your secret passphrase and check again.',
-        VaultProblemKind.cleanupUncertain => 'Close and reopen this app before another protected action. If this keeps happening, review recovery on another offline phone.',
-      };
+  static String vaultProblemDescription(
+    VaultProblem problem,
+  ) => switch (problem.kind) {
+    VaultProblemKind.networkMismatch =>
+      'The selected network could not be verified. Close and reopen the app.',
+    VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
+      passcodeScreenCaptureActive,
+    VaultProblemKind.unavailable when problem.requiresRestart =>
+      'Close this app completely, then reopen it to check your wallet.',
+    VaultProblemKind.unavailable =>
+      'Return to this app and check wallet access again.',
+    VaultProblemKind.missing => 'Your wallet data could not be found. Keep your secret passphrase and review recovery steps before making changes.',
+    VaultProblemKind.corrupt =>
+      'Keep your secret passphrase before continuing.',
+    VaultProblemKind.inconsistent
+        when problem.inspectionCode == VaultInspectionCode.iosMarkerMissing =>
+      'This phone still has wallet data from a previous installation. If you have your secret passphrase, remove the wallet from this phone and start again.',
+    VaultProblemKind.inconsistent => 'Your wallet data didn’t pass its check. Keep your secret passphrase before continuing.',
+    VaultProblemKind.profileChanged => 'This phone’s protection changed. Keep your secret passphrase and review recovery steps before using this vault.',
+    VaultProblemKind.setupUnverified => 'The app could not confirm your wallet after setup. Keep your secret passphrase and check again.',
+    VaultProblemKind.cleanupUncertain => 'Close and reopen this app before another protected action. If this keeps happening, review recovery on another offline phone.',
+  };
 }
 
 extension AccountDisplayNameCopy on AccountDisplayName {

@@ -195,49 +195,6 @@ void main() {
   }
 
   testWidgets(
-    'Settings retains its hidden profile during committed network presentation refresh',
-    (tester) async {
-      await tester.runAsync(app.openPassphraseWallet);
-      app.selectSection(AppSection.settings);
-      await host(tester);
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      expect(app.canSwitchNetwork, isTrue);
-      activation = Completer<Object?>();
-      final inventory = Completer<VaultInventory>();
-      vault.onInventory = () => inventory.future;
-      final testnet = vaultControl(
-        VaultSemanticIds.settingsNetworkTestnetOption,
-      );
-      await tester.ensureVisible(testnet);
-      await tester.pumpAndSettle();
-      await tester.tap(testnet);
-      await tester.pump();
-      network = 2;
-      epoch++;
-      activation!.complete({'version': 1, 'network': network, 'epoch': epoch});
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await tester.pump();
-      expect(app.hasPassphraseWallet, isFalse);
-      expect(app.networkBusy, isTrue);
-      expect(find.text('Hidden vault'), findsOneWidget);
-      expect(find.text('Daily spending'), findsNothing);
-      inventory.complete(
-        VaultInventory.fromNative({
-          'version': 1,
-          'state': 'locked',
-          'profile': 'android-strongbox',
-          'recoveryEligible': true,
-        }),
-      );
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await tester.pumpAndSettle();
-      expect(app.hasPassphraseWallet, isTrue);
-      expect(find.text('Hidden vault'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
     'the real request route forwards the locally selected hidden context',
     (tester) async {
       await tester.runAsync(app.openPassphraseWallet);

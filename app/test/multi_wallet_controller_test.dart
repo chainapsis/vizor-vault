@@ -698,11 +698,8 @@ void main() {
     expect(rig.app.walletEntryState, WalletEntryState.opened);
   });
 
-  test('Lock clears old network diagnostics and late avatar read', () async {
+  test('Lock clears a late avatar read', () async {
     await rig.app.refreshInventory();
-    rig.app.networkMessage = AppMessage.custodyCleanupUncertain;
-    rig.app.networkFailure = const NativeFailure('vault_storage');
-    rig.app.networkTargetLabel = AppNetworkTarget.testnet;
     final avatar = Completer<AccountAvatar?>();
     rig.avatars.onLoad = () => avatar.future;
     final reading = rig.app.refreshAccountAvatar();
@@ -711,9 +708,6 @@ void main() {
     avatar.complete(AccountAvatar.profile15);
     await reading;
     expect(rig.app.accountAvatar, isNull);
-    expect(rig.app.networkMessage, isNull);
-    expect(rig.app.networkFailure, isNull);
-    expect(rig.app.networkTargetLabel, isNull);
   });
 
   test(

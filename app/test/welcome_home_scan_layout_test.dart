@@ -96,7 +96,6 @@ void main() {
         home: Scaffold(
           body: HomePresentation(
             header: const SizedBox(height: 48),
-            network: const Text('Zcash mainnet'),
             connect: HomeActionTile(
               label: 'Connect wallet',
               icon: VaultGlyph.link,
@@ -153,7 +152,6 @@ void main() {
         Scaffold(
           body: HomePresentation(
             header: const SizedBox(height: 48),
-            network: const Text('Zcash mainnet'),
             connect: const Text('Connect wallet'),
             receive: const Text('Check address'),
             firstRun: true,
