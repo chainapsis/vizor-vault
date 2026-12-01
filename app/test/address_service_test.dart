@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -89,6 +91,35 @@ void main() {
       value.close();
       expect(value.isClosed, isTrue);
       expect(value.address, isEmpty);
+    }
+  });
+
+  test('Mainnet fake uses the public native Mainnet address fixture', () async {
+    final previous = signerNetworkState;
+    var network = 1;
+    var epoch = previous.epoch + 1;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'networkState');
+      return {'version': 1, 'network': network, 'epoch': epoch};
+    });
+    await verifyNativeSignerNetwork();
+    try {
+      final fixture = jsonDecode(
+        File(
+          '../fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json',
+        ).readAsStringSync(),
+      ) as Map<String, dynamic>;
+      for (final entry
+          in (fixture['cases'] as List).cast<Map<String, dynamic>>()) {
+        expect(
+          addressFields(entry['name'] as String)['address'],
+          entry['address'],
+        );
+      }
+    } finally {
+      network = previous.network;
+      epoch++;
+      await verifyNativeSignerNetwork();
     }
   });
 

@@ -6,17 +6,15 @@ import 'package:vizor_vault/features/address_check/native/address_check_client.d
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 
 Map<String, dynamic> addressFields([String name = 'rotated_external']) {
-  final fixture = jsonDecode(
-    File('../fixtures/native-vault/receive-addresses.json').readAsStringSync(),
-  ) as Map<String, dynamic>;
-  final item = (fixture['cases'] as List)
-      .cast<Map<String, dynamic>>()
-      .singleWhere((entry) => entry['name'] == name);
-  if (kSignerNetwork == 'mainnet') {
-    final address = item['address'] as String;
-    item['address'] = 'u1${address.substring('utest1'.length)}';
-  }
-  return item;
+  // Both native-vault address fixtures are generated from public synthetic keys.
+  final path = kSignerNetwork == 'mainnet'
+      ? '../fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json'
+      : '../fixtures/native-vault/receive-addresses.json';
+  final fixture =
+      jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
+  return (fixture['cases'] as List).cast<Map<String, dynamic>>().singleWhere(
+    (entry) => entry['name'] == name,
+  );
 }
 
 AddressVerification addressResult(
