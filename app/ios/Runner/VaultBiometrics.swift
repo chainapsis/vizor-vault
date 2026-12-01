@@ -8,6 +8,11 @@ import Security
 final class IOSVaultBiometrics {
   static let shared = IOSVaultBiometrics()
 
+  struct Presentation: Equatable {
+    let displayName: String
+    let systemImageName: String
+  }
+
   enum PolicyAvailabilityDisposition: Equatable {
     case retireEnrollment, cancelled, unavailable, storage
   }
@@ -353,16 +358,25 @@ final class IOSVaultBiometrics {
   }
 
   static func displayName() -> String {
+    presentation().displayName
+  }
+
+  static func presentation() -> Presentation {
     let context = LAContext()
     var error: NSError?
     _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
-    switch context.biometryType {
-    case .faceID: return "Face ID"
-    case .touchID: return "Touch ID"
+    return presentation(for: context.biometryType)
+  }
+
+  static func presentation(for biometryType: LABiometryType) -> Presentation {
+    switch biometryType {
+    case .faceID: return Presentation(displayName: "Face ID", systemImageName: "faceid")
+    case .touchID: return Presentation(displayName: "Touch ID", systemImageName: "touchid")
     #if compiler(>=5.9)
-    case .opticID: return "Optic ID"
+    case .opticID: return Presentation(displayName: "Optic ID", systemImageName: "opticid")
     #endif
-    default: return "Biometrics"
+    default: return Presentation(
+      displayName: "Biometrics", systemImageName: "person.badge.key.fill")
     }
   }
 }

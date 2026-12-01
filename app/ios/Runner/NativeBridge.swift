@@ -1058,12 +1058,14 @@ final class NativeBridge {
             return IOSVaultBiometrics.isAvailable()
             #endif
           }(),
-          setupBiometricName: {
+          setupBiometricPresentation: {
             #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
             return ProcessInfo.processInfo.arguments.contains("--vault-setup-biometrics-available-e2e")
-              ? "Face ID" : IOSVaultBiometrics.displayName()
+              ? IOSVaultBiometrics.Presentation(
+                displayName: "Face ID", systemImageName: "faceid")
+              : IOSVaultBiometrics.presentation()
             #else
-            return IOSVaultBiometrics.displayName()
+            return IOSVaultBiometrics.presentation()
             #endif
           }(),
           completion: completion)
