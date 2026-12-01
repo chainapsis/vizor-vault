@@ -21,6 +21,7 @@ fi
 
 if [[ "$lane" == host || "$lane" == all ]]; then
   python3 -I -B scripts/generate-vault-icons.py --check
+  python3 -I -B scripts/generate-setup-progress.py --check
   python3 scripts/test-check-clean-source.py
   python3 scripts/test-verify-ios-native-vault.py
   python3 scripts/test-mobile-abi-harness.py
