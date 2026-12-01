@@ -1,0 +1,911 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../theme/app_theme.dart';
+import '../../copy/screen_copy.dart';
+import '../theme/design_tokens.dart';
+import '../motion/vault_motion.dart';
+import 'vault_components.dart';
+import 'vault_sheet.dart';
+import 'scroll_affordance.dart';
+import '../accessibility/vault_identified_semantics.dart';
+import '../accessibility/vault_semantic_ids.dart';
+import 'vault_icon.dart';
+import 'vault_focus_ring.dart';
+
+enum VaultButtonKind { primary, secondary, destructive }
+
+/// A single action system across Welcome and operational screens.
+class VaultButton extends StatefulWidget {
+  const VaultButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.kind = VaultButtonKind.primary,
+    this.icon,
+    this.iconAlignment = IconAlignment.start,
+    this.semanticsIdentifier,
+    this.loading = false,
+  });
+  final String label;
+  final VoidCallback? onPressed;
+  final VaultButtonKind kind;
+  final VaultGlyph? icon;
+  final IconAlignment iconAlignment;
+  final String? semanticsIdentifier;
+  final bool loading;
+
+  Widget _content() => Row(
+    mainAxisSize: MainAxisSize.min,
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      if (iconAlignment == IconAlignment.start && icon != null) ...[
+        VaultIcon(icon!, size: 18),
+        const SizedBox(width: VaultSpacing.xs),
+      ],
+      Flexible(child: Text(label, textAlign: TextAlign.center)),
+      if (iconAlignment == IconAlignment.end && icon != null) ...[
+        const SizedBox(width: VaultSpacing.xs),
+        VaultIcon(icon!, size: 18),
+      ],
+    ],
+  );
+
+  @override
+  State<VaultButton> createState() => _VaultButtonState();
+}
+
+class _VaultButtonState extends State<VaultButton> {
+  final WidgetStatesController _states = WidgetStatesController();
+
+  @override
+  void dispose() {
+    _states.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final inheritedStyle = FilledButtonTheme.of(context).style;
+    final disabledStates = <WidgetState>{WidgetState.disabled};
+    final disabledForeground =
+        inheritedStyle?.foregroundColor?.resolve(disabledStates) ??
+        (dark ? AppColors.darkBody : AppColors.lightBody);
+    final disabledBackground =
+        inheritedStyle?.backgroundColor?.resolve(disabledStates) ??
+        context.raisedSurface;
+    final primaryForeground = dark
+        ? AppColors.darkGround
+        : AppColors.lightRaised;
+    final primaryPressedForeground = dark
+        ? AppColors.lightGround
+        : AppColors.lightRaised;
+    final subtleStroke = BorderSide(
+      color: Colors.white.withValues(alpha: .10),
+      width: 1.5,
+    );
+    final content = widget.loading
+        ? Builder(
+            builder: (buttonContext) => Stack(
+              alignment: Alignment.center,
+              children: [
+                Opacity(
+                  opacity: 0,
+                  alwaysIncludeSemantics: true,
+                  child: widget._content(),
+                ),
+                ExcludeSemantics(
+                  child: SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: DefaultTextStyle.of(buttonContext).style.color,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        : widget._content();
+    final action = widget.loading ? null : widget.onPressed;
+    final primaryStyle =
+        FilledButton.styleFrom(
+          backgroundColor: scheme.primary,
+          foregroundColor: primaryForeground,
+          disabledBackgroundColor: disabledBackground,
+          disabledForegroundColor: disabledForeground,
+          side: subtleStroke,
+          overlayColor: Colors.transparent,
+        ).copyWith(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return disabledBackground;
+            }
+            if (states.contains(WidgetState.pressed)) {
+              return AppColors.primaryPressed;
+            }
+            return scheme.primary;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return disabledForeground;
+            }
+            if (states.contains(WidgetState.pressed)) {
+              return primaryPressedForeground;
+            }
+            return primaryForeground;
+          }),
+        );
+    final secondaryBackground = dark
+        ? AppColors.darkRaised
+        : AppColors.lightBase;
+    final secondaryPressed = dark
+        ? AppColors.darkSecondaryPressed
+        : AppColors.lightRaised;
+    final secondaryStyle =
+        FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(VaultSizing.primaryAction),
+          backgroundColor: secondaryBackground,
+          foregroundColor: scheme.onSurface,
+          disabledBackgroundColor: disabledBackground,
+          disabledForegroundColor: disabledForeground,
+          overlayColor: Colors.transparent,
+        ).copyWith(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return disabledBackground;
+            }
+            if (states.contains(WidgetState.pressed)) return secondaryPressed;
+            return secondaryBackground;
+          }),
+        );
+    final destructiveStyle =
+        FilledButton.styleFrom(
+          backgroundColor: AppColors.destructiveButton,
+          foregroundColor: AppColors.onDestructiveButton,
+          disabledBackgroundColor: disabledBackground,
+          disabledForegroundColor: disabledForeground,
+          side: BorderSide(
+            color: Colors.white.withValues(alpha: .10),
+            width: 1.5,
+          ),
+          overlayColor: Colors.transparent,
+        ).copyWith(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return disabledBackground;
+            }
+            if (states.contains(WidgetState.pressed)) {
+              return AppColors.destructiveButtonPressed;
+            }
+            return AppColors.destructiveButton;
+          }),
+        );
+    final style = switch (widget.kind) {
+      VaultButtonKind.secondary => secondaryStyle,
+      VaultButtonKind.primary => primaryStyle,
+      VaultButtonKind.destructive => destructiveStyle,
+    };
+    final paintedContent = ListenableBuilder(
+      listenable: _states,
+      child: content,
+      builder: (context, child) {
+        final color = style.foregroundColor?.resolve(_states.value);
+        return DefaultTextStyle.merge(
+          style: TextStyle(color: color),
+          child: IconTheme.merge(
+            data: IconThemeData(color: color),
+            child: child!,
+          ),
+        );
+      },
+    );
+    final button = FilledButton(
+      statesController: _states,
+      style: style,
+      onPressed: action,
+      child: paintedContent,
+    );
+    return VaultFocusRing(
+      enabled: action != null,
+      color: widget.kind == VaultButtonKind.destructive && !dark
+          ? AppColors.destructiveFocusLight
+          : null,
+      child: VaultIdentifiedSemantics(
+        identifier: widget.semanticsIdentifier,
+        child: button,
+      ),
+    );
+  }
+}
+
+/// One status hierarchy for recoverable failures and blocked actions.
+class VaultStatusPanel extends StatelessWidget {
+  const VaultStatusPanel({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.message,
+    required this.primary,
+    this.secondary,
+    this.supportDetails,
+    this.centerContent = false,
+    this.supplement,
+    this.badge,
+  });
+
+  final VaultGlyph icon;
+  final String title;
+  final String? message;
+  final Widget primary;
+  final Widget? secondary;
+  final Widget? supportDetails;
+  final bool centerContent;
+  final Widget? supplement;
+  final Widget? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = <Widget>[
+      Align(
+        alignment: Alignment.center,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 310),
+          child: VaultStatusBlock(
+            icon: icon,
+            title: title,
+            body: message,
+            liveRegion: true,
+            badge: badge,
+          ),
+        ),
+      ),
+      const SizedBox(height: VaultSpacing.lg),
+      if (supplement != null) ...[
+        supplement!,
+        const SizedBox(height: VaultSpacing.lg),
+      ],
+      primary,
+      if (secondary case final secondary?) ...[
+        const SizedBox(height: VaultSpacing.xs),
+        secondary,
+      ],
+      if (supportDetails case final details?)
+        VaultSurface(
+          padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
+          child: VaultDetailsRow(
+            label: ScreenCopy.detailsForSupport,
+            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+            child: details,
+          ),
+        ),
+    ];
+    if (centerContent) {
+      return VaultShortStatusLayout(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: VaultSpacing.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: content,
+          ),
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, bounds) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: bounds.maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: VaultSpacing.md),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MediaQuery.sizeOf(context).height < 640
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: content,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Centers short public task content inside its usable body; long content scrolls.
+class VaultShortStatusLayout extends StatelessWidget {
+  const VaultShortStatusLayout({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => ScrollAffordance(
+      builder: (scroll) => SingleChildScrollView(
+        controller: scroll,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: bounds.maxHeight),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [child],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Opens explanations on demand without changing a private operation's owner.
+Future<T?> showVaultDetailsSheet<T>(
+  BuildContext context, {
+  required String title,
+  required Widget child,
+  Listenable? dismissalListenable,
+  bool Function()? canDismiss,
+  String closeLabel = ScreenCopy.close,
+  String closeIdentifier = VaultSemanticIds.actionClose,
+  Key? closeKey,
+  T? closeResult,
+}) => showVaultSheet<T>(
+  context,
+  dismissalListenable: dismissalListenable,
+  canDismiss: canDismiss,
+  closeResult: closeResult,
+  builder: (context, onClose) => VaultSheetContents(
+    title: title,
+    closeLabel: closeLabel,
+    closeIdentifier: closeIdentifier,
+    closeKey: closeKey,
+    onClose: onClose,
+    child: child,
+  ),
+);
+
+/// Shares the same route and dismissal fence with multi-step sheet contents.
+Future<T?> showVaultSheet<T>(
+  BuildContext context, {
+  required Widget Function(BuildContext, VoidCallback?) builder,
+  Listenable? dismissalListenable,
+  bool Function()? canDismiss,
+  T? closeResult,
+}) async {
+  final sheetMaxHeight = VaultFloatingSheet.maxHeightFor(context);
+  final entry = _SheetDismissalEntry<T>(canDismiss?.call() ?? true);
+  ModalRoute<T>? route;
+  void updateDismissal() =>
+      entry.canPopNotifier.value = canDismiss?.call() ?? true;
+  dismissalListenable?.addListener(updateDismissal);
+  try {
+    return await showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      // A guarded editor must not be dragged past its pending Save boundary.
+      enableDrag: canDismiss == null,
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: VaultSheetTokens.scrim,
+      sheetAnimationStyle: VaultMotion.reduced(context)
+          ? AnimationStyle.noAnimation
+          : const AnimationStyle(
+              duration: VaultSheetTokens.enter,
+              reverseDuration: VaultSheetTokens.exit,
+            ),
+      constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
+      builder: (context) {
+        if (canDismiss != null && route == null) {
+          route = ModalRoute.of<T>(context);
+          route?.registerPopEntry(entry);
+        }
+        Widget content() {
+          final dismissible = canDismiss?.call() ?? true;
+          void close() {
+            if ((canDismiss?.call() ?? true) &&
+                (ModalRoute.isCurrentOf(context) ?? true)) {
+              Navigator.of(context).pop(closeResult);
+            }
+          }
+
+          return PopScope(
+            canPop: dismissible,
+            child: VaultIosEdgeBack(
+              enabled: dismissible,
+              onBack: close,
+              child: VaultFloatingSheet(
+                maxHeight: sheetMaxHeight,
+                child: builder(context, dismissible ? close : null),
+              ),
+            ),
+          );
+        }
+
+        return dismissalListenable == null
+            ? content()
+            : ListenableBuilder(
+                listenable: dismissalListenable,
+                builder: (context, _) => content(),
+              );
+      },
+    );
+  } finally {
+    dismissalListenable?.removeListener(updateDismissal);
+    route?.unregisterPopEntry(entry);
+    entry.canPopNotifier.dispose();
+  }
+}
+
+// Refresh the route fence immediately, before the next painted frame.
+class _SheetDismissalEntry<T> extends PopEntry<T> {
+  _SheetDismissalEntry(bool initial) : canPopNotifier = ValueNotifier(initial);
+  @override
+  final ValueNotifier<bool> canPopNotifier;
+}
+
+/// Existing detail disclosures render inline when combined in one review sheet.
+class VaultInlineDetails extends InheritedWidget {
+  const VaultInlineDetails({super.key, required super.child});
+  @override
+  bool updateShouldNotify(VaultInlineDetails oldWidget) => false;
+}
+
+class VaultDetailsRow extends StatelessWidget {
+  const VaultDetailsRow({
+    super.key,
+    required this.label,
+    required this.child,
+    this.leading,
+    this.semanticsIdentifier,
+    this.reviewNavigation = false,
+  });
+  final String label;
+  final Widget child;
+  final Widget? leading;
+  final String? semanticsIdentifier;
+  final bool reviewNavigation;
+
+  @override
+  Widget build(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() != null
+      ? Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              label,
+              style: VaultSheetScope.contains(context)
+                  ? VaultSheetTokens.groupTitle
+                  : Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+            child,
+          ],
+        )
+      : VaultListRow(
+          label: label,
+          leading: leading,
+          semanticsIdentifier: semanticsIdentifier,
+          reviewNavigation: reviewNavigation,
+          onTap: () =>
+              showVaultDetailsSheet<void>(context, title: label, child: child),
+        );
+}
+
+/// A bounded scan window. The camera owner still controls capture and cleanup.
+class VaultScanViewport extends StatelessWidget {
+  const VaultScanViewport({
+    super.key,
+    required this.camera,
+    required this.message,
+    this.progress,
+    this.verifying = false,
+    this.maxSide = double.infinity,
+  });
+  final Widget camera;
+  final String message;
+  final double? progress;
+  final bool verifying;
+  final double maxSide;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxSide),
+          child: AspectRatio(
+            key: const ValueKey('scan-viewport-square'),
+            aspectRatio: 1,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(VaultRadii.surface),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  camera,
+                  IgnorePointer(child: CustomPaint(painter: _ScanCorners())),
+                  if (verifying)
+                    const ColoredBox(
+                      color: AppColors.cameraBusyShade,
+                      child: Center(
+                        child: CircularProgressIndicator(color: Colors.white),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: VaultSpacing.md),
+      Semantics(
+        liveRegion: true,
+        child: Text(message, style: Theme.of(context).textTheme.bodyMedium),
+      ),
+      const SizedBox(height: VaultSpacing.sm),
+      ClipRRect(
+        borderRadius: BorderRadius.circular(VaultRadii.progress),
+        child: LinearProgressIndicator(
+          minHeight: 6,
+          borderRadius: BorderRadius.circular(VaultRadii.progress),
+          value: verifying ? 1 : (progress ?? 0).clamp(0, 1),
+          color: Theme.of(context).colorScheme.primary,
+          backgroundColor: context.raisedSurface,
+        ),
+      ),
+    ],
+  );
+}
+
+class _ScanCorners extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 3
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    const inset = 16.0;
+    const length = 20.0;
+    for (final (x, y, dx, dy) in [
+      (inset, inset, 1.0, 1.0),
+      (size.width - inset, inset, -1.0, 1.0),
+      (inset, size.height - inset, 1.0, -1.0),
+      (size.width - inset, size.height - inset, -1.0, -1.0),
+    ]) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(x, y + dy * length)
+          ..lineTo(x, y)
+          ..lineTo(x + dx * length, y),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ScanCorners oldDelegate) => false;
+}
+
+/// Reserves the exact same square while a native QR presentation is preparing.
+/// The supplied code retains its own quiet zone and square modules.
+class VaultQrPlate extends StatelessWidget {
+  const VaultQrPlate({
+    super.key,
+    this.child,
+    this.size = 280,
+    this.padding = quietZonePadding,
+  }) : assert(padding >= 0);
+  final Widget? child;
+  final double size;
+  final double padding;
+  static const quietZonePadding = 28.0;
+  static const responseSide = 272.0;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final available = math.min(bounds.maxWidth, bounds.maxHeight);
+      final extent = math.min(size, available);
+      return Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: SizedBox.square(
+          key: const ValueKey('qr-plate-square'),
+          dimension: extent,
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(VaultRadii.cameraQr),
+            ),
+            child: Padding(
+              padding: EdgeInsets.all(padding),
+              child:
+                  child ??
+                  ColoredBox(
+                    color: context.raisedSurface,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(VaultSpacing.sm),
+                        child: Text(
+                          ScreenCopy.preparingQr,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodyLarge,
+                        ),
+                      ),
+                    ),
+                  ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Compact non-secret preferences. Values wrap instead of truncating identity.
+/// Keeps existing row content geometry while card ink paints on its Material.
+class VaultListPressSurface extends StatelessWidget {
+  const VaultListPressSurface({super.key, required this.builder});
+  final Widget Function(BuildContext context, double inset) builder;
+  @override
+  Widget build(BuildContext context) =>
+      VaultCardPressScope.maybeOf(context) == null
+      ? Material(color: Colors.transparent, child: builder(context, 0))
+      : builder(context, 0);
+}
+
+class VaultListRow extends StatelessWidget {
+  const VaultListRow({
+    super.key,
+    required this.label,
+    this.value,
+    this.semanticsValue,
+    this.valueLayoutReferences,
+    this.onTap,
+    this.destructive = false,
+    this.showChevron,
+    this.leading,
+    this.trailing,
+    this.semanticsIdentifier,
+    this.reviewNavigation = false,
+    this.settingsStyle = false,
+  });
+  final String label;
+  final String? value;
+  final String? semanticsValue;
+
+  /// Reserves value height without rendering or exposing the reference labels.
+  final List<String>? valueLayoutReferences;
+  final VoidCallback? onTap;
+  final bool destructive;
+  final Widget? leading;
+  final Widget? trailing;
+  final String? semanticsIdentifier;
+  final bool reviewNavigation;
+  final bool settingsStyle;
+
+  /// Retains the action marker while a temporary input fence disables the row.
+  final bool? showChevron;
+
+  @override
+  Widget build(BuildContext context) {
+    final content = onTap == null && showChevron == true
+        ? Semantics(button: true, enabled: false, child: _content(context))
+        : _content(context);
+    return VaultIdentifiedSemantics(
+      identifier: semanticsIdentifier,
+      child: Semantics(value: semanticsValue, child: content),
+    );
+  }
+
+  Widget _content(BuildContext context) => VaultListPressSurface(
+    builder: (context, inset) => VaultRowPress(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: settingsStyle ? 60 : VaultSizing.iconTarget,
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: inset,
+            vertical: settingsStyle ? 12 : VaultSpacing.sm,
+          ),
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final focused = VaultFocusRing.focusedOf(context);
+              final hasChevron = showChevron ?? (onTap != null);
+              final reservesTrailingSlot = trailing != null || hasChevron;
+              final stacked = settingsStyle
+                  ? _settingsValueStacks(context, bounds.maxWidth, hasChevron)
+                  : VaultFactRow.stacks(context, bounds.maxWidth);
+              final destructiveColor =
+                  destructive &&
+                      focused &&
+                      Theme.of(context).brightness == Brightness.dark
+                  ? AppColors.onDestructiveButton
+                  : context.plumForeground;
+              final labelText = Text(
+                label,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  color: destructive
+                      ? destructiveColor
+                      : !settingsStyle && onTap == null && showChevron == false
+                      ? context.secondaryText
+                      : Theme.of(context).colorScheme.onSurface,
+                  fontSize: 16,
+                  height: 22 / 16,
+                  fontFamily: settingsStyle ? VaultType.uiFamily : null,
+                  fontWeight: reviewNavigation || settingsStyle
+                      ? FontWeight.w500
+                      : FontWeight.w400,
+                ),
+              );
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  if (leading case final leading?) ...[
+                    IconTheme(
+                      data: IconThemeData(
+                        size: settingsStyle ? 20 : 18,
+                        color: settingsStyle
+                            ? destructive
+                                  ? destructiveColor
+                                  : Theme.of(context).colorScheme.onSurface
+                            : context.secondaryText,
+                      ),
+                      child: leading,
+                    ),
+                    const SizedBox(width: VaultSpacing.sm),
+                  ],
+                  Expanded(
+                    child: stacked && value != null
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              labelText,
+                              const SizedBox(height: VaultSpacing.xxs),
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: _value(
+                                  context,
+                                  style: _valueStyle(context),
+                                  textAlign: TextAlign.start,
+                                ),
+                              ),
+                            ],
+                          )
+                        : labelText,
+                  ),
+                  if (!stacked && value != null) ...[
+                    const SizedBox(width: VaultSpacing.sm),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: settingsStyle
+                            ? bounds.maxWidth
+                            : bounds.maxWidth / 2,
+                      ),
+                      child: _value(context, style: _valueStyle(context)),
+                    ),
+                  ],
+                  if (trailing != null) ...[
+                    const SizedBox(width: VaultSpacing.sm),
+                    trailing!,
+                  ],
+                  if (reservesTrailingSlot) ...[
+                    const SizedBox(width: VaultSpacing.xs),
+                    SizedBox(
+                      width: settingsStyle ? 20 : 16,
+                      child: hasChevron
+                          ? settingsStyle
+                                ? VaultIcon(
+                                    VaultGlyph.chevronForward,
+                                    key: const ValueKey('vault-chevron'),
+                                    size: 20,
+                                    color: context.mutedIcon,
+                                  )
+                                : const _VaultChevron()
+                          : null,
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    ),
+  );
+
+  TextStyle? _valueStyle(BuildContext context) =>
+      Theme.of(context).textTheme.bodyMedium?.copyWith(
+        fontFamily: settingsStyle ? VaultType.uiFamily : null,
+        color: settingsStyle
+            ? Theme.of(context).colorScheme.onSurface
+            : context.secondaryText,
+        fontSize: 16,
+        height: 22 / 16,
+        fontWeight: settingsStyle ? FontWeight.w500 : FontWeight.w400,
+      );
+
+  bool _settingsValueStacks(BuildContext context, double width, bool chevron) {
+    if (value == null) return false;
+    double textWidth(String text, TextStyle? style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        locale: Localizations.maybeLocaleOf(context),
+      )..layout();
+      final result = painter.width;
+      painter.dispose();
+      return result;
+    }
+
+    final labelStyle = Theme.of(context).textTheme.bodyLarge?.copyWith(
+      fontFamily: VaultType.uiFamily,
+      fontSize: 16,
+      height: 22 / 16,
+      fontWeight: FontWeight.w500,
+    );
+    final occupied =
+        (leading == null ? 0 : 32) +
+        (trailing == null ? 0 : 48) +
+        (chevron ? 28 : 0);
+    return textWidth(label, labelStyle) +
+            12 +
+            textWidth(value!, _valueStyle(context)) >
+        width - occupied;
+  }
+
+  Widget _value(
+    BuildContext context, {
+    TextStyle? style,
+    TextAlign textAlign = TextAlign.end,
+  }) {
+    final text = Text(value!, textAlign: textAlign, style: style);
+    final references = valueLayoutReferences;
+    if (references == null) return text;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        var height = 0.0;
+        for (final reference in references) {
+          final painter = TextPainter(
+            text: TextSpan(
+              text: reference,
+              style: DefaultTextStyle.of(context).style.merge(style),
+            ),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            locale: Localizations.maybeLocaleOf(context),
+          )..layout(maxWidth: bounds.maxWidth);
+          height = math.max(height, painter.height);
+          painter.dispose();
+        }
+        return ConstrainedBox(
+          constraints: BoxConstraints(minHeight: height),
+          child: text,
+        );
+      },
+    );
+  }
+}
+
+class _VaultChevron extends StatelessWidget {
+  const _VaultChevron();
+
+  @override
+  Widget build(BuildContext context) => const ExcludeSemantics(
+    child: VaultIcon(
+      VaultGlyph.chevronRight,
+      key: ValueKey('vault-chevron'),
+      size: 16,
+      color: AppColors.lightControlOutline,
+    ),
+  );
+}

@@ -1,0 +1,55 @@
+name: vizor_vault
+description: "Vizor Vault: offline transaction signer for Vizor Wallet."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  material_ui: 1.0.0
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  shaders:
+    - shaders/liquid_metal.frag
+  assets:
+    - shaders/APACHE-2.0.txt
+    - assets/brand/vault_mark_metal.png
+    - assets/brand/knob_ring_metal.png
+    - assets/brand/vizor_wallet_helmet.png
+    - assets/brand/vizor_shield.png
+    - assets/marks/vault-lock.webp
+    - assets/fonts/licenses/OFL-Geist.txt
+    - assets/fonts/licenses/OFL-YoungSerif.txt
+    - assets/fonts/licenses/Apache-2.0-MaterialSymbols.txt
+    - assets/artwork/profile-avatars/
+  fonts:
+    - family: MaterialSymbolsRounded
+      fonts:
+        - asset: assets/fonts/material-symbols/MaterialSymbolsRounded.ttf
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/Geist-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Geist-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Geist-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Geist-Bold.ttf
+          weight: 700
+    - family: Geist Mono
+      fonts:
+        - asset: assets/fonts/GeistMono-Regular.ttf
+          weight: 400
+    - family: Young Serif
+      fonts:
+        - asset: assets/fonts/YoungSerif-Medium.ttf
+          weight: 500
