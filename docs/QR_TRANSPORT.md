@@ -163,7 +163,7 @@ stopped-capture/rendered-hidden acknowledgements, Android/iOS use the coherent
 process viewing identity to validate the account and complete funding/payment
 pair without a protected read. A typed native profile selects the linked review
 and approval APIs; the ordinary wire format and seven-field binding do not change.
-Mainnet and Testnet validate against the native-selected derived transaction network after validating the sole canonical Mainnet custody record before viewing-only review; a foreign-network request fails closed.
+The app runs on Mainnet. Isolated test builds may select Testnet for public fixtures. Both validate against the native-selected derived transaction network after validating the sole canonical Mainnet custody record before viewing-only review; a foreign-network request fails closed.
 
 The linked review mirrors Amount, To and Tx fee from the normal send review,
 with the full canonical TEX address, a plain public-output disclosure and one
@@ -291,32 +291,6 @@ caches only the primary cycle. The exact 17-input envelope produces
 protocol library's existing 800-byte default produces 26 primary parts for the
 same request, but this difference is not yet integrated in Vizor.
 
-`scripts/measure-qr-resource-budget.sh` measures the public synthetic 17-input
-request at several fragment sizes. The harness checks canonical decoding,
-ordered and reversed primary reception, duplicates, deterministic primary
-dropout followed by fountain parts, truncation, mixed sessions and QR matrix
-geometry at error-correction level M. It also preflights the first 512 emitted
-primary/fountain frames without retaining their strings. Its current host-only
-results are:
-
-| Fragment data | Primary parts | Largest UR text | QR side before quiet zone | One cycle at 200 ms |
-| ---: | ---: | ---: | ---: | ---: |
-| 200 B | 104 | 455 B | 85 modules | 20.8 s |
-| 400 B | 52 | 855 B | 109 modules | 10.4 s |
-| 600 B | 35 | 1,243 B | 133 modules | 7.0 s |
-| 800 B | 26 | 1,655 B | 153 modules | 5.2 s |
-| 1,024 B | 21 | 2,031 B | 169 modules | 4.2 s |
-| 1,280 B | 17 | 2,497 B | not encodable at M | 3.4 s |
-| 1,536 B | 14 | 3,021 B | not encodable at M | 2.8 s |
-
-These figures measure encoding and host reassembly, not camera acquisition,
-focus, motion blur, display density, decoder CPU cost or usability. In
-particular, 1,024 bytes is only the largest tested setting accepted by the host
-QR encoder; it is not a supported physical-camera maximum. Physical Samsung to
-iPhone testing must compare at least the 600, 800 and 1,024-byte candidates at
-the existing 200 ms interval and faster candidates before Root selects one
-paired profile.
-
 The transport phase contract is independent of the envelope schema and does
 not require a wire-version change:
 
@@ -347,7 +321,7 @@ not require a wire-version change:
 transport profile into the mobile owner: the shared mobile path still uses
 compiled phase limits rather than a cycle-derived scan window. The count limits
 for signatures, actions, recipients and batch items are transaction-policy
-decisions and are not justified by these transport measurements. Independent
+decisions independent of the transport profile. Independent
 batch admission needs per-item and aggregate budgets and remains lower priority
 than the ordinary/Core path.
 
@@ -410,19 +384,24 @@ field outside the account identity. Hiding cannot revoke a copied viewing
 key. Native expiry, privacy cover, hidden acknowledgement and owned-buffer
 cleanup apply at every density.
 
-`python3 scripts/verify-account-qr.py` checks the current Rust display, captures both primary Flutter QR frames at three display widths, decodes those pixels independently with macOS Vision and reassembles the decoded fragments through the bounded host receiver. Success requires exact byte equality with the original canonical public account CBOR. Reports are ignored local artifacts and distinguish pixel decoding from physical camera usability and Vizor import. The fixture is test-only and is not a production account or runtime asset.
-
 ## Verification and remaining acceptance
 
 ```bash
-bash scripts/verify-qr.sh host
-python3 scripts/verify-account-qr.py
-bash scripts/verify-qr.sh android
-bash scripts/verify-qr.sh ios
-VAULT_IOS_TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' bash scripts/verify-qr.sh ios-tests
+bash scripts/verify.sh host
+bash scripts/verify.sh android
+bash scripts/verify.sh ios
+VAULT_IOS_TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' bash scripts/verify.sh ios-tests
+VAULT_SIGNING_UI_CONFIG=<run-config.json> VAULT_SIGNING_UI_RECEIPTS=<new-output-directory> bash scripts/verify.sh signing-ui
 ```
 
-The macOS host lane generates actual QR rasters, decodes them independently with Vision, compares each decoded fragment with its exact original, and sends those decoded strings through the real native C ABI to the frozen review and bindings. It exercises reordered/duplicate input, stale frames, malformed input and cancellation. Rust covers owner state transitions and adversarial framing/validation; Flutter covers permissions, progress, deadlines, stale results and narrow large-text layout. Android/iOS build, native test and final-artifact checks remain separate layers. Vision raster decoding is software evidence, not a camera or physical iOS test.
+The host lane runs Rust transport and custody tests, the mobile ABI checks and the Flutter suite, including the account QR widget tests. The six signing UI cases use isolated Android and iOS builds with synthetic custody and injected request frames. They decode response captures and check signatures against the original public PCZTs. Android and iOS artifact inspection and the iOS native suite have separate lanes.
+
+Remaining QR acceptance includes:
+
+- Compare candidate request fragment sizes, including 600, 800 and 1,024 bytes, at the 200 ms interval and faster rates. Check bounded reassembly and renderability across the primary and fountain sequences, then measure physical camera acquisition and decoding on both platforms.
+- Independently decode rendered account QR frames at supported widths and verify reassembly against the exact canonical account CBOR.
+- Verify exact canonical response bytes across native and Flutter raster output outside the signing UI cases, including light and dark themes and narrow large-text layouts. Verify the paired online proof, finalization and unchanged transaction effects against the original PCZT.
+- Verify physical screen-to-camera exchange and physical custody on supported devices.
 
 ### Native signed-response QR conversion
 
@@ -458,11 +437,7 @@ universal claim that every 40-member operation fits. Platform lazy consumers
 and the separately approved 250-ms application cadence require their own
 implementation and acceptance.
 
-`python3 scripts/verify-response-qr.py` creates a fresh synthetic response through the actual host C ABI, exercises rejection/one-use/free semantics and rasterizes the returned matrices with a four-module quiet zone. The independent online host derives expected UR fragments from that exact response. macOS Vision must decode every native raster to the exact fragment, then a bounded receiver must reassemble the original canonical CBOR. The online verifier checks its signatures against the original PCZT, proofs, finalization and unchanged effects. The runner removes prior pass reports and checks input identity across execution. This is native conversion and software-raster evidence; it does not establish Flutter response rendering, platform buffer transfer, whole-app signing E2E, real OS authentication, a camera exchange or Vizor integration.
-
 The production request route connects deliberate approval, fresh native protected retrieval, one-use signing and exact-lease conversion to a strict Flutter matrix parser. Raw response CBOR and the native lease never enter Dart. The display matches the immutable account commitment and request/review/effect hashes, retains its captured Untimed policy or expires within the original timed request deadline and uses the same bounded module player as account export. A user scan acknowledgement or discard clears the module buffers before exact revoke, a rendered hidden frame and native hidden ACK; only successful cleanup permits handoff guidance or another request.
-
-`python3 scripts/verify-flutter-response-qr.py` separately drives the actual Flutter route in widget tests at dark/light phone sizes and a narrow large-text size. It decodes each freshly captured response QR with Vision, requires exact UR/CBOR equality and independently verifies the public fixture's original PCZT. Source/HEAD identity and capture freshness are checked. This lane uses a previously verified public response fixture and substituted custody; it proves rendering and cleanup behavior, not a fresh app-native signature. The isolated Android/iOS app runners instead capture a fresh response from the actual native signer and decode their actual app screenshots against that response and the original PCZT. Both app lanes retain test-only synthetic custody and injected decoded request frames; physical camera exchange and real OS authentication remain separate.
 
 Full integration remains outstanding: sensor-backed camera composition, protected phrase viewing, physical PIN-authorized protected reads, Vizor account import and birthday-height policy, a distinct Vizor signer kind and bounded Vizor adapter, signature verification against the original PCZT in that paired app flow, separate Vizor regression checks, physical screen-to-camera exchange and maximum-size measurements, and test-chain submission with independent confirmation. Receive ownership has software app evidence on both platforms; this does not establish Vizor or physical acceptance. Vizor's Keystone batch wire is different from this envelope; sharing PCZT/UR libraries does not establish application compatibility. No signed response is faked to bypass these requirements.
 
@@ -536,7 +511,4 @@ The historical `account-display.json` adds only nullable `walletStartHeight`
 and changes its local `protocolVersion` from 1 to 2; its historical account QR
 frames are unchanged. Current presentation tests use the separate
 `account-display-current-mainnet.json` / `account-display-current-testnet.json`
-O+S+T fixtures. `wallet_start_provenance_test.dart` reconstructs the historical
-receipt from the active one and checks its exact published length and SHA-256,
-as well as the active receipt checksum. This preserves the publication record
-without treating its historical adapter hash as a current fixture hash.
+O+S+T fixtures.
