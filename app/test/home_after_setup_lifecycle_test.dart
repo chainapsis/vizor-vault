@@ -125,7 +125,7 @@ void main() {
     expect(vaultControl(VaultSemanticIds.actionScanRequest), findsOneWidget);
   });
   testWidgets(
-    'background on Ready retains the first-wallet introduction for reopened Home',
+    'background on first Home retains the first-wallet introduction for reopened Home',
     (t) async {
       final rig = RetirementRig()..empty();
       addTearDown(rig.dispose);
@@ -141,7 +141,8 @@ void main() {
       };
       await rig.app.launchRecovery(RecoveryMode.create);
       await t.pumpAndSettle();
-      expect(find.text('Name your vault'), findsOneWidget);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(rig.app.homeIntroductionPending, isTrue);
       rig.app.onLifecycle(AppLifecycleState.hidden);
       rig.app.onLifecycle(AppLifecycleState.paused);
       rig.app.onLifecycle(AppLifecycleState.resumed);

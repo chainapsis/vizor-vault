@@ -13,8 +13,4 @@ Future<void> restoreThroughPreparation(AppController app) async {
     return;
   }
   await app.launchRecovery(RecoveryMode.restore);
-  if (app.setupReadyPending) {
-    app.openCompletedVault();
-    if (app.setupConnectActive) await app.deferSetupConnection();
-  }
 }
