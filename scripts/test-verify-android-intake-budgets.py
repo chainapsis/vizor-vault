@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Bounded verifier regressions; no platform/toolchain process is launched."""
-import copy
 import json
 from pathlib import Path
 import runpy
@@ -8,16 +7,10 @@ import tempfile
 import unittest
 
 V = runpy.run_path(str(Path(__file__).with_name('verify-android-intake-budgets.py')))
-MANIFEST = {'failureCases': [
-    {'id': name, 'deliveredAttempts': delivered, 'acceptedAttempts': accepted,
-     'acceptedCumulativeBytes': size, 'uniqueBeforeRejection': unique}
-    for name, delivered, accepted, size, unique in [
-        ('ingest-attempt-limit',513,512,236544,2),
-        ('cumulative-byte-limit',257,256,522496,2),
-        ('unique-fragment-limit',257,256,119196,256),
-        ('decoded-ascii-limit',1,0,0,0),
-    ]
-]}
+FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures/intake-budget-boundary'
+MANIFEST, FILES = V['verify_fixture'](FIXTURE)
+RECOVERY = json.loads(FILES[MANIFEST['recovery']['frames']])
+RECOVERY_BYTES = sum(len(RECOVERY['fragments'][index].encode('ascii')) for index in RECOVERY['schedule'])
 
 def evidence():
     cases=[]
@@ -28,7 +21,7 @@ def evidence():
                 'id':spec['id']+('-recovery' if recovery else ''),
                 'ownerHandle':f'{index*2+int(recovery)+1:064x}',
                 'nativeResponses':count,'acceptedAttempts':104 if recovery else spec['acceptedAttempts'],
-                'acceptedCumulativeBytes':47166 if recovery else spec['acceptedCumulativeBytes'],
+                'acceptedCumulativeBytes':RECOVERY_BYTES if recovery else spec['acceptedCumulativeBytes'],
                 'uniqueBeforeTerminal':103 if recovery else spec['uniqueBeforeRejection'],
                 'nativeTerminal':'preflightComplete' if recovery else 'resource_limit',
                 'nativeResponsesValidated':True,

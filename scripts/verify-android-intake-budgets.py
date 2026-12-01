@@ -19,9 +19,9 @@ COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
-INTAKE_REQUEST_SHA256 = "871632cd3da8b40565c97aea3d50c850369896605118d4f9d1abce0ac65898a3"
-INTAKE_REVIEW_SHA256 = "e5c8d3639bd6329b475a5769a15e008ab0d9e424575cb32863d8cb287f942292"
-MANIFEST_SHA256 = "325e942d0a12f567b361df76c2f38f03e06a2edb21ba9762d6690fa7bb964111"
+INTAKE_REQUEST_SHA256 = "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
+INTAKE_REVIEW_SHA256 = "e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549"
+MANIFEST_SHA256 = "d22d9c27d2d2edaca0964ca158b2da71c3634ffa9ff511b67abe37a20b48bb2a"
 FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit"]
 FIXTURE_MANIFEST = None
 
@@ -117,7 +117,7 @@ def verify_evidence(value, manifest=None):
             "nativeLengthProbe":not recovery and failure["id"]=="decoded-ascii-limit",
             "resourceLimitCopyObserved":not recovery,"reviewMatchedExpected":recovery,
             "authenticationEvents":0}.items(): equal(item[key],expected)
-        equal(item["acceptedCumulativeBytes"], 47166 if recovery else failure["acceptedCumulativeBytes"])
+        equal(item["acceptedCumulativeBytes"], 48_206 if recovery else failure["acceptedCumulativeBytes"])
         runtime = item["runtime"]
         if not isinstance(runtime,dict) or set(runtime)!=runtime_fields:
             raise RuntimeError("Intake runtime evidence shape changed")

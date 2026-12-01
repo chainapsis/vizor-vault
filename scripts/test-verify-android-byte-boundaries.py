@@ -7,17 +7,8 @@ import tempfile
 import unittest
 
 V = runpy.run_path(str(Path(__file__).with_name('verify-android-byte-boundaries.py')))
-
-def spec(name, count, review=False, terminal='resource_limit'):
-    return dict(id=name,deliveredAttempts=count,acceptedAttempts=count if review else count-1,
-        acceptedCumulativeBytes=(count if review else count-1)*200,
-        expectedPacketCategory='review' if review else terminal,
-        expectedTerminal='preflightComplete' if review else terminal,
-        expectedReviewSha256='a'*64 if review else None)
-
-MANIFEST = dict(cases=[spec('pczt-at-limit',65,True),spec('pczt-over-limit',65),
-    spec('envelope-at-limit',71,terminal='invalid_input'),spec('envelope-over-limit',71)],
-    recovery=spec('recovery-request',104,True))
+FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures/byte-boundary'
+MANIFEST, _ = V['verify_fixture'](FIXTURE)
 
 def evidence():
     cases=[]
