@@ -1,0 +1,20 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="186" height="143.278" viewBox="0 0 186 143.278" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Group 93">
+<path id="Union" d="M123 138.278V141.604L121.433 143.278H64.5672L63 141.604V138.278H93H123Z" fill="#636363"/>
+<path id="Union_2" d="M179.222 130.38V135.478L174.75 140.611H12.4722L8 135.478V130.38L93.6111 125.278L179.222 130.38Z" fill="#D9D9D9"/>
+<path id="Union_3" d="M171.528 6.10352e-05C175.946 6.10352e-05 179.528 3.58178 179.528 8.00006V11.3056L93.2778 22.1667L7.02783 11.3056V8.00006C7.02783 3.58179 10.6096 6.10352e-05 15.0278 6.10352e-05H171.528Z" fill="#D9D9D9"/>
+<path id="Union_4" d="M186 123.455C186 123.852 185.906 124.244 185.728 124.6L181.563 130.875C181.137 131.723 180.273 132.264 179.324 132.278H93H6.67592C5.72674 132.264 4.86338 131.723 4.43651 130.875L0.272461 124.6C0.0937239 124.244 8.64396e-05 123.852 0 123.455V18.2778H93H186V123.455Z" fill="url(#paint0_linear_0_4)"/>
+<path id="Union_5" d="M94 132.278H47H3.37385C2.89416 132.264 2.45784 131.723 2.24211 130.875L0.137695 124.6C0.0473658 124.244 4.36845e-05 123.852 0 123.455V18.2778H47H94C94 27.9459 94 132.278 94 132.278Z" fill="url(#paint1_linear_0_4)"/>
+<path id="Union_6" d="M0 18.6233L93 31.2778L186 18.6233L181.5 10.2778H93L6.45819 10.2778L0 18.6233Z" fill="#A4A4A4"/>
+</g>
+<defs>
+<linearGradient id="paint0_linear_0_4" x1="93" y1="18.2778" x2="93" y2="134.278" gradientUnits="userSpaceOnUse">
+<stop stop-color="#828282"/>
+<stop offset="1" stop-color="#585858"/>
+</linearGradient>
+<linearGradient id="paint1_linear_0_4" x1="47" y1="18.2778" x2="47" y2="134.278" gradientUnits="userSpaceOnUse">
+<stop stop-color="#828282"/>
+<stop offset="1" stop-color="#424242"/>
+</linearGradient>
+</defs>
+</svg>
