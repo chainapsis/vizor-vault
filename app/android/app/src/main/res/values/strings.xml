@@ -64,15 +64,7 @@
     <string name="native_recovery_restore_phrase_instruction">Enter your 24 words in order.</string>
     <string name="native_recovery_setup_phrase_title">Your Secret Passphrase</string>
     <string name="native_recovery_setup_phrase_paper">Write these 24 words on paper, in order.</string>
-    <string name="native_wallet_start_title">When was this vault first used?</string>
-    <string name="native_wallet_start_body">Your wallet app looks for funds from this point on. Earlier is safe and only slower. Later can miss funds.</string>
-    <string name="native_wallet_start_none">I don’t know</string>
-    <string name="native_wallet_start_month_year">Month and year</string>
-    <string name="native_wallet_start_block_height">Block height</string>
-    <string name="native_wallet_start_month">Month</string>
-    <string name="native_wallet_start_month_help">Not sure? Pick an earlier month.</string>
-    <string name="native_wallet_start_height_help">Use the number saved with your secret passphrase.</string>
-    <string name="native_wallet_start_continue">Continue</string>
+    <string name="native_recovery_continue">Continue</string>
     <string name="native_retirement_not_completed">Removal not completed. Nothing was removed. Try again or keep this vault.</string>
     <string name="native_retirement_scope">Only this phone’s copy is removed. Any other copies are unchanged. Restoring a hidden vault also needs its exact extra word.</string>
     <string name="native_retirement_title">Remove vault</string>
