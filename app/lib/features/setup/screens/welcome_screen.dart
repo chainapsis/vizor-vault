@@ -1,6 +1,7 @@
 // Layout adapted from Nikita's Vault UI: lib/features/setup/screens/welcome_screen.dart.
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +15,7 @@ import '../../../core/design/widgets/step_scaffold.dart' show BackChevron, Dock;
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/widgets/vault_components.dart' show VaultSurface;
+import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 class WelcomeScreen extends StatelessWidget {
@@ -39,11 +41,6 @@ class WelcomeScreen extends StatelessWidget {
         final colors = context.colors;
         final type = context.type;
         final screen = MediaQuery.sizeOf(context);
-        final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
-        final brandSize = math.min(
-          VaultLogoMetal.heroSize,
-          math.min(screen.width * .64, screen.height * .34 / scale),
-        );
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle.light,
           child: Semantics(
@@ -73,113 +70,126 @@ class WelcomeScreen extends StatelessWidget {
                           constraints: BoxConstraints(
                             minHeight: bounds.maxHeight,
                           ),
-                          child: IntrinsicHeight(
-                            child: Column(
-                              children: [
-                                if (onBack != null)
-                                  Align(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    child: Padding(
-                                      padding: const EdgeInsetsDirectional.only(
-                                        start: 12,
+                          child: _WelcomeLayout(
+                            children: [
+                              if (onBack != null)
+                                Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                      start: 12,
+                                    ),
+                                    child: BackChevron(onPressed: onBack),
+                                  ),
+                                )
+                              else
+                                const SizedBox.shrink(),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 24),
+                                child: Center(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: ExcludeSemantics(
+                                      child: Reveal(
+                                        child: VaultLogoMetal(
+                                          size: VaultLogoMetal.heroSize,
+                                        ),
                                       ),
-                                      child: BackChevron(onPressed: onBack),
                                     ),
                                   ),
-                                Expanded(
-                                  child: Padding(
+                                ),
+                              ),
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Padding(
                                     padding: const EdgeInsets.symmetric(
-                                      vertical: 24,
+                                      horizontal: VaultSpace.page,
                                     ),
-                                    child: Center(
-                                      child: SizedBox.square(
-                                        dimension: brandSize,
-                                        child: ExcludeSemantics(
-                                          child: Reveal(
-                                            child: VaultLogoMetal(
-                                              size: brandSize,
+                                    child: Column(
+                                      children: [
+                                        Reveal(
+                                          index: 5,
+                                          child: Semantics(
+                                            header: true,
+                                            child: BalancedText(
+                                              ScreenCopy.productName,
+                                              textAlign: TextAlign.center,
+                                              style: type.displayLarge.copyWith(
+                                                color: colors.ink,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: VaultSpace.page,
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      Semantics(
-                                        header: true,
-                                        child: Text(
-                                          ScreenCopy.productName,
-                                          textAlign: TextAlign.center,
-                                          style: type.displayLarge.copyWith(
-                                            color: colors.ink,
+                                        const SizedBox(height: VaultSpace.sm),
+                                        Reveal(
+                                          index: 7,
+                                          child: BalancedText(
+                                            ScreenCopy
+                                                .offlineSignerForVizorWallet,
+                                            textAlign: TextAlign.center,
+                                            style: type.lead.copyWith(
+                                              color: colors.inkSecondary,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      Text(
-                                        ScreenCopy.offlineSignerForVizorWallet,
-                                        textAlign: TextAlign.center,
-                                        style: type.lead.copyWith(
-                                          color: colors.inkSecondary,
-                                        ),
-                                      ),
-                                      if (notice case final message?) ...[
-                                        const SizedBox(height: 20),
-                                        VaultSurface(
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Semantics(
-                                                liveRegion: true,
-                                                child: Text(message),
-                                              ),
-                                              if (onReviewExposure != null)
-                                                TextButton(
-                                                  onPressed: onReviewExposure,
-                                                  child: const Text(
-                                                    ScreenCopy
-                                                        .recoveryWordsMayBeExposed,
-                                                  ),
+                                        if (notice case final message?) ...[
+                                          const SizedBox(height: 20),
+                                          VaultSurface(
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Semantics(
+                                                  liveRegion: true,
+                                                  child: Text(message),
                                                 ),
-                                            ],
+                                                if (onReviewExposure != null)
+                                                  TextButton(
+                                                    onPressed: onReviewExposure,
+                                                    child: const Text(
+                                                      ScreenCopy
+                                                          .recoveryWordsMayBeExposed,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
                                           ),
-                                        ),
+                                        ],
                                       ],
-                                    ],
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 52),
-                                Dock(
-                                  children: [
-                                    VaultButton(
-                                      key: const ValueKey('welcome-create'),
-                                      label: 'Set up new vault',
-                                      glow: true,
-                                      identifier: VaultSemanticIds.setupCreate,
-                                      onPressed: onCreate,
-                                    ),
-                                    VaultButton.secondary(
-                                      key: const ValueKey('welcome-restore'),
-                                      label: 'Restore from secret passphrase',
-                                      identifier: VaultSemanticIds.setupRestore,
-                                      onPressed: onRestore,
-                                    ),
-                                    const Padding(
-                                      padding: EdgeInsets.only(top: 10),
-                                      child: ExcludeSemantics(
+                                  const SizedBox(height: 52),
+                                  Reveal(
+                                    index: 9,
+                                    child: Dock(
+                                      below: const ExcludeSemantics(
                                         child: VizorShield(),
                                       ),
+                                      children: [
+                                        VaultButton(
+                                          key: const ValueKey('welcome-create'),
+                                          label: 'Set up new vault',
+                                          glow: true,
+                                          identifier:
+                                              VaultSemanticIds.setupCreate,
+                                          onPressed: onCreate,
+                                        ),
+                                        VaultButton.secondary(
+                                          key: const ValueKey(
+                                            'welcome-restore',
+                                          ),
+                                          label:
+                                              'Restore from secret passphrase',
+                                          identifier:
+                                              VaultSemanticIds.setupRestore,
+                                          onPressed: onRestore,
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              ],
-                            ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -193,4 +203,69 @@ class WelcomeScreen extends StatelessWidget {
       },
     ),
   );
+}
+
+/// Measures the words/actions first, then gives the artwork the remaining room.
+/// Unlike intrinsic layout, this lets BalancedText use its actual width. Short
+/// or large-text pages scroll once the words and 24pt hero air fill the canvas.
+class _WelcomeLayout extends MultiChildRenderObjectWidget {
+  const _WelcomeLayout({required super.children});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _WelcomeLayoutBox();
+}
+
+class _WelcomeLayoutData extends ContainerBoxParentData<RenderBox> {}
+
+class _WelcomeLayoutBox extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _WelcomeLayoutData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _WelcomeLayoutData> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _WelcomeLayoutData) {
+      child.parentData = _WelcomeLayoutData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final header = firstChild!;
+    final artwork = childAfter(header)!;
+    final words = childAfter(artwork)!;
+    final width = constraints.maxWidth;
+    final contentConstraints = BoxConstraints.tightFor(width: width);
+    header.layout(contentConstraints, parentUsesSize: true);
+    words.layout(contentConstraints, parentUsesSize: true);
+    final height = math.max(
+      constraints.minHeight,
+      header.size.height + words.size.height + 48,
+    );
+    size = constraints.constrain(Size(width, height));
+    final heroHeight = math.max(
+      0.0,
+      size.height - header.size.height - words.size.height,
+    );
+    artwork.layout(
+      BoxConstraints.tight(Size(width, heroHeight)),
+      parentUsesSize: true,
+    );
+    (header.parentData! as _WelcomeLayoutData).offset = Offset.zero;
+    (artwork.parentData! as _WelcomeLayoutData).offset = Offset(
+      0,
+      header.size.height,
+    );
+    (words.parentData! as _WelcomeLayoutData).offset = Offset(
+      0,
+      header.size.height + heroHeight,
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }

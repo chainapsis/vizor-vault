@@ -14,6 +14,10 @@ abstract final class Haptics {
   /// A main action was taken.
   static void tap() => _light(1, HapticFeedback.lightImpact);
 
+  /// A checkbox or switch changed: firmer on than off, once per action.
+  static void toggle(bool on) =>
+      _light(3, on ? HapticFeedback.heavyImpact : HapticFeedback.mediumImpact);
+
   // ---- Things moving ---------------------------------------------------------
 
   /// One beat in a run, such as words appearing one after another, or a code

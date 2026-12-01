@@ -160,7 +160,13 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
     );
     expect(readiness, findsOneWidget);
     expect(find.text('Did you set your phone offline?'), findsNothing);
-    if (find.text('Checking this phone…').evaluate().isEmpty) {
+    final presentation = tester.widget<SetupPreparationScreen>(readiness);
+    if (!presentation.controller.signer.busy) {
+      // A public row resolves every 420ms after the actual probe. Settlement
+      // alone does not advance timers when Reduce Motion mutes the spinner.
+      for (var row = 0; row < 3; row++) {
+        await tester.pump(const Duration(milliseconds: 420));
+      }
       await tester.pumpAndSettle();
       expect(find.text('You confirmed'), findsOneWidget);
     }
@@ -300,7 +306,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await _confirmAndCheck(tester);
-    expect(find.text('This phone is ready to be a Vault'), findsOneWidget);
+    expect(find.text('This phone is ready for Vizor Vault'), findsOneWidget);
     expect(
       find.widgetWithIcon(FilledButton, Icons.security_outlined),
       findsNothing,
@@ -341,7 +347,7 @@ void main() {
       await _reachProtection(tester);
 
       expect(native.probeCalls, 1);
-      expect(find.text('This phone is ready to be a Vault'), findsOneWidget);
+      expect(find.text('This phone is ready for Vizor Vault'), findsOneWidget);
       expect(find.text('Secure chip'), findsNothing);
       expect(
         find.widgetWithIcon(FilledButton, Icons.security_outlined),
@@ -448,7 +454,7 @@ void main() {
       expect(tester.takeException(), isNull);
       pending.complete(native.observation);
       await tester.pumpAndSettle();
-      expect(find.text('This phone is ready to be a Vault'), findsOneWidget);
+      expect(find.text('This phone is ready for Vizor Vault'), findsOneWidget);
       expect(native.probeCalls, 1);
     },
   );
@@ -473,7 +479,10 @@ void main() {
         );
         await _reachProtection(tester);
         expect(find.byType(ChoiceChip), findsNothing);
-        expect(find.text('This phone is ready to be a Vault'), findsOneWidget);
+        expect(
+          find.text('This phone is ready for Vizor Vault'),
+          findsOneWidget,
+        );
         expect(find.text('Secure chip'), findsNothing);
         expect(
           signer.capability!.recoveryProfiles.first,

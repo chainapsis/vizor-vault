@@ -17,6 +17,9 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/haptics.dart';
+import '../../../core/design/motion/swap.dart';
+import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/note.dart';
@@ -75,6 +78,11 @@ class _PreparationState extends State<_Preparation>
     with WidgetsBindingObserver {
   ScreenLockAdvice _lock = ScreenLockAdvice.unknown;
   int _epoch = 0;
+  int _resolved = 0;
+  Timer? _checkTimer;
+  bool _foreground = true;
+  bool _onStage = true;
+  bool _announced = false;
   AppController get controller => widget.controller;
   bool get ios => Theme.of(context).platform == TargetPlatform.iOS;
 
@@ -82,12 +90,41 @@ class _PreparationState extends State<_Preparation>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _foreground =
+        WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    controller.addListener(_announceResult);
+    widget.connections?.addListener(_announceResult);
     unawaited(_readLock());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _onStage = TickerMode.valuesOf(context).enabled;
+    _scheduleCheck();
+    _announceResult();
+  }
+
+  @override
+  void didUpdateWidget(_Preparation oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != controller) {
+      oldWidget.controller.removeListener(_announceResult);
+      controller.addListener(_announceResult);
+    }
+    if (oldWidget.connections != widget.connections) {
+      oldWidget.connections?.removeListener(_announceResult);
+      widget.connections?.addListener(_announceResult);
+    }
   }
 
   @override
   void dispose() {
     ++_epoch;
+    _checkTimer?.cancel();
+    controller.removeListener(_announceResult);
+    widget.connections?.removeListener(_announceResult);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -95,7 +132,54 @@ class _PreparationState extends State<_Preparation>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     ++_epoch;
+    _foreground = state == AppLifecycleState.resumed;
+    _scheduleCheck();
     if (state == AppLifecycleState.resumed) unawaited(_readLock());
+  }
+
+  bool get _done => _resolved >= 3 && !controller.signer.busy;
+
+  void _scheduleCheck() {
+    if (!widget.checking || !_foreground || !_onStage || _resolved >= 3) {
+      _checkTimer?.cancel();
+      _checkTimer = null;
+      return;
+    }
+    // Timing is presentation only. A row never resolves before the real
+    // capability probe has completed. Optional public lock advice remains
+    // honest and live, without becoming a new recovery-admission gate.
+    if (controller.signer.busy || _checkTimer != null) return;
+    _checkTimer = Timer(const Duration(milliseconds: 420), () {
+      _checkTimer = null;
+      if (!mounted) return;
+      if (!controller.signer.busy) {
+        setState(() => _resolved++);
+      }
+      _scheduleCheck();
+      _announceResult();
+    });
+  }
+
+  void _announceResult() {
+    _scheduleCheck();
+    if (!mounted ||
+        !widget.checking ||
+        !_foreground ||
+        !_onStage ||
+        !_done ||
+        _announced) {
+      return;
+    }
+    _announced = true;
+    final attention =
+        (widget.connections?.observation.homeBlockingCauses.isNotEmpty ??
+            false) ||
+        _lock == ScreenLockAdvice.notSet;
+    if (controller.recoveryProfiles.isNotEmpty && !attention) {
+      Haptics.success();
+    } else {
+      Haptics.warning();
+    }
   }
 
   Future<void> _readLock() async {
@@ -106,10 +190,20 @@ class _PreparationState extends State<_Preparation>
     } catch (_) {
       lock = ScreenLockAdvice.unknown;
     }
-    if (mounted && epoch == _epoch) setState(() => _lock = lock);
+    if (mounted && epoch == _epoch) {
+      setState(() {
+        _lock = lock;
+      });
+      _announceResult();
+    }
   }
 
   Future<void> _rerun() async {
+    setState(() {
+      _resolved = 0;
+      _announced = false;
+    });
+    _scheduleCheck();
     await Future.wait([
       _readLock(),
       controller.runCapabilityProbe(),
@@ -177,11 +271,12 @@ class _PreparationState extends State<_Preparation>
         return StepScaffold(
           progress: SetupStage.prepare.at(.5),
           title: 'Prepare this phone',
-          subtitle: 'Vault keeps your keys on a phone that stays offline.',
+          subtitle:
+              'Vizor Vault keeps your keys on a phone that stays offline.',
           onBack: () => unawaited(controller.goBack()),
           handlesSystemBack: false,
           content: [
-            const SectionLabel('Vault checks'),
+            const SectionLabel('Vizor Vault checks'),
             GroupCard(
               children: [
                 _checkRow('Set a phone passcode', phone, warnWhenOn: false),
@@ -258,16 +353,17 @@ class _PreparationState extends State<_Preparation>
         );
       }
 
-      final result = pending
+      final done = _done;
+      final result = !done
           ? 'Checking this phone…'
           : !ready
           ? 'Protection could not be confirmed'
           : attention
           ? 'Turn off active connections first'
-          : 'This phone is ready to be a Vault';
+          : 'This phone is ready for Vizor Vault';
       final (check, recheck) = (
         ready && !attention,
-        !pending && (!ready || attention),
+        done && (!ready || attention),
       );
       return StepScaffold(
         progress: SetupStage.prepare.at(1),
@@ -276,30 +372,45 @@ class _PreparationState extends State<_Preparation>
         handlesSystemBack: false,
         hero: Column(
           children: [
-            if (pending)
-              Container(
-                width: 72,
-                height: 72,
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: context.colors.surfaceSunken,
-                  shape: BoxShape.circle,
-                ),
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.4,
-                  color: context.colors.inkSecondary,
-                ),
-              )
-            else
-              ResultBadge(tone: check ? ResultTone.ok : ResultTone.warn),
+            SizedBox(
+              height: 72,
+              child: Swap(
+                duration: VaultMotion.base,
+                scale: .9,
+                child: !done
+                    ? Container(
+                        key: const ValueKey('checking'),
+                        width: 72,
+                        height: 72,
+                        padding: const EdgeInsets.all(24),
+                        decoration: BoxDecoration(
+                          color: context.colors.surfaceSunken,
+                          shape: BoxShape.circle,
+                        ),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.4,
+                          color: context.colors.inkSecondary,
+                        ),
+                      )
+                    : ResultBadge(
+                        key: ValueKey(check),
+                        tone: check ? ResultTone.ok : ResultTone.warn,
+                      ),
+              ),
+            ),
             const SizedBox(height: 20),
             Semantics(
               header: true,
               liveRegion: true,
-              child: BalancedText(
-                result,
-                textAlign: TextAlign.center,
-                style: context.type.display,
+              child: Swap(
+                duration: VaultMotion.base,
+                rise: 4,
+                child: BalancedText(
+                  result,
+                  key: ValueKey(result),
+                  textAlign: TextAlign.center,
+                  style: context.type.title2,
+                ),
               ),
             ),
           ],
@@ -316,52 +427,73 @@ class _PreparationState extends State<_Preparation>
               ),
             const SizedBox(height: 24),
           ],
-          const SectionLabel('Vault checks'),
-          GroupCard(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _checkRow(
-                'Phone passcode',
-                phone,
-                warnWhenOn: false,
-                pending: pending,
+              const SectionLabel('Vizor Vault checks'),
+              GroupCard(
+                children: [
+                  _checkRow(
+                    'Phone passcode',
+                    phone,
+                    warnWhenOn: false,
+                    pending: pending || _resolved < 1,
+                  ),
+                  _checkRow(
+                    'Network & Bluetooth',
+                    _radios(networkSetting, bluetooth),
+                    value: networkActive || bluetooth == ConnectionSetting.on
+                        ? 'Active'
+                        : null,
+                    pending: pending || _resolved < 2,
+                  ),
+                  _checkRow(
+                    'Location Services',
+                    location,
+                    pending: pending || _resolved < 3,
+                  ),
+                ],
               ),
-              _checkRow(
-                'Network & Bluetooth',
-                _radios(networkSetting, bluetooth),
-                value: networkActive || bluetooth == ConnectionSetting.on
-                    ? 'Active'
-                    : null,
-                pending: pending,
-              ),
-              _checkRow('Location Services', location, pending: pending),
             ],
           ),
           const SizedBox(height: 24),
-          const SectionLabel('You confirmed'),
-          GroupCard(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final (i, (_, done, _)) in _checks.indexed)
-                StatusRow(
-                  label: done,
-                  state: controller.setupConfirmed(i)
-                      ? CheckState.ok
-                      : CheckState.idle,
-                ),
+              const SectionLabel('You confirmed'),
+              GroupCard(
+                children: [
+                  for (final (i, (_, done, _)) in _checks.indexed)
+                    StatusRow(
+                      label: done,
+                      state: controller.setupConfirmed(i)
+                          ? CheckState.ok
+                          : CheckState.idle,
+                    ),
+                ],
+              ),
             ],
           ),
-          if (recheck) ...[
-            const SizedBox(height: 24),
-            Note(
-              !ready
-                  ? 'Protection could not be confirmed'
-                  : _lock == ScreenLockAdvice.notSet
-                  ? 'Set a passcode in Settings before this phone holds your keys.'
-                  : ios
-                  ? 'Swipe down from the top-right corner to turn on Airplane mode and turn off Bluetooth. Location Services is in Settings › Privacy & Security.'
-                  : 'Swipe down from the top of the screen to turn on Airplane mode and turn off Bluetooth and Location.',
-              tone: NoteTone.warn,
-            ),
-          ],
+          AnimatedSize(
+            duration: VaultMotion.base,
+            curve: VaultMotion.easeOut,
+            alignment: Alignment.topCenter,
+            child: recheck
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 24),
+                    child: Note(
+                      !ready
+                          ? 'Protection could not be confirmed'
+                          : _lock == ScreenLockAdvice.notSet
+                          ? 'Set a passcode in Settings before this phone holds your keys.'
+                          : ios
+                          ? 'Swipe down from the top-right corner to turn on Airplane mode and turn off Bluetooth. Location Services is in Settings › Privacy & Security.'
+                          : 'Swipe down from the top of the screen to turn on Airplane mode and turn off Bluetooth and Location.',
+                      tone: NoteTone.warn,
+                    ),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
         ],
         actions: [
           if (recheck)
@@ -376,7 +508,7 @@ class _PreparationState extends State<_Preparation>
             identifier: controller.setupMode == RecoveryMode.restore
                 ? VaultSemanticIds.setupRestore
                 : VaultSemanticIds.setupCreate,
-            onPressed: pending ? null : launch,
+            onPressed: !done ? null : launch,
           ),
         ],
       );

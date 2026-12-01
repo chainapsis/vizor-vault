@@ -62,10 +62,20 @@ void main() {
             );
             expect(mark, findsOneWidget);
             expect(subtitle, findsOneWidget);
-            expect(
-              t.getRect(mark).bottom,
-              lessThanOrEqualTo(t.getRect(find.text('Vizor Vault')).top),
+            final artworkFrame = find.ancestor(
+              of: mark,
+              matching: find.byType(FittedBox),
             );
+            if (t.getSize(artworkFrame).height > 0) {
+              expect(
+                t.getRect(mark).bottom,
+                lessThanOrEqualTo(t.getRect(find.text('Vizor Vault')).top),
+              );
+            } else {
+              // The illustration yields all its room to large text; the
+              // words/actions remain scrollable at their full text size.
+              expect(t.getSize(artworkFrame), Size.zero);
+            }
             expect(
               t.getRect(subtitle).bottom,
               lessThan(

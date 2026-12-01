@@ -123,11 +123,16 @@ void main() {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
         } else {
+          if (scene.startsWith('protection-')) {
+            for (var row = 0; row < 3; row++) {
+              await tester.pump(const Duration(milliseconds: 420));
+            }
+          }
           await tester.pumpAndSettle();
         }
         if (scene == 'protection-details') {
           // Readiness presents its check facts on the page.
-          expect(find.text('Vault checks'), findsOneWidget);
+          expect(find.text('Vizor Vault checks'), findsOneWidget);
           expect(find.text('Phone passcode'), findsOneWidget);
           expect(find.text('Network & Bluetooth'), findsOneWidget);
           expect(find.text('Location Services'), findsOneWidget);
@@ -231,6 +236,9 @@ void main() {
             primaryControls: ['Slide to view secret passphrase'],
             evidence: {'fixedDockAfterScrolling': true, ...statusEvidence},
           );
+        }
+        if (scene == 'protection-pending') {
+          await tester.pump(const Duration(milliseconds: 900));
         }
       });
     }
