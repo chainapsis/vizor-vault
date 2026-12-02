@@ -372,6 +372,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     unawaited(controller.openPassphraseWallet())
                         : null,
                   ),
+                  if (controller.passphraseMessage case final message?)
+                    _PreferenceNotice(text: AppCopy.message(message)),
                   _Row(
                     icon: VaultIcons.add,
                     title: currentLayout
