@@ -2423,7 +2423,11 @@ class AppController extends ChangeNotifier {
           }
         }
       }
-      if (_disposed || epoch != _passphraseEpoch) return;
+      if (_disposed ||
+          epoch != _passphraseEpoch ||
+          !_operationIsCurrent(lease)) {
+        return;
+      }
       passphraseMessage = switch (failure.code) {
         'vault_cancelled' || 'vault_denied' => AppMessage.passphraseCancelled,
         'vault_expired' => AppMessage.passphraseExpired,
@@ -2442,6 +2446,11 @@ class AppController extends ChangeNotifier {
         }
       } else {
         _setupCleanupFault = true;
+      }
+      if (_disposed ||
+          epoch != _passphraseEpoch ||
+          !_operationIsCurrent(lease)) {
+        return;
       }
       passphraseMessage = AppMessage.walletChangeFailed;
     } finally {
