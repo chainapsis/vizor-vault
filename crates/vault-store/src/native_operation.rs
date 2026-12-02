@@ -156,7 +156,7 @@ impl PreparedSigningRound {
                 .checked_add(9)
                 .and_then(|value| value.checked_add(review.len()))
                 .ok_or(SigningRoundProjectionError::ResourceLimit)?;
-            if next > self.limits.max_review_bytes {
+            if next > self.limits.max_review_bytes() {
                 return Err(SigningRoundProjectionError::ResourceLimit);
             }
             encoded

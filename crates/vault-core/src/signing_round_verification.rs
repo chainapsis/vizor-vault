@@ -55,6 +55,10 @@ pub struct SigningRoundLimits {
 }
 
 impl SigningRoundLimits {
+    pub fn max_review_bytes(&self) -> usize {
+        self.max_review_bytes
+    }
+
     pub fn new(
         max_members: usize,
         max_facts: usize,
@@ -604,9 +608,7 @@ impl PreparedRoundState {
         // or nsk, and grants no signing/key authority.
         let keys = scopes
             .into_iter()
-            .map(|scope| {
-                vault_protocol::ScopedSaplingProofKey::from_bytes(scope.wire_scope(), &[0; 64])
-            })
+            .map(|scope| vault_protocol::ScopedSaplingProofKey::from_bytes(scope, &[0; 64]))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| SigningRoundProjectionError::Protocol)?;
         let response = SigningRoundResponse::new_with_sapling_proof_keys(
@@ -655,7 +657,6 @@ impl PreparedRoundState {
         }
         if scopes
             .into_iter()
-            .map(|scope| scope.wire_scope())
             .ne(response.sapling_proof_keys().iter().map(|key| key.scope()))
         {
             return Err(SigningRoundVerificationError::Binding);

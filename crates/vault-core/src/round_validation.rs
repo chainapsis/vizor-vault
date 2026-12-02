@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use vault_protocol::{
     ReviewHash, SaplingProofKeyScope, SigningRequest,
-    logical_manifest::{LogicalManifestRound, LogicalSigningManifest},
+    logical_manifest::{LogicalManifestDigest, LogicalManifestRound, LogicalSigningManifest},
     signing_round::SigningRoundRequest,
 };
 
@@ -149,21 +149,24 @@ pub struct ComputedPrefix {
 }
 
 enum PrefixKind {
-    Candidate(ComputedPurposePrefix),
+    Candidate {
+        inner: ComputedPurposePrefix,
+        manifest_digest: LogicalManifestDigest,
+    },
     Retained(Arc<RoundPrefixState>),
 }
 
 impl ComputedPrefix {
     fn inner(&self) -> &ComputedPurposePrefix {
         match &self.kind {
-            PrefixKind::Candidate(value) => value,
+            PrefixKind::Candidate { inner, .. } => inner,
             PrefixKind::Retained(value) => &value.inner,
         }
     }
 
     fn retained(&self) -> Option<&Arc<RoundPrefixState>> {
         match &self.kind {
-            PrefixKind::Candidate(_) => None,
+            PrefixKind::Candidate { .. } => None,
             PrefixKind::Retained(value) => Some(value),
         }
     }
@@ -182,7 +185,11 @@ impl ComputedPrefix {
         request: SigningRoundRequest,
         prior: Option<Arc<Self>>,
     ) -> Result<(Self, Arc<LogicalSigningManifest>), SigningRoundPrepareError> {
-        let PrefixKind::Candidate(inner) = self.kind else {
+        let PrefixKind::Candidate {
+            inner,
+            manifest_digest,
+        } = self.kind
+        else {
             return Err(SigningRoundPrepareError::Binding);
         };
         let manifest = match prior {
@@ -198,6 +205,9 @@ impl ComputedPrefix {
                     .map_err(|_| SigningRoundPrepareError::Binding)?,
             ),
         };
+        if manifest.digest() != manifest_digest {
+            return Err(SigningRoundPrepareError::Binding);
+        }
         Ok((
             Self {
                 kind: PrefixKind::Retained(Arc::new(RoundPrefixState {
@@ -278,11 +288,15 @@ impl ValidatedRound {
             limits,
             prior: _,
         } = self.state;
+        let manifest_digest = request.manifest_digest();
         (
             request,
             members,
             ComputedPrefix {
-                kind: PrefixKind::Candidate(candidate),
+                kind: PrefixKind::Candidate {
+                    inner: candidate,
+                    manifest_digest,
+                },
             },
             self.prior,
             review,
@@ -343,8 +357,78 @@ pub fn recompute_candidate_review(
     )?;
     Ok((
         ComputedPrefix {
-            kind: PrefixKind::Candidate(candidate),
+            kind: PrefixKind::Candidate {
+                inner: candidate,
+                manifest_digest: manifest.digest(),
+            },
         },
         review,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vault_protocol::{Message, UrMessageType};
+
+    fn fixture() -> (
+        SigningAccountContext,
+        SigningRoundRequest,
+        SigningRoundLimits,
+    ) {
+        let Message::AccountExport(export) = Message::decode_for_ur_type(
+            UrMessageType::Account.as_str(),
+            include_bytes!("../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.cbor"),
+        ).unwrap() else { panic!("synthetic account export") };
+        let context = SigningAccountContext::from_account_export(&export).unwrap();
+        let request = SigningRoundRequest::decode(include_bytes!(
+            "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"
+        )).unwrap();
+        let limits =
+            SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap();
+        (context, request, limits)
+    }
+
+    #[test]
+    fn computed_prefix_rejects_an_unrelated_manifest() {
+        let (context, request, limits) = fixture();
+        let prepared = prepare(
+            &context,
+            SpendPolicy::provisional(request.network()),
+            request.clone(),
+            None,
+            limits,
+        )
+        .unwrap();
+        let (_, _, candidate, _, _, _) = prepared.into_parts();
+        let manifest = request.manifest().unwrap();
+        let unrelated = LogicalSigningManifest::new(
+            vault_protocol::logical_manifest::LogicalOperationId::new([0x93; 32]),
+            manifest.network(),
+            manifest.account_commitment(),
+            manifest.children().to_vec(),
+            manifest.rounds().to_vec(),
+            manifest.edges().to_vec(),
+        )
+        .unwrap();
+        let substituted =
+            SigningRoundRequest::round_zero(unrelated, request.children().to_vec()).unwrap();
+        assert!(matches!(
+            candidate.into_prefix(substituted, None),
+            Err(SigningRoundPrepareError::Binding)
+        ));
+
+        let prepared = prepare(
+            &context,
+            SpendPolicy::provisional(request.network()),
+            request,
+            None,
+            limits,
+        )
+        .unwrap();
+        let (request, _, candidate, prior, _, _) = prepared.into_parts();
+        let digest = candidate.digest();
+        let (retained, _) = candidate.into_prefix(request, prior).unwrap();
+        assert_eq!(retained.digest(), digest);
+    }
 }
