@@ -4213,9 +4213,9 @@ class RecoveryInstrumentation : Instrumentation() {
         val originalLocation = locationManager.isLocationEnabled
         val locationDuringVisit = !originalLocation
         val cases = listOf(listOf(
-            "Disconnect from all networks", "connections",
+            "Turn off Wi-Fi", "connections",
             "cmd location set-location-enabled $locationDuringVisit",
-            "Turn off Location Services & Bluetooth", if (locationDuringVisit) "On" else "Off",
+            "Turn off Location Services", if (locationDuringVisit) "On" else "Off",
         ))
         val startedActions = java.util.concurrent.CopyOnWriteArrayList<String>()
         val activityMonitor = object : Instrumentation.ActivityMonitor() {
@@ -4227,9 +4227,7 @@ class RecoveryInstrumentation : Instrumentation() {
         addMonitor(activityMonitor)
         val rows = JSONArray()
         try {
-            check(originalGlobals["bluetooth_on"] == "0") {
-                "The observed Location row also includes Bluetooth. Start the owned emulator probe with Bluetooth off."
-            }
+            // Location is observed independently; Bluetooth cannot mask its value.
             for ((label, target, setting, observed, expected) in cases) {
                 lifecycle.clear()
                 startedActions.clear()
@@ -5714,12 +5712,55 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.SETUP_HOW_CONTINUE)
         awaitFlutter("Prepare this phone")
         awaitFlutter("Check this phone")
-        for (check in listOf(FlutterControlId.SETUP_CONFIRM_AIRPLANE,
-            FlutterControlId.SETUP_CONFIRM_UPDATE, FlutterControlId.SETUP_CONFIRM_PAPER)) {
-            clickFlutter(check)
+        val checks = listOf(
+            FlutterControlId.SETUP_CONFIRM_PHONE_PASSCODE,
+            FlutterControlId.SETUP_CONFIRM_OFFLINE,
+            FlutterControlId.SETUP_CONFIRM_AIRPLANE,
+            FlutterControlId.SETUP_CONFIRM_WIFI,
+            FlutterControlId.SETUP_CONFIRM_BLUETOOTH,
+            FlutterControlId.SETUP_CONFIRM_LOCATION,
+            FlutterControlId.SETUP_CONFIRM_UPDATE,
+            FlutterControlId.SETUP_CONFIRM_PAPER,
+        )
+        val required = setOf(FlutterControlId.SETUP_CONFIRM_UPDATE, FlutterControlId.SETUP_CONFIRM_PAPER)
+        val witnessed = mutableSetOf<FlutterControlId>()
+        val deadline = android.os.SystemClock.elapsedRealtime() + 45_000L
+        var scrolls = 0
+        var started = false
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            var tapped = false
+            for (id in checks) {
+                val control = flutterNode(id, action = true) ?: continue
+                check(control.isCheckable) { "Prepare role must expose its actual checked state: ${id.value}" }
+                if (control.isChecked) witnessed += id
+                else {
+                    stage = "Prepare confirmation: ${id.value}"
+                    check(control.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    var checked = false
+                    while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                        checked = flutterNode(id) == null || flutterNode(id, action = true)?.isChecked == true
+                        if (checked) break
+                        Thread.sleep(50)
+                    }
+                    check(checked) { "Prepare checked-state transition exceeded its original deadline: ${id.value}" }
+                    tapped = true
+                    break
+                }
+            }
+            if (!tapped && witnessed.containsAll(required) &&
+                flutterNode(FlutterControlId.SETUP_CHECK_PROTECTION, action = true) != null) {
+                val action = checkNotNull(flutterNode(FlutterControlId.SETUP_CHECK_PROTECTION, action = true))
+                check(action.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                started = true
+                break
+            }
+            if (!tapped) {
+                swipeFlutter(forward = scrolls++ < 12)
+                Thread.sleep(150)
+            }
         }
-        clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
-        awaitFlutter("Vizor Vault checks")
+        check(started) { "Actual manual Prepare checks did not enable Check this phone within the action budget" }
+        awaitFlutter("You confirm")
         awaitFlutterActions(resultAction)
     }
 

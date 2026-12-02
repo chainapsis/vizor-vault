@@ -221,55 +221,42 @@ Future<void> _exercise(
     );
     expect(find.text('Prepare this phone'), findsOneWidget);
     _expectStatus(tester, 'Set a phone passcode', 'On', CheckState.ok);
-    final combinedHasRisk =
-        observation.locationServices == ConnectionSetting.on ||
-        observation.bluetooth == ConnectionSetting.on;
-    final combinedOff =
-        observation.locationServices == ConnectionSetting.off &&
-        observation.bluetooth == ConnectionSetting.off;
-    _expectStatus(
+    _expectSetting(
       tester,
-      'Turn off Location Services & Bluetooth',
-      combinedHasRisk
-          ? 'On'
-          : combinedOff
-          ? 'Off'
-          : 'Check manually',
-      combinedHasRisk
-          ? CheckState.warn
-          : combinedOff
-          ? CheckState.ok
-          : CheckState.idle,
+      'Turn off Location Services',
+      observation.locationServices,
+      VaultSemanticIds.setupConfirmLocation,
+    );
+    _expectSetting(
+      tester,
+      'Turn off Bluetooth',
+      observation.bluetooth,
+      VaultSemanticIds.setupConfirmBluetooth,
+    );
+    _expectSetting(
+      tester,
+      'Turn off Wi-Fi',
+      observation.wifi,
+      VaultSemanticIds.setupConfirmWifi,
+    );
+    _expectSetting(
+      tester,
+      'Turn on Airplane mode',
+      observation.airplaneMode,
+      VaultSemanticIds.setupConfirmAirplane,
+      safeWhenOn: true,
     );
     if (profile.ios) {
       expect(vaultControl(VaultSemanticIds.actionOpenSettings), findsNothing);
-      final path = observation.networkStatus;
-      final wifi = observation.interfaces.contains(ConnectionInterface.wifi);
-      _expectStatus(
+      _expectPath(
         tester,
-        'Disconnect from all networks',
-        path == NetworkConnectionStatus.detected
-            ? (wifi ? 'Wi-Fi' : 'Active')
-            : path == NetworkConnectionStatus.notDetected
-            ? 'None detected'
-            : 'Check manually',
-        path == NetworkConnectionStatus.detected
-            ? CheckState.warn
-            : CheckState.idle,
+        observation.networkStatus,
+        'Check network connection',
+        VaultSemanticIds.setupConfirmOffline,
       );
     }
-    for (final id in [
-      VaultSemanticIds.setupConfirmAirplane,
-      VaultSemanticIds.setupConfirmUpdate,
-      VaultSemanticIds.setupConfirmPaper,
-    ]) {
-      final confirmation = vaultControl(id);
-      await tester.ensureVisible(confirmation);
-      await tester.pumpAndSettle();
-      expect(confirmation.hitTestable(), findsOneWidget);
-      await tester.tap(confirmation);
-      await tester.pumpAndSettle();
-    }
+    expect(find.text('Check manually'), findsNothing);
+    await confirmPreparationChecks(tester);
     expect(
       tester
           .getSemantics(check)
@@ -302,13 +289,31 @@ Future<void> _exercise(
       vaultControl(VaultSemanticIds.actionRetry),
       risk ? findsOneWidget : findsNothing,
     );
-    expect(find.text('You confirmed'), findsOneWidget);
-    for (final label in [
-      'Airplane mode is on',
-      'System is up to date',
-      'Pen and paper are ready',
-    ]) {
-      _expectStatus(tester, label, null, CheckState.ok);
+    expect(find.text('You confirm'), findsOneWidget);
+    expect(tester.widgetList<ConfirmRow>(find.byType(ConfirmRow)), isNotEmpty);
+    for (final row in tester.widgetList<ConfirmRow>(find.byType(ConfirmRow))) {
+      expect(row.checked, isTrue, reason: row.label);
+    }
+    _expectStatus(tester, 'Phone passcode', 'On', CheckState.ok);
+    _expectSetting(
+      tester,
+      'Bluetooth',
+      observation.bluetooth,
+      VaultSemanticIds.setupConfirmBluetooth,
+    );
+    _expectSetting(
+      tester,
+      'Wi-Fi',
+      observation.wifi,
+      VaultSemanticIds.setupConfirmWifi,
+    );
+    if (profile.ios) {
+      _expectPath(
+        tester,
+        observation.networkStatus,
+        'Network connection',
+        VaultSemanticIds.setupConfirmOffline,
+      );
     }
     if (risk) {
       final retry = vaultControl(VaultSemanticIds.actionRetry);
@@ -350,52 +355,63 @@ Future<void> _exercise(
     expect(offline.hitTestable(), findsOneWidget);
     await tester.tap(offline);
     await tester.pumpAndSettle();
-    final section = find.text(profile.ios ? 'Vault checked' : 'This phone now');
-    expect(section, findsOneWidget);
-    final group = find.byType(GroupCard).first;
-    expect(
-      tester.getTopLeft(section).dx,
-      closeTo(tester.getTopLeft(group).dx + 4, 1),
+    final section = find.text('Vault checked');
+    final hasObserved =
+        !profile.ios ||
+        observation.networkStatus != NetworkConnectionStatus.unknown ||
+        observation.locationServices != ConnectionSetting.unknown;
+    expect(section, hasObserved ? findsOneWidget : findsNothing);
+    if (hasObserved) {
+      final group = find.byType(GroupCard).first;
+      expect(
+        tester.getTopLeft(section).dx,
+        closeTo(tester.getTopLeft(group).dx + 4, 1),
+      );
+    }
+    _expectSetting(
+      tester,
+      'Location Services',
+      observation.locationServices,
+      'vault.settings.confirm_location',
+    );
+    _expectSetting(
+      tester,
+      'Bluetooth',
+      observation.bluetooth,
+      'vault.settings.confirm_bluetooth',
+    );
+    _expectSetting(
+      tester,
+      'Wi-Fi',
+      observation.wifi,
+      'vault.settings.confirm_wifi',
+    );
+    _expectSetting(
+      tester,
+      'Airplane mode',
+      observation.airplaneMode,
+      'vault.settings.confirm_airplane',
+      safeWhenOn: true,
     );
     if (profile.ios) {
-      expect(
-        tester.getTopLeft(find.text('You check')).dx,
-        closeTo(tester.getTopLeft(section).dx, 1),
-      );
-    }
-    _expectLocation(tester, observation.locationServices);
-    final path = observation.networkStatus;
-    if (profile.ios) {
-      _expectStatus(tester, 'Bluetooth', 'Check manually', CheckState.idle);
-      _expectStatus(tester, 'Airplane mode', 'Check manually', CheckState.idle);
-      _expectStatus(tester, 'Wi-Fi', 'Check manually', CheckState.idle);
-      expect(find.text('This phone is offline'), findsNothing);
-      final interfaces = observation.interfaces;
-      final interface = interfaces.contains(ConnectionInterface.wifi)
-          ? 'Wi-Fi'
-          : interfaces.contains(ConnectionInterface.cellular)
-          ? 'Cellular'
-          : interfaces.contains(ConnectionInterface.wired)
-          ? 'Wired'
-          : 'Active';
-      _expectStatus(
+      _expectPath(
         tester,
+        observation.networkStatus,
         'Network connection',
-        path == NetworkConnectionStatus.detected
-            ? interface
-            : path == NetworkConnectionStatus.notDetected
-            ? 'Not detected'
-            : 'Check manually',
-        path == NetworkConnectionStatus.detected
-            ? CheckState.warn
-            : path == NetworkConnectionStatus.notDetected
-            ? CheckState.ok
-            : CheckState.idle,
+        'vault.settings.confirm_network_path',
       );
+      expect(find.text('You confirm'), findsOneWidget);
     } else {
-      _expectStatus(tester, 'Bluetooth', 'Off', CheckState.ok);
-      _expectStatus(tester, 'Network connection', 'Off', CheckState.ok);
+      // Android Wi-Fi Off is not an observation of every network path.
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is StatusRow && w.label == 'Network connection',
+        ),
+        findsNothing,
+      );
     }
+    expect(find.text('This phone is offline'), findsNothing);
+    expect(find.text('Check manually'), findsNothing);
     final done = find.text('Done');
     expect(done.hitTestable(), findsOneWidget);
     await _capture(
@@ -454,20 +470,69 @@ void _expectStatus(
   expect(status.state, state, reason: label);
 }
 
-void _expectLocation(WidgetTester tester, ConnectionSetting setting) =>
+void _expectSetting(
+  WidgetTester tester,
+  String label,
+  ConnectionSetting setting,
+  String manualID, {
+  bool safeWhenOn = false,
+}) {
+  if (setting == ConnectionSetting.unknown) {
+    expect(
+      find.byWidgetPredicate((w) => w is StatusRow && w.label == label),
+      findsNothing,
+    );
+    expect(vaultControl(manualID), findsOneWidget);
+    expect(
+      find.descendant(
+        of: vaultControl(manualID),
+        matching: find.byType(ConfirmRow),
+      ),
+      findsOneWidget,
+    );
+  } else {
+    expect(vaultControl(manualID), findsNothing);
+    final on = setting == ConnectionSetting.on;
     _expectStatus(
       tester,
+      label,
+      on ? 'On' : 'Off',
+      on == safeWhenOn ? CheckState.ok : CheckState.warn,
+    );
+  }
+}
+
+void _expectPath(
+  WidgetTester tester,
+  NetworkConnectionStatus path,
+  String label,
+  String manualID,
+) {
+  if (path == NetworkConnectionStatus.unknown) {
+    expect(
+      find.byWidgetPredicate((w) => w is StatusRow && w.label == label),
+      findsNothing,
+    );
+    expect(vaultControl(manualID), findsOneWidget);
+  } else {
+    expect(vaultControl(manualID), findsNothing);
+    _expectStatus(
+      tester,
+      label,
+      path == NetworkConnectionStatus.detected ? 'Detected' : 'Not detected',
+      path == NetworkConnectionStatus.detected
+          ? CheckState.warn
+          : CheckState.ok,
+    );
+  }
+}
+
+void _expectLocation(WidgetTester tester, ConnectionSetting setting) =>
+    _expectSetting(
+      tester,
       'Location Services',
-      switch (setting) {
-        ConnectionSetting.on => 'On',
-        ConnectionSetting.off => 'Off',
-        ConnectionSetting.unknown => 'Check manually',
-      },
-      switch (setting) {
-        ConnectionSetting.on => CheckState.warn,
-        ConnectionSetting.off => CheckState.ok,
-        ConnectionSetting.unknown => CheckState.idle,
-      },
+      setting,
+      VaultSemanticIds.setupConfirmLocation,
     );
 
 Future<void> _capture(

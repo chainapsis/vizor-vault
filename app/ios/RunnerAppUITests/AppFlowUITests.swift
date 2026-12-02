@@ -1577,7 +1577,7 @@ final class AppFlowUITests: XCTestCase {
     reveal(identifier: "vault.settings.protection")
     tap(identifier: "vault.settings.protection")
     XCTAssertTrue(element("Vault checked").waitForExistence(timeout: 10))
-    XCTAssertTrue(element("You check").exists)
+    XCTAssertTrue(element("You confirm").exists)
     XCTAssertFalse(element("This phone is offline").exists)
     recordDesignScreen("\(prefix)-offline-check.png")
     tap(identifier: "vault.action.back")
@@ -2309,24 +2309,55 @@ final class AppFlowUITests: XCTestCase {
   private func runSetupReadinessCheck(expectedAction: String) {
     let prepareID = "vault.setup.check_protection"
     let checks = [
-      ("vault.setup.confirm_airplane", "Turn on Airplane mode"),
-      ("vault.setup.confirm_update", "Update the system"),
-      ("vault.setup.confirm_paper", "Have pen and paper"),
+      "vault.setup.confirm_phone_passcode", "vault.setup.confirm_offline",
+      "vault.setup.confirm_airplane", "vault.setup.confirm_wifi",
+      "vault.setup.confirm_bluetooth", "vault.setup.confirm_location",
+      "vault.setup.confirm_update", "vault.setup.confirm_paper",
     ]
+    let required: Set<String> = ["vault.setup.confirm_update", "vault.setup.confirm_paper"]
+    var witnessed = Set<String>()
+    let deadline = Date().addingTimeInterval(45)
+    var scrolls = 0
+    var started = false
     XCTAssertFalse(element(identifier: prepareID).isEnabled)
-    for (id, label) in checks {
-      reveal(label)
-      let role = element(identifier: id)
-      XCTAssertTrue(role.exists)
-      let action = element(label)
-      XCTAssertTrue(action.isHittable)
-      action.tap()
+    while Date() < deadline {
+      var tapped = false
+      for id in checks {
+        guard let control = uniqueAction(identifier: id) else { continue }
+        // Flutter 3.50 SemanticsObject maps checked to the native 0/1 value,
+        // independently of the selected trait. Read the real exported state.
+        guard let value = control.value as? String, value == "0" || value == "1" else {
+          XCTFail("Prepare checkbox lacks an exact checked value: \(id), \(String(describing: control.value))")
+          return
+        }
+        if value == "1" { witnessed.insert(id) }
+        else {
+          control.tap()
+          let settled = min(deadline, Date().addingTimeInterval(3))
+          while Date() < settled && element(identifier: id).exists &&
+              (element(identifier: id).value as? String) == "0" {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+          }
+          XCTAssertTrue(!element(identifier: id).exists || (element(identifier: id).value as? String) == "1")
+          tapped = true
+          break
+        }
+      }
+      if !tapped && witnessed.isSuperset(of: required),
+          let prepare = uniqueAction(identifier: prepareID) {
+        XCTAssertEqual(prepare.label, "Check this phone")
+        prepare.tap()
+        started = true
+        break
+      }
+      if !tapped {
+        if scrolls < 12 { app.swipeUp(velocity: .slow) }
+        else { app.swipeDown(velocity: .slow) }
+        scrolls += 1
+      }
     }
-    reveal(identifier: prepareID)
-    let prepare = uniqueAction(identifier: prepareID)
-    XCTAssertEqual(prepare?.label, "Check this phone")
-    XCTAssertTrue(prepare?.isEnabled == true && prepare?.isHittable == true)
-    prepare?.tap()
+    XCTAssertTrue(started, "Actual manual Prepare checks did not enable Check this phone within the action budget")
+    guard started else { return }
     let id = expectedAction == "Import Wallet" ? "vault.setup.restore" : "vault.setup.create"
     wait(identifier: id)
     let action = element(identifier: id)

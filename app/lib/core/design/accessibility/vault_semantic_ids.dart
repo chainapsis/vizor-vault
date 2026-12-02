@@ -28,6 +28,10 @@ abstract final class VaultSemanticIds {
   static const setupConfirmUpdate = 'vault.setup.confirm_update';
   static const setupConfirmPaper = 'vault.setup.confirm_paper';
   static const setupConfirmOffline = 'vault.setup.confirm_offline';
+  static const setupConfirmPhonePasscode = 'vault.setup.confirm_phone_passcode';
+  static const setupConfirmWifi = 'vault.setup.confirm_wifi';
+  static const setupConfirmBluetooth = 'vault.setup.confirm_bluetooth';
+  static const setupConfirmLocation = 'vault.setup.confirm_location';
   static const setupCheckProtection = 'vault.setup.check_protection';
   static const setupOtherOptions = 'vault.setup.other_options';
   static const setupBackToCheck = 'vault.setup.back_to_check';

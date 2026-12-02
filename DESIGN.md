@@ -390,6 +390,24 @@ cleanup run independently of animation.
   after a result that needs attention. Observed connections and the phone
   passcode check are advisory here. Confirmed key protection enables
   native setup.
+- Prepare and its readiness result separate actual observations from personal
+  acknowledgments. Put only known observations in **Vault checks**, with their
+  actual **On/Off** value. On iOS, a known **Network connection** uses
+  **Detected/Not detected**; it never supplies a Wi-Fi, Bluetooth or Airplane
+  switch value. Android reports its individual known switches and location,
+  not an all-network-path observation. Split each fact so an active setting
+  cannot hide an unknown sibling. Known phone-passcode advice is observed;
+  unavailable advice, missing replies and failed reads stay personal checks.
+  Omit an empty observations group rather than inventing Off values.
+- Put every unobserved item below in **You confirm** as an actual checkbox.
+  Setup always also asks for the system update and pen and paper. Platform
+  sets intentionally differ. Enable the public Check/Continue control after
+  its current personal checklist is complete; preserve native capability and
+  recovery admission independently. Keep the checklist editable on readiness
+  when a refresh introduces a new unknown. Use stable item identities, retain
+  unrelated acknowledgments across refresh, and clear an item's acknowledgment
+  when it becomes observed so a later unknown requires a new check. Keep the
+  three timed presentation categories without timing an unknown into success.
 - Confirm the PIN or password and make the biometric choice before creating
   or entering words. After verified backup or validated restore entry, commit
   the vault in the native flow. After word 24, **Continue** on the entry screen.
@@ -453,6 +471,15 @@ cleanup run independently of animation.
   actions remain in the surrounding accessible content.
 
 ### Settings and wallet actions
+
+Offline check uses the same observed/personal classification for connection
+and location items, without adding setup's phone-passcode, update or paper
+tasks. Its checkboxes live only in the current detail presentation. Done and
+Back close the detail; they do not acknowledge a Home risk, authenticate,
+change a setting or grant any operation. A known Android Wi-Fi Off state does
+not establish that every network is disconnected. Keep headings and signal
+states limited to the actual observed facts, and preserve active warnings
+even when every personal checkbox is checked.
 
 - Start Settings with the selected vault's picture and name. Follow with
   Vault, Security, Experimental, Network and About groups, then the

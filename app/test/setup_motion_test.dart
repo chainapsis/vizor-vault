@@ -106,9 +106,7 @@ void main() {
       await enter(VaultSemanticIds.setupHowContinue, 'Prepare this phone');
       expect(find.text('Two phones,\none wallet'), findsNothing);
       expect(firstSegment(tester), .5);
-      for (var index = 0; index < 3; index++) {
-        app.toggleSetupConfirmation(index);
-      }
+      await confirmPreparationChecks(tester);
       await app.inspectProtection();
       await tester.pump();
       expect(firstSegment(tester), reduced ? 1 : .5);
