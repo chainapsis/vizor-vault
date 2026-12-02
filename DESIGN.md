@@ -252,9 +252,7 @@ radius and a 3-point stroke.
   members keep that presentation while preserving full native facts and
   bound detail routes. Exact values in these reviews keep recognized address
   prefixes together before grouping the remaining characters in fours.
-  Preserve the established card edge/shadow and 56-point approval knob with
-  its 4-point inset and existing caption. These reviews use the same approval
-  binding and lifecycle logic while the designed reviews use the 64-point knob.
+  Approval appearance variants share the same binding and lifecycle logic.
   Timed responses, native-only request types and ordinary continuation
   responses retain the centered body title and existing response instructions;
   untimed final payments and vote continuations use the canonical QR layout.
