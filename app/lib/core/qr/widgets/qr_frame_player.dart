@@ -359,7 +359,6 @@ class QrTimeLeftPill extends StatelessWidget {
                   Flexible(
                     child: Text(
                       text,
-                      textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                         color: colorScheme.onSurface,
                         fontFeatures: const [FontFeature.tabularFigures()],
