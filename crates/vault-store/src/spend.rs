@@ -35,74 +35,8 @@ pub(crate) struct SignedSpend {
     pub(crate) signatures: Vec<ActionSignature>,
 }
 
-/// A bundle member whose complete immutable binding and seed-derived account
-/// identity were revalidated. It is deliberately non-Clone and can only enter
-/// the signing phase through the crate-private bundle path.
 #[cfg(feature = "native-vault")]
-pub(crate) struct RevalidatedBundleMember {
-    validated: ValidatedSpend,
-}
-
-#[cfg(feature = "native-vault")]
-impl RevalidatedBundleMember {
-    pub(crate) fn collect_sapling_scopes(
-        &self,
-        scopes: &mut BTreeSet<SaplingKeyScope>,
-    ) -> Result<(), SpendError> {
-        scopes.extend(self.validated.sapling_scopes()?);
-        Ok(())
-    }
-    pub(crate) fn validated(&self) -> &ValidatedSpend {
-        &self.validated
-    }
-}
-
-#[cfg(feature = "native-vault")]
-pub(crate) fn revalidate_bundle_member_with_context(
-    validated: ValidatedSpend,
-    context: &crate::native_vault::FreshVaultSigningContext,
-) -> Result<RevalidatedBundleMember, SpendError> {
-    let fresh = revalidate_validated_spend(&validated)?;
-    // Establish the complete selected O+T identity for every member before the
-    // bundle signing phase can produce its first signature. This check is also
-    // required for transparent-output-only members, whose ownership was
-    // classified from the retained transparent context during review.
-    if !context.verify_account(&validated.account) {
-        return Err(SpendError::SeedMismatch);
-    }
-    if let Some(transparent_context) = &validated.transparent_context
-        && !context.verify_transparent_context(transparent_context)
-    {
-        return Err(SpendError::SeedMismatch);
-    }
-    Ok(RevalidatedBundleMember { validated: fresh })
-}
-
-#[cfg(feature = "native-vault")]
-pub(crate) fn sign_revalidated_bundle_member_with_keys(
-    member: RevalidatedBundleMember,
-    keys: &crate::native_vault::PreparedOperationSigningKeys,
-) -> Result<SignedSpend, SpendError> {
-    #[cfg(test)]
-    observe_bundle_sign();
-    sign_revalidated_spend_prepared(member.validated, keys)
-}
-
-#[cfg(feature = "native-vault")]
-impl RevalidatedBundleMember {
-    pub(crate) fn collect_transparent_children(&self, children: &mut BTreeSet<TransparentChildId>) {
-        for input in &self.validated.review.transparent_inputs {
-            children.insert(TransparentChildId {
-                scope: input.scope,
-                child_index: input.child_index,
-                pubkey: input.pubkey,
-            });
-        }
-    }
-}
-
-#[cfg(feature = "native-vault")]
-fn sign_revalidated_spend_prepared(
+pub(crate) fn sign_revalidated_spend_prepared(
     validated: ValidatedSpend,
     keys: &crate::native_vault::PreparedOperationSigningKeys,
 ) -> Result<SignedSpend, SpendError> {

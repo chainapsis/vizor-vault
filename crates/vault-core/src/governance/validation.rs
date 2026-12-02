@@ -98,6 +98,22 @@ pub struct ValidatedVotingDelegation {
 }
 
 impl ValidatedVotingDelegation {
+    /// Revalidates the exact immutable voting request and its review bindings.
+    pub fn revalidate_exact(
+        self,
+        context: &SigningAccountContext,
+    ) -> Result<Self, GovernanceValidationError> {
+        let fresh = validate_delegation(context, self.policy, &self.request)?;
+        if fresh.review != self.review
+            || fresh.review_hash != self.review_hash
+            || fresh.bindings != self.bindings
+            || fresh.synthetic_fact() != self.synthetic_fact()
+        {
+            return Err(GovernanceValidationError::Review);
+        }
+        Ok(fresh)
+    }
+
     pub fn review(&self) -> &GovernanceReview {
         &self.review
     }

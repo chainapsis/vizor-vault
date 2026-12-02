@@ -1,25 +1,5 @@
 impl ValidatedVotingDelegation {
     #[cfg(feature = "native-vault")]
-    pub(crate) fn revalidate(
-        self,
-        context: &SigningAccountContext,
-        signing: &crate::native_vault::FreshVaultSigningContext,
-    ) -> Result<Self, GovernanceValidationError> {
-        if !signing.verify_signing_account(context) {
-            return Err(GovernanceValidationError::Account);
-        }
-        let fresh = validate_delegation(context, self.policy, &self.request)?;
-        if fresh.review != self.review
-            || fresh.review_hash != self.review_hash
-            || fresh.bindings != self.bindings
-            || fresh.synthetic_fact() != self.synthetic_fact()
-        {
-            return Err(GovernanceValidationError::Review);
-        }
-        Ok(fresh)
-    }
-
-    #[cfg(feature = "native-vault")]
     pub(crate) fn sign_revalidated(
         self,
         keys: &crate::native_vault::PreparedOperationSigningKeys,
@@ -51,5 +31,4 @@ impl ValidatedVotingDelegation {
             signatures: vec![signature],
         })
     }
-
 }

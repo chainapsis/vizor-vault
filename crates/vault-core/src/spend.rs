@@ -403,6 +403,11 @@ pub(crate) fn spend_preflight_error(error: crate::Error) -> SpendError {
 }
 
 impl ValidatedSpend {
+    /// Revalidates the exact retained request and review without native authority.
+    pub fn revalidate_exact(self) -> Result<Self, SpendError> {
+        revalidate_validated_spend(&self)
+    }
+
     pub fn request_id(&self) -> &RequestId {
         &self.request_id
     }
