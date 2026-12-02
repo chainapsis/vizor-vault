@@ -151,6 +151,56 @@ snapshot. Moving between them preserves the captured deadline, including time
 spent behind a privacy cover. This value grants no native authority; existing
 controller phases, native publication fences and lifecycle cleanup still apply.
 
+### Coordination Source Map
+
+Follow a signing round through intake, signing, response and retirement. The
+parent modules keep the shared owners and types; the private operation modules
+use those same owners. Explicit re-exports preserve callers' existing entry
+points.
+
+| Source | Responsibility |
+| --- | --- |
+| [`round_api.rs`](../crates/vault-mobile/src/round_api.rs) | Round tokens, snapshots, phases, runtime, work ledger, claims and shared rollback guards |
+| [`round_api/intake.rs`](../crates/vault-mobile/src/round_api/intake.rs) | Bounded scan admission/reassembly, camera stop, hidden acknowledgement and intake cancellation |
+| [`round_api/signing.rs`](../crates/vault-mobile/src/round_api/signing.rs) | Preparation, immutable review, approval, authorization rollback and signing completion |
+| [`round_api/response.rs`](../crates/vault-mobile/src/round_api/response.rs) | Response redisplay/frames, delivery loss, concealment and terminal cancellation |
+| [`round_api/retirement.rs`](../crates/vault-mobile/src/round_api/retirement.rs) | Exact retirement transactions, detached-payload release and final worker-drain fences |
+| [`viewing_api.rs`](../crates/vault-mobile/src/viewing_api.rs) | The `VIEWING` singleton, selected identity, shared claims/fences, invalidation, cleanup and C result types |
+| [`viewing_api/installation.rs`](../crates/vault-mobile/src/viewing_api/installation.rs) | Prepare, commit, cancel and observe the base viewing identity |
+| [`viewing_api/passphrase_context.rs`](../crates/vault-mobile/src/viewing_api/passphrase_context.rs) | Prepare, publish, cancel and close a temporary hidden context |
+| [`viewing_api/network.rs`](../crates/vault-mobile/src/viewing_api/network.rs), [`wallet_selection.rs`](../crates/vault-mobile/src/viewing_api/wallet_selection.rs) | Existing network activation and selected-wallet operations under the viewing owner |
+
+For presentation, start at
+[`AppController`](../app/lib/app/app_controller.dart) and
+[`QrPresentationBudget`](../app/lib/core/qr/qr_lifetime.dart).
+Selected-wallet credential presentation on iOS is in
+[`IOSSelectedWalletAuthorizationPresenter`](../app/ios/Runner/IOSSelectedWalletAuthorizationPresenter.swift).
+Activity observation is in
+[`IOSWalletSecurityLogObserver`](../app/ios/Runner/IOSWalletSecurityLogObserver.swift)
+and
+[`AndroidWalletSecurityLogObserver`](../app/android/app/src/main/kotlin/com/keplr/vizor/vault/AndroidWalletSecurityLogObserver.kt).
+
+### Rust Test Layout
+
+Private owner and cleanup tests compile as child modules under `#[cfg(test)]`:
+[`round_api/tests.rs`](../crates/vault-mobile/src/round_api/tests.rs) and
+[`viewing_api/tests.rs`](../crates/vault-mobile/src/viewing_api/tests.rs).
+Round fixture, NU7 and intake tests also live under `round_api/`; network and
+wallet-selection tests remain inside their respective modules. These unit tests
+can exercise private state, synchronization hooks and exact cleanup boundaries
+without exposing them to library consumers.
+
+Cargo integration tests live in the crate's top-level `tests/` directory and
+compile as separate crates using its public interface. For example,
+[`tests/release_wallet_abi.rs`](../crates/vault-mobile/tests/release_wallet_abi.rs)
+checks that the normal library rejects a fixture-only raw-material command.
+This distinction follows [Rust's test organization](https://doc.rust-lang.org/book/ch11-03-test-organization.html).
+
+Plain `VaultMaterial` round-completion methods are available only to unit tests
+or the explicit `test-authorization` feature. Product signing uses the
+authorized variants with the freshly retrieved identity; their implementation
+is in [`native_vault.rs`](../crates/vault-core/src/native_vault.rs).
+
 ### Future Account Selection — Design Boundary
 
 Every current vault derives ZIP-32 account 0. Five vault slots represent
@@ -175,8 +225,7 @@ Account QR name metadata (key 21, proposed 1–20 characters and 64-byte cap,
 omitted for hidden vaults) and created/restored birthday handling (key 22,
 retained for created vaults and removed for restored vaults together with the
 restore birthday screen) are deferred changes. This ownership design makes no
-wire, export or setup-screen change. Narrowing fixture-only privileged
-completion APIs is also a separate change from coordination ownership.
+wire, export or setup-screen change.
 
 ## Scope of Verification Guarantees
 
