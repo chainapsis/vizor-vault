@@ -146,6 +146,14 @@ Future<void> _makeVisible(WidgetTester tester, String label) async {
     await _renderStableFrame(tester);
   }
   if (finder.evaluate().isEmpty) return;
+  final dock = find.ancestor(
+    of: finder.first,
+    matching: find.byType(foundation.Dock),
+  );
+  if (dock.evaluate().isNotEmpty) {
+    expect(finder.first.hitTestable(), findsOneWidget, reason: label);
+    return;
+  }
   final scrollable = find.ancestor(
     of: finder.first,
     matching: find.byType(Scrollable),

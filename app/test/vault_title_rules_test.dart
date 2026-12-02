@@ -7,7 +7,8 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
+    show BackChevron;
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/wallet/screens/retirement_screen.dart';
@@ -144,17 +145,13 @@ void main() {
             appBar: vaultAppBar(
               context,
               title: const Text('Prepare'),
-              leading: IconButton(
-                tooltip: 'Back',
-                onPressed: () => backs++,
-                icon: const VaultIcon.headerBack(),
-              ),
+              leading: BackChevron(onPressed: () => backs++),
             ),
           ),
         ),
       ),
     );
-    final back = find.byTooltip('Back');
+    final back = find.byType(BackChevron);
     final rect = tester.getRect(back);
     expect(rect.size.width, VaultSizing.iconTarget);
     await tester.tapAt(Offset(rect.left + 1, rect.center.dy));

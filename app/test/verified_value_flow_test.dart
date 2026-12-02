@@ -284,8 +284,13 @@ void main() {
         TextSelection(baseOffset: 0, extentOffset: totalText.length),
       );
       expect(totalBoxes, isNotEmpty);
+      // Negative source tracking contributes half its spacing at the first
+      // glyph; that typographic bearing does not mean the word is clipped.
+      final tracking = (paragraph.text as TextSpan).style!.letterSpacing!;
+      expect(tracking, -0.41);
+      final leadingBearing = tracking / 2;
       for (final box in totalBoxes) {
-        expect(box.left, greaterThanOrEqualTo(-0.01));
+        expect(box.left, greaterThanOrEqualTo(leadingBearing - 0.01));
         expect(box.right, lessThanOrEqualTo(paragraph.size.width + 0.5));
       }
       final account = find.text('Account 0');
@@ -311,10 +316,13 @@ void main() {
         includeSemanticsLabels: false,
       );
       expect(renderedAmount, contains('\u00a0TAZ'));
+      final amountTracking =
+          (amountParagraph.text as TextSpan).style!.letterSpacing!;
+      expect(amountTracking, -0.41);
       for (final box in amountParagraph.getBoxesForSelection(
         TextSelection(baseOffset: 0, extentOffset: renderedAmount.length),
       )) {
-        expect(box.left, greaterThanOrEqualTo(-0.01));
+        expect(box.left, greaterThanOrEqualTo(amountTracking / 2 - 0.01));
         expect(box.right, lessThanOrEqualTo(amountParagraph.size.width + 0.5));
       }
       expect(tester.takeException(), isNull);

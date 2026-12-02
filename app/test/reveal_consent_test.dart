@@ -4,11 +4,13 @@ import 'dart:ui' show SemanticsAction;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/widgets/reveal_consent.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
 
 Widget _host(Future<void> Function() approve) => MaterialApp(
+  theme: buildAppTheme(Brightness.light),
   home: RevealConsent(
     title: 'Secret passphrase',
     heading: 'View in private',

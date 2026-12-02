@@ -174,7 +174,10 @@ void main() {
           await tester.pumpAndSettle();
           const label = 'Open hidden vault';
           final control = vaultControl(VaultSemanticIds.passphraseEntry);
-          await tester.ensureVisible(control);
+          await Scrollable.ensureVisible(
+            tester.element(control),
+            alignment: .5,
+          );
           await tester.pumpAndSettle();
           expect(find.text(label).hitTestable(), findsOneWidget);
           expect(find.byType(EditableText), findsNothing);

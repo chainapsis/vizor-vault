@@ -345,7 +345,7 @@ Future<void> _exercise(
       ),
     );
     final offline = vaultControl(VaultSemanticIds.settingsProtection);
-    await tester.ensureVisible(offline);
+    await Scrollable.ensureVisible(tester.element(offline), alignment: .5);
     await tester.pumpAndSettle();
     expect(offline.hitTestable(), findsOneWidget);
     await tester.tap(offline);

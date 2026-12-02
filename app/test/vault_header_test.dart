@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
+    show BackChevron;
 
 import 'support/vault_icon_finders.dart';
 
@@ -61,7 +63,7 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(find.byTooltip('Close address check'), findsOneWidget);
-        expect(findVaultIcon(VaultGlyph.back), findsNothing);
+        expect(find.byType(BackChevron), findsNothing);
 
         final title = tester.getRect(find.byKey(const ValueKey('task-title')));
         final body = tester.getRect(find.byKey(const ValueKey('body-start')));
@@ -126,11 +128,9 @@ void main() {
                 appBar: vaultAppBar(
                   context,
                   title: const Text('Security', key: ValueKey('back-title')),
-                  leading: IconButton(
+                  leading: BackChevron(
                     key: const ValueKey('back-action'),
-                    tooltip: 'Back',
                     onPressed: () => backCount += 1,
-                    icon: const VaultIcon(VaultGlyph.back),
                   ),
                 ),
               ),
@@ -139,7 +139,7 @@ void main() {
         );
 
         expect(tester.takeException(), isNull);
-        expect(find.byTooltip('Back'), findsOneWidget);
+        expect(find.byType(BackChevron), findsOneWidget);
         expect(findVaultIcon(VaultGlyph.close), findsNothing);
 
         final title = tester.getRect(find.byKey(const ValueKey('back-title')));
