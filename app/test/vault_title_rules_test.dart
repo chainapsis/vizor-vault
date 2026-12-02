@@ -7,7 +7,8 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
+    show BackChevron;
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/wallet/screens/retirement_screen.dart';
@@ -109,13 +110,13 @@ void main() {
       expect(title.data, 'Review transactions');
       expect(p.didExceedMaxLines, isFalse);
       expect(p.size.height, greaterThan(52));
-      expect(p.text.style!.fontFamily, VaultType.uiFamily);
-      expect(p.text.style!.fontSize, 18);
+      expect(p.text.style!.fontFamily, 'Roboto');
+      expect(p.text.style!.fontSize, 17);
       expect(
         tester.widget<AppBar>(find.byType(AppBar)).toolbarHeight,
-        greaterThanOrEqualTo(p.size.height + 24 - .1),
+        greaterThanOrEqualTo(p.size.height + 12 - .1),
       );
-      expect(tester.getSize(vaultControl('public-close')), const Size(44, 44));
+      expect(tester.getSize(vaultControl('public-close')), const Size(48, 48));
       expect(
         tester.getCenter(vaultControl('public-close')).dy,
         tester.getCenter(find.byType(AppBar)).dy,
@@ -144,17 +145,13 @@ void main() {
             appBar: vaultAppBar(
               context,
               title: const Text('Prepare'),
-              leading: IconButton(
-                tooltip: 'Back',
-                onPressed: () => backs++,
-                icon: const VaultIcon.headerBack(),
-              ),
+              leading: BackChevron(onPressed: () => backs++),
             ),
           ),
         ),
       ),
     );
-    final back = find.byTooltip('Back');
+    final back = find.byType(BackChevron);
     final rect = tester.getRect(back);
     expect(rect.size.width, VaultSizing.iconTarget);
     await tester.tapAt(Offset(rect.left + 1, rect.center.dy));

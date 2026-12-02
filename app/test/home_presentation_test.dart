@@ -354,8 +354,14 @@ void main() {
     await tester.pumpAndSettle();
     final scan = find.byKey(const ValueKey('scan'));
     final colors = tester.element(scan).colors;
-    final plate = tester.widget<AnimatedContainer>(
-      find.descendant(of: scan, matching: find.byType(AnimatedContainer)),
+    final plate = tester.widget<Container>(
+      find.descendant(
+        of: scan,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Container && widget.decoration is ShapeDecoration,
+        ),
+      ),
     );
     final fill = (plate.decoration! as ShapeDecoration).color!;
     final label = tester.widget<Text>(find.text('Scan Request')).style!.color!;

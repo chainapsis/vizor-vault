@@ -60,6 +60,24 @@ class _VaultButtonState extends State<VaultButton> {
   final WidgetStatesController _states = WidgetStatesController();
 
   @override
+  void initState() {
+    super.initState();
+    _syncAvailability();
+  }
+
+  @override
+  void didUpdateWidget(covariant VaultButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncAvailability();
+  }
+
+  void _syncAvailability() {
+    final disabled = widget.loading || widget.onPressed == null;
+    _states.update(WidgetState.disabled, disabled);
+    if (disabled) _states.update(WidgetState.pressed, false);
+  }
+
+  @override
   void dispose() {
     _states.dispose();
     super.dispose();
@@ -189,25 +207,49 @@ class _VaultButtonState extends State<VaultButton> {
       VaultButtonKind.primary => primaryStyle,
       VaultButtonKind.destructive => destructiveStyle,
     };
-    final paintedContent = ListenableBuilder(
+    final button = ListenableBuilder(
       listenable: _states,
       child: content,
-      builder: (context, child) {
-        final color = style.foregroundColor?.resolve(_states.value);
-        return DefaultTextStyle.merge(
-          style: TextStyle(color: color),
-          child: IconTheme.merge(
-            data: IconThemeData(color: color),
-            child: child!,
-          ),
-        );
-      },
-    );
-    final button = FilledButton(
-      statesController: _states,
-      style: style,
-      onPressed: action,
-      child: paintedContent,
+      builder: (context, child) => TweenAnimationBuilder<double>(
+        tween: Tween(
+          begin: 0,
+          end: _states.value.contains(WidgetState.pressed) ? 1 : 0,
+        ),
+        duration: VaultMotion.press,
+        curve: VaultMotion.easeOut,
+        builder: (context, progress, _) {
+          final fill = action == null
+              ? disabledBackground
+              : Color.lerp(
+                  style.backgroundColor!.resolve({}),
+                  style.backgroundColor!.resolve({WidgetState.pressed}),
+                  progress,
+                )!;
+          final ink = action == null
+              ? disabledForeground
+              : Color.lerp(
+                  style.foregroundColor!.resolve({}),
+                  style.foregroundColor!.resolve({WidgetState.pressed}),
+                  progress,
+                )!;
+          return FilledButton(
+            statesController: _states,
+            style: style.copyWith(
+              animationDuration: Duration.zero,
+              backgroundColor: WidgetStatePropertyAll(fill),
+              foregroundColor: WidgetStatePropertyAll(ink),
+            ),
+            onPressed: action,
+            child: DefaultTextStyle.merge(
+              style: TextStyle(color: ink),
+              child: IconTheme.merge(
+                data: IconThemeData(color: ink),
+                child: child!,
+              ),
+            ),
+          );
+        },
+      ),
     );
     return VaultFocusRing(
       enabled: action != null,

@@ -54,6 +54,21 @@ Future<void> _pumpButtons(WidgetTester tester, Brightness brightness) async {
   );
 }
 
+Future<ButtonStyle> _heldStyle(WidgetTester tester, String label) async {
+  final button = find.ancestor(
+    of: find.text(label),
+    matching: find.byType(FilledButton),
+  );
+  final gesture = await tester.startGesture(tester.getCenter(button));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 120));
+  final style = _buttonStyle(tester, label);
+  await gesture.up();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 120));
+  return style;
+}
+
 void main() {
   test('the ordinary dark plum token remains scoped to ordinary content', () {
     expect(AppColors.darkPlumForeground, const Color(0xFFC48AD4));
@@ -69,17 +84,20 @@ void main() {
       final secondary = _buttonStyle(tester, 'Secondary');
       final destructive = _buttonStyle(tester, 'Destructive');
       final disabled = _buttonStyle(tester, 'Disabled');
+      final primaryHeld = await _heldStyle(tester, 'Primary');
+      final secondaryHeld = await _heldStyle(tester, 'Secondary');
+      final destructiveHeld = await _heldStyle(tester, 'Destructive');
 
       expect(
-        primary.backgroundColor!.resolve({WidgetState.pressed}),
+        primaryHeld.backgroundColor!.resolve({WidgetState.pressed}),
         AppColors.primaryPressed,
       );
       final primaryRestForeground = primary.foregroundColor!.resolve({})!;
       final primaryRestBackground = primary.backgroundColor!.resolve({})!;
-      final primaryHeldForeground = primary.foregroundColor!.resolve({
+      final primaryHeldForeground = primaryHeld.foregroundColor!.resolve({
         WidgetState.pressed,
       })!;
-      final primaryHeldBackground = primary.backgroundColor!.resolve({
+      final primaryHeldBackground = primaryHeld.backgroundColor!.resolve({
         WidgetState.pressed,
       })!;
       expect(
@@ -107,7 +125,7 @@ void main() {
         dark ? AppColors.darkRaised : AppColors.lightBase,
       );
       expect(
-        secondary.backgroundColor!.resolve({WidgetState.pressed}),
+        secondaryHeld.backgroundColor!.resolve({WidgetState.pressed}),
         dark ? AppColors.darkSecondaryPressed : AppColors.lightRaised,
       );
       expect(
@@ -115,7 +133,7 @@ void main() {
         AppColors.destructiveButton,
       );
       expect(
-        destructive.backgroundColor!.resolve({WidgetState.pressed}),
+        destructiveHeld.backgroundColor!.resolve({WidgetState.pressed}),
         AppColors.destructiveButtonPressed,
       );
       expect(
@@ -265,8 +283,8 @@ void main() {
       ]) {
         final rect = tester.getRect(finder);
         final gesture = await tester.startGesture(rect.center);
-        await tester.pump(const Duration(milliseconds: 160));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 120));
         expect(
           await pixel(Offset(rect.left + 12, rect.center.dy)),
           expectedBackground,

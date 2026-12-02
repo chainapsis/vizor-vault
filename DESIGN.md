@@ -145,10 +145,13 @@ Use Young Serif Medium for the display roles. Use SF Pro on iOS and Roboto on
 Android for the system roles. On iOS the Flutter scale uses the system Display
 face for title, title2 and keypad, and the system Text face for headlines,
 body and supporting text. Use display for brand moments, title for screen
-headings and title2 for result and card headings. Headline is the action and
-emphasis role. Body is the reading role. Callout, footnote and caption are the
-supporting roles at a base size of 16. Native secret surfaces match the size
-roles with the platform's font scaling.
+headings paired with setup progress or an illustration, and title2 for result
+and card headings. Ordinary tasks use headline in the navigation bar. Headline
+is the action and emphasis role. Body is the reading role. Callout, footnote and caption are the
+supporting roles at a base size of 16. The Material bodyLarge and bodyMedium
+slots use the same 17/24 reading role; bodySmall uses the 16/22 callout. Native secret surfaces match the size roles
+with the platform's font scaling. Preserve semantic system weights, including
+600; Android font resolution is determined by the actual OS catalog.
 
 Use tabular figures for the keypad, supporting counters and amounts that need
 to align. Give addresses, voting keys and other exact values a grouped,
@@ -163,12 +166,17 @@ The spacing scale follows an 8-point grid with a 4-point half step and 24-point
 page insets. Measurements use logical points or density-independent units.
 Keep content inside system safe areas. The shared step scaffold centres the
 heading and places its action in a 52-point top bar with a leading control.
-Setup progress occupies the centre of that bar when present. Use a single
+Setup progress occupies the centre of that bar when present. Without progress,
+a hero or a custom body, place the title there in 17/22 semibold system type
+and omit the duplicate body title. Allow the bar to grow for large text so
+the full title remains readable. Use a single
 navigation action. A chevron goes back and an X cancels a task. Android Back
 and the iOS edge gesture use the screen's same action and availability.
 
-Let the body scroll above a dock that reserves space for its controls and
-at least 16 points at the bottom. A scroll fade indicates overflow. Fixed
+Let the body scroll beneath the floating top bar with the prototype's smooth,
+weighted fade; its resting content begins 16 points below the bar. The action
+dock reserves its controls, 12 points between actions and the greater of the
+bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
 actions remain legible and reachable while content or the keyboard moves.
 Use the compact layout where needed and preserve the reading order when
 columns or rows stack.
@@ -183,7 +191,8 @@ Dark surfaces use the raised fill for separation.
 
 Use continuous corners on shared cards and wells. Cards use 24 points, rows
 16 and chips 10. Main actions use capsules. A round Back or
-Close is 40 points inside a 48-point target. Grouped lists use 0.5-point
+Close is a raised 40-point circle inside a 48-point target, with sunken
+pressed fill. Disabled task cancellation remains unavailable. Grouped lists use 0.5-point
 hairlines inset from the leading content. The outlined input uses a 16-point
 radius and a 3-point stroke.
 
@@ -192,7 +201,9 @@ radius and a 3-point stroke.
 - **Button.** The shared capsule has a 54-point minimum height. Extend the
   height when the label wraps. Secondary uses the sunken surface and pressed
   surface. Plain uses a clear ground and sunken pressed fill. Disabled uses
-  the sunken surface and secondary ink, with activation removed.
+  the sunken surface and secondary ink, with activation removed. Fill, text
+  and icon colors share one 120 ms ease-out interpolation on press and
+  release; preserve the palette endpoints.
 - **Field.** The shared text field is for public data such as the wallet
   label. Use a surface fill, a visible secondary hint and an outline that
   changes from hairline to ink on focus or danger on error.
@@ -201,7 +212,11 @@ radius and a 3-point stroke.
   label, value and trailing navigation or status control. Use an ink check
   for the selected network and a filled check for a ticked confirmation.
   Expose selection and disabled state to assistive technology. Keep a
-  visible focus ring for enabled keyboard-operated controls.
+  visible focus ring for enabled keyboard-operated controls. Press over the
+  shared 120 ms ease-out. On a pressed Settings removal row use the existing
+  danger-glint ink (#2F133A light / #F6ECF9 dark); use primary ink for the
+  pressed Offline value. Against the sunken fill, these pairs are respectively
+  13.81/11.33 and 15.01/13.01 to one; ordinary resting roles remain.
 - **Glyphs.** Use filled Material Symbols Rounded for matched shared glyphs.
   Use approved vectors for the brand and unmatched glyphs, including the
   scan flashlight. Store the vectors in `design/icons/` and declare their
@@ -243,6 +258,8 @@ for press states, and ResultBadge for result animation. Flutter haptics use
 the platform HapticFeedback API.
 
 Cut between pages. Reveal the new content with a fade and upward movement.
+When a retained route returns after an opaque page, replay Reveal from above.
+Closing a sheet or dialog does not replay it.
 Stagger separate header, body and action regions when the screen uses them.
 Keep the setup canvas opaque and the progress value continuous within the
 same setup. Reduce Motion removes travel and stagger, allowing a short fade

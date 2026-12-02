@@ -1,5 +1,4 @@
 // Adapted from Nikita’s Vault UI: lib/core/widgets/vault_button.dart.
-// Source SHA-256: 36575cd447c7d0e0a80d48515d6dc57cfaee488d80bdc9776d45f5a7a26d5afb.
 import 'package:flutter/widgets.dart';
 
 import '../haptics.dart';
@@ -74,64 +73,73 @@ class VaultButton extends StatelessWidget {
             }
           : null,
       builder: (context, pressed) {
-        final fill = switch (kind) {
-          VaultButtonKind.primary => pressed ? c.primaryPressed : bg,
-          VaultButtonKind.secondary => pressed ? c.surfacePressed : bg,
-          VaultButtonKind.plain => pressed ? c.surfaceSunken : bg,
+        final pressedFill = switch (kind) {
+          VaultButtonKind.primary => c.primaryPressed,
+          VaultButtonKind.secondary => c.surfacePressed,
+          VaultButtonKind.plain => c.surfaceSunken,
         };
-        // On a crimson press, the label reads light in both modes.
-        final labelColor = kind == VaultButtonKind.primary && pressed
+        final pressedLabel = kind == VaultButtonKind.primary
             ? c.onPrimaryPressed
             : fg;
-        return AnimatedContainer(
+        return TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: pressed ? 1 : 0),
           duration: VaultMotion.press,
           curve: VaultMotion.easeOut,
-          constraints: const BoxConstraints(minHeight: 54),
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-          width: expand ? double.infinity : null,
-          alignment: expand ? Alignment.center : null,
-          decoration: ShapeDecoration(
-            color: enabled ? fill : c.surfaceSunken,
-            shape: const StadiumBorder(),
-            shadows: glow && enabled
-                ? [
-                    BoxShadow(
-                      color: fill.withValues(alpha: .20),
-                      blurRadius: 36,
+          builder: (context, progress, _) {
+            final fill = Color.lerp(bg, pressedFill, progress)!;
+            final labelColor = Color.lerp(fg, pressedLabel, progress)!;
+            return Container(
+              constraints: const BoxConstraints(minHeight: 54),
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+              width: expand ? double.infinity : null,
+              alignment: expand ? Alignment.center : null,
+              decoration: ShapeDecoration(
+                color: enabled ? fill : c.surfaceSunken,
+                shape: const StadiumBorder(),
+                shadows: glow && enabled
+                    ? [
+                        BoxShadow(
+                          color: fill.withValues(alpha: .20),
+                          blurRadius: 36,
+                        ),
+                        BoxShadow(
+                          color: fill.withValues(alpha: .14),
+                          blurRadius: 12,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    IconTheme.merge(
+                      data: IconThemeData(
+                        color: enabled ? labelColor : c.inkSecondary,
+                        size: 20,
+                      ),
+                      child: icon!,
                     ),
-                    BoxShadow(
-                      color: fill.withValues(alpha: .14),
-                      blurRadius: 12,
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                IconTheme.merge(
-                  data: IconThemeData(color: labelColor, size: 20),
-                  child: icon!,
-                ),
-                const SizedBox(width: 8),
-              ],
-              Flexible(
-                // A changing label swaps: the old one goes, then the new
-                // one comes. The two are never drawn over each other.
-                child: Swap(
-                  child: Text(
-                    label,
-                    key: ValueKey(label),
-                    textAlign: TextAlign.center,
-                    style: t.headline.copyWith(
-                      color: enabled ? labelColor : c.inkSecondary,
+                    const SizedBox(width: 8),
+                  ],
+                  Flexible(
+                    // A changing label swaps: the old one goes, then the new
+                    // one comes. The two are never drawn over each other.
+                    child: Swap(
+                      child: Text(
+                        label,
+                        key: ValueKey(label),
+                        textAlign: TextAlign.center,
+                        style: t.headline.copyWith(
+                          color: enabled ? labelColor : c.inkSecondary,
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     );

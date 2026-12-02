@@ -13,7 +13,7 @@ import '../motion/vault_motion.dart';
 import '../../../features/signing/review/review_presentation.dart';
 import '../accessibility/vault_identified_semantics.dart';
 import 'vault_icon.dart';
-import 'vault_focus_ring.dart';
+import 'step_scaffold.dart' show CloseButtonRound;
 
 AppBar vaultAppBar(
   BuildContext context, {
@@ -23,14 +23,14 @@ AppBar vaultAppBar(
   Color? backgroundColor,
 }) {
   final width = MediaQuery.sizeOf(context).width;
-  final style = VaultType.topBar.copyWith(
+  final style = context.type.headline.copyWith(
     color: Theme.of(context).colorScheme.onSurface,
   );
   final titleWidth = (width - 136).clamp(0.0, width);
   final scaler = title is Text
       ? title.textScaler ?? MediaQuery.textScalerOf(context)
       : MediaQuery.textScalerOf(context);
-  final titleHeight = scaler.scale(26);
+  final titleHeight = scaler.scale(22);
   final headerTitle = title is Text && title.data != null
       ? Text(
           title.data!,
@@ -72,10 +72,7 @@ AppBar vaultAppBar(
     titleTextStyle: style,
     title: ConstrainedBox(
       constraints: BoxConstraints(maxWidth: titleWidth),
-      child: VaultEntryRegion(
-        index: 0,
-        child: DefaultTextStyle.merge(style: style, child: headerTitle),
-      ),
+      child: DefaultTextStyle.merge(style: style, child: headerTitle),
     ),
     leadingWidth: 68,
     leading: leading == null
@@ -95,7 +92,7 @@ AppBar vaultAppBar(
         : leading != null
         ? const [SizedBox(width: 68)]
         : null,
-    toolbarHeight: (contentHeight + 24).clamp(74.0, double.infinity),
+    toolbarHeight: (contentHeight + 12).clamp(52.0, double.infinity),
   );
 }
 
@@ -114,33 +111,11 @@ class VaultCloseButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: padding,
-    child: VaultIdentifiedSemantics(
+    child: CloseButtonRound(
       identifier: identifier,
-      child: Semantics(
-        label: label,
-        button: true,
-        enabled: onPressed != null,
-        onTap: onPressed,
-        excludeSemantics: true,
-        child: VaultFocusRing(
-          enabled: onPressed != null,
-          child: SizedBox.square(
-            dimension: 44,
-            child: IconButton(
-              tooltip: label,
-              onPressed: onPressed,
-              icon: const VaultIcon(VaultGlyph.close, size: 20),
-              style: IconButton.styleFrom(
-                padding: EdgeInsets.zero,
-                minimumSize: const Size.square(44),
-                maximumSize: const Size.square(44),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                backgroundColor: Colors.transparent,
-              ),
-            ),
-          ),
-        ),
-      ),
+      semanticLabel: label,
+      enabled: onPressed != null,
+      onPressed: onPressed,
     ),
   );
 }

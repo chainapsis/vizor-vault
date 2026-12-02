@@ -1,5 +1,4 @@
 // Adapted from Nikita's Vault UI: lib/core/widgets/reveal.dart.
-// Source SHA-256: d89b94ed5a6083b7a5b5adb069095865672ebf263a330f57e7aba5b6ed4fc0e6.
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -30,17 +29,25 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
   late final _controller = AnimationController(vsync: this, value: 1);
   Timer? _delay;
   bool? _reduced;
+  bool _onStage = true;
+  bool _returning = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduced = VaultMotion.reduced(context);
+    final onStage = TickerMode.valuesOf(context).enabled;
+    final cameBack = onStage && !_onStage;
+    _onStage = onStage;
     if (_reduced == null) {
       _reduced = reduced;
       if (widget.enabled) _start();
     } else if (_reduced != reduced) {
       _reduced = reduced;
       _finish();
+    } else if (cameBack && widget.enabled) {
+      _returning = true;
+      _start();
     }
   }
 
@@ -49,6 +56,7 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.enabled == widget.enabled) return;
     if (widget.enabled) {
+      _returning = false;
       _start();
     } else {
       _finish();
@@ -87,7 +95,8 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
     child: widget.child,
     builder: (context, child) {
       final progress = VaultMotion.easeOut.transform(_controller.value);
-      final dy = (_reduced ?? false) ? 0.0 : (1 - progress) * widget.offset;
+      final from = _returning ? -widget.offset : widget.offset;
+      final dy = (_reduced ?? false) ? 0.0 : (1 - progress) * from;
       return Opacity(
         opacity: progress,
         alwaysIncludeSemantics: true,

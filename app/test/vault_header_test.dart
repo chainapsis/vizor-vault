@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
+    show BackChevron;
 
 import 'support/vault_icon_finders.dart';
 
@@ -61,7 +63,7 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(find.byTooltip('Close address check'), findsOneWidget);
-        expect(findVaultIcon(VaultGlyph.back), findsNothing);
+        expect(find.byType(BackChevron), findsNothing);
 
         final title = tester.getRect(find.byKey(const ValueKey('task-title')));
         final body = tester.getRect(find.byKey(const ValueKey('body-start')));
@@ -77,17 +79,17 @@ void main() {
         final text = tester.widget<Text>(
           find.byKey(const ValueKey('task-title')),
         );
-        expect(header.toolbarHeight, greaterThanOrEqualTo(74));
-        expect(text.style?.fontFamily, 'Geist');
-        expect(text.style?.fontSize, 18);
-        expect(text.style?.height, 26 / 18);
+        expect(header.toolbarHeight, greaterThanOrEqualTo(52));
+        expect(text.style?.fontFamily, 'Roboto');
+        expect(text.style?.fontSize, 17);
+        expect(text.style?.height, 22 / 17);
         expect(text.style?.fontWeight, FontWeight.w600);
-        expect(text.style?.letterSpacing, -.24);
+        expect(text.style?.letterSpacing, -.41);
         expect(text.softWrap, isTrue);
         expect(text.maxLines, isNull);
         expect(
           title.height,
-          lessThanOrEqualTo(header.toolbarHeight! - 24 + .1),
+          lessThanOrEqualTo(header.toolbarHeight! - 12 + .1),
         );
         expect(text.data, 'Check receive address');
         expect(title.center.dx, closeTo(size.width / 2, .1));
@@ -126,11 +128,9 @@ void main() {
                 appBar: vaultAppBar(
                   context,
                   title: const Text('Security', key: ValueKey('back-title')),
-                  leading: IconButton(
+                  leading: BackChevron(
                     key: const ValueKey('back-action'),
-                    tooltip: 'Back',
                     onPressed: () => backCount += 1,
-                    icon: const VaultIcon(VaultGlyph.back),
                   ),
                 ),
               ),
@@ -139,7 +139,7 @@ void main() {
         );
 
         expect(tester.takeException(), isNull);
-        expect(find.byTooltip('Back'), findsOneWidget);
+        expect(find.byType(BackChevron), findsOneWidget);
         expect(findVaultIcon(VaultGlyph.close), findsNothing);
 
         final title = tester.getRect(find.byKey(const ValueKey('back-title')));

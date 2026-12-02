@@ -162,24 +162,9 @@ ThemeData buildAppTheme(Brightness brightness, {TargetPlatform? platform}) {
           height: 1.3,
           color: heading,
         ),
-        bodyLarge: TextStyle(
-          fontFamily: type.body.fontFamily,
-          fontSize: 16,
-          height: 1.5,
-          color: body,
-        ),
-        bodyMedium: TextStyle(
-          fontFamily: type.body.fontFamily,
-          fontSize: 14,
-          height: 1.5,
-          color: body,
-        ),
-        bodySmall: TextStyle(
-          fontFamily: type.body.fontFamily,
-          fontSize: 13,
-          height: 1.45,
-          color: secondary,
-        ),
+        bodyLarge: type.body.copyWith(color: body),
+        bodyMedium: type.body.copyWith(color: body),
+        bodySmall: type.callout.copyWith(color: secondary),
         labelSmall: TextStyle(
           fontFamily: type.body.fontFamily,
           fontSize: 13,

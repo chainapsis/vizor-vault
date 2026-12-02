@@ -128,7 +128,10 @@ void main() {
           await tester.pumpAndSettle();
           if (scene == 'protection') {
             final details = vaultControl(VaultSemanticIds.settingsProtection);
-            await tester.ensureVisible(details);
+            await Scrollable.ensureVisible(
+              tester.element(details),
+              alignment: .5,
+            );
             await tester.pumpAndSettle();
             await tester.tap(details);
             await tester.pumpAndSettle();

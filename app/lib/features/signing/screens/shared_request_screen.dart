@@ -821,6 +821,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     : Text(pageTitle),
                 leading: showingReview && fidelityReview
                     ? VaultCloseButton(
+                        padding: EdgeInsets.zero,
                         label: ScreenCopy.cancelRequest,
                         identifier: VaultSemanticIds.requestCancel,
                         onPressed: () => unawaited(widget.onExit()),
