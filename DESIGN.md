@@ -244,6 +244,15 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
+  Native-only review types retain their centered figures, flat grouped cards
+  and card-style details entry. Their request chrome uses a 16-point gutter
+  and 68-point navigation slots. Arbitrary memo data and transparent batch
+  members keep that presentation while preserving full native facts and
+  bound detail routes. Exact values in these reviews keep recognized address
+  prefixes together before grouping the remaining characters in fours.
+  Timed responses, native-only request types and ordinary continuation
+  responses retain the centered body title and existing response instructions;
+  untimed final payments and vote continuations use the canonical QR layout.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
   across density changes. For multipart displays, expose the visible part
   and playback controls. A coarser level is available through **Scan not
@@ -373,6 +382,13 @@ Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
 
+Keep the existing presentation for backup-confirmation, invalid-checksum,
+commit and return-to-draft states. Recovery views with design evidence use
+fixed logical tracking; native text defaults retain tracking that scales with
+the text, including credential and extra-word views outside this recovery
+composition. Quiz feedback and the entered-word review sheet have their own
+design and keep their recovery presentation.
+
 ## Do's and Don'ts
 
 ### Setup and Home
@@ -383,6 +399,8 @@ cleanup run independently of animation.
   viewing and sending on the second phone, keeping keys and signing on this
   phone, and the QR-only exchange. The additional-vault introduction instead
   shows the avatar strip, capacity of five and unique-credential guidance.
+  Welcome with an interruption notice or an explicit Back action keeps its
+  existing responsive artwork, text and action layout.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading
@@ -408,6 +426,9 @@ cleanup run independently of animation.
   unrelated acknowledgments across refresh, and clear an item's acknowledgment
   when it becomes observed so a later unknown requires a new check. Keep the
   three timed presentation categories without timing an unknown into success.
+  A missing protection profile keeps the existing immediate unconfirmed
+  result, checks and disabled continuation, without the staged readiness
+  animation used for the designed results.
 - Confirm the PIN or password and make the biometric choice before creating
   or entering words. After verified backup or validated restore entry, commit
   the vault in the native flow. After word 24, **Continue** on the entry screen.
@@ -449,17 +470,11 @@ cleanup run independently of animation.
   motion, sensor work
   and sound stop while Home is covered or inactive. Reduce Motion stops
   tilt, turns, springs and the ring while retaining the same actions.
-- After the arrival, the connection warning precedes the Connect banner.
-  A new private-state interruption notice takes precedence over that
-  informational sheet. Retire only its exact route without accepting risk or
-  acknowledging the pending notice; stale Ignore callbacks remain inactive.
-  Keep its blocking action slot at 54 pt during first Home, with no strip,
+- After the arrival, show the prototype's connection warning. Keep its
+  blocking action slot at 54 pt during first Home, with no strip,
   hit target or accessibility action until that arrival has visibly completed.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
-  occupies Scan's place; an admitted warning sits beneath it. Show
-  **Connect Vizor Wallet** once per install across all vaults after the
-  warning clears. Record consumption when the banner actually paints in
-  the visible viewport, and retain that preference when vaults are removed.
+  occupies Scan's place; an admitted warning sits beneath it.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
   on transaction and account QR screens where it identifies what is reviewed
@@ -492,6 +507,11 @@ even when every personal checkbox is checked.
   hidden-vault entry, adding more vaults and locking in that order.
   **Name and picture** uses the dark name card above the picture grid,
   marks the selected image and docks **Save**.
+  A manual connection summary, pending native preference or failed preference
+  read retains the existing body-sized rows, toggle behavior and supporting
+  copy. Known observed Online/Offline states use the designed callout rows,
+  status marks and press feedback. Unlock metadata loading and retry states
+  retain their existing presentation and coalesced native reads.
 - **Change PIN or password** and **Manage biometrics** live under Security.
   Both open native authorization for the exact selected vault. After a
   confirmed biometric enrollment change, explain that the extra check was
@@ -512,11 +532,20 @@ even when every personal checkbox is checked.
   On iOS, separate **Vault checked** and **You check**. On Android, use
   **This phone now**. Keep the offline update guide under About, with
   platform-specific numbered instructions and a pinned **Done**.
+  Unknown observation details retain flat status cards and their static signal.
+  Connection remediation keeps one modal owner while switching known observed
+  content to the designed sheet and manual, checking or failed reads to the
+  existing floating sheet. The latter uses a 120-point static signal and stops
+  ripple and presence controllers. Returning to known observations restores
+  the designed sheet without reopening the route or granting an override.
 - Use the selected vault's name and picture on the removal confirmation.
   State that removal affects this phone and that restoring needs the secret
   passphrase. Keep the danger badge and recessed slider, then require the
   selected vault's credential and enabled biometric check. **Vault removed**
   gives the close-and-reopen instruction.
+  Busy removal, cancelled approval, uncertain outcomes and diagnostics retain
+  the existing status layout and actions. Only the initial confirmation uses
+  the designed Back control and recessed approval dock.
 
 ### Connect and addresses
 
@@ -533,9 +562,14 @@ even when every personal checkbox is checked.
   start. Show a month only when verified. Otherwise use the applicable
   wallet-start line and omit it for a hidden vault. Use the17/22 navigation
   title,272pt preferred QR plate,20pt gap before13pt metadata rows,and12pt
-  before the dashed warning. Keep the timer8pt below the QR/control card and
-  retain density controls; narrow screens scroll instead of compressing facts.
-  The timer pill wraps its complete caption at full system scale when needed.
+  before the dashed warning. Retain the native two primary frames and coarser
+  four/eight-frame density controls on the designed base and hidden-vault
+  pages; narrow screens scroll instead of compressing facts. A timed account
+  display retains its centered body title, compact metadata layout and timer
+  eight points below the QR/control card. The existing timer caption may wrap
+  at full system scale so a narrow pill still exposes the complete lifetime.
+  Its full warning retains the outlined amber mark and ordinary text wrapping;
+  designed QR pages keep the filled warning and balanced copy.
 - **My address** shows the receive QR with the full address and offers
   rotation where authorized. **Check an address** opens the scanner for
   address verification. Results lead with the verdict, then show the
@@ -548,11 +582,16 @@ even when every personal checkbox is checked.
   confirmed new address receives the incoming6pt/240ms text motion,.96 QR
   scale settle and300ms half-turn icon. Never retain an old private frame for
   an outgoing animation. Reduce Motion suppresses travel.
+  The owned-receive and proven foreign-address outcomes use the designed
+  result layout. Native-only certainty, change, partial, availability and
+  network outcomes retain their 16-point gutter, existing result sizes,
+  prefix-aware address groups and action dock. Preserve every typed verdict
+  and the native rendered-result acknowledgement before enabling exit.
 - Address scanner brackets settle1.08→1 in360ms,breathe by2percent over1800ms
   each way,and close to.94 over260ms on actual reading. Geometry and native
-  admission stay fixed. Address verdict badges are72pt; only a fully-proven
+  admission stay fixed. Designed address verdict badges are72pt; only a fully-proven
   foreign result uses the purple exclusion verdict. Orchard-only non-matches
-  remain unconfirmed with their existing verification limits. Address results
+  remain unconfirmed with their existing verification limits. Designed results
   retain32pt body entry,24pt badge-to-title,and28pt title-to-facts spacing;
   the owned Type row uses the pool sign and17pt body facts. Address result
   cards retain24pt page sides on tablets,without a680pt content cap. Fully-proven
@@ -656,10 +695,10 @@ and grouped native facts, and fixed source Dock actions. Ignore until Vizor Vaul
 locks retains the captured wallet epoch; unknown never becomes observed-off.
 The source check-result notice swaps in after the actual native refresh.
 
-Settings switches preserve adaptive platform controls and native preference
+Designed Settings switches preserve adaptive platform controls and native preference
 commit/readback. Row taps and Android flips use source directional toggle
 feedback, or a warning when enabling Experimental. iOS switch taps and drag steps
-already emit SDK feedback; do not add a second haptic in that callback. Removal
+already emit SDK feedback; do not add a second haptic in that callback. Initial removal confirmation
 uses top-aligned source hero/title spacing of 24 pt, subtitle gap of 10 pt,
 card gap of 28 pt, a raised 24 pt selected-vault card and full 24 pt page sides.
 Its existing exact selected-PIN and attempt-bound slider remain unchanged.
@@ -673,12 +712,18 @@ over 180 ms with the shared ease-out; Reduce Motion applies it immediately.
 Keep native validation, focus, clearing and concealment authority. Do not add
 a Show/Hide interaction or a second plaintext representation. Native shadow
 roles are platform adaptations rather than a proven four-layer shadow match.
-Full-scaled result/removal titles and factual rows reflow and scroll; they do
-not reduce system text scale or break fitting prose words into narrow fragments.
+The actual hidden-vault mismatch retains its 16/22 medium message and 34-point
+reserve. Other native input, composition, limit and finishing statuses retain
+their existing row metrics. The exact-space warning keeps its existing native
+label treatment; exact comparison alone does not supply a designed warning.
+Designed result titles and factual rows reflow and scroll at full system scale.
+Native-only status and removal titles retain the existing VaultStatusTitle
+scale cap of 1.5; their body copy retains the system scaler.
 
 ### Blocking results and recovery guidance
 
-Blocking outcomes use ResultScaffold: source hero24 below the bar, independent
+The four designed refusals (other vault, verified network mismatch, unsupported
+version and disabled one-time address verification) use ResultScaffold: source hero24 below the bar, independent
 centered title30/36 and lead20/26 medium detail with20pt between, then plain green
 18/24 semibold assurance with26pt shield and36pt clearance above actions. Measure
 full-scaled words; scale only artwork into remaining room, or stack and scroll
@@ -686,21 +731,26 @@ all body content. Update uses logo176 and wordsDrop50. Optional navigation conte
 stays in the bar. Only a confirmed pre-approval refusal receives Nothing was signed.
 A signed/uncertain response, storage fault or phrase failure never inherits it.
 
-Product-only support rows that open details are part of the measured Dock before
-the corrective actions. Inline diagnostic content belongs to the scrolling body
-before the assurance and forces stacked layout. Preserve typed causes, support
-sanitization, existing corrective actions and route/lifecycle ownership. Confirmed
-removal retains its no-action close/reopen terminal; capacity keeps its existing
-Done callback and uses the existing warning badge as an added-state adaptation.
-Public failure blocks use full-scaled title and lead roles with raised24 support
-cards; active loading remains neutral and keeps its original delay and owner.
+Support rows on the designed refusals belong to the measured Dock before the
+corrective actions. Other refusals and inline diagnostic variants retain the
+existing StepScaffold, padded hero and unsigned-note pill. An unverified network
+does not establish the designed network-mismatch state. Preserve typed causes,
+support sanitization, corrective actions and route/lifecycle ownership.
+
+Native-only storage, recovery guidance, phrase consent, capacity and confirmed
+removal keep their existing presentation, 16-point page gutter and 68-point
+navigation slots. Capacity keeps its title/body and Done callback without an
+invented result badge. Removal keeps its no-action close/reopen terminal.
+VaultStatusBlock retains its status title, 10-point body gap and 16/24 secondary
+body; VaultStatusPanel limits the status block to 310 points and uses VaultSurface
+for support. Active loading keeps its original delay and owner.
 
 Offline update retains its owned page route with icon→16→source→4→title2→6→callout
 summary→22→grouped steps and pinned Done. Number circles are30pt minimum with
-headline16 numbers, allowed to grow. Recovery uses the same raised24 groups and
-raised Back while retaining its title-only steps, details disclosure, distinct
-fault/exposure instructions, diagnostics, guarded danger and conditional storage
-return. It has no invented warning hero or universal Done action.
+headline16 numbers, allowed to grow. Recovery guidance retains its existing
+VaultSurface groups, numbered title-only steps, details disclosure, distinct
+fault/exposure instructions, diagnostics, guarded danger, Back action and
+conditional storage return.
 
 Bind product names only when the complete name fits the text's available line.
 At enlarged title sizes, allow a break between Vizor and Vault/Wallet rather

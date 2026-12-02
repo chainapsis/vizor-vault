@@ -43,9 +43,9 @@ abstract final class ShellCopy {
   static const walletRemoved = 'Vault removed';
   static const closeVaultAndOpenAgain = 'Close Vizor Vault and open it again.';
   static const newWallet = 'New vault';
-  static const cannotAddWallet = 'Can’t add a vault';
+  static const cannotAddWallet = 'Can’t add a wallet';
   static const walletCapacityReached =
-      'This phone holds as many vaults as it can. Remove a vault first.';
+      'This phone holds as many wallets as it can. Remove a wallet first.';
   static const checkAgain = 'Check again';
   static const prepareThisPhone = 'Prepare this phone';
   static const keepThisPhoneOffline = 'Keep this phone offline';

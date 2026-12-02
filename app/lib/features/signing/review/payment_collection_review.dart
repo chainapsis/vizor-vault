@@ -12,9 +12,10 @@ import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import 'review_presentation.dart';
+import 'current_review_parts.dart';
 import 'review_route.dart';
 import 'sapling_payment_chip.dart';
-import 'signing_intent_review.dart' show ReviewMessageRow;
+import 'signing_intent_review.dart' show IntentSummaryRow, ReviewMessageRow;
 import '../../../core/design/widgets/vault_components.dart'
     show VaultCautionCard;
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
@@ -120,6 +121,7 @@ class PaymentCollectionReview extends StatelessWidget {
           onTap: () => openPage(
             (back) => _PaymentCollectionItem(
               output: output,
+              kind: kind,
               index: index,
               count: outputs.length,
               fee: batch ? members[index].feeZat : null,
@@ -196,11 +198,18 @@ class PaymentCollectionReview extends StatelessWidget {
           const Note('Sent separately. One can succeed while the other fails.'),
         ],
         sectionGap,
-        DetailsLink(
-          label: ScreenCopy.transactionDetails,
-          identifier: VaultSemanticIds.reviewTransactionDetails,
-          onPressed: openDetails,
-        ),
+        if (batch)
+          CurrentDetailsLink(
+            label: ScreenCopy.transactionDetails,
+            identifier: VaultSemanticIds.reviewTransactionDetails,
+            onPressed: openDetails,
+          )
+        else
+          DetailsLink(
+            label: ScreenCopy.transactionDetails,
+            identifier: VaultSemanticIds.reviewTransactionDetails,
+            onPressed: openDetails,
+          ),
       ],
     );
   }
@@ -209,18 +218,27 @@ class PaymentCollectionReview extends StatelessWidget {
 class _PaymentCollectionItem extends StatelessWidget {
   const _PaymentCollectionItem({
     required this.output,
+    required this.kind,
     required this.index,
     required this.count,
     required this.fee,
     required this.onBack,
   });
   final SpendOutput output;
+  final CollectionReviewKind kind;
   final int index, count;
   final int? fee;
   final VoidCallback onBack;
 
   @override
-  Widget build(BuildContext context) => StepScaffold(
+  Widget build(BuildContext context) =>
+      output.memo?.kind == ReviewMemoKind.arbitrary ||
+          (kind == CollectionReviewKind.transactions &&
+              output.pool == SpendPool.transparent)
+      ? _currentPresentation(context)
+      : _prototypePresentation(context);
+
+  Widget _prototypePresentation(BuildContext context) => StepScaffold(
     onBack: onBack,
     title:
         '${fee == null ? 'Recipient' : 'Transaction'} ${index + 1} of $count',
@@ -251,6 +269,53 @@ class _PaymentCollectionItem extends StatelessWidget {
           ),
           if (fee case final value?)
             DetailRow(label: 'Tx fee', value: formatZat(value)),
+        ],
+      ),
+    ],
+    actions: [
+      VaultButton.secondary(label: 'Back to summary', onPressed: onBack),
+    ],
+  );
+
+  Widget _currentPresentation(BuildContext context) => StepScaffold(
+    onBack: onBack,
+    content: [
+      CurrentAmountHero(
+        eyebrow:
+            '${fee == null ? 'Recipient' : 'Transaction'} ${index + 1} of $count',
+        amount: formatReviewZecAmount(output.amountZat),
+        unit: reviewAmountUnit,
+      ),
+      const SizedBox(height: 28),
+      CurrentSection(
+        children: [
+          CurrentDetailRow(
+            label: ScreenCopy.to,
+            value: output.pool == SpendPool.transparent
+                ? ScreenCopy.transparentAddress
+                : ScreenCopy.shieldedAddress,
+            valueColor: output.pool == SpendPool.transparent
+                ? context.colors.warnInk
+                : null,
+            below: VaultIdentifiedSemantics(
+              identifier: VaultSemanticIds.reviewOutputAddress(index),
+              child: CurrentAddressBlock(output.address),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: IntentSummaryRow(
+              label: 'Message',
+              memo: true,
+              value: output.pool == SpendPool.transparent
+                  ? ScreenCopy.noTransparentMemo
+                  : output.memo?.kind == ReviewMemoKind.arbitrary
+                  ? ScreenCopy.memoDataDetails
+                  : output.memo?.decodedText ?? ScreenCopy.intentNone,
+            ),
+          ),
+          if (fee case final value?)
+            CurrentDetailRow(label: 'Tx fee', value: formatZat(value)),
         ],
       ),
     ],

@@ -22,6 +22,44 @@ class _Lock implements ScreenLockAdviceClient {
 }
 
 void main() {
+  testWidgets('an unavailable protection profile keeps the current result', (
+    t,
+  ) async {
+    final native = CustodyObservationNative()..status = 'unsupported';
+    final rig = RetirementRig(native: native)..empty();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    await rig.app.begin();
+    rig.app.continueSetupIntroduction();
+    await rig.app.inspectProtection();
+    expect(rig.app.recoveryProfiles, isEmpty);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SetupPreparationScreen(
+          controller: rig.app,
+          connections: null,
+          checking: true,
+          screenLockAdvice: _Lock(),
+        ),
+      ),
+    );
+    await t.pump();
+    expect(find.text('Protection could not be confirmed'), findsWidgets);
+    expect(find.text('Checking this phone…'), findsNothing);
+    expect(
+      t.widgetList<StatusRow>(find.byType(StatusRow)).map((row) => row.state),
+      everyElement(isNot(CheckState.pending)),
+    );
+    expect(find.text('Vault checks'), findsOneWidget);
+    expect(find.text('You confirmed'), findsOneWidget);
+    final buttons = t.widgetList<VaultButton>(find.byType(VaultButton));
+    expect(buttons.first.onPressed, isNotNull);
+    expect(buttons.last.onPressed, isNull);
+    expect(rig.recovery.calls, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('real probe gates the staged result and recovery action', (
     t,
   ) async {

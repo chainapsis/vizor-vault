@@ -136,12 +136,12 @@ abstract final class ModelCopy {
       ScreenCopy.enterWalletPasscode,
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',
-    VaultProblemKind.corrupt => "Your vault data didn't pass its check",
+    VaultProblemKind.corrupt => "Your wallet data didn't pass its check",
     VaultProblemKind.inconsistent
         when problem.inspectionCode == VaultInspectionCode.iosMarkerMissing =>
-      'Vault data from a previous installation remains',
-    VaultProblemKind.inconsistent => 'Vault records do not match',
-    VaultProblemKind.profileChanged => 'Vault protection changed',
+      'Wallet data from a previous installation remains',
+    VaultProblemKind.inconsistent => 'Wallet records do not match',
+    VaultProblemKind.profileChanged => 'Wallet protection changed',
     VaultProblemKind.setupUnverified => 'Vault setup could not be confirmed',
     VaultProblemKind.cleanupUncertain => 'This step could not be closed safely',
   };
@@ -154,18 +154,18 @@ abstract final class ModelCopy {
     VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
       passcodeScreenCaptureActive,
     VaultProblemKind.unavailable when problem.requiresRestart =>
-      'Close this app completely, then reopen it to check your vault.',
+      'Close this app completely, then reopen it to check your wallet.',
     VaultProblemKind.unavailable =>
-      'Return to this app and check vault access again.',
-    VaultProblemKind.missing => 'Your vault data could not be found. Keep your secret passphrase and review recovery steps before making changes.',
+      'Return to this app and check wallet access again.',
+    VaultProblemKind.missing => 'Your wallet data could not be found. Keep your secret passphrase and review recovery steps before making changes.',
     VaultProblemKind.corrupt =>
       'Keep your secret passphrase before continuing.',
     VaultProblemKind.inconsistent
         when problem.inspectionCode == VaultInspectionCode.iosMarkerMissing =>
-      'This phone still has vault data from a previous installation. If you have your secret passphrase, remove the vault from this phone and start again.',
-    VaultProblemKind.inconsistent => 'Your vault data didn’t pass its check. Keep your secret passphrase before continuing.',
+      'This phone still has wallet data from a previous installation. If you have your secret passphrase, remove the wallet from this phone and start again.',
+    VaultProblemKind.inconsistent => 'Your wallet data didn’t pass its check. Keep your secret passphrase before continuing.',
     VaultProblemKind.profileChanged => 'This phone’s protection changed. Keep your secret passphrase and review recovery steps before using this vault.',
-    VaultProblemKind.setupUnverified => 'The app could not confirm your vault after setup. Keep your secret passphrase and check again.',
+    VaultProblemKind.setupUnverified => 'The app could not confirm your wallet after setup. Keep your secret passphrase and check again.',
     VaultProblemKind.cleanupUncertain => 'Close and reopen this app before another protected action. If this keeps happening, review recovery on another offline phone.',
   };
 }

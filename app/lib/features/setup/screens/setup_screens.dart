@@ -190,6 +190,7 @@ class _PreparationState extends State<_Preparation>
         !_foreground ||
         !_onStage ||
         !_done ||
+        controller.recoveryProfiles.isEmpty ||
         !controller.setupConfirmationsComplete(_projection.manual) ||
         _announced) {
       return;
@@ -299,6 +300,10 @@ class _PreparationState extends State<_Preparation>
             ),
           ],
         );
+      }
+
+      if (!ready && !pending) {
+        return _unconfirmedResult(checks);
       }
 
       final done = _done;
@@ -426,6 +431,64 @@ class _PreparationState extends State<_Preparation>
         ],
       );
     },
+  );
+
+  Widget _unconfirmedResult(DeviceCheckProjection checks) => StepScaffold(
+    progress: SetupStage.prepare.at(1),
+    centered: true,
+    onBack: () => unawaited(controller.goBack()),
+    handlesSystemBack: false,
+    hero: Column(
+      children: [
+        const ResultBadge(tone: ResultTone.warn),
+        const SizedBox(height: 20),
+        Semantics(
+          header: true,
+          liveRegion: true,
+          child: BalancedText(
+            'Protection could not be confirmed',
+            textAlign: TextAlign.center,
+            style: context.type.display,
+          ),
+        ),
+      ],
+    ),
+    content: [
+      if (controller.recoveryMessage case final message?) ...[
+        Note(AppCopy.message(message), tone: NoteTone.warn),
+        if (message == AppMessage.recoveryScreenshotExposure)
+          TextButton(
+            onPressed: controller.canOpenRecoveryGuide
+                ? controller.reviewRecoveryWordExposure
+                : null,
+            child: const Text(ScreenCopy.recoveryWordsMayBeExposed),
+          ),
+        const SizedBox(height: 24),
+      ],
+      ...DeviceCheckGroups(
+        checks: checks,
+        setup: true,
+        confirmed: controller.setupConfirmed,
+        onToggle: controller.busy ? null : controller.toggleSetupConfirmation,
+      ).sections,
+      const SizedBox(height: 24),
+      const Note('Protection could not be confirmed', tone: NoteTone.warn),
+    ],
+    actions: [
+      VaultButton(
+        label: 'Check again',
+        identifier: VaultSemanticIds.actionRetry,
+        onPressed: controller.busy ? null : _rerun,
+      ),
+      VaultButton(
+        label: 'Continue anyway',
+        kind: VaultButtonKind.plain,
+        identifier: controller.setupMode == RecoveryMode.restore
+            ? VaultSemanticIds.setupRestore
+            : VaultSemanticIds.setupCreate,
+        onPressed: null,
+      ),
+    ],
   );
 }
 

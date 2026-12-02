@@ -299,253 +299,272 @@ class _SettingsScreenState extends State<SettingsScreen> {
           signal?.wifi == ConnectionSetting.off &&
           signal?.bluetooth == ConnectionSetting.off &&
           signal?.locationServices == ConnectionSetting.off;
+      final currentLayout =
+          (!activeConnections && !offlineChecked) ||
+          controller.qrAutoClose.busy ||
+          !controller.qrAutoClose.available ||
+          controller.qrAutoClose.message != null ||
+          controller.oneTimeAddressVerification.busy ||
+          !controller.oneTimeAddressVerification.available ||
+          controller.oneTimeAddressVerification.message != null;
       const gap = SizedBox(height: 28);
-      return Semantics(
-        identifier: VaultSemanticIds.screenSettings,
-        container: true,
-        child: StepScaffold(
-          key: PageStorageKey((
-            'settings-scroll',
-            controller.walletPresentationEpoch,
-          )),
-          title: 'Settings',
-          handlesSystemBack: false,
-          onBack: controller.busy || controller.accountNames.busy
-              ? null
-              : () => controller.selectSection(AppSection.home),
-          content: [
-            _ProfileCard(
-              name: profile.name,
-              detail: profile.detail,
-              avatar: profile.avatar,
-              avatarSize: _avatarSize,
-              onPressed:
-                  controller.canManageWallet &&
-                      controller.hasViewingContext &&
-                      !controller.hasPassphraseWallet
-                  ? () => unawaited(_editProfile())
-                  : null,
-            ),
-            gap,
-            _Section(
-              label: 'Vault',
-              children: [
-                _Row(
-                  icon: VaultIcons.qrCode,
-                  title: 'Connect Vizor Wallet',
-                  identifier: VaultSemanticIds.settingsConnectWallet,
-                  onPressed: controller.canOpenAccountReveal
-                      ? controller.openAccountReveal
-                      : null,
-                ),
-                _Row(
-                  icon: VaultIcons.key,
-                  title: 'Show secret passphrase',
-                  identifier: VaultSemanticIds.phraseEntry,
-                  onPressed: controller.canViewRecoveryWords
-                      ? controller.openPhraseView
-                      : null,
-                ),
-                _Row(
-                  icon: VaultIcons.layers,
-                  title: 'Open hidden vault',
-                  value: controller.hasPassphraseWallet ? 'Open' : null,
-                  identifier: VaultSemanticIds.passphraseEntry,
-                  onPressed: controller.canManageWallet
-                      ? controller.hasPassphraseWallet
-                            ? () => unawaited(
-                                _push(_OpenPassphrase(controller: controller)),
-                              )
-                            : () => unawaited(controller.openPassphraseWallet())
-                      : null,
-                ),
-                _Row(
-                  icon: VaultIcons.add,
-                  title: 'Add another vault',
-                  value: count == null ? null : '$count of 5',
-                  identifier: VaultSemanticIds.settingsAddWallet,
-                  onPressed: controller.canManageWallet && count != 5
-                      ? () => unawaited(controller.addWallet(startCreate: true))
-                      : null,
-                ),
-                _Row(
-                  icon: VaultIcons.lock,
-                  title: 'Lock Vizor Vault',
-                  identifier: VaultSemanticIds.settingsLockWallet,
-                  chevron: false,
-                  onPressed: controller.canManageWallet
-                      ? () => unawaited(controller.lockWallet())
-                      : null,
-                ),
-              ],
-            ),
-            gap,
-            _Section(
-              label: 'Security',
-              children: [
-                _Row(
-                  icon: _currentUnlockSettings?.usesPassword == true
-                      ? VaultIcons.password
-                      : VaultIcons.pin,
-                  title: 'Unlock method',
-                  value: _currentUnlockSettings?.credentialLabel,
-                  identifier: VaultSemanticIds.settingsUnlockMethod,
-                  onPressed: controller.canManageWalletSecurity
-                      ? () => unawaited(_openUnlockMethod())
-                      : null,
-                ),
-                if (!controller.hasPassphraseWallet)
+      return _SettingsLayout(
+        current: currentLayout,
+        child: Semantics(
+          identifier: VaultSemanticIds.screenSettings,
+          container: true,
+          child: StepScaffold(
+            key: PageStorageKey((
+              'settings-scroll',
+              controller.walletPresentationEpoch,
+            )),
+            title: 'Settings',
+            handlesSystemBack: false,
+            onBack: controller.busy || controller.accountNames.busy
+                ? null
+                : () => controller.selectSection(AppSection.home),
+            content: [
+              _ProfileCard(
+                name: profile.name,
+                detail: profile.detail,
+                avatar: profile.avatar,
+                avatarSize: _avatarSize,
+                onPressed:
+                    controller.canManageWallet &&
+                        controller.hasViewingContext &&
+                        !controller.hasPassphraseWallet
+                    ? () => unawaited(_editProfile())
+                    : null,
+              ),
+              gap,
+              _Section(
+                label: 'Vault',
+                children: [
                   _Row(
-                    icon: VaultIcons.history,
-                    title: 'Security log',
-                    value:
-                        _securityBinding?.session ==
-                                controller.securityLogSession &&
-                            _securityBinding?.epoch ==
-                                controller.walletPresentationEpoch &&
-                            _securityEvents != null
-                        ? '${_securityEvents!.length} ${_securityEvents!.length == 1 ? 'event' : 'events'}'
-                        : null,
-                    identifier: VaultSemanticIds.settingsSecurityLog,
-                    onPressed: controller.canManageWalletSecurity
-                        ? () => unawaited(_openSecurityLog())
+                    icon: VaultIcons.qrCode,
+                    title: 'Connect Vizor Wallet',
+                    identifier: VaultSemanticIds.settingsConnectWallet,
+                    onPressed: controller.canOpenAccountReveal
+                        ? controller.openAccountReveal
                         : null,
                   ),
-                _Row(
-                  icon: VaultIcons.airplane,
-                  title: 'Offline check',
-                  value: activeConnections
-                      ? 'Online'
-                      : offlineChecked
-                      ? 'Offline'
-                      : 'Check manually',
-                  pressedValueColor: c.ink,
-                  valueWeight: activeConnections || offlineChecked
-                      ? FontWeight.w600
-                      : null,
-                  valueMark: activeConnections
-                      ? const WarnMark()
-                      : offlineChecked
-                      ? Icon(VaultIcons.shield, size: 20, color: c.ok)
-                      : null,
-                  valueColor: activeConnections
-                      ? c.warnInk
-                      : offlineChecked
-                      ? c.ok
-                      : null,
-                  identifier: VaultSemanticIds.settingsProtection,
-                  onPressed: controller.busy
-                      ? null
-                      : () => unawaited(
-                          _push(_OfflineCheck(connections: connections)),
-                        ),
-                ),
-                _BoolRow(
-                  icon: VaultIcons.timer,
-                  title: 'Auto-close QR screens',
-                  detail: ShellCopy.appliesToNewQRExchanges,
-                  changing: controller.qrAutoClose.changing,
-                  identifier: VaultSemanticIds.settingsQrAutoClose,
-                  value: controller.qrAutoClose.enabled,
-                  onChanged:
-                      !controller.busy &&
-                          !controller.qrAutoClose.busy &&
-                          controller.qrAutoClose.available
-                      ? (on) => unawaited(controller.setQrAutoClose(on))
-                      : null,
-                ),
-                if (controller.qrAutoClose.message case final message?)
-                  _PreferenceNotice(text: controllerMessageText(message)),
-                if (controller.qrAutoClose.retryRequired)
                   _Row(
-                    icon: VaultIcons.rotate,
-                    title: ShellCopy.checkSettingAgain,
-                    identifier: VaultSemanticIds.settingsRecheck,
+                    icon: VaultIcons.key,
+                    title: 'Show secret passphrase',
+                    identifier: VaultSemanticIds.phraseEntry,
+                    onPressed: controller.canViewRecoveryWords
+                        ? controller.openPhraseView
+                        : null,
+                  ),
+                  _Row(
+                    icon: VaultIcons.layers,
+                    title: 'Open hidden vault',
+                    value: controller.hasPassphraseWallet ? 'Open' : null,
+                    identifier: VaultSemanticIds.passphraseEntry,
+                    onPressed: controller.canManageWallet
+                        ? controller.hasPassphraseWallet
+                              ? () => unawaited(
+                                  _push(
+                                    _OpenPassphrase(controller: controller),
+                                  ),
+                                )
+                              : () =>
+                                    unawaited(controller.openPassphraseWallet())
+                        : null,
+                  ),
+                  _Row(
+                    icon: VaultIcons.add,
+                    title: currentLayout
+                        ? 'Add more vaults'
+                        : 'Add another vault',
+                    value: count == null ? null : '$count of 5',
+                    identifier: VaultSemanticIds.settingsAddWallet,
+                    onPressed: controller.canManageWallet && count != 5
+                        ? () =>
+                              unawaited(controller.addWallet(startCreate: true))
+                        : null,
+                  ),
+                  _Row(
+                    icon: VaultIcons.lock,
+                    title: currentLayout ? 'Lock Vault' : 'Lock Vizor Vault',
+                    identifier: VaultSemanticIds.settingsLockWallet,
+                    chevron: false,
+                    onPressed: controller.canManageWallet
+                        ? () => unawaited(controller.lockWallet())
+                        : null,
+                  ),
+                ],
+              ),
+              gap,
+              _Section(
+                label: 'Security',
+                children: [
+                  _Row(
+                    icon: _currentUnlockSettings?.usesPassword == true
+                        ? VaultIcons.password
+                        : VaultIcons.pin,
+                    title: 'Unlock method',
+                    value: _currentUnlockSettings?.credentialLabel,
+                    identifier: VaultSemanticIds.settingsUnlockMethod,
+                    onPressed: controller.canManageWalletSecurity
+                        ? () => unawaited(_openUnlockMethod())
+                        : null,
+                  ),
+                  if (!controller.hasPassphraseWallet)
+                    _Row(
+                      icon: VaultIcons.history,
+                      title: 'Security log',
+                      value:
+                          _securityBinding?.session ==
+                                  controller.securityLogSession &&
+                              _securityBinding?.epoch ==
+                                  controller.walletPresentationEpoch &&
+                              _securityEvents != null
+                          ? '${_securityEvents!.length} ${_securityEvents!.length == 1 ? 'event' : 'events'}'
+                          : null,
+                      identifier: VaultSemanticIds.settingsSecurityLog,
+                      onPressed: controller.canManageWalletSecurity
+                          ? () => unawaited(_openSecurityLog())
+                          : null,
+                    ),
+                  _Row(
+                    icon: VaultIcons.airplane,
+                    title: 'Offline check',
+                    value: activeConnections
+                        ? 'Online'
+                        : offlineChecked
+                        ? 'Offline'
+                        : 'Check manually',
+                    pressedValueColor: c.ink,
+                    valueWeight: activeConnections || offlineChecked
+                        ? FontWeight.w600
+                        : null,
+                    valueMark: activeConnections
+                        ? const WarnMark()
+                        : offlineChecked
+                        ? Icon(VaultIcons.shield, size: 20, color: c.ok)
+                        : null,
+                    valueColor: activeConnections
+                        ? c.warnInk
+                        : offlineChecked
+                        ? c.ok
+                        : null,
+                    identifier: VaultSemanticIds.settingsProtection,
                     onPressed: controller.busy
                         ? null
-                        : () => unawaited(controller.qrAutoClose.load()),
+                        : () => unawaited(
+                            _push(_OfflineCheck(connections: connections)),
+                          ),
                   ),
-              ],
-            ),
-            gap,
-            _Section(
-              label: 'Experimental',
-              footer: 'For small amounts only.',
-              children: [
-                _BoolRow(
-                  icon: VaultIcons.experimental,
-                  title: 'One-time address signing',
-                  identifier:
-                      VaultSemanticIds.settingsOneTimeAddressVerification,
-                  value: controller.oneTimeAddressVerification.enabled,
-                  iconColor: c.warnInk,
-                  onChanged:
-                      !controller.busy &&
-                          !controller.oneTimeAddressVerification.busy &&
-                          controller.oneTimeAddressVerification.available
-                      ? (on) => unawaited(
-                          controller.setOneTimeAddressVerification(on),
-                        )
-                      : null,
-                ),
-                if (controller.oneTimeAddressVerification.message
-                    case final message?)
-                  _PreferenceNotice(text: controllerMessageText(message)),
-                if (!controller.oneTimeAddressVerification.available &&
-                    !controller.oneTimeAddressVerification.busy &&
-                    controller.oneTimeAddressVerification.message != null)
-                  KeyedSubtree(
-                    key: const ValueKey(
-                      'one-time-address-verification-recheck',
-                    ),
-                    child: _Row(
-                      icon: VaultIcons.rotate,
-                      title: ShellCopy.checkSettingAgain,
-                      onPressed: controller.busy
-                          ? null
-                          : () => unawaited(
-                              controller.oneTimeAddressVerification.load(),
-                            ),
-                    ),
-                  ),
-              ],
-            ),
-            gap,
-            _Section(
-              label: 'About',
-              children: [
-                FutureBuilder<AppVersionMetadata?>(
-                  future: _version,
-                  builder: (context, data) => _Row(
-                    icon: VaultIcons.info,
-                    title: 'About & update guide',
-                    value: data.data == null ? null : 'v${data.data!.name}',
-                    identifier: VaultSemanticIds.settingsOfflineUpdate,
-                    onPressed: controller.canManageWallet
-                        ? controller.openOfflineUpdate
+                  _BoolRow(
+                    icon: VaultIcons.timer,
+                    title: 'Auto-close QR screens',
+                    detail: ShellCopy.appliesToNewQRExchanges,
+                    changing: controller.qrAutoClose.changing,
+                    identifier: VaultSemanticIds.settingsQrAutoClose,
+                    value: controller.qrAutoClose.enabled,
+                    onChanged:
+                        !controller.busy &&
+                            !controller.qrAutoClose.busy &&
+                            controller.qrAutoClose.available
+                        ? (on) => unawaited(controller.setQrAutoClose(on))
                         : null,
                   ),
-                ),
-              ],
-            ),
-            gap,
-            _Section(
-              footer: 'Removes only $walletName. Other vaults stay.',
-              children: [
-                _Row(
-                  icon: VaultIcons.delete,
-                  title: 'Remove this vault',
-                  iconColor: c.danger,
-                  titleColor: c.danger,
-                  pressedTitleColor: c.dangerGlint,
-                  identifier: VaultSemanticIds.retirementEntry,
-                  onPressed: controller.canOpenRetirement
-                      ? controller.openRetirement
-                      : null,
-                ),
-              ],
-            ),
-          ],
+                  if (controller.qrAutoClose.message case final message?)
+                    _PreferenceNotice(text: controllerMessageText(message)),
+                  if (controller.qrAutoClose.retryRequired)
+                    _Row(
+                      icon: VaultIcons.rotate,
+                      title: ShellCopy.checkSettingAgain,
+                      identifier: VaultSemanticIds.settingsRecheck,
+                      onPressed: controller.busy
+                          ? null
+                          : () => unawaited(controller.qrAutoClose.load()),
+                    ),
+                ],
+              ),
+              gap,
+              _Section(
+                label: 'Experimental',
+                footer: 'For small amounts only.',
+                children: [
+                  _BoolRow(
+                    icon: VaultIcons.experimental,
+                    title: 'One-time address signing',
+                    identifier:
+                        VaultSemanticIds.settingsOneTimeAddressVerification,
+                    value: controller.oneTimeAddressVerification.enabled,
+                    iconColor: c.warnInk,
+                    onChanged:
+                        !controller.busy &&
+                            !controller.oneTimeAddressVerification.busy &&
+                            controller.oneTimeAddressVerification.available
+                        ? (on) => unawaited(
+                            controller.setOneTimeAddressVerification(on),
+                          )
+                        : null,
+                  ),
+                  if (controller.oneTimeAddressVerification.message
+                      case final message?)
+                    _PreferenceNotice(text: controllerMessageText(message)),
+                  if (!controller.oneTimeAddressVerification.available &&
+                      !controller.oneTimeAddressVerification.busy &&
+                      controller.oneTimeAddressVerification.message != null)
+                    KeyedSubtree(
+                      key: const ValueKey(
+                        'one-time-address-verification-recheck',
+                      ),
+                      child: _Row(
+                        icon: VaultIcons.rotate,
+                        title: ShellCopy.checkSettingAgain,
+                        onPressed: controller.busy
+                            ? null
+                            : () => unawaited(
+                                controller.oneTimeAddressVerification.load(),
+                              ),
+                      ),
+                    ),
+                ],
+              ),
+              gap,
+              _Section(
+                label: 'About',
+                children: [
+                  FutureBuilder<AppVersionMetadata?>(
+                    future: _version,
+                    builder: (context, data) => _Row(
+                      icon: VaultIcons.info,
+                      title: 'About & update guide',
+                      value: data.data == null ? null : 'v${data.data!.name}',
+                      identifier: VaultSemanticIds.settingsOfflineUpdate,
+                      onPressed: controller.canManageWallet
+                          ? controller.openOfflineUpdate
+                          : null,
+                    ),
+                  ),
+                ],
+              ),
+              gap,
+              _Section(
+                footer: currentLayout
+                    ? 'Removes only $walletName. Other wallets stay.'
+                    : 'Removes only $walletName. Other vaults stay.',
+                children: [
+                  _Row(
+                    icon: VaultIcons.delete,
+                    title: 'Remove this vault',
+                    iconColor: c.danger,
+                    titleColor: c.danger,
+                    pressedTitleColor: c.dangerGlint,
+                    identifier: VaultSemanticIds.retirementEntry,
+                    onPressed: controller.canOpenRetirement
+                        ? controller.openRetirement
+                        : null,
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       );
     },
@@ -560,6 +579,13 @@ class _Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (_SettingsLayout.usesCurrent(context)) {
+      return _CurrentSettingsSection(
+        label: label,
+        footer: footer,
+        children: children,
+      );
+    }
     final c = context.colors;
     final t = context.type;
     final radius = BorderRadius.circular(VaultRadius.card);
@@ -715,6 +741,21 @@ class _Row extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (_SettingsLayout.usesCurrent(context)) {
+      return _CurrentSettingsRow(
+        title: title,
+        identifier: identifier,
+        icon: icon,
+        value: value,
+        iconColor: iconColor,
+        titleColor: titleColor,
+        pressedTitleColor: pressedTitleColor,
+        valueColor: valueColor,
+        pressedValueColor: pressedValueColor,
+        chevron: chevron,
+        onPressed: onPressed,
+      );
+    }
     final c = context.colors;
     final t = context.type;
     return Pressable(
@@ -912,6 +953,18 @@ class _BoolRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (_SettingsLayout.usesCurrent(context)) {
+      return _CurrentSettingsBoolRow(
+        icon: icon,
+        title: title,
+        identifier: identifier,
+        value: value,
+        onChanged: onChanged,
+        iconColor: iconColor,
+        detail: detail,
+        changing: changing,
+      );
+    }
     final c = context.colors;
     void feel(bool next) {
       if (iconColor != null && next) {
@@ -1126,72 +1179,79 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           ? _readState
           : _UnlockSettingsReadState.loading;
       final active = settings != null && controller.canManageWalletSecurity;
-      return StepScaffold(
-        title: 'Unlock method',
-        onBack: () => Navigator.of(context).pop(),
-        content: [
-          _Section(
-            children: [
-              _Row(
-                icon: settings?.usesPassword == true
-                    ? VaultIcons.password
-                    : VaultIcons.pin,
-                title: switch (settings?.usesPassword) {
-                  true => 'Change password',
-                  false => 'Change PIN',
-                  null => ShellCopy.changePasscode,
+      return _SettingsLayout(
+        current:
+            readState != _UnlockSettingsReadState.available ||
+            controller.walletSecurityMessage != null ||
+            settings?.biometricAvailable == false,
+        child: StepScaffold(
+          title: 'Unlock method',
+          onBack: () => Navigator.of(context).pop(),
+          content: [
+            _Section(
+              children: [
+                _Row(
+                  icon: settings?.usesPassword == true
+                      ? VaultIcons.password
+                      : VaultIcons.pin,
+                  title: switch (settings?.usesPassword) {
+                    true => 'Change password',
+                    false => 'Change PIN',
+                    null => ShellCopy.changePasscode,
+                  },
+                  value: settings?.credentialLabel,
+                  identifier: VaultSemanticIds.settingsChangePasscode,
+                  onPressed: active
+                      ? () =>
+                            unawaited(_apply(controller.changeVaultCredential))
+                      : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 26),
+            _Section(
+              label: 'Extra security',
+              children: [
+                switch (readState) {
+                  _UnlockSettingsReadState.loading => _Row(
+                    icon: VaultIcons.shield,
+                    title: 'Biometrics',
+                    value: ShellCopy.loading,
+                    identifier: VaultSemanticIds.settingsBiometrics,
+                  ),
+                  _UnlockSettingsReadState.failed => _Row(
+                    icon: VaultIcons.shield,
+                    title: 'Biometrics',
+                    value: ShellCopy.couldnTLoadTapToRetry,
+                    identifier: VaultSemanticIds.settingsBiometrics,
+                    onPressed: controller.canManageWalletSecurity
+                        ? () => unawaited(_refresh())
+                        : null,
+                  ),
+                  _UnlockSettingsReadState.available => _BoolRow(
+                    icon: VaultIcons.shield,
+                    title: settings!.biometricName,
+                    detail: settings.biometricAvailable == false
+                        ? 'No eligible biometric is enrolled on this device.'
+                        : 'An extra check after your PIN or password.',
+                    identifier: VaultSemanticIds.settingsBiometrics,
+                    value: settings.biometricEnabled,
+                    onChanged:
+                        active &&
+                            (settings.biometricAvailable ||
+                                settings.biometricEnabled)
+                        ? (_) => unawaited(
+                            _apply(controller.configureVaultBiometrics),
+                          )
+                        : null,
+                  ),
                 },
-                value: settings?.credentialLabel,
-                identifier: VaultSemanticIds.settingsChangePasscode,
-                onPressed: active
-                    ? () => unawaited(_apply(controller.changeVaultCredential))
-                    : null,
-              ),
-            ],
-          ),
-          const SizedBox(height: 26),
-          _Section(
-            label: 'Extra security',
-            children: [
-              switch (readState) {
-                _UnlockSettingsReadState.loading => _Row(
-                  icon: VaultIcons.shield,
-                  title: 'Biometrics',
-                  value: ShellCopy.loading,
-                  identifier: VaultSemanticIds.settingsBiometrics,
-                ),
-                _UnlockSettingsReadState.failed => _Row(
-                  icon: VaultIcons.shield,
-                  title: 'Biometrics',
-                  value: ShellCopy.couldnTLoadTapToRetry,
-                  identifier: VaultSemanticIds.settingsBiometrics,
-                  onPressed: controller.canManageWalletSecurity
-                      ? () => unawaited(_refresh())
-                      : null,
-                ),
-                _UnlockSettingsReadState.available => _BoolRow(
-                  icon: VaultIcons.shield,
-                  title: settings!.biometricName,
-                  detail: settings.biometricAvailable == false
-                      ? 'No eligible biometric is enrolled on this device.'
-                      : 'An extra check after your PIN or password.',
-                  identifier: VaultSemanticIds.settingsBiometrics,
-                  value: settings.biometricEnabled,
-                  onChanged:
-                      active &&
-                          (settings.biometricAvailable ||
-                              settings.biometricEnabled)
-                      ? (_) => unawaited(
-                          _apply(controller.configureVaultBiometrics),
-                        )
-                      : null,
-                ),
-              },
-              if (controller.walletSecurityMessage case final message?)
-                _PreferenceNotice(text: AppCopy.message(message)),
-            ],
-          ),
-        ],
+                if (controller.walletSecurityMessage case final message?)
+                  _PreferenceNotice(text: AppCopy.message(message)),
+              ],
+            ),
+          ],
+        ),
       );
     },
   );
@@ -1325,5 +1385,422 @@ class _OpenPassphrase extends StatelessWidget {
         },
       ),
     ],
+  );
+}
+
+class _SettingsLayout extends InheritedWidget {
+  const _SettingsLayout({required this.current, required super.child});
+  final bool current;
+  static bool usesCurrent(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SettingsLayout>()?.current ??
+      false;
+  @override
+  bool updateShouldNotify(_SettingsLayout oldWidget) =>
+      current != oldWidget.current;
+}
+
+class _CurrentSettingsSection extends StatelessWidget {
+  const _CurrentSettingsSection({
+    required this.children,
+    this.label,
+    this.footer,
+  });
+  final List<Widget> children;
+  final String? label;
+  final String? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    final radius = BorderRadius.circular(VaultRadius.card);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (label != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 6, bottom: 10),
+            child: Semantics(
+              header: true,
+              child: Text(
+                label!,
+                style: t.callout.copyWith(color: c.inkSecondary),
+              ),
+            ),
+          ),
+        DecoratedBox(
+          decoration: ShapeDecoration(
+            color: c.surface,
+            shape: RoundedSuperellipseBorder(borderRadius: radius),
+            shadows: VaultShadows.raised(c),
+          ),
+          child: ClipRSuperellipse(
+            borderRadius: radius,
+            child: Column(
+              children: [
+                for (final (i, child) in children.indexed) ...[
+                  if (i != 0)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: SizedBox(
+                        height: .5,
+                        child: ColoredBox(color: c.hairline),
+                      ),
+                    ),
+                  child,
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (footer != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 10, 6, 0),
+            child: Text(
+              footer!,
+              style: t.callout.copyWith(color: c.inkSecondary),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _CurrentSettingsRow extends StatelessWidget {
+  const _CurrentSettingsRow({
+    required this.title,
+    this.identifier,
+    this.icon,
+    this.value,
+    this.iconColor,
+    this.titleColor,
+    this.pressedTitleColor,
+    this.valueColor,
+    this.pressedValueColor,
+    this.chevron = true,
+    this.onPressed,
+  });
+  final String title;
+  final String? identifier;
+  final IconData? icon;
+  final String? value;
+  final Color? iconColor;
+  final Color? titleColor;
+  final Color? pressedTitleColor;
+  final Color? valueColor;
+  final Color? pressedValueColor;
+  final bool chevron;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    return Pressable(
+      identifier: identifier,
+      semanticLabel: value == null ? title : '$title, $value',
+      scale: 1,
+      onPressed: onPressed,
+      builder: (context, pressed) => AnimatedContainer(
+        duration: VaultMotion.press,
+        curve: VaultMotion.easeOut,
+        color: pressed ? c.surfaceSunken : c.surface,
+        constraints: const BoxConstraints(minHeight: 60),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        child: Row(
+          children: [
+            if (icon case final glyph?) ...[
+              SizedBox(
+                width: 26,
+                child: Icon(glyph, size: 24, color: iconColor ?? c.ink),
+              ),
+              const SizedBox(width: 14),
+            ],
+            Expanded(
+              child: Text(
+                title,
+                style: t.body.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color:
+                      (pressed ? pressedTitleColor : null) ??
+                      titleColor ??
+                      c.ink,
+                ),
+              ),
+            ),
+            if (value case final text?) ...[
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  text,
+                  textAlign: TextAlign.end,
+                  style: t.body.copyWith(
+                    color:
+                        (pressed ? pressedValueColor : null) ??
+                        valueColor ??
+                        c.inkSecondary,
+                  ),
+                ),
+              ),
+            ],
+            if (chevron) ...[
+              const SizedBox(width: 6),
+              Icon(VaultIcons.chevronRight, size: 24, color: c.inkSecondary),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CurrentSettingsBoolRow extends StatelessWidget {
+  const _CurrentSettingsBoolRow({
+    required this.icon,
+    required this.title,
+    required this.identifier,
+    required this.value,
+    required this.onChanged,
+    this.iconColor,
+    this.detail,
+    this.changing = false,
+  });
+  final IconData icon;
+  final String title;
+  final String? detail;
+  final bool changing;
+  final String identifier;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final Color? iconColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final flip = onChanged;
+    return Semantics(
+      identifier: identifier,
+      label: title,
+      hint: detail,
+      toggled: value,
+      enabled: flip != null,
+      onTap: flip == null ? null : () => flip(!value),
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: flip == null ? null : () => flip(!value),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 60),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 14, 12),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 26,
+                  child: Icon(icon, size: 24, color: iconColor ?? c.ink),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: context.type.body.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      if (detail case final subtitle?)
+                        Text(
+                          subtitle,
+                          style: context.type.callout.copyWith(
+                            color: c.inkSecondary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Switch.adaptive(
+                      value: value,
+                      activeTrackColor: c.ok,
+                      onChanged: flip,
+                    ),
+                    if (changing)
+                      const IgnorePointer(
+                        child: SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CurrentOfflineCheck extends StatelessWidget {
+  const _CurrentOfflineCheck({required this.connections});
+  final ConnectionStateController? connections;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: connections ?? const AlwaysStoppedAnimation(0.0),
+    builder: (context, _) {
+      final data = connections?.observation;
+      final blocking = data?.homeBlockingCauses.isNotEmpty ?? false;
+      final ios = Theme.of(context).platform == TargetPlatform.iOS;
+      final c = context.colors;
+      final clean =
+          !ios &&
+          data?.wifi == ConnectionSetting.off &&
+          data?.bluetooth == ConnectionSetting.off &&
+          data?.locationServices == ConnectionSetting.off;
+      final noIosConnectionDetected =
+          ios &&
+          data?.networkStatus == NetworkConnectionStatus.notDetected &&
+          data?.locationServices == ConnectionSetting.off;
+      final heading = blocking
+          ? 'This phone is not offline'
+          : clean
+          ? 'This phone is offline'
+          : noIosConnectionDetected
+          ? 'No connection detected'
+          : 'Check this phone';
+      StatusRow radio(
+        String label,
+        ConnectionSetting? state, {
+        String? active,
+      }) => switch (state) {
+        ConnectionSetting.on => StatusRow(
+          currentUi: true,
+          label: label,
+          state: CheckState.warn,
+          value: active ?? 'On',
+        ),
+        ConnectionSetting.off => StatusRow(
+          currentUi: true,
+          label: label,
+          state: CheckState.ok,
+          value: 'Off',
+        ),
+        _ => StatusRow(
+          currentUi: true,
+          label: label,
+          state: CheckState.idle,
+          value: 'Check manually',
+        ),
+      };
+      final network = switch (data?.networkStatus) {
+        NetworkConnectionStatus.detected => ConnectionSetting.on,
+        NetworkConnectionStatus.notDetected => null,
+        _ => data?.wifi,
+      };
+      final networkRow =
+          data?.networkStatus == NetworkConnectionStatus.notDetected
+          ? const StatusRow(
+              currentUi: true,
+              label: 'Network connection',
+              state: CheckState.ok,
+              value: 'Not detected',
+            )
+          : radio(
+              'Network connection',
+              network,
+              active:
+                  data?.interfaces.contains(ConnectionInterface.wifi) == true ||
+                      (!ios && data?.wifi == ConnectionSetting.on)
+                  ? 'Wi-Fi'
+                  : data?.interfaces.contains(ConnectionInterface.cellular) ==
+                        true
+                  ? 'Cellular'
+                  : data?.interfaces.contains(ConnectionInterface.wired) == true
+                  ? 'Wired'
+                  : 'Active',
+            );
+      final locationRow = radio('Location Services', data?.locationServices);
+      void done() => Navigator.of(context).pop();
+      return StepScaffold(
+        centered: true,
+        onBack: done,
+        hero: Column(
+          children: [
+            ConnectionSignalPanel(
+              currentUi: true,
+              signal: clean
+                  ? ConnectionSignal.observedOff
+                  : blocking
+                  ? ConnectionSignal.active
+                  : ConnectionSignal.manual,
+            ),
+            const SizedBox(height: 20),
+            Text(
+              heading,
+              textAlign: TextAlign.center,
+              style: ios ? context.type.title : context.type.title2,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              ios
+                  ? 'iPhone lets Vault see two of these. Check the other three in Control Center.'
+                  : clean
+                  ? 'No network, Location Services or Bluetooth found.'
+                  : 'Turn on Airplane mode. Turn off Location Services and Bluetooth.',
+              textAlign: TextAlign.center,
+              style: context.type.body.copyWith(color: c.inkSecondary),
+            ),
+          ],
+        ),
+        content: [
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: SectionLabel(ios ? 'Vault checked' : 'This phone now'),
+          ),
+          GroupCard(
+            elevated: false,
+            children: [
+              networkRow,
+              locationRow,
+              if (!ios) ...[
+                radio('Bluetooth', data?.bluetooth),
+                radio('Airplane mode', data?.airplaneMode),
+              ],
+            ],
+          ),
+          if (ios) ...[
+            const SizedBox(height: 16),
+            const Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: SectionLabel('You check'),
+            ),
+            GroupCard(
+              elevated: false,
+              children: [
+                radio('Airplane mode', null),
+                radio('Wi-Fi', null),
+                radio('Bluetooth', null),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+              child: Text(
+                'Swipe down from the top-right corner to see them.',
+                style: context.type.callout.copyWith(color: c.inkSecondary),
+              ),
+            ),
+          ],
+        ],
+        actions: [VaultButton(label: 'Done', onPressed: done)],
+      );
+    },
   );
 }

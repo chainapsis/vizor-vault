@@ -1,6 +1,3 @@
-import 'dart:async';
-
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/home/native/home_presentation_client.dart';
 
@@ -38,36 +35,6 @@ void main() {
     expect(resumed.x, .2);
     expect(resumed.timestamp, 42);
   });
-
-  test(
-    'seen banner retries failed persistence without showing it again',
-    () async {
-      var writes = 0;
-      messenger.setMockMethodCallHandler(
-        PlatformHomePresentationClient.channel,
-        (call) async {
-          expect(call.arguments, {'version': 1});
-          if (call.method == 'bannerConsume') {
-            if (++writes == 1) {
-              throw PlatformException(code: 'disk_unavailable');
-            }
-            return {'version': 1, 'consumed': true};
-          }
-          return {'version': 1, 'consumed': false};
-        },
-      );
-      final effects = PlatformHomePresentationClient();
-      expect(await effects.connectBannerConsumed(), isFalse);
-      await expectLater(
-        effects.consumeConnectBanner(),
-        throwsA(isA<PlatformException>()),
-      );
-      expect(await effects.connectBannerConsumed(), isTrue);
-      expect(writes, 2);
-      expect(await effects.connectBannerConsumed(), isTrue);
-      expect(writes, 2);
-    },
-  );
 
   test(
     'effects replies reject floating versions and malformed samples',
@@ -112,18 +79,4 @@ void main() {
       expect(rotation.timestamp, 42);
     },
   );
-  test('a late unread marker cannot undo actual visible consumption', () async {
-    final read = Completer<Map<String, Object>>();
-    messenger.setMockMethodCallHandler(PlatformHomePresentationClient.channel, (
-      call,
-    ) async {
-      if (call.method == 'bannerRead') return read.future;
-      return {'version': 1, 'consumed': true};
-    });
-    final effects = PlatformHomePresentationClient();
-    final pending = effects.connectBannerConsumed();
-    await effects.consumeConnectBanner();
-    read.complete({'version': 1, 'consumed': false});
-    expect(await pending, isTrue);
-  });
 }

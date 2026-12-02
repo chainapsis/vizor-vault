@@ -45,11 +45,9 @@ abstract interface class HomePresentationClient {
   Stream<HomeRotation> get rotations;
   Future<void> playUnlock();
   Future<void> stop();
-  Future<bool> connectBannerConsumed();
-  Future<void> consumeConnectBanner();
 }
 
-/// Public visual effects and one install-wide preference. Never carries wallet data.
+/// Public visual effects. Never carries wallet data.
 final class PlatformHomePresentationClient implements HomePresentationClient {
   static final instance = PlatformHomePresentationClient();
   static const channel = MethodChannel(
@@ -57,9 +55,6 @@ final class PlatformHomePresentationClient implements HomePresentationClient {
   );
   static const motion = EventChannel('com.keplr.vizor.vault/home_motion');
   static const _version = {'version': 1};
-  bool _consumedThisProcess = false;
-  bool _consumedDurably = false;
-  Future<void>? _consumeTask;
 
   @override
   Future<bool> prepare() async {
@@ -90,49 +85,5 @@ final class PlatformHomePresentationClient implements HomePresentationClient {
         (value['version'] is! int || value['version'] != 1)) {
       throw const FormatException('Invalid Home effects acknowledgement');
     }
-  }
-
-  bool _bannerReply(Object? value) {
-    if (value is! Map ||
-        value.length != 2 ||
-        (value['version'] is! int || value['version'] != 1) ||
-        value['consumed'] is! bool) {
-      throw const FormatException('Invalid Home banner reply');
-    }
-    return value['consumed'] as bool;
-  }
-
-  @override
-  Future<bool> connectBannerConsumed() async {
-    if (_consumedThisProcess) {
-      // A failed disk write must not show the banner again in this process.
-      // Retry it on the next Home entry or foreground visit.
-      try {
-        await _saveConsumption();
-      } catch (_) {}
-      return true;
-    }
-    final persisted = _bannerReply(
-      await channel.invokeMethod<Object?>('bannerRead', _version),
-    );
-    return _consumedThisProcess || persisted;
-  }
-
-  @override
-  Future<void> consumeConnectBanner() {
-    _consumedThisProcess = true;
-    return _saveConsumption();
-  }
-
-  Future<void> _saveConsumption() {
-    if (_consumedDurably) return Future.value();
-    return _consumeTask ??= (() async {
-      if (!_bannerReply(
-        await channel.invokeMethod<Object?>('bannerConsume', _version),
-      )) {
-        throw const FormatException('Home banner consumption was not saved');
-      }
-      _consumedDurably = true;
-    })().whenComplete(() => _consumeTask = null);
   }
 }

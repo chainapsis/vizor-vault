@@ -4363,9 +4363,13 @@ final class VaultTests: XCTestCase {
       presenter.present(controller, animated: false) { shown.fulfill() }
     }
     wait(for: [shown], timeout: 8)
-    onMain {
+    try onMain {
       controller.testFirstField.text = " public"; controller.testFirstField.sendActions(for: .editingChanged)
       XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertEqual(announcements, [IOSNativeCopy.passphraseSpaceWarning])
+      let warning = try XCTUnwrap(controller.testSpaceWarningView.subviews.compactMap { $0 as? UILabel }.first)
+      XCTAssertEqual(warning.font.pointSize, IOSRecoveryStyle.font(14, "Medium").pointSize, accuracy: 0.01)
+      XCTAssertTrue(warning.adjustsFontForContentSizeCategory)
+      XCTAssertEqual(warning.numberOfLines, 0)
       controller.testFirstField.text = " public fixture"; controller.testFirstField.sendActions(for: .editingChanged)
       XCTAssertEqual(announcements.count, 1)
       controller.testFirstField.text = "public fixture"; controller.testFirstField.sendActions(for: .editingChanged)
@@ -4466,6 +4470,8 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "Enter an extra word.")
+      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(14, "Medium").pointSize, accuracy: 0.01)
+      XCTAssertTrue(controller.testErrorLabel.adjustsFontForContentSizeCategory)
       XCTAssertEqual(sessions.passphraseSubmits, 0)
       XCTAssertEqual(keychain.readPolicies.count, baselineReads)
     }
@@ -4482,6 +4488,7 @@ final class VaultTests: XCTestCase {
       controller.testConfirmationField.text = String(repeating: "a", count: 1025)
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "This extra word is too long. Enter a shorter one.")
+      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(14, "Medium").pointSize, accuracy: 0.01)
       XCTAssertEqual(sessions.passphraseSubmits, 0)
     }
     let inputFocus = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -4508,6 +4515,9 @@ final class VaultTests: XCTestCase {
     wait(for: [mismatch], timeout: 8)
     onMain {
       controller.view.layoutIfNeeded()
+      let mismatchRole = IOSVaultFoundation.TypeRole(size: 16, lineHeight: 22, weight: .medium, tracking: -0.31, tabular: false)
+      XCTAssertEqual(controller.testErrorLabel.font.pointSize, mismatchRole.font(compatibleWith: controller.traitCollection).pointSize, accuracy: 0.01)
+      XCTAssertFalse(controller.testErrorLabel.adjustsFontForContentSizeCategory)
       let submitRect = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
       XCTAssertEqual(submitRect.minY, controller.testScrollView.frame.maxY + 4, accuracy: 1)
       XCTAssertLessThanOrEqual(submitRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)

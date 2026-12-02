@@ -5,6 +5,9 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../settings/screens/offline_update_screen.dart';
 import '../../../core/design/widgets/task_components.dart'
@@ -108,10 +111,20 @@ RequestRefusalPresentation? requestRefusalPresentation(
   _ => null,
 };
 
+bool hasDesignedRequestRefusal(ControllerMessage? message) =>
+    switch (message?.code) {
+      ControllerMessageCode.requestAccountMismatch ||
+      ControllerMessageCode.unifiedScanNetworkMismatch ||
+      ControllerMessageCode.unsupportedRequestVersion ||
+      ControllerMessageCode.oneTimeAddressVerificationDisabled => true,
+      _ => false,
+    };
+
 class RequestRefusalPage extends StatelessWidget {
   const RequestRefusalPage({
     super.key,
     required this.presentation,
+    this.designedLayout = false,
     required this.detail,
     required this.close,
     required this.closeIdentifier,
@@ -124,6 +137,7 @@ class RequestRefusalPage extends StatelessWidget {
   });
 
   final RequestRefusalPresentation presentation;
+  final bool designedLayout;
   final String? detail;
   final VoidCallback close;
   final String closeIdentifier;
@@ -136,6 +150,11 @@ class RequestRefusalPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!designedLayout ||
+        context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() !=
+            null) {
+      return _currentBuild(context);
+    }
     final action = presentation.action;
     final primary = action == RefusalAction.update
         ? onUpdate ?? () => _showUpdateGuide(context)
@@ -153,10 +172,6 @@ class RequestRefusalPage extends StatelessWidget {
             semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
             child: support!,
           );
-    final inlineSupport =
-        onOpenSupport == null &&
-        context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() !=
-            null;
     return ResultScaffold(
       close: true,
       closeIdentifier: closeIdentifier,
@@ -169,9 +184,75 @@ class RequestRefusalPage extends StatelessWidget {
       title: presentation.title,
       detail: detail ?? '',
       assurance: ScreenCopy.nothingWasSigned,
-      supplement: inlineSupport ? supportRow : null,
       actions: [
-        if (!inlineSupport && supportRow != null) supportRow,
+        ?supportRow,
+        if (action != null && primary != null)
+          VaultButton(
+            label: switch (action) {
+              RefusalAction.lock => ScreenCopy.lockVault,
+              RefusalAction.settings => ScreenCopy.refusalOpenSettings,
+              RefusalAction.update => ScreenCopy.howToUpdate,
+              RefusalAction.scanAgain => ScreenCopy.scanAgain,
+            },
+            identifier: switch (action) {
+              RefusalAction.lock => VaultSemanticIds.settingsLockWallet,
+              RefusalAction.settings => VaultSemanticIds.settingsEntry,
+              RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
+              RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
+            },
+            onPressed: primary,
+          ),
+        if (action == null || primary == null)
+          VaultButton(
+            label: ScreenCopy.backToHome,
+            identifier: homeIdentifier,
+            onPressed: close,
+          )
+        else
+          VaultButton.plain(
+            label: ScreenCopy.backToHome,
+            identifier: homeIdentifier,
+            onPressed: close,
+          ),
+      ],
+    );
+  }
+
+  Widget _currentBuild(BuildContext context) {
+    final action = presentation.action;
+    final primary = action == RefusalAction.update
+        ? onUpdate ?? () => _showUpdateGuide(context)
+        : onPrimary;
+    return StepScaffold(
+      close: true,
+      closeIdentifier: closeIdentifier,
+      onClose: close,
+      handlesSystemBack: !shellHandlesBack,
+      centered: true,
+      hero: Padding(
+        padding: const EdgeInsets.only(top: 56),
+        child: action == RefusalAction.update
+            ? const VaultLogoMetal(size: 152)
+            : ResultBadge(tone: presentation.tone),
+      ),
+      title: presentation.title,
+      subtitle: detail,
+      content: [
+        const UnsignedRequestNote(),
+        if (onOpenSupport != null)
+          VaultListRow(
+            label: ScreenCopy.detailsForSupport,
+            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+            onTap: onOpenSupport,
+          )
+        else if (support case final details?)
+          VaultDetailsRow(
+            label: ScreenCopy.detailsForSupport,
+            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+            child: details,
+          ),
+      ],
+      actions: [
         if (action != null && primary != null)
           VaultButton(
             label: switch (action) {
@@ -214,4 +295,38 @@ class RequestRefusalPage extends StatelessWidget {
       ),
     );
   }
+}
+
+class UnsignedRequestNote extends StatelessWidget {
+  const UnsignedRequestNote({super.key});
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: DecoratedBox(
+      decoration: ShapeDecoration(
+        color: context.colors.surfaceSunken,
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 9, 18, 9),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(VaultIcons.shield, size: 20, color: context.colors.ink),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                ScreenCopy.nothingWasSigned,
+                textAlign: TextAlign.center,
+                style: context.type.callout.copyWith(
+                  color: context.colors.ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

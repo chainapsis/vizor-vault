@@ -2012,7 +2012,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
             val reviewTitle = when {
                 voting -> "Sign vote"
-                fixture.case == "base-owned-sapling-ironwood" -> "Move to Ironwood"
+                fixture.case == "base-owned-sapling-ironwood" -> "Migration"
                 fixture.case in setOf(
                     "base-owned-transparent-two-round",
                     "nfkd-hidden-owned-transparent-two-round",
@@ -4531,7 +4531,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter(facts.roundName)
         revealFlutter("Snapshot height")
         revealFlutter(facts.snapshotHeight.toString())
-        revealFlutter("Round name and snapshot are from Vizor Wallet.")
+        revealFlutter("Snapshot and round name are from your wallet app.")
         revealFlutter("Delegation recipient, ${fullAddressLabel(facts.hotkeyAddress).removePrefix("Full address, ")}")
         clickFlutterLabel("Back to summary")
         return facts

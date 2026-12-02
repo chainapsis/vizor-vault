@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/semantics.dart';
@@ -8,6 +10,8 @@ import 'package:vizor_vault/features/connectivity/state/connection_state_control
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/features/home/screens/home_content.dart';
+import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 
 import 'support/vault_semantic_finders.dart';
 
@@ -18,6 +22,60 @@ import 'support/design_capture.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets(
+    'a pending recheck does not offer the same active warning again',
+    (tester) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final native = CustodyObservationNative();
+      final service = ConnectionFake()
+        ..result = const ConnectionObservation(
+          support: ConnectionSupport.observed,
+          airplaneMode: ConnectionSetting.off,
+          wifi: ConnectionSetting.on,
+          bluetooth: ConnectionSetting.off,
+          locationServices: ConnectionSetting.off,
+          usbDebugging: UsbDebuggingSetting.unknown,
+        );
+      final connections = ConnectionStateController(service)
+        ..onLifecycle(AppLifecycleState.resumed);
+      addTearDown(connections.dispose);
+      final rig = RetirementRig(native: native, connections: connections);
+      addTearDown(rig.dispose);
+      await rig.app.refreshInventory();
+      await connections.refresh();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app, connectionState: connections),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      final pending = Completer<ConnectionObservation>();
+      addTearDown(() {
+        if (!pending.isCompleted) pending.complete(service.result);
+      });
+      service.onRead = () => pending.future;
+      final probes = native.probeCalls;
+      await tester.tap(find.text('Check again'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(HomeStatusContent), findsOneWidget);
+      expect(find.byType(HomeContent), findsNothing);
+      pending.complete(service.result);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(HomeContent), findsOneWidget);
+      expect(rig.app.ignoredOfflineRisk, isFalse);
+      expect(native.probeCalls, probes);
+    },
+  );
   for (final size in const [Size(375, 812), Size(390, 844), Size(430, 932)]) {
     for (final brightness in Brightness.values) {
       testWidgets(
@@ -55,6 +113,9 @@ void main() {
                 ),
               ),
             );
+            await t.pumpAndSettle();
+            expect(find.byType(BottomSheet), findsNothing);
+            await t.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
             await t.pumpAndSettle();
             expect(find.byType(BottomSheet), findsOneWidget);
             await t.tap(vaultControl(VaultSemanticIds.actionClose).last);

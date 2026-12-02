@@ -9,6 +9,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import 'review_presentation.dart';
+import 'current_review_parts.dart';
 import 'review_route.dart';
 import '../../../core/design/widgets/vault_components.dart'
     show VaultCautionCard;
@@ -140,7 +141,7 @@ class SpecialRequestReview extends StatelessWidget {
             ],
           ),
           sectionGap,
-          DetailsLink(
+          CurrentDetailsLink(
             label: ScreenCopy.delegationDetails,
             identifier: VaultSemanticIds.reviewDelegationDetails,
             onPressed: openDetails,
@@ -185,7 +186,7 @@ class SpecialRequestReview extends StatelessWidget {
               if (round.network == SpendNetwork.testnet)
                 ' · ${ScreenCopy.zcashTestnet}',
             ].join('\n'),
-            child: AmountHero(
+            child: CurrentAmountHero(
               amount: formatReviewZecAmount(amount),
               unit: unit,
               chip: KindChip(
@@ -200,14 +201,14 @@ class SpecialRequestReview extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 24),
+        sectionGap,
         if (kind == SpecialRequestKind.saplingToIronwood) ...[
           const VaultCautionCard(text: ScreenCopy.saplingToIronwoodPrivacy),
           sectionGap,
         ],
-        Section(
+        CurrentSection(
           children: [
-            DetailRow(
+            CurrentDetailRow(
               label: 'Moves',
               valueContent: Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -227,19 +228,19 @@ class SpecialRequestReview extends StatelessWidget {
                 ],
               ),
             ),
-            DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
+            CurrentDetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
             if (round.feeAboveStandard) const NetworkFeeWarning(),
-            DetailRow(label: 'Stays in', value: walletName),
+            CurrentDetailRow(label: 'Stays in', value: walletName),
             if (round.members.any(
               (member) => member.review.review.expiryHeight == 0,
             ))
-              const DetailRow(
+              const CurrentDetailRow(
                 label: ScreenCopy.expiry,
                 value: ScreenCopy.noExpiry,
               ),
             VaultIdentifiedSemantics(
               identifier: VaultSemanticIds.reviewTotalDebit,
-              child: DetailRow(
+              child: CurrentDetailRow(
                 label: 'Total leaving',
                 value: formatZat(round.totalLeavingZat),
                 emphasis: true,
@@ -249,7 +250,7 @@ class SpecialRequestReview extends StatelessWidget {
         ),
         if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
         sectionGap,
-        DetailsLink(
+        CurrentDetailsLink(
           label: ScreenCopy.transactionDetails,
           subtitle: ScreenCopy.transactionDetailsContents,
           identifier: VaultSemanticIds.reviewTransactionDetails,

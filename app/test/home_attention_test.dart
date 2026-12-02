@@ -24,6 +24,7 @@ import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -386,6 +387,16 @@ void main() {
           await tester.pumpAndSettle();
           final heading = find.text(title);
           expect(heading, findsOneWidget);
+          final designed = const {
+            'binding_mismatch',
+            'network_mismatch',
+            'unsupported_version',
+            'one_time_address_verification_disabled',
+          }.contains(code);
+          expect(
+            find.byType(ResultScaffold),
+            designed ? findsOneWidget : findsNothing,
+          );
           expect(tester.widget<Text>(heading).style!.fontFamily, 'Roboto');
           expect(find.byType(BottomSheet), findsNothing);
           expect(

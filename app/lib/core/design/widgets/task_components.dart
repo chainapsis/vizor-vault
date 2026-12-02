@@ -7,7 +7,6 @@ import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
 import '../motion/vault_motion.dart';
 import 'vault_components.dart';
-import 'grouped.dart';
 import 'vault_sheet.dart';
 import 'scroll_affordance.dart';
 import '../accessibility/vault_identified_semantics.dart';
@@ -295,12 +294,15 @@ class VaultStatusPanel extends StatelessWidget {
     final content = <Widget>[
       Align(
         alignment: Alignment.center,
-        child: VaultStatusBlock(
-          icon: icon,
-          title: title,
-          body: message,
-          liveRegion: true,
-          badge: badge,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 310),
+          child: VaultStatusBlock(
+            icon: icon,
+            title: title,
+            body: message,
+            liveRegion: true,
+            badge: badge,
+          ),
         ),
       ),
       const SizedBox(height: VaultSpacing.lg),
@@ -314,17 +316,13 @@ class VaultStatusPanel extends StatelessWidget {
         secondary,
       ],
       if (supportDetails case final details?)
-        GroupCard(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
-              child: VaultDetailsRow(
-                label: ScreenCopy.detailsForSupport,
-                semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-                child: details,
-              ),
-            ),
-          ],
+        VaultSurface(
+          padding: const EdgeInsets.symmetric(horizontal: VaultSpacing.md),
+          child: VaultDetailsRow(
+            label: ScreenCopy.detailsForSupport,
+            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+            child: details,
+          ),
         ),
     ];
     if (centerContent) {

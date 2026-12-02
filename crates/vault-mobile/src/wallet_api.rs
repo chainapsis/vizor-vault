@@ -78,7 +78,7 @@ struct Gate {
     entry_deadline: Option<Instant>,
     change: Option<([u8; 32], Authorization)>,
     addition: Option<([u8; 32], AdditionAuthorization)>,
-    read: Option<([u8; 32], ReadAuthorization)>,
+    read: Option<(Zeroizing<[u8; 32]>, ReadAuthorization)>,
 }
 enum Entry {
     Reserved(Reserved),
@@ -329,10 +329,11 @@ fn response(
     document: &[u8],
     extra: &[u8],
 ) -> Vec<u8> {
+    let handle = Zeroizing::new(handle);
     let mut bytes = Vec::with_capacity(56 + counter.len() + document.len() + extra.len());
     bytes.extend_from_slice(&code.to_be_bytes());
     bytes.extend_from_slice(&delay.to_be_bytes());
-    bytes.extend_from_slice(&handle);
+    bytes.extend_from_slice(handle.as_slice());
     for value in [counter, document, extra] {
         bytes.extend_from_slice(&(value.len() as u32).to_be_bytes());
         bytes.extend_from_slice(value);
@@ -937,15 +938,16 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 if auth.deadline <= Instant::now() || !selection::action_is_current(&auth.action) {
                     return Err(MultiWalletError::StaleSelection);
                 }
-                let token = token()?;
+                let token = Zeroizing::new(token()?);
                 let mut gate = gate()?;
                 if gate.epoch != epoch || !gate.busy {
                     return Err(MultiWalletError::StaleSelection);
                 }
+                let reply = response(OK, 0, *token, &[], &[], &[]);
                 gate.read = Some((token, auth));
                 gate.busy = false;
                 gate.entry_deadline = None;
-                return Ok(response(OK, 0, token, &[], &[], &[]));
+                return Ok(reply);
             }
             Publication::Failure(error, retry) => {
                 if error == MultiWalletError::Full {
@@ -1123,7 +1125,11 @@ fn cancel(handle: &[u8], unchanged_document: &[u8]) -> Result<Vec<u8>, MultiWall
         {
             gate.change = None;
         }
-        if gate.read.as_ref().is_some_and(|(token, _)| handle == token) {
+        if gate
+            .read
+            .as_ref()
+            .is_some_and(|(token, _)| handle == token.as_slice())
+        {
             gate.read = None;
         }
         if gate
@@ -1293,10 +1299,18 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             let read = if f[6].is_empty() {
                 let auth = {
                     let mut gate = gate()?;
-                    let (token, auth) =
-                        gate.read.as_ref().ok_or(MultiWalletError::StaleSelection)?;
-                    if f[7] != token || f[4] != auth.intent || auth.deadline <= Instant::now() {
-                        return Err(MultiWalletError::StaleSelection);
+                    {
+                        let (token, auth) =
+                            gate.read.as_mut().ok_or(MultiWalletError::StaleSelection)?;
+                        if f[7] != token.as_slice()
+                            || f[4] != auth.intent
+                            || auth.deadline <= Instant::now()
+                        {
+                            return Err(MultiWalletError::StaleSelection);
+                        }
+                        // Clear the original Gate storage before moving the
+                        // authorization out; Drop alone clears only the moved copy.
+                        token.zeroize();
                     }
                     gate.read.take().ok_or(MultiWalletError::StaleSelection)?.1
                 };
@@ -2079,6 +2093,76 @@ mod tests {
             call(5, [root, doc, &[], &[], &intent, &[], &[], &grant.token]).code,
             STALE
         );
+    }
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[test]
+    fn read_grant_retirement_clears_the_original_owner_slot() {
+        let _serial = crate::global_c_abi_test_guard();
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+        let root = call(0, [&[]; 8]).extra;
+        let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+        let (mut current, done) =
+            round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+        assert_eq!(done.code, OK);
+        let mut intent = [42; 33];
+        intent[0] = 1;
+        for retirement in 0..4 {
+            let session = call(15, [&[]; 8]).extra;
+            let (next, granted) = reauthorize(
+                &root,
+                &current.doc,
+                &current.counter,
+                b"012345",
+                &intent,
+                &session,
+            );
+            assert_eq!(granted.code, OK);
+            let (address, deadline) = {
+                let gate = gate().unwrap();
+                let (token, auth) = gate.read.as_ref().unwrap();
+                assert_eq!(token.as_slice(), granted.token.as_slice());
+                (token.as_ptr(), auth.deadline)
+            };
+            match retirement {
+                0 => assert_eq!(
+                    call(
+                        5,
+                        [
+                            &root,
+                            &next.doc,
+                            &[],
+                            &[],
+                            &intent,
+                            &[],
+                            &[],
+                            &granted.token
+                        ],
+                    )
+                    .code,
+                    OK,
+                ),
+                1 => assert_eq!(
+                    call(10, [&[], &[], &[], &[], &[], &[], &granted.token, &[]]).code,
+                    OK,
+                ),
+                2 => expire_pending(deadline).unwrap(),
+                3 => invalidate_pending(),
+                _ => unreachable!(),
+            }
+            let retired = gate().unwrap();
+            assert!(retired.read.is_none());
+            // SAFETY: The process-wide Gate remains allocated, and its mutex
+            // excludes mutation. Observe storage, never a moved Rust value.
+            let bytes = unsafe { crate::secret_memory::snapshot(address, 32) };
+            assert!(
+                bytes.iter().all(|byte| *byte == 0),
+                "read-grant retirement {retirement} left the original owner slot uncleared",
+            );
+            drop(retired);
+            current = next;
+        }
+        assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 
     #[test]

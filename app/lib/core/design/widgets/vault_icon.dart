@@ -13,7 +13,18 @@ class VaultIcon extends StatelessWidget {
     this.size,
     this.color,
     this.semanticLabel,
-  });
+  }) : _headerBack = false;
+
+  /// The approved top-bar export, without changing non-header arrow glyphs.
+  const VaultIcon.headerBack({
+    super.key,
+    this.size,
+    this.color,
+    this.semanticLabel,
+  }) : glyph = VaultGlyph.back,
+       _headerBack = true;
+
+  final bool _headerBack;
 
   final VaultGlyph glyph;
   final double? size;
@@ -33,10 +44,10 @@ class VaultIcon extends StatelessWidget {
     final mirror =
         Directionality.of(context) == TextDirection.rtl &&
         switch (glyph) {
-          VaultGlyph.arrowRight || VaultGlyph.list => true,
+          VaultGlyph.back || VaultGlyph.arrowRight || VaultGlyph.list => true,
           _ => false,
         };
-    final symbol = _symbol(glyph);
+    final symbol = _headerBack ? VaultIcons.back : _symbol(glyph);
     return Semantics(
       label: semanticLabel,
       child: ExcludeSemantics(
@@ -70,6 +81,7 @@ class VaultIcon extends StatelessWidget {
 // Keep product-specific artwork and unmatched glyphs on their existing paths.
 IconData? _symbol(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.arrowRight => VaultIcons.arrowForward,
+  VaultGlyph.back => VaultIcons.backAndroid,
   VaultGlyph.blocked => VaultIcons.forbid,
   VaultGlyph.check => VaultIcons.check,
   VaultGlyph.close => VaultIcons.close,

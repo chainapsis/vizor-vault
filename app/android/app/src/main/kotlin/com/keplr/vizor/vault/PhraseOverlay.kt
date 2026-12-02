@@ -213,7 +213,7 @@ internal class AndroidPhraseOverlay(
         column.addView(NativeSeedPhraseCard(activity, null,
             List(24) { WordView(it) }, readOnlyPhrase = true), rowParams(if (hasEyebrow) 34 else 0))
         column.addView(NativeDashedNotice(context, text = R.string.native_phrase_warning,
-            identifier = View.NO_ID), rowParams(16))
+            identifier = View.NO_ID, trackingScalesWithText = false), rowParams(16))
         dock.visibility = View.VISIBLE
         dock.addView(button(resources.getString(R.string.native_phrase_done), true) {
             finish(Result.success(Unit))
