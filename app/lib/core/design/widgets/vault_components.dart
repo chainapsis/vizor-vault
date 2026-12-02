@@ -7,7 +7,7 @@ import '../theme/app_theme.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
-import 'balanced_text.dart';
+import 'vault_status_title.dart';
 import 'vault_sheet.dart';
 import '../motion/vault_motion.dart';
 import '../../../features/signing/review/review_presentation.dart';
@@ -559,7 +559,8 @@ class VaultStatusBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final heading = context.colors.ink;
+    final text = Theme.of(context).textTheme;
+    final heading = Theme.of(context).colorScheme.onSurface;
     return Semantics(
       container: true,
       liveRegion: liveRegion,
@@ -580,22 +581,20 @@ class VaultStatusBlock extends StatelessWidget {
                   child: VaultIcon(icon, size: 28, color: iconColor ?? heading),
                 ),
             const SizedBox(height: 24),
-            Semantics(
-              header: true,
-              child: BalancedText(
-                title,
-                textAlign: TextAlign.center,
-                style: context.type.title.copyWith(color: heading),
-              ),
+            VaultStatusTitle(
+              title,
+              color: heading,
+              textStyle: badge == null ? null : context.type.title,
             ),
             if (body case final body?) ...[
-              const SizedBox(height: 20),
-              BalancedText(
+              const SizedBox(height: 10),
+              Text(
                 body,
                 textAlign: TextAlign.center,
-                style: context.type.lead.copyWith(
-                  color: heading,
-                  fontWeight: FontWeight.w500,
+                style: text.bodyMedium?.copyWith(
+                  fontSize: 16,
+                  height: 24 / 16,
+                  color: context.secondaryText,
                 ),
               ),
             ],

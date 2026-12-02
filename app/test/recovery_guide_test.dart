@@ -11,7 +11,8 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/vault_components.dart'
+    show VaultSurface;
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
@@ -125,10 +126,16 @@ void main() {
             );
             await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
+            if (surface.endsWith('guide')) {
+              expect(
+                tester.widget<AppBar>(find.byType(AppBar)).leadingWidth,
+                68,
+              );
+            }
             expect(find.text('Check again'), findsNothing);
             if (surface != 'security-guide') {
               expect(
-                find.text("Your vault data didn't pass its check"),
+                find.text("Your wallet data didn't pass its check"),
                 surface == 'cleanup' ? findsNothing : findsOneWidget,
               );
             }
@@ -182,7 +189,7 @@ void main() {
                   findsOneWidget,
                 );
                 expect(
-                  find.text('Review a phone or vault data problem'),
+                  find.text('Review a phone or wallet data problem'),
                   findsOneWidget,
                 );
               }
@@ -205,7 +212,7 @@ void main() {
                 scrollable: find.byType(Scrollable).last,
               );
               expect(
-                find.textContaining('Otherwise, restore the old vault'),
+                find.textContaining('Otherwise, restore the old wallet'),
                 findsOneWidget,
               );
               await tester.tap(vaultControl(VaultSemanticIds.actionClose));
@@ -231,7 +238,7 @@ void main() {
               await tester.pumpAndSettle();
               expect(find.text('Danger'), findsOneWidget);
               expect(
-                find.ancestor(of: remove, matching: find.byType(GroupCard)),
+                find.ancestor(of: remove, matching: find.byType(VaultSurface)),
                 findsOneWidget,
               );
             }

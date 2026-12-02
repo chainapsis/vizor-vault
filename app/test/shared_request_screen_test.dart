@@ -29,6 +29,8 @@ import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
@@ -990,6 +992,15 @@ void main() {
             proposal ||
             code == 'binding_mismatch' ||
             code == 'unsupported_version';
+        final designed =
+            code == 'binding_mismatch' || code == 'unsupported_version';
+        expect(
+          find.byType(ResultScaffold),
+          designed ? findsOneWidget : findsNothing,
+        );
+        if (ported && !designed) {
+          expect(find.byType(StepScaffold), findsOneWidget);
+        }
         expect(
           find.byType(ResultBadge),
           ported && code != 'unsupported_version'
@@ -1057,7 +1068,7 @@ void main() {
         false,
       ),
       (
-        'wrong-network',
+        'unverified-network',
         'network_mismatch',
         ResultTone.danger,
         ScreenCopy.wrongNetwork,
@@ -1117,6 +1128,18 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text(title), findsOneWidget);
+        final verifiedRefusal = code != 'network_mismatch';
+        expect(
+          find.byType(ResultScaffold),
+          verifiedRefusal ? findsOneWidget : findsNothing,
+        );
+        if (!verifiedRefusal) {
+          expect(find.byType(StepScaffold), findsOneWidget);
+          expect(
+            controller.message?.code,
+            ControllerMessageCode.signingNetworkUnverified,
+          );
+        }
         if (code == 'unsupported_version') {
           expect(find.byType(VaultLogoMetal), findsOneWidget);
           expect(find.byType(ResultBadge), findsNothing);
@@ -3608,7 +3631,7 @@ void main() {
         ),
         (
           SharedRequestController.walletAccessMessage,
-          'Vault access unavailable',
+          'Wallet access unavailable',
           VaultGlyph.wallet,
           controllerMessageText(SharedRequestController.walletAccessMessage),
         ),

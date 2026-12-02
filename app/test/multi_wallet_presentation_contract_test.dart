@@ -79,17 +79,17 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(home: WalletFullScreen(onDone: () => closed++)),
     );
-    expect(find.text('Can’t add a vault'), findsOneWidget);
+    expect(find.text('Can’t add a wallet'), findsOneWidget);
     expect(
       find.text(
-        'This phone holds as many vaults as it can. Remove a vault first.',
+        'This phone holds as many wallets as it can. Remove a wallet first.',
       ),
       findsOneWidget,
     );
     await tester.tap(find.text('Done'));
     expect(closed, 1);
   });
-  testWidgets('Settings exposes lock and native vault security actions', (
+  testWidgets('manual Settings keeps lock and native security actions', (
     tester,
   ) async {
     final rig = RetirementRig();
@@ -109,6 +109,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(rig.app.connections, isNull);
     final lock = vaultControl(VaultSemanticIds.settingsLockWallet);
     final change = vaultControl(VaultSemanticIds.settingsChangePasscode);
     final biometrics = vaultControl(VaultSemanticIds.settingsBiometrics);
@@ -123,7 +124,7 @@ void main() {
     expect(find.text('Protected by'), findsNothing);
     expect(tester.widget<Semantics>(lock).properties.enabled, isTrue);
     expect(
-      find.descendant(of: lock, matching: find.text('Lock Vizor Vault')),
+      find.descendant(of: lock, matching: find.text('Lock Vault')),
       findsOneWidget,
     );
     expect(

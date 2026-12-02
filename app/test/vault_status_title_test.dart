@@ -5,7 +5,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
-import 'package:vizor_vault/core/design/widgets/balanced_text.dart';
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 
 import 'support/design_capture.dart' show loadCaptureFonts;
@@ -218,7 +217,7 @@ void main() {
   });
 
   testWidgets(
-    'public status block keeps full-scaled title and source lead detail',
+    'current status block keeps title cap and full-scaled source detail',
     (tester) async {
       await tester.pumpWidget(
         _host(
@@ -234,7 +233,7 @@ void main() {
       final heading = find.descendant(
         of: find.byType(VaultStatusBlock),
         matching: find.byWidgetPredicate(
-          (w) => w is BalancedText && w.data == title,
+          (w) => w is VaultStatusTitle && w.title == title,
         ),
       );
       expect(heading, findsOneWidget);
@@ -242,12 +241,20 @@ void main() {
         find.descendant(of: heading, matching: find.byType(RichText)).first,
       );
       _expectWholeWord(paragraph, title, 'unavailable');
-      expect(paragraph.textScaler.scale(30), 60);
+      expect(paragraph.text.style!.fontSize, 28);
+      expect(paragraph.textScaler.scale(28), 42);
       final body = tester.widget<Text>(
         find.text('Return home and scan the address again.'),
       );
-      expect(body.style!.fontSize, 20);
-      expect(body.style!.height, 26 / 20);
+      expect(body.style!.fontSize, 16);
+      expect(body.style!.height, 24 / 16);
+      final bodyParagraph = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.text('Return home and scan the address again.'),
+          matching: find.byType(RichText),
+        ),
+      );
+      expect(bodyParagraph.textScaler.scale(16), 32);
       expect(tester.takeException(), isNull);
     },
   );

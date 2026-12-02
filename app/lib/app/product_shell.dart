@@ -55,7 +55,6 @@ import 'storage/vault_problem_details.dart';
 import '../features/setup/screens/welcome_screen.dart';
 import '../core/design/theme/design_tokens.dart';
 import '../core/design/widgets/vault_components.dart';
-import '../core/design/widgets/grouped.dart';
 import '../core/design/widgets/vault_sheet.dart' show VaultSheetContents;
 import '../core/design/motion/vault_motion.dart';
 import '../core/design/widgets/task_components.dart';
@@ -718,9 +717,15 @@ class StorageScreen extends StatelessWidget {
     return Scaffold(
       appBar: loading
           ? null
-          : vaultAppBar(context, title: const SizedBox.shrink()),
+          : vaultAppBar(
+              context,
+              leadingWidth: 68,
+              leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
+              title: const SizedBox.shrink(),
+            ),
       body: SafeArea(
         child: VaultPage(
+          horizontalInset: 16,
           child: Builder(
             builder: (context) {
               final content = VaultStatusPanel(
@@ -745,44 +750,39 @@ class StorageScreen extends StatelessWidget {
                         (controller.inventory?.recoveryEligible != true &&
                             !problem.canInspect)
                     ? null
-                    : GroupCard(
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Column(
-                              children: [
-                                if (controller.inventory?.recoveryEligible ==
-                                    true) ...[
-                                  VaultListRow(
-                                    label: ShellCopy.viewRecoveryWords,
-                                    semanticsIdentifier:
-                                        VaultSemanticIds.phraseEntry,
-                                    showChevron:
-                                        controller.canViewRecoveryWords,
-                                    onTap: controller.canViewRecoveryWords
-                                        ? controller.openPhraseView
-                                        : null,
-                                  ),
-                                ],
-                                if (problem.canInspect) ...[
-                                  if (controller.inventory?.recoveryEligible ==
-                                      true)
-                                    const Divider(height: 1),
-                                  VaultListRow(
-                                    label: ShellCopy.reviewRecoverySteps,
-                                    semanticsIdentifier:
-                                        VaultSemanticIds.recoverySteps,
-                                    onTap: controller.canOpenRecoveryGuide
-                                        ? () => controller.openRecoveryGuide(
-                                            topic: RecoveryTopic.deviceFault,
-                                          )
-                                        : null,
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ],
+                    : VaultSurface(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Column(
+                          children: [
+                            if (controller.inventory?.recoveryEligible ==
+                                true) ...[
+                              VaultListRow(
+                                label: ShellCopy.viewRecoveryWords,
+                                semanticsIdentifier:
+                                    VaultSemanticIds.phraseEntry,
+                                showChevron: controller.canViewRecoveryWords,
+                                onTap: controller.canViewRecoveryWords
+                                    ? controller.openPhraseView
+                                    : null,
+                              ),
+                            ],
+                            if (problem.canInspect) ...[
+                              if (controller.inventory?.recoveryEligible ==
+                                  true)
+                                const Divider(height: 1),
+                              VaultListRow(
+                                label: ShellCopy.reviewRecoverySteps,
+                                semanticsIdentifier:
+                                    VaultSemanticIds.recoverySteps,
+                                onTap: controller.canOpenRecoveryGuide
+                                    ? () => controller.openRecoveryGuide(
+                                        topic: RecoveryTopic.deviceFault,
+                                      )
+                                    : null,
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                 supportDetails: loading
                     ? null
@@ -1087,6 +1087,9 @@ class _HomeScreenState extends State<HomeScreen> {
           reverseTransitionDuration: Duration.zero,
           pageBuilder: (pageContext, _, _) => RequestRefusalPage(
             presentation: refusal,
+            designedLayout: hasDesignedRequestRefusal(
+              attention.controllerMessage,
+            ),
             detail: refusal.detail ?? message,
             close: close,
             closeIdentifier: VaultSemanticIds.actionClose,
