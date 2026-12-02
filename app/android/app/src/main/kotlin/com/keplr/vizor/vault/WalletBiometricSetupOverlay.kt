@@ -35,10 +35,7 @@ internal class WalletBiometricSetupOverlay(
         val progress = NativeSetupProgress(context, NativeSetupProgress.Step.LOCK).apply {
             update(SetupProgressModel.biometrics)
         }
-        val back = nativeSecretWordClose(context, "Back", canvas, style.heading) { finish(false) }.apply {
-            setImageResource(R.drawable.vault_icon_back)
-        }
-        column.addView(NativeVizorHeader(context, null, back, leading = true).apply {
+        column.addView(FrameLayout(context).apply {
             minimumHeight = dp(52)
             addView(progress, LayoutParams(dp(148), dp(44), Gravity.CENTER))
         }, LinearLayout.LayoutParams(-1, -2))
@@ -107,15 +104,20 @@ internal class WalletBiometricSetupOverlay(
         NativeEntryMotion.showContent(this)
     }
 
-    override fun close() = finish(false)
+    override fun close() = dismiss()
 
     private fun finish(enabled: Boolean) {
+        if (!active) return
+        dismiss()
+        completed(enabled)
+    }
+
+    private fun dismiss() {
         if (!active) return
         active = false
         (parent as? ViewGroup)?.removeView(this)
         hiddenSiblings.forEach { (view, importance) -> view.importantForAccessibility = importance }
         hiddenSiblings.clear()
-        completed(enabled)
     }
 
     private fun Int.toDrawable() = android.graphics.drawable.ColorDrawable(this)
