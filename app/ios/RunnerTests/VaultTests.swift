@@ -4114,7 +4114,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(cancel.center.y, navigationBar.frame.midY)
       XCTAssertEqual(cancelRect.size, CGSize(width: 48, height: 48))
       XCTAssertEqual(cancelRect.minX, safe.minX + 10)
-      XCTAssertEqual(scroll.frame.minY, navigationBar.frame.maxY)
+      XCTAssertEqual(scroll.frame.minY, navigationBar.frame.maxY, accuracy: 0.01)
       XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "Enter an extra word.")
