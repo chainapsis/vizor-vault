@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
@@ -61,6 +62,80 @@ void main() {
       }
       expect(t.takeException(), isNull);
     });
+  }
+
+  for (final direction in TextDirection.values) {
+    for (final brightness in Brightness.values) {
+      for (final scale in [1.0, 2.0]) {
+        testWidgets(
+          'long sheet title stays complete at 320/$scale/$direction/$brightness',
+          (t) async {
+            t.view.physicalSize = const Size(320, 740);
+            t.view.devicePixelRatio = 1;
+            t.platformDispatcher.textScaleFactorTestValue = scale;
+            addTearDown(t.view.reset);
+            addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+            const title = 'Cancel remaining requests?';
+            await t.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(brightness),
+                builder: (context, child) =>
+                    Directionality(textDirection: direction, child: child!),
+                home: Scaffold(
+                  body: Builder(
+                    builder: (context) => TextButton(
+                      onPressed: () => showVaultDetailsSheet<void>(
+                        context,
+                        title: title,
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < 30; i++) Text('Detail $i'),
+                          ],
+                        ),
+                      ),
+                      child: const Text('Open'),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await t.tap(find.text('Open'));
+            await t.pumpAndSettle();
+            final heading = find.text(title);
+            final titleRect = t.getRect(heading);
+            final close = vaultControl(VaultSemanticIds.actionClose);
+            final closeRect = t.getRect(close);
+            final text = t.renderObject<RenderParagraph>(heading);
+            expect(text.didExceedMaxLines, isFalse);
+            expect(
+              text.getBoxesForSelection(
+                const TextSelection(
+                  baseOffset: title.length - 1,
+                  extentOffset: title.length,
+                ),
+              ),
+              hasLength(1),
+            );
+            expect(titleRect.height, greaterThan(28 * scale));
+            expect(t.getRect(find.text('Detail 0')).top - titleRect.bottom, 16);
+            expect(closeRect.size, const Size.square(48));
+            if (direction == TextDirection.ltr) {
+              expect(titleRect.right, lessThanOrEqualTo(closeRect.left - 8));
+            } else {
+              expect(titleRect.left, greaterThanOrEqualTo(closeRect.right + 8));
+            }
+            await t.drag(
+              find.byType(SingleChildScrollView),
+              const Offset(0, -300),
+            );
+            await t.pumpAndSettle();
+            expect(t.getRect(heading), titleRect);
+            expect(t.getRect(close), closeRect);
+            expect(t.takeException(), isNull);
+          },
+        );
+      }
+    }
   }
 
   for (final view in [

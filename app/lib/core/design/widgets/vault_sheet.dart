@@ -319,8 +319,6 @@ class VaultSheetContents extends StatelessWidget {
                   header: true,
                   child: Text(
                     title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.start,
                     style: VaultSheetTokens.title,
                   ),
