@@ -5850,7 +5850,28 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func restorePublicFixtureForPassphraseTest() {
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    let identifier = "vault.screen.welcome"
+    wait(identifier: identifier)
+    let screen = element(identifier: identifier)
+    XCTAssertTrue(screen.isEnabled)
+    let windows = app.windows.allElementsBoundByIndex.filter { window in
+      window.exists && window.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier == %@", identifier)).count == 1
+    }
+    XCTAssertEqual(windows.count, 1)
+    guard let window = windows.first else { return }
+    let titles = window.staticTexts.matching(NSPredicate(format: "label == %@", "Vizor Vault"))
+      .allElementsBoundByIndex.filter { title in
+        let frame = title.frame
+        return title.exists && !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+          screen.frame.contains(frame) && window.frame.contains(frame) && app.frame.contains(frame)
+      }
+    XCTAssertEqual(titles.count, 1, "Welcome needs one visible title in its owned window")
+    guard let restore = resolvedAction(identifier: "vault.setup.restore", ownerScreen: identifier,
+                                       requireButton: true) else {
+      XCTFail("The active Welcome screen needs its actionable Restore button"); return
+    }
+    XCTAssertEqual(restore.label, "Restore from secret passphrase")
     restoreFixture()
   }
 
