@@ -22,8 +22,8 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
-import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
-    show BackChevron;
+import 'package:vizor_vault/core/design/widgets/vault_components.dart'
+    show VaultCloseButton;
 import 'package:vizor_vault/app/storage/vault_problem_details.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -382,7 +382,7 @@ void main() {
       expect(find.text('Remove this vault?'), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
       expect(
-        vaultControlAncestor<BackChevron>(VaultSemanticIds.actionClose),
+        vaultControlAncestor<VaultCloseButton>(VaultSemanticIds.actionClose),
         findsOneWidget,
       );
       expect(find.text('Keep vault'), findsNothing);
