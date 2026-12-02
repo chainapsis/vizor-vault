@@ -167,31 +167,68 @@ class VaultFloatingSheet extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: BoxConstraints(maxHeight: maxHeight),
-    child: Padding(
-      padding: EdgeInsets.fromLTRB(
-        VaultSheetTokens.margin,
-        0,
-        VaultSheetTokens.margin,
-        VaultSheetTokens.margin + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: Material(
-        key: surfaceKey,
-        color: Theme.of(context).colorScheme.surface,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(VaultSheetTokens.radius),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
         ),
-        clipBehavior: Clip.antiAlias,
-        child: Builder(
-          builder: (cardContext) => VaultCardPressScope(
-            cardContext: cardContext,
-            child: VaultSheetScope(child: _SheetExitRetirement(child: child)),
+        child: Material(
+          key: surfaceKey,
+          color: theme.scaffoldBackgroundColor,
+          shape: const RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(VaultSheetTokens.radius),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Builder(
+            builder: (cardContext) => VaultCardPressScope(
+              cardContext: cardContext,
+              child: VaultSheetScope(
+                child: _SheetExitRetirement(
+                  child: Stack(
+                    children: [
+                      Padding(
+                        // The sheet reaches the bottom edge, so its content
+                        // keeps clear of the home indicator itself.
+                        padding: EdgeInsets.only(
+                          bottom: MediaQuery.paddingOf(context).bottom,
+                        ),
+                        child: child,
+                      ),
+                      Positioned(
+                        top: VaultSheetTokens.gripTop,
+                        left: 0,
+                        right: 0,
+                        child: ExcludeSemantics(
+                          child: Center(
+                            child: Container(
+                              width: VaultSheetTokens.gripWidth,
+                              height: VaultSheetTokens.gripHeight,
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.onSurfaceVariant
+                                    .withValues(alpha: 0.4),
+                                borderRadius: BorderRadius.circular(
+                                  VaultSheetTokens.gripHeight / 2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The card may exit for 160ms; its dismissed content must leave immediately.
@@ -275,7 +312,7 @@ class VaultSheetContents extends StatelessWidget {
               expand: false,
               topFadeHeight: 20,
               bottomFadeHeight: 28,
-              fadeColor: theme.colorScheme.surface,
+              fadeColor: theme.scaffoldBackgroundColor,
               builder: (scroll) => SingleChildScrollView(
                 controller: scroll,
                 child: Column(
@@ -284,10 +321,16 @@ class VaultSheetContents extends StatelessWidget {
                   children: [
                     if (title case final title?) ...[
                       Padding(
-                        padding: const EdgeInsets.only(
-                          right: VaultSheetTokens.titleClearance,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal:
+                              VaultSheetTokens.titleClearance -
+                              VaultSheetTokens.side,
                         ),
-                        child: Text(title, style: VaultSheetTokens.title),
+                        child: Text(
+                          title,
+                          textAlign: TextAlign.center,
+                          style: VaultSheetTokens.title,
+                        ),
                       ),
                       const SizedBox(height: VaultSheetTokens.titleGap),
                     ] else
@@ -307,7 +350,7 @@ class VaultSheetContents extends StatelessWidget {
           ),
           Positioned(
             top: VaultSheetTokens.closeTop,
-            right: VaultSheetTokens.side,
+            left: VaultSheetTokens.closeTop,
             child: VaultIdentifiedSemantics(
               identifier: closeIdentifier,
               child: IconButton(
@@ -315,7 +358,7 @@ class VaultSheetContents extends StatelessWidget {
                 tooltip: closeLabel,
                 onPressed: onClose,
                 style: IconButton.styleFrom(
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                  backgroundColor: theme.colorScheme.surface,
                   shape: const StadiumBorder(),
                   minimumSize: const Size.square(VaultSheetTokens.closeSize),
                   maximumSize: const Size.square(VaultSheetTokens.closeSize),

@@ -542,7 +542,7 @@ even when every personal checkbox is checked.
   Unknown observation details retain flat status cards and their static signal.
   Connection remediation keeps one modal owner while switching known observed
   content to the designed sheet and manual, checking or failed reads to the
-  existing floating sheet. The latter uses a 120-point static signal and stops
+  task sheet frame. The latter uses a 120-point static signal and stops
   ripple and presence controllers. Returning to known observations restores
   the designed sheet without reopening the route or granting an override.
 - Use the selected vault's name and picture on the removal confirmation.
@@ -666,7 +666,11 @@ small text, and reserve the accent for symbols.
 
 Young Serif Medium is used for brand moments and figures. Use lining numerals
 for monetary values. Task headings and labels use the platform system face.
-Task sheets use continuous corners and retain their existing dismiss semantics.
+Task sheets attach to the bottom edge with 28-point continuous top corners, the
+canvas fill, a 36 × 5 grip and a 40-point round Close on the leading edge. The
+title2 title is centered with 56 points kept clear on each side, content uses
+24-point sides and keeps clear of the bottom safe area, and only the keyboard
+lifts the sheet. They retain their existing dismiss semantics.
 
 ### Product language
 

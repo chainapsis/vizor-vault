@@ -293,10 +293,12 @@ void main() {
               final scrollState = tester.state<ScrollableState>(
                 find.descendant(of: scroll, matching: find.byType(Scrollable)),
               );
+              // The sheet reaches the bottom edge and keeps its content
+              // clear of the system navigation area it still overlaps.
               final expectedBottom =
                   size.height -
                   keyboard -
-                  VaultSheetTokens.margin -
+                  math.max(0, navigation - keyboard) -
                   VaultSheetTokens.bottom;
               var segment = 0;
               while (true) {

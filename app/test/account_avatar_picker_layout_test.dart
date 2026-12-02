@@ -162,13 +162,15 @@ void main() {
       final card = tester.getRect(
         find.byKey(const ValueKey('avatar-sheet-surface')),
       );
-      expect(card.left, 16);
-      expect(card.right, view.size.width - 16);
-      expect(card.bottom, view.size.height - 16);
+      expect(card.left, 0);
+      expect(card.right, view.size.width);
+      expect(card.bottom, view.size.height);
       expect(card.top, greaterThanOrEqualTo(47 + 72));
       expect(
         (surface.shape! as RoundedSuperellipseBorder).borderRadius,
-        BorderRadius.circular(VaultSheetTokens.radius),
+        const BorderRadius.vertical(
+          top: Radius.circular(VaultSheetTokens.radius),
+        ),
       );
       final save = find.byKey(const ValueKey('avatar-save'));
       final cancel = find.byKey(const ValueKey('avatar-cancel'));

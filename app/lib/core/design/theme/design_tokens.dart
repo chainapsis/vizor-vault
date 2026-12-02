@@ -43,16 +43,24 @@ abstract final class VaultRadii {
 
 /// Floating modal values shared with Vizor's mobile modal surface.
 abstract final class VaultSheetTokens {
-  static const margin = 16.0;
-  static const radius = 32.0;
-  static const top = 32.0;
+  /// Sheets attach to the bottom edge; only the keyboard lifts them.
+  static const margin = 0.0;
+
+  /// Top corners only.
+  static const radius = 28.0;
+  static const top = 22.0;
   static const bottom = 24.0;
-  static const side = 20.0;
+  static const side = 24.0;
   static const titleGap = 16.0;
-  static const titleClearance = 40.0;
-  static const closeTop = 15.5;
-  static const closeSize = 32.0;
+
+  /// Room kept on both sides of the centred title for the close control.
+  static const titleClearance = 56.0;
+  static const closeTop = 16.0;
+  static const closeSize = 40.0;
   static const closeGlyph = 20.0;
+  static const gripTop = 8.0;
+  static const gripWidth = 36.0;
+  static const gripHeight = 5.0;
   static const topClearance = 72.0;
   static const avatarSize = 52.0;
   static const inputRadius = 12.0;
@@ -61,9 +69,10 @@ abstract final class VaultSheetTokens {
   static const enter = Duration(milliseconds: 200);
   static const exit = Duration(milliseconds: 160);
   static const title = TextStyle(
-    fontSize: 18,
-    height: 26 / 18,
+    fontSize: 22,
+    height: 28 / 22,
     fontWeight: FontWeight.w600,
+    letterSpacing: -0.35,
   );
   static const groupTitle = TextStyle(
     fontSize: 16,

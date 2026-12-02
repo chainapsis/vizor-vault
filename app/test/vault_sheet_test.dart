@@ -16,7 +16,7 @@ void main() {
     (size: const Size(320, 740), scale: 2.0, keyboard: 0.0, top: 24.0),
     (size: const Size(320, 740), scale: 2.0, keyboard: 260.0, top: 47.0),
   ]) {
-    testWidgets('floating sheet keeps fixed close and keyboard gap $view', (
+    testWidgets('bottom sheet keeps fixed close above the keyboard $view', (
       t,
     ) async {
       t.view.physicalSize = view.size;
@@ -67,12 +67,14 @@ void main() {
             w is Material &&
             w.shape is RoundedSuperellipseBorder &&
             (w.shape! as RoundedSuperellipseBorder).borderRadius ==
-                BorderRadius.circular(VaultSheetTokens.radius),
+                const BorderRadius.vertical(
+                  top: Radius.circular(VaultSheetTokens.radius),
+                ),
       );
       final rect = t.getRect(surface);
-      expect(rect.left, 16);
-      expect(rect.right, view.size.width - 16);
-      expect(rect.bottom, view.size.height - 16 - view.keyboard);
+      expect(rect.left, 0);
+      expect(rect.right, view.size.width);
+      expect(rect.bottom, view.size.height - view.keyboard);
       expect(rect.top, view.top + 72);
       expect(
         t.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
@@ -87,9 +89,9 @@ void main() {
       );
       final close = vaultControl(VaultSemanticIds.actionClose);
       final closeRect = t.getRect(close);
-      expect(closeRect.top, rect.top + 15.5);
-      expect(closeRect.right, rect.right - 20);
-      expect(closeRect.size, const Size.square(32));
+      expect(closeRect.top, rect.top + 16);
+      expect(closeRect.left, rect.left + 16);
+      expect(closeRect.size, const Size.square(40));
       final topFade = find.byKey(const ValueKey('scroll-top-fade'));
       final bottomFade = find.byKey(const ValueKey('scroll-bottom-fade'));
       expect(t.getSize(topFade).height, 20);
@@ -99,7 +101,7 @@ void main() {
       final bottomGradient = bottomDecoration.gradient! as LinearGradient;
       expect(
         bottomGradient.colors.last,
-        Theme.of(t.element(bottomFade)).colorScheme.surface,
+        Theme.of(t.element(bottomFade)).scaffoldBackgroundColor,
       );
       await t.drag(find.byType(SingleChildScrollView), const Offset(0, -500));
       await t.pumpAndSettle();
@@ -153,8 +155,8 @@ void main() {
           final floating = t.getRect(find.byType(VaultFloatingSheet));
           final content = t.getRect(find.byKey(const ValueKey('short-detail')));
           expect(floating.height, lessThan(view.size.height - 47 - 72));
-          expect(content.left, 16 + 20);
-          expect(content.right, lessThanOrEqualTo(view.size.width - 16 - 20));
+          expect(content.left, 24);
+          expect(content.right, lessThanOrEqualTo(view.size.width - 24));
           final scroll = t.state<ScrollableState>(find.byType(Scrollable));
           expect(scroll.position.maxScrollExtent, 0);
           expect(t.takeException(), isNull);
