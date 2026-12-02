@@ -831,10 +831,11 @@ class ConnectWalletPage extends StatelessWidget {
     final disclosureInScroll =
         MediaQuery.textScalerOf(context).scale(16) > 20 ||
         MediaQuery.sizeOf(context).height < 700;
-    const disclosure = Padding(
-      padding: EdgeInsets.only(bottom: VaultSpace.sm),
+    final disclosure = Padding(
+      padding: const EdgeInsets.only(bottom: VaultSpace.sm),
       child: BadgeNote(
         icon: VaultIcons.shield,
+        balanceText: controller.accountMessage == null,
         text: "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
       ),
     );
@@ -873,7 +874,12 @@ class ConnectWalletPage extends StatelessWidget {
           if (controller.accountMessage case final AppMessage message)
             Semantics(
               liveRegion: true,
-              child: Note(AppCopy.message(message), tone: NoteTone.warn),
+              child: BadgeNote(
+                icon: VaultIcons.warnLine,
+                color: context.colors.warnInk,
+                balanceText: false,
+                text: AppCopy.message(message),
+              ),
             ),
           VaultButton(
             label: 'Show account QR',

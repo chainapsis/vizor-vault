@@ -244,7 +244,7 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
-  Native-only review types retain their centered figures, flat grouped cards
+  Native-only review types retain their centered figures, grouped cards
   and card-style details entry. Their existing body heading has 12 points
   below it; active connection warnings and request context retain their
   established position before the figure. Their request chrome uses a 16-point gutter
@@ -252,6 +252,7 @@ radius and a 3-point stroke.
   members keep that presentation while preserving full native facts and
   bound detail routes. Exact values in these reviews keep recognized address
   prefixes together before grouping the remaining characters in fours.
+  Approval appearance variants share the same binding and lifecycle logic.
   Timed responses, native-only request types and ordinary continuation
   responses retain the centered body title and existing response instructions;
   untimed final payments and vote continuations use the canonical QR layout.
@@ -430,7 +431,7 @@ design and keep their recovery presentation.
   unrelated acknowledgments across refresh, and clear an item's acknowledgment
   when it becomes observed so a later unknown requires a new check. Keep the
   three timed presentation categories without timing an unknown into success.
-  Settings keeps its native-only static hero and flat rows for unavailable
+  Settings keeps its native-only static hero and existing status rows for unavailable
   observations while applying the same observed/manual separation. Route-local
   checkboxes never dismiss a Home connection warning or grant native authority.
   A missing protection profile keeps the existing immediate unconfirmed
@@ -539,7 +540,7 @@ even when every personal checkbox is checked.
   On iOS, separate **Vault checked** and **You check**. On Android, use
   **This phone now**. Keep the offline update guide under About, with
   platform-specific numbered instructions and a pinned **Done**.
-  Unknown observation details retain flat status cards and their static signal.
+  Unknown observation details retain their grouped status cards and static signal.
   Connection remediation keeps one modal owner while switching known observed
   content to the designed sheet and manual, checking or failed reads to the
   existing floating sheet. The latter uses a 120-point static signal and stops

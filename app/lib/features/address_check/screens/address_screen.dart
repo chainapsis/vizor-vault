@@ -339,7 +339,7 @@ class _AddressCheckingCard extends StatelessWidget {
         ),
         const SizedBox(height: VaultSpacing.md),
         Text(
-          ScreenCopy.checkingAddress,
+          ScreenCopy.verifyingReceiveAddress,
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodyLarge
               ?.copyWith(color: AppColors.darkBody),
