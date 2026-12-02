@@ -1157,6 +1157,8 @@ void main() {
         expect(controller.review, isNull);
         expect(controller.approvalAttempt, 0);
         expect(service.approvals, isEmpty);
+        final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
+        expect(support, verifiedRefusal ? findsNothing : findsOneWidget);
         expect(find.text(ScreenCopy.tryAgain), findsNothing);
         final settingsButton = find.text(ScreenCopy.refusalOpenSettings);
         expect(settingsButton, settings ? findsOneWidget : findsNothing);
@@ -1168,6 +1170,7 @@ void main() {
           scenario: scenario,
           viewport: viewport,
           primaryControls: [
+            if (!verifiedRefusal) ScreenCopy.detailsForSupport,
             if (settings) ScreenCopy.refusalOpenSettings,
             if (scenario == 'other-wallet') ScreenCopy.lockVault,
             if (scenario == 'unsupported-version') ScreenCopy.howToUpdate,
@@ -1179,6 +1182,17 @@ void main() {
             'reviewPresent': controller.review != null,
           },
         );
+        if (!verifiedRefusal) {
+          await tester.ensureVisible(support);
+          await tester.tap(support);
+          await tester.pumpAndSettle();
+          expect(find.text(ScreenCopy.failureCode(code)), findsOneWidget);
+          expect(service.approvals, isEmpty);
+          await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+          await tester.pumpAndSettle();
+          expect(find.text(title), findsOneWidget);
+          expect(controller.review, isNull);
+        }
         if (settings) await tester.tap(settingsButton);
         if (scenario == 'other-wallet') {
           await tester.tap(find.text(ScreenCopy.lockVault));

@@ -54,7 +54,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
   ControllerMessageCode.signingNetworkUnverified => _refusal(
     ScreenCopy.wrongNetwork,
     ResultTone.danger,
-    showSupport: false,
   ),
   ControllerMessageCode.unifiedScanNetworkMismatch => _refusal(
     ScreenCopy.wrongNetwork,

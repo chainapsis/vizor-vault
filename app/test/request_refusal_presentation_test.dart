@@ -8,12 +8,12 @@ import 'package:vizor_vault/features/signing/screens/request_refusal_presentatio
 void main() {
   const explained = {
     ControllerMessageCode.requestAccountMismatch,
-    ControllerMessageCode.signingNetworkUnverified,
     ControllerMessageCode.unifiedScanNetworkMismatch,
     ControllerMessageCode.unsupportedRequestVersion,
     ControllerMessageCode.oneTimeAddressVerificationDisabled,
   };
   const otherRefusals = {
+    ControllerMessageCode.signingNetworkUnverified,
     ControllerMessageCode.requestMalformed,
     ControllerMessageCode.requestResourceLimit,
     ControllerMessageCode.externalSaplingRecipient,
