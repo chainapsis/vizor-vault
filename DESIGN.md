@@ -247,7 +247,13 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
-  Native-only review types retain their centered figures, flat grouped cards
+  Special reviews (vote, Orchard and Sapling moves to Ironwood, Sapling
+  consolidation and shielding) use the canonical review: the kind's title in
+  the bar, the figure alone with its unit below, the kind as a Type row among
+  the facts and the text details link. Movement between pools uses PoolTag
+  chips: the pool sign and name on the sunken fill, the transparent pool on
+  the warning tint. Their responses use the canonical QR layout.
+  Other native-only review types retain their centered figures, flat grouped cards
   and card-style details entry. Their existing body heading has 12 points
   below it; active connection warnings and request context retain their
   established position before the figure. Their request chrome uses a 16-point gutter
@@ -255,7 +261,7 @@ radius and a 3-point stroke.
   members keep that presentation while preserving full native facts and
   bound detail routes. Exact values in these reviews keep recognized address
   prefixes together before grouping the remaining characters in fours.
-  Timed responses, native-only request types and ordinary continuation
+  Timed responses, other native-only request types and ordinary continuation
   responses retain the centered body title and existing response instructions;
   untimed final payments and vote continuations use the canonical QR layout.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry

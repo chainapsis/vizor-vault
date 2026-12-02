@@ -705,13 +705,15 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final specialReview = SpecialRequestKind.fromRound(roundReview);
       final fidelityReview =
           fidelitySinglePayment || collection != null || specialReview != null;
-      final designedReview = specialReview != null
-          ? specialReview == SpecialRequestKind.vote
-          : (fidelitySinglePayment &&
-                    !singleRoundReview.paymentDestinations.any(
-                      (output) => output.memo?.kind == ReviewMemoKind.arbitrary,
-                    )) ||
-                collection != null;
+      // Every special kind (vote, movement, shielding) uses the canonical
+      // review: title in the bar, the figure alone, the kind among the facts.
+      final designedReview =
+          specialReview != null ||
+          (fidelitySinglePayment &&
+              !singleRoundReview.paymentDestinations.any(
+                (output) => output.memo?.kind == ReviewMemoKind.arbitrary,
+              )) ||
+          collection != null;
       final isOneTimePayment =
           fidelitySinglePayment &&
           singleRoundReview.inputs.any(

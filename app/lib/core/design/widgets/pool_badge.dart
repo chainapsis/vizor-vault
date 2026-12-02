@@ -45,3 +45,44 @@ class PoolBadge extends StatelessWidget {
     ],
   );
 }
+
+/// A pool's sign and name on a chip, as transaction details and movement
+/// reviews show it. The transparent pool sits on the warning tint.
+class PoolTag extends StatelessWidget {
+  const PoolTag({super.key, required this.shielded, required this.label});
+
+  final bool shielded;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: shielded ? c.surfaceSunken : c.warnSoft,
+        shape: const RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.all(Radius.circular(10)),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(7, 4, 9, 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PoolIcon(shielded: shielded),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                label,
+                style: context.type.callout.copyWith(
+                  color: c.ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

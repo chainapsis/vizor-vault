@@ -1350,17 +1350,19 @@ void main() {
         final value = rig(nativeReview: _nativeMigrationReview(fixture));
         await _reachReview(tester, value, walletName: 'Vault 1');
         if (board == 'R2') {
-          expect(find.text(heading), findsOneWidget);
-          expect(find.byType(AmountHero), findsNothing);
-          final frozen = value.controller.review! as SharedRoundReviewReady;
-          final hero = tester.widget<CurrentAmountHero>(
-            find.byType(CurrentAmountHero),
-          );
+          // The canonical review: the title sits in the bar, the figure
+          // stands alone and the kind is a fact among the others.
           expect(
-            tester.getRect(find.byType(CurrentAmountHero)).top -
-                tester.getRect(find.text(heading)).bottom,
-            12,
+            find.descendant(
+              of: find.byType(AppBar),
+              matching: find.text(heading),
+            ),
+            findsOneWidget,
           );
+          expect(find.byType(CurrentAmountHero), findsNothing);
+          expect(find.byType(KindRow), findsOneWidget);
+          final frozen = value.controller.review! as SharedRoundReviewReady;
+          final hero = tester.widget<AmountHero>(find.byType(AmountHero));
           expect(
             hero.amount,
             formatReviewZecAmount(frozen.review.internalOutputZat),
@@ -1376,7 +1378,7 @@ void main() {
           );
           expect(
             find.text(ScreenCopy.transactionDetailsContents),
-            findsOneWidget,
+            findsNothing,
           );
         }
         if (board != 'R2') expect(find.text(heading), findsOneWidget);
@@ -1858,16 +1860,14 @@ void main() {
             expect(service.approvals, isEmpty);
           } else if (!continued) {
             expect(find.text(title), findsOneWidget);
-            expect(find.byType(AmountHero), findsNothing);
+            expect(find.byType(CurrentAmountHero), findsNothing);
             expect(find.text('Vault 1'), findsOneWidget);
             expect(
               find.text(saplingAmountWarning),
               scenario == 'ironwood' ? findsOneWidget : findsNothing,
             );
             expect(
-              tester
-                  .widget<CurrentAmountHero>(find.byType(CurrentAmountHero))
-                  .amount,
+              tester.widget<AmountHero>(find.byType(AmountHero)).amount,
               amount,
             );
             expect(
@@ -1876,7 +1876,7 @@ void main() {
             );
             expect(
               find.text(ScreenCopy.transactionDetailsContents),
-              findsOneWidget,
+              findsNothing,
             );
             await captureDesignSurface(
               tester,
@@ -4440,7 +4440,7 @@ void main() {
     );
     expect(find.text('Move to Ironwood'), findsOneWidget);
     expect(
-      tester.widget<CurrentAmountHero>(find.byType(CurrentAmountHero)).amount,
+      tester.widget<AmountHero>(find.byType(AmountHero)).amount,
       '142.22500001',
     );
     expect(find.text('Review payment'), findsNothing);

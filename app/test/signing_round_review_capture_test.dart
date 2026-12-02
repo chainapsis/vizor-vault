@@ -200,7 +200,8 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('Vault 1'), findsOneWidget);
-          expect(find.text('Pools, inputs, outputs, expiry'), findsOneWidget);
+          expect(find.text('Pools, inputs, outputs, expiry'), findsNothing);
+          expect(find.byType(KindRow), findsOneWidget);
         }
         await captureDesignSurface(
           tester,

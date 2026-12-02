@@ -5,8 +5,10 @@ import '../../../core/review/review_format.dart';
 import '../../../core/review/spend_review.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
+import '../../../core/design/widgets/pool_badge.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import 'review_presentation.dart';
 import 'current_review_parts.dart';
@@ -186,13 +188,9 @@ class SpecialRequestReview extends StatelessWidget {
               if (round.network == SpendNetwork.testnet)
                 ' · ${ScreenCopy.zcashTestnet}',
             ].join('\n'),
-            child: CurrentAmountHero(
+            child: AmountHero(
               amount: formatReviewZecAmount(amount),
               unit: unit,
-              chip: KindChip(
-                label: shielding ? 'Shielding' : 'Migration',
-                icon: shielding ? VaultIcons.shield : VaultIcons.layers,
-              ),
               caption: notes == null
                   ? null
                   : notes == 1
@@ -201,20 +199,27 @@ class SpecialRequestReview extends StatelessWidget {
             ),
           ),
         ),
-        sectionGap,
         if (kind == SpecialRequestKind.saplingToIronwood) ...[
           const VaultCautionCard(text: ScreenCopy.saplingToIronwoodPrivacy),
           sectionGap,
         ],
-        CurrentSection(
+        Section(
           children: [
-            CurrentDetailRow(
+            // The kind is a fact among the others, as in the canonical
+            // review, rather than a chip over the figure.
+            KindRow(shielding ? 'Shielding' : 'Migration'),
+            DetailRow(
               label: 'Moves',
               valueContent: Wrap(
+                alignment: WrapAlignment.end,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: 6,
+                runSpacing: 4,
                 children: [
-                  Text(fromPool),
+                  PoolTag(
+                    shielded: kind != SpecialRequestKind.shielding,
+                    label: fromPool,
+                  ),
                   Semantics(
                     key: const ValueKey('review-pool-direction'),
                     label: ScreenCopy.to,
@@ -224,23 +229,23 @@ class SpecialRequestReview extends StatelessWidget {
                       size: 20,
                     ),
                   ),
-                  Text(toPool),
+                  PoolTag(shielded: true, label: toPool),
                 ],
               ),
             ),
-            CurrentDetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
+            DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
             if (round.feeAboveStandard) const NetworkFeeWarning(),
-            CurrentDetailRow(label: 'Stays in', value: walletName),
+            DetailRow(label: 'Stays in', value: walletName),
             if (round.members.any(
               (member) => member.review.review.expiryHeight == 0,
             ))
-              const CurrentDetailRow(
+              const DetailRow(
                 label: ScreenCopy.expiry,
                 value: ScreenCopy.noExpiry,
               ),
             VaultIdentifiedSemantics(
               identifier: VaultSemanticIds.reviewTotalDebit,
-              child: CurrentDetailRow(
+              child: DetailRow(
                 label: 'Total leaving',
                 value: formatZat(round.totalLeavingZat),
                 emphasis: true,
@@ -249,10 +254,9 @@ class SpecialRequestReview extends StatelessWidget {
           ],
         ),
         if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
-        sectionGap,
-        CurrentDetailsLink(
+        const SizedBox(height: VaultSpace.xs),
+        DetailsLink(
           label: ScreenCopy.transactionDetails,
-          subtitle: ScreenCopy.transactionDetailsContents,
           identifier: VaultSemanticIds.reviewTransactionDetails,
           onPressed: openDetails,
         ),

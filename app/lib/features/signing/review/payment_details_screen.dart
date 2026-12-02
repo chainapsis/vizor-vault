@@ -117,7 +117,11 @@ class PaymentDetailsScreen extends StatelessWidget {
                       runSpacing: 8,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        for (final pool in sources) _PoolTag(pool),
+                        for (final pool in sources)
+                          PoolTag(
+                            shielded: pool != SpendPool.transparent,
+                            label: _poolName(pool),
+                          ),
                         if (sources.isNotEmpty && destinations.isNotEmpty)
                           Semantics(
                             label: ScreenCopy.to,
@@ -127,7 +131,11 @@ class PaymentDetailsScreen extends StatelessWidget {
                               color: c.inkTertiary,
                             ),
                           ),
-                        for (final pool in destinations) _PoolTag(pool),
+                        for (final pool in destinations)
+                          PoolTag(
+                            shielded: pool != SpendPool.transparent,
+                            label: _poolName(pool),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -264,40 +272,3 @@ String _poolName(SpendPool pool) => switch (pool) {
   SpendPool.orchard => ScreenCopy.orchard,
   SpendPool.ironwood => ScreenCopy.ironwood,
 };
-
-class _PoolTag extends StatelessWidget {
-  const _PoolTag(this.pool);
-  final SpendPool pool;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: pool == SpendPool.transparent ? c.warnSoft : c.surfaceSunken,
-        shape: const RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.all(Radius.circular(10)),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(7, 4, 9, 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PoolIcon(shielded: pool != SpendPool.transparent),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                _poolName(pool),
-                style: context.type.callout.copyWith(
-                  color: c.ink,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
