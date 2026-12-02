@@ -14,48 +14,8 @@ import 'grouped.dart';
 import 'balanced_text.dart';
 import 'pool_badge.dart';
 import 'pressable.dart';
-import 'slide_to_confirm.dart';
-import 'step_scaffold.dart';
 import '../../../features/signing/review/review_presentation.dart'
     show reviewAddressGroups;
-
-/// Renders admitted review facts and routes actions back to the current owner.
-class ReviewScaffold extends StatelessWidget {
-  const ReviewScaffold({
-    super.key,
-    required this.title,
-    required this.hero,
-    required this.content,
-    required this.onClose,
-    required this.approvalBinding,
-    required this.approvalLabel,
-    this.onApproved,
-  });
-
-  final String title;
-  final Widget hero;
-  final List<Widget> content;
-  final VoidCallback onClose;
-  final String approvalBinding;
-  final String approvalLabel;
-  final VoidCallback? onApproved;
-
-  @override
-  Widget build(BuildContext context) => StepScaffold(
-    title: title,
-    close: true,
-    onClose: onClose,
-    headingGap: 8,
-    content: [hero, const SizedBox(height: 24), ...content],
-    actions: [
-      SlideToConfirm(
-        label: approvalLabel,
-        binding: approvalBinding,
-        onConfirmed: onApproved,
-      ),
-    ],
-  );
-}
 
 enum ChipTone { neutral, warn }
 
