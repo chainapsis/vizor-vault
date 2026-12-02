@@ -1,4 +1,6 @@
 import 'package:vizor_vault/features/home/widgets/home_presentation.dart';
+import 'package:vizor_vault/features/home/screens/home_status_content.dart';
+import 'package:vizor_vault/features/home/screens/home_content.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
 
 import 'dart:async';
@@ -88,6 +90,8 @@ void main() {
         'unavailable Home keeps its header and puts status plus retry inside the dark card at $scale $brightness',
         (tester) async {
           await host(tester, scale: scale, brightness: brightness);
+          expect(find.byType(HomeStatusContent), findsOneWidget);
+          expect(find.byType(HomeContent), findsNothing);
           final home = find.byType(HomeScreen);
           expect(
             find.descendant(
