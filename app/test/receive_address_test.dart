@@ -144,6 +144,10 @@ void main() {
       await tester.pump();
       expect(revealed, findsNothing);
       expect(oldDisplay.isClosed, isTrue);
+      expect(
+        tester.getTopLeft(find.text(ScreenCopy.done)).dy,
+        lessThan(tester.getTopLeft(find.text(ScreenCopy.checkAnAddress)).dy),
+      );
       expect(account.cancellations, [oldId]);
       expect(account.receiveAddressReveals, [oldId]);
       cancellation.complete();

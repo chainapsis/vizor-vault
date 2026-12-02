@@ -326,7 +326,7 @@ void main() {
         (scopeSpans.last as TextSpan).style!.color,
         AppColors.lightSecondary,
       );
-      expect(find.text(ScreenCopy.checkingAddress), findsOneWidget);
+      expect(find.text(ScreenCopy.verifyingReceiveAddress), findsOneWidget);
       final cancel = vaultControl(VaultSemanticIds.actionCancel);
       expect(cancel.hitTestable(), findsOneWidget);
       expect(
@@ -337,7 +337,7 @@ void main() {
       await tester.tap(cancel);
       await tester.pump();
       expect(exits, 1);
-      expect(find.text(ScreenCopy.checkingAddress), findsNothing);
+      expect(find.text(ScreenCopy.verifyingReceiveAddress), findsNothing);
       pending.complete(addressResult(id, handle, name: 'rotated_external'));
       await tester.pumpAndSettle();
       expect(controller.verification, isNull);
