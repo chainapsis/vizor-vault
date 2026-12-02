@@ -3,7 +3,7 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// Secret bytes never bridge to Swift String/Data or a Flutter channel.
+/// Owns native sensitive bytes. Roots and seeds stay off Swift String/Data and Flutter.
 final class IOSWalletBytes {
   let pointer: UnsafeMutablePointer<UInt8>
   let count: Int
@@ -42,10 +42,23 @@ final class IOSWalletReply {
     }
     guard cursor == allocation.len else { vault_mobile_free(allocation); throw IOSVaultFailure.native }
     self.outcome=outcome;self.waitMs=(0..<8).reduce(0) { ($0 << 8) | UInt64(pointer[4+$1]) }
-    self.token=Data(bytes:pointer.advanced(by:12),count:32);self.ranges=ranges
+    let tokenStorage = IOSWalletBytes(count: 32)
+    tokenStorage.pointer.update(from: pointer.advanced(by: 12), count: 32)
+    self.token = Self.ownedTokenData(tokenStorage); self.ranges = ranges
     self.buffer=allocation
     allocation=VaultMobileBuffer(data:nil,len:0)
   }
+  private static func ownedTokenData(_ storage: IOSWalletBytes) -> Data {
+    // Token aliases share a separate allocation, never a Rust packet subpointer.
+    // The last Data owner erases it; IOSWalletBytes then frees its own allocation.
+    Data(bytesNoCopy: storage.pointer, count: storage.count,
+         deallocator: .custom { _, _ in storage.erase() })
+  }
+  #if DEBUG
+  static func testOwnedTokenData(_ storage: IOSWalletBytes) -> Data {
+    ownedTokenData(storage)
+  }
+  #endif
   var counter: Data { publicBytes(0) }
   var document: Data { publicBytes(1) }
   var hasToken: Bool { token.contains { $0 != 0 } }
