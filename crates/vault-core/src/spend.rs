@@ -434,7 +434,7 @@ impl ValidatedSpend {
     pub fn verified_facts(&self) -> &VerifiedSpendFacts {
         &self.verified_facts
     }
-    pub fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
+    pub(crate) fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
         encode_review_cbor(&self.review)
     }
     #[cfg(test)]
@@ -443,7 +443,7 @@ impl ValidatedSpend {
         bytes[0] ^= 1;
         self.review_hash = ReviewHash::new(bytes);
     }
-    pub fn account_commitment(&self) -> vault_protocol::AccountCommitment {
+    pub(crate) fn account_commitment(&self) -> vault_protocol::AccountCommitment {
         self.account_commitment
     }
 }

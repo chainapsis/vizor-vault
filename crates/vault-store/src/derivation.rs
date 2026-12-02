@@ -27,6 +27,48 @@ pub(crate) fn derive_spending_key(network: NetworkId, seed: &[u8]) -> Result<Spe
         .map_err(|e| Error::KeyDerivation(format!("{e:?}")))
 }
 
+pub(crate) fn validate_seed(seed: &[u8]) -> Result<(), Error> {
+    if !(32..=252).contains(&seed.len()) {
+        return Err(Error::InvalidSeedLength);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn derive_matching_spending_key(
+    account: &AccountContext,
+    seed: &[u8],
+) -> Result<SpendingKey, Error> {
+    let sk = derive_spending_key(account.network(), seed)?;
+    if FullViewingKey::from(&sk).to_bytes() != account.orchard_fvk_bytes() {
+        return Err(Error::SeedDoesNotMatchAccount);
+    }
+    verify_matching_transparent_account_key(account, seed)?;
+    Ok(sk)
+}
+
+#[cfg(test)]
+pub(crate) fn verify_matching_transparent_account_key(
+    account: &AccountContext,
+    seed: &[u8],
+) -> Result<(), Error> {
+    let expected = account.transparent_account_pubkey();
+    let actual: [u8; 65] = transparent::keys::AccountPrivKey::from_seed(
+        &network_params(account.network()),
+        seed,
+        AccountId::ZERO,
+    )
+    .map_err(|_| Error::SeedDoesNotMatchAccount)?
+    .to_account_pubkey()
+    .serialize()
+    .try_into()
+    .map_err(|_| Error::SeedDoesNotMatchAccount)?;
+    if actual != expected {
+        return Err(Error::SeedDoesNotMatchAccount);
+    }
+    Ok(())
+}
+
 /// Produces the canonical Orchard-only account-0 address for test fixtures.
 #[cfg(test)]
 mod receive_issuance_tests {
@@ -111,46 +153,4 @@ mod receive_issuance_tests {
             }
         }
     }
-}
-
-pub(crate) fn validate_seed(seed: &[u8]) -> Result<(), Error> {
-    if !(32..=252).contains(&seed.len()) {
-        return Err(Error::InvalidSeedLength);
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-pub(crate) fn derive_matching_spending_key(
-    account: &AccountContext,
-    seed: &[u8],
-) -> Result<SpendingKey, Error> {
-    let sk = derive_spending_key(account.network(), seed)?;
-    if FullViewingKey::from(&sk).to_bytes() != account.orchard_fvk_bytes() {
-        return Err(Error::SeedDoesNotMatchAccount);
-    }
-    verify_matching_transparent_account_key(account, seed)?;
-    Ok(sk)
-}
-
-#[cfg(test)]
-pub(crate) fn verify_matching_transparent_account_key(
-    account: &AccountContext,
-    seed: &[u8],
-) -> Result<(), Error> {
-    let expected = account.transparent_account_pubkey();
-    let actual: [u8; 65] = transparent::keys::AccountPrivKey::from_seed(
-        &network_params(account.network()),
-        seed,
-        AccountId::ZERO,
-    )
-    .map_err(|_| Error::SeedDoesNotMatchAccount)?
-    .to_account_pubkey()
-    .serialize()
-    .try_into()
-    .map_err(|_| Error::SeedDoesNotMatchAccount)?;
-    if actual != expected {
-        return Err(Error::SeedDoesNotMatchAccount);
-    }
-    Ok(())
 }

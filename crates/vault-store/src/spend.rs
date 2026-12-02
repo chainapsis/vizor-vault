@@ -185,7 +185,7 @@ fn finish_revalidated_spend(
         #[cfg(test)]
         request_id: *validated.request_id(),
         #[cfg(test)]
-        account_commitment: validated.account_commitment(),
+        account_commitment: validated.account_context().account_commitment(),
         #[cfg(test)]
         request_digest: *validated.request_digest(),
         #[cfg(test)]

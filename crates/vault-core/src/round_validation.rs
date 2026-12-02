@@ -58,11 +58,11 @@ impl ValidatedMember {
             .map_err(|_| SigningRoundProjectionError::Protocol)
     }
 
-    pub fn fact_count(&self) -> Option<usize> {
+    pub(crate) fn fact_count(&self) -> Option<usize> {
         self.inner.fact_count()
     }
 
-    pub fn resource_bytes(&self) -> Option<usize> {
+    pub(crate) fn resource_bytes(&self) -> Option<usize> {
         self.inner.resource_bytes()
     }
 
@@ -79,13 +79,6 @@ impl ValidatedMember {
         match &self.inner {
             ValidatedSigningMember::Payment(value) => Some(value),
             ValidatedSigningMember::VotingDelegation(_) => None,
-        }
-    }
-
-    pub fn as_voting_delegation(&self) -> Option<&ValidatedVotingDelegation> {
-        match &self.inner {
-            ValidatedSigningMember::Payment(_) => None,
-            ValidatedSigningMember::VotingDelegation(value) => Some(value),
         }
     }
 
@@ -150,7 +143,7 @@ pub struct ComputedPrefix {
 
 enum PrefixKind {
     Candidate {
-        inner: ComputedPurposePrefix,
+        inner: Box<ComputedPurposePrefix>,
         manifest_digest: LogicalManifestDigest,
     },
     Retained(Arc<RoundPrefixState>),
@@ -211,7 +204,7 @@ impl ComputedPrefix {
         Ok((
             Self {
                 kind: PrefixKind::Retained(Arc::new(RoundPrefixState {
-                    inner,
+                    inner: *inner,
                     manifest: Arc::clone(&manifest),
                 })),
             },
@@ -294,7 +287,7 @@ impl ValidatedRound {
             members,
             ComputedPrefix {
                 kind: PrefixKind::Candidate {
-                    inner: candidate,
+                    inner: Box::new(candidate),
                     manifest_digest,
                 },
             },
@@ -358,7 +351,7 @@ pub fn recompute_candidate_review(
     Ok((
         ComputedPrefix {
             kind: PrefixKind::Candidate {
-                inner: candidate,
+                inner: Box::new(candidate),
                 manifest_digest: manifest.digest(),
             },
         },

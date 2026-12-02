@@ -1060,7 +1060,10 @@ mod tests {
             },
         };
         assert_eq!(&response.request_id, validated.request_id());
-        assert_eq!(response.account_commitment, validated.account_commitment());
+        assert_eq!(
+            response.account_commitment,
+            validated.account_context().account_commitment()
+        );
         assert_eq!(&response.request_digest, validated.request_digest());
         assert_eq!(&response.review_hash, validated.review_hash());
         let manifest = LogicalSigningManifest::new(

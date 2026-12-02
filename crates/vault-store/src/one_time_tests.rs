@@ -166,7 +166,7 @@ fn selected_request(
                     },
                     i as u64,
                 )
-                .derive(&viewing(&account))
+                .derive(&viewing(account))
                 .unwrap();
                 let recipient = derived.address_at(0u64, orchard::keys::Scope::External);
                 action["spend"]["proprietary"][key()] = serde_json::json!(tag);
@@ -178,8 +178,8 @@ fn selected_request(
                     .unwrap()
                     .clear();
                 (
-                    viewing(&account).clone(),
-                    viewing(&account).address_at(i as u64, orchard::keys::Scope::External),
+                    viewing(account).clone(),
+                    viewing(account).address_at(i as u64, orchard::keys::Scope::External),
                 )
             }
         };
@@ -212,12 +212,12 @@ fn selected_request(
         if viewing(&old_account).scope_for_address(&address) == Some(orchard::keys::Scope::Internal)
         {
             output["recipient"] = serde_json::json!(
-                viewing(&account)
+                viewing(account)
                     .address_at(0u64, orchard::keys::Scope::Internal)
                     .to_raw_address_bytes()
                     .to_vec()
             );
-            output["fvk"] = serde_json::json!(viewing(&account).to_bytes().to_vec());
+            output["fvk"] = serde_json::json!(viewing(account).to_bytes().to_vec());
         }
     }
     refresh_outputs(&mut value);

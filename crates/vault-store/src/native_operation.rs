@@ -277,7 +277,7 @@ impl NativeSigningRoundOperation {
         fresh
             .try_reserve_exact(members.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        for (_ordinal, member) in members.into_iter().enumerate() {
+        for member in members {
             fresh.push(
                 crate::signing_member::revalidate(
                     member,
@@ -289,7 +289,7 @@ impl NativeSigningRoundOperation {
                 })?,
             );
             #[cfg(test)]
-            if revalidation_failure == Some(_ordinal) {
+            if revalidation_failure == Some(fresh.len() - 1) {
                 return Err(SigningRoundFinishError::Revalidation);
             }
         }
@@ -1109,7 +1109,16 @@ mod tests {
         let members = validated.len();
         let facts = validated
             .iter()
-            .map(|member| member.fact_count().unwrap())
+            .map(|member| {
+                let facts = member
+                    .as_payment()
+                    .expect("payment fixture")
+                    .verified_facts();
+                facts.shielded_inputs().len()
+                    + facts.shielded_outputs().len()
+                    + facts.transparent_inputs().len()
+                    + facts.transparent_outputs().len()
+            })
             .sum::<usize>();
         let signatures = validated
             .iter()
@@ -1139,7 +1148,18 @@ mod tests {
         let review_bytes = aggregate_review_bytes.max(
             validated
                 .iter()
-                .map(|member| member.resource_bytes().unwrap())
+                .map(|member| {
+                    let payment = member.as_payment().expect("payment fixture");
+                    payment.review().resource_usage.review_cbor_bytes as usize
+                        + payment
+                            .verified_facts()
+                            .transparent_outputs()
+                            .iter()
+                            .map(|output| output.script_pubkey.len())
+                            .sum::<usize>()
+                        + 164
+                        + member.required_signatures().len() * 5
+                })
                 .sum(),
         );
         let exact = || {
