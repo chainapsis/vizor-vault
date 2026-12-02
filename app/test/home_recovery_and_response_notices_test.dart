@@ -312,6 +312,8 @@ Future<void> _setupFailure(
   await tester.pumpWidget(
     _frame(viewport, boundary, ProductShell(controller: app)),
   );
+  // Complete the shell's bounded padlock preload before disposing this rig.
+  await tester.pump(const Duration(milliseconds: 900));
   await _pump(tester);
 }
 

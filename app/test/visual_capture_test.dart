@@ -245,6 +245,9 @@ void main() {
           _captureShell(boundary, viewport, ProductShell(controller: rig.app)),
         );
         await _renderStableFrame(tester);
+        // ProductShell starts a bounded 900 ms padlock preload on entry.
+        await tester.pump(const Duration(milliseconds: 900));
+        await _renderStableFrame(tester);
         if (primaryControls.isNotEmpty) {
           await _makeVisible(tester, primaryControls.first);
         } else if (entry.key == 'settings' && viewport.textScale == 2) {

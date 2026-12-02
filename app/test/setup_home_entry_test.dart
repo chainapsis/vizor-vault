@@ -106,6 +106,9 @@ void main() {
           expect(controller.setupCompletionSerial, 1);
           expect(controller.accountDisplayName.customLabel, isNull);
           await tester.pumpAndSettle();
+          // First Home may wait 700 ms for its padlock before entering.
+          await tester.pump(const Duration(milliseconds: 700));
+          await tester.pumpAndSettle();
           expect(
             vaultControl(VaultSemanticIds.screenAccountExport),
             findsNothing,
@@ -117,13 +120,23 @@ void main() {
           expect(controller.selectedWalletNumber, 1);
           expect(controller.savedWalletCount, 1);
           if (viewport.textScale == 1) {
-            final canvas = tester.getRect(find.byType(Scaffold));
+            final canvas = tester.getRect(
+              find.ancestor(
+                of: find.byType(HomeScreen),
+                matching: find.byType(Scaffold),
+              ),
+            );
             for (final label in ['Connect Vizor Wallet', 'My address']) {
               final tile = vaultControl(
                 label == 'Connect Vizor Wallet'
                     ? VaultSemanticIds.homeConnectWallet
                     : VaultSemanticIds.homeShowMyAddress,
               );
+              await Scrollable.ensureVisible(
+                tester.element(tile),
+                alignment: .5,
+              );
+              await tester.pumpAndSettle();
               expect(tile.hitTestable(), findsOneWidget);
               expect(
                 tester.getRect(tile).bottom,

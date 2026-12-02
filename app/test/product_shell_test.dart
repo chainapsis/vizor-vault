@@ -1,7 +1,6 @@
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
-import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/features/scanning/screens/unified_scan_screen.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
@@ -10,7 +9,7 @@ import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 
 import 'dart:async';
-import 'dart:ui' show SemanticsAction;
+import 'dart:ui' show SemanticsAction, SemanticsActionEvent;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -155,7 +154,7 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
     );
     await tester.tap(action);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 900));
     final readiness = find.byWidgetPredicate(
       (widget) => widget is SetupPreparationScreen && widget.checking,
     );
@@ -753,7 +752,27 @@ void main() {
               .getRect(vaultControl(VaultSemanticIds.actionScanRequest))
               .center,
         );
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        final key = vaultControl(VaultSemanticIds.homeUnlock);
+        // An unavailable host GPU opens the scanner directly. A rendered lock
+        // first exposes its real accessibility unlock action.
+        if (key.evaluate().isNotEmpty) {
+          final semantics = tester.ensureSemantics();
+          await tester.pump();
+          final unlock = tester.getSemantics(key);
+          tester.binding.performSemanticsAction(
+            SemanticsActionEvent(
+              nodeId: unlock.id,
+              viewId: tester.view.viewId,
+              type: SemanticsAction.tap,
+            ),
+          );
+          semantics.dispose();
+        }
+        for (var frame = 0; frame < 30; frame++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
         expect(intro, findsNothing);
         expect(find.text('Scan request'), findsOneWidget);
         expect(find.text('Testnet'), findsNothing);
@@ -1677,9 +1696,6 @@ void main() {
               .widget<ProductShell>(find.byType(ProductShell))
               .controller;
           final receive = vaultControl(VaultSemanticIds.homeShowMyAddress);
-          final scan = tester.widget<Pressable>(
-            vaultControlAncestor<Pressable>(VaultSemanticIds.actionScanRequest),
-          );
           await tester.ensureVisible(receive);
           await tester.pumpAndSettle();
           expect(receive.hitTestable(), findsOneWidget);
@@ -1696,9 +1712,16 @@ void main() {
           await app.closeUnifiedScan();
           await tester.pumpAndSettle();
 
-          expect(scan.onPressed, isNotNull);
-          scan.onPressed!();
+          // Returning from address verification mounts a new Home owner.
+          // Drive its actual action, never a callback retained from the old one.
+          final scan = vaultControl(VaultSemanticIds.actionScanRequest);
+          await tester.ensureVisible(scan);
+          await tester.pumpAndSettle();
+          expect(scan.hitTestable(), findsOneWidget);
+          await tester.tap(scan);
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 900));
+          await tester.pumpAndSettle();
           expect(app.stage, AppStage.unifiedScan);
           expect(app.unified.purpose, UnifiedScanPurpose.any);
           expect(find.byType(HomeScreen), findsAtLeastNWidgets(1));
@@ -1749,9 +1772,10 @@ void main() {
         final receive = tester.getRect(
           vaultControl(VaultSemanticIds.homeShowMyAddress),
         );
-        expect(receive.top, connect.top);
-        expect(receive.left, greaterThan(connect.right));
+        expect(receive.top, connect.bottom + 11);
+        expect(receive.left, connect.left);
         expect(receive.width, connect.width);
+        expect(receive.height, greaterThanOrEqualTo(48));
         expect(
           vaultControl(VaultSemanticIds.actionScanRequest),
           findsOneWidget,
@@ -2125,11 +2149,28 @@ void main() {
         final app = tester
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
+        final ignore = vaultControl(
+          VaultSemanticIds.homeIgnoreConnectionWarning,
+        );
+        await tester.ensureVisible(ignore);
+        await tester.pumpAndSettle();
+        final oldIgnore = tester
+            .widget<TextButton>(
+              find.descendant(of: ignore, matching: find.byType(TextButton)),
+            )
+            .onPressed!;
+        expect(app.homeConnectionBlocked, isTrue);
         app
           ..recoveryMessage = AppMessage.phraseInterrupted
           ..notifyListeners();
         await tester.pumpAndSettle();
 
+        // The retired connection sheet cannot admit risk or pop its successor.
+        oldIgnore();
+        await tester.pumpAndSettle();
+        expect(app.homeConnectionBlocked, isTrue);
+        expect(app.pendingHomeAttention, isNotNull);
+        expect(ignore, findsNothing);
         expect(find.text(warning.warning!), findsNothing);
         expect(
           find.text(AppCopy.message(AppMessage.phraseInterrupted)),
@@ -2373,6 +2414,23 @@ void main() {
           }
           final action = home ? 'Scan request' : 'Check this phone';
           if (home) {
+            final app = tester
+                .widget<ProductShell>(find.byType(ProductShell))
+                .controller;
+            expect(app.homeConnectionBlocked, isTrue);
+            expect(
+              vaultControl(VaultSemanticIds.actionScanRequest),
+              findsNothing,
+            );
+            final ignore = vaultControl(
+              VaultSemanticIds.homeIgnoreConnectionWarning,
+            );
+            await tester.ensureVisible(ignore);
+            await tester.pumpAndSettle();
+            expect(ignore.hitTestable(), findsOneWidget);
+            await tester.tap(ignore);
+            await tester.pumpAndSettle();
+            expect(app.homeConnectionBlocked, isFalse);
             await tester.ensureVisible(
               vaultControl(VaultSemanticIds.actionScanRequest),
             );

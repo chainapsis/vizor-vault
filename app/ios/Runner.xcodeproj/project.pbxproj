@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000002 /* HomePresentationEffectsTests.swift */; };
+		F20261201000000100000001 /* HomePresentationEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000001 /* HomePresentationEffects.swift */; };
 		7D5341504C00000100000001 /* sapling-self-only-native-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5341504C00000200000001 /* sapling-self-only-native-review.json */; };
 		C02120000000000100000001 /* ConnectionPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000001 /* ConnectionPathMonitor.swift */; };
 		C02120000000000100000002 /* ConnectionPathMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000002 /* ConnectionPathMonitorTests.swift */; };
@@ -119,6 +121,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F20261201000000200000002 /* HomePresentationEffectsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffectsTests.swift; sourceTree = "<group>"; };
+		F20261201000000200000001 /* HomePresentationEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffects.swift; sourceTree = "<group>"; };
 		7D5341504C00000200000001 /* sapling-self-only-native-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "sapling-self-only-native-review.json"; path = "../../../fixtures/app/sapling-self-only-native-review.json"; sourceTree = "<group>"; };
 		C02120000000000200000001 /* ConnectionPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitor.swift; sourceTree = "<group>"; };
 		C02120000000000200000002 /* ConnectionPathMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitorTests.swift; sourceTree = "<group>"; };
@@ -236,6 +240,7 @@
 				7D5345414C00000200000004 /* VaultTests.swift */,
 				7D5041535300000200000062 /* PassphraseTests.swift */,
 				7D5345414C00000200000042 /* PresentationPreferencesTests.swift */,
+				F20261201000000200000002 /* HomePresentationEffectsTests.swift */,
 				7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */,
 				7D5345414C00000200000044 /* SharedSpendTests.swift */,
 				F10000000000000200000001 /* UnifiedScanTests.swift */,
@@ -352,6 +357,7 @@
 				7D5345414C00000200000028 /* NativeWork.swift */,
 				7D5345414C0000020000002B /* RetirementViewController.swift */,
 				7D5345414C00000200000041 /* PresentationPreferences.swift */,
+				F20261201000000200000001 /* HomePresentationEffects.swift */,
 				7D5345414C00000200000091 /* QrLifetime.swift */,
 				7D5345414C00000200000090 /* QrAutoClosePreferenceTransaction.swift */,
 				7D5345414C0000020000002A /* VaultRetirement.swift */,
@@ -623,6 +629,7 @@
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				7D5345414C00000100000004 /* VaultTests.swift in Sources */,
 				7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */,
+				F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */,
 				7D5345414C00000100000092 /* QrAutoClosePreferenceTransactionTests.swift in Sources */,
 				7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */,
 				F10000000000000100000001 /* UnifiedScanTests.swift in Sources */,
@@ -666,6 +673,7 @@
 				7D5345414C00000100000028 /* NativeWork.swift in Sources */,
 				7D5345414C0000010000002B /* RetirementViewController.swift in Sources */,
 				7D5345414C00000100000041 /* PresentationPreferences.swift in Sources */,
+				F20261201000000100000001 /* HomePresentationEffects.swift in Sources */,
 				7D5345414C00000100000091 /* QrLifetime.swift in Sources */,
 				7D5345414C00000100000090 /* QrAutoClosePreferenceTransaction.swift in Sources */,
 				7D5345414C0000010000002A /* VaultRetirement.swift in Sources */,

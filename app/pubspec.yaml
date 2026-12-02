@@ -9,6 +9,13 @@ environment:
 dependencies:
   # Official Material Design widgets for the Flutter app from flutter/packages.
   material_ui: 1.0.0
+  # Renders Home's bundled 3D padlock, studio lighting and articulated pose.
+  # Requires Flutter GPU/Impeller; failure stays inside Home's visual slot.
+  flutter_scene: 0.24.3
+  # Build-hook protocol used by hook/build.dart to convert bundled GLB assets.
+  hooks: 2.2.0
+  # Camera framing and articulated node transforms for the Home 3D scene.
+  vector_math: 2.4.4
   flutter:
     sdk: flutter
 
@@ -22,6 +29,10 @@ flutter:
   shaders:
     - shaders/liquid_metal.frag
   assets:
+    - assets/home3d/environments/
+    - assets/home3d/look/
+    - assets/home3d/sounds/
+    - flutter_scene_generated/
     - shaders/APACHE-2.0.txt
     - assets/brand/vault_mark_metal.png
     - assets/brand/knob_ring_metal.png

@@ -16,10 +16,65 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/widgets/vault_components.dart';
 
+bool homeConnectionWarningNeedsCurrentUi(ConnectionObservation observation) =>
+    [
+      observation.airplaneMode,
+      observation.wifi,
+      observation.bluetooth,
+      observation.locationServices,
+    ].contains(ConnectionSetting.unknown) ||
+    (observation.support != ConnectionSupport.observed &&
+        observation.networkStatus == NetworkConnectionStatus.unknown);
+
+/// Owns only this informational sheet, so a private-state notice can replace it.
+class HomeConnectionWarningPresentation {
+  HomeConnectionWarningPresentation({this.onCurrentUiChanged});
+
+  final ValueChanged<bool>? onCurrentUiChanged;
+  ModalRoute<dynamic>? _route;
+  bool _retired = false;
+  bool _usesCurrentUi = false;
+
+  bool get isCurrent => !_retired && _route?.isCurrent == true;
+  bool get usesCurrentUi => _usesCurrentUi;
+
+  void showCurrentUi(bool value) {
+    if (_retired || value == _usesCurrentUi) return;
+    _usesCurrentUi = value;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (isCurrent && _usesCurrentUi == value) {
+        onCurrentUiChanged?.call(value);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void attach(ModalRoute<dynamic> route) {
+    _route = route;
+    if (_retired) _remove(route);
+  }
+
+  void retire() {
+    _retired = true;
+    if (_route case final route?) _remove(route);
+  }
+
+  void _remove(ModalRoute<dynamic> route) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final navigator = route.navigator;
+      if (route.isActive && navigator?.mounted == true) {
+        navigator!.removeRoute(route);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+}
+
 Future<void> showHomeConnectionWarning(
   BuildContext context,
-  AppController controller,
-) async {
+  AppController controller, {
+  required HomeConnectionWarningPresentation presentation,
+}) async {
   final connections = controller.connections;
   if (connections == null ||
       connections.observation.homeBlockingCauses.isEmpty) {
@@ -29,10 +84,19 @@ Future<void> showHomeConnectionWarning(
   await showVaultDetailsSheet<void>(
     context,
     title: ScreenCopy.thisPhoneNow,
-    child: _ConnectionRemediation(
-      connections: connections,
-      onIgnore: () =>
-          controller.ignoreHomeConnectionWarning(walletEpoch: walletEpoch),
+    child: Builder(
+      builder: (context) {
+        presentation.attach(ModalRoute.of(context)!);
+        return _ConnectionRemediation(
+          connections: connections,
+          onCurrentUiChanged: presentation.showCurrentUi,
+          onIgnore: () {
+            if (!presentation.isCurrent) return false;
+            controller.ignoreHomeConnectionWarning(walletEpoch: walletEpoch);
+            return true;
+          },
+        );
+      },
     ),
   );
 }
@@ -41,10 +105,12 @@ class _ConnectionRemediation extends StatefulWidget {
   const _ConnectionRemediation({
     required this.connections,
     required this.onIgnore,
+    required this.onCurrentUiChanged,
   });
 
   final ConnectionStateController connections;
-  final VoidCallback onIgnore;
+  final bool Function() onIgnore;
+  final ValueChanged<bool> onCurrentUiChanged;
 
   @override
   State<_ConnectionRemediation> createState() => _ConnectionRemediationState();
@@ -60,6 +126,11 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       final observation = widget.connections.observation;
       final android = observation.support == ConnectionSupport.observed;
       final active = observation.homeBlockingCauses;
+      widget.onCurrentUiChanged(
+        _checking ||
+            widget.connections.settingsFailure != null ||
+            homeConnectionWarningNeedsCurrentUi(observation),
+      );
       String setting(ConnectionSetting value) => switch (value) {
         ConnectionSetting.on => ShellCopy.on,
         ConnectionSetting.off => ShellCopy.off,
@@ -135,8 +206,10 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
               identifier: VaultSemanticIds.homeIgnoreConnectionWarning,
               child: TextButton(
                 onPressed: () {
-                  widget.onIgnore();
-                  Navigator.of(context).pop();
+                  if (widget.onIgnore() &&
+                      ModalRoute.of(context)?.isCurrent == true) {
+                    Navigator.of(context).pop();
+                  }
                 },
                 child: const Text(ScreenCopy.ignoreAndProceed),
               ),

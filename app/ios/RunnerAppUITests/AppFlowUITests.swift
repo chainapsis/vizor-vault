@@ -6594,6 +6594,17 @@ final class AppFlowUITests: XCTestCase {
 
   @discardableResult
   private func handleHomeConnectionWarningIfPresent() -> Bool {
+    let remediationHeading = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", "This phone now")
+    ).allElementsBoundByIndex.contains { item in
+      item.exists && !item.frame.isEmpty && app.frame.intersects(item.frame)
+    }
+    if element(identifier: "vault.home.ignore_connection_warning").exists || remediationHeading {
+      // Arrival may already have opened the sheet with Ignore below its
+      // viewport. The normal tap actor scrolls that action into view.
+      tap(identifier: "vault.home.ignore_connection_warning")
+      return true
+    }
     guard element(identifier: "vault.home.connection_warning").exists else { return false }
     // A Simulator can report both a path and Location Services. Drive the
     // visible wallet-scoped override before asserting ready Home actions.
@@ -6624,6 +6635,7 @@ final class AppFlowUITests: XCTestCase {
     for _ in 0..<16 {
       if let value = readyAction() {
         value.tap()
+        if identifier == "vault.action.scan_request" { completeHomeUnlockIfPresented() }
         return
       }
       app.swipeUp()
@@ -6632,11 +6644,35 @@ final class AppFlowUITests: XCTestCase {
     for _ in 0..<16 {
       if let value = readyAction() {
         value.tap()
+        if identifier == "vault.action.scan_request" { completeHomeUnlockIfPresented() }
         return
       }
       app.swipeDown()
     }
     XCTFail("UI action is not available: \(identifier)")
+  }
+
+  private func completeHomeUnlockIfPresented() {
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline {
+      // A renderer-load failure leaves the existing direct scanner action.
+      let scanner = element(identifier: "vault.screen.request_scan")
+      if scanner.exists && !scanner.frame.isEmpty && app.frame.intersects(scanner.frame) { return }
+      let unlock = element(identifier: "vault.home.unlock")
+      if unlock.exists && unlock.isEnabled && unlock.isHittable {
+        XCTAssertEqual(unlock.label, "Unlock Vizor Vault")
+        XCTAssertEqual(unlock.elementType, .button)
+        // XCUI tap synthesizes a touch; drive the actual full-screen slide
+        // gesture rather than assuming it invokes a Semantics-only onTap.
+        let start = unlock.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        let end = unlock.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        XCTAssertTrue(unlock.waitForNonExistence(timeout: 5), "The visible key must leave its locked stage")
+        return
+      }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    }
+    XCTFail("Scan Request showed neither its Home unlock action nor the scanner")
   }
 
   private func uniqueAction(identifier: String) -> XCUIElement? {
@@ -6657,6 +6693,7 @@ final class AppFlowUITests: XCTestCase {
       "Identifier must resolve to at most one visible app-owned role: \(identifier)")
     guard roles.count == 1 else { return nil }
     let role = roles[0]
+    guard role.isEnabled else { return nil }
     // The role and peer must be in the same app-owned native window. Flutter
     // identifier containers and their original controls can be native AX peers.
     let windows = app.windows.allElementsBoundByIndex.filter { window in
@@ -6682,11 +6719,19 @@ final class AppFlowUITests: XCTestCase {
         return NativeButtonPeerPolicy.Facts(frame: .null, exists: false,
           enabled: false, hittable: false, isButton: true)
       }
-      return NativeButtonPeerPolicy.Facts(frame: item.frame, exists: true,
-        enabled: item.isEnabled, hittable: item.isHittable, isButton: item.elementType == .button)
+      let frame = item.frame
+      let enabled = item.isEnabled
+      // XCTest cannot always compute activation points for disabled or clipped
+      // controls. The strict policy already rejects them without a hit probe.
+      let canProbe = enabled && !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+        bounds.contains(frame) && app.frame.contains(frame)
+      return NativeButtonPeerPolicy.Facts(frame: frame, exists: true,
+        enabled: enabled, hittable: canProbe && item.isHittable,
+        isButton: item.elementType == .button)
     }
+    guard visible(role), bounds.contains(role.frame), role.isEnabled else { return nil }
     let anchor = NativeButtonPeerPolicy.Facts(frame: role.frame, exists: role.exists,
-      enabled: role.isEnabled, hittable: role.isHittable, isButton: false)
+      enabled: role.isEnabled, hittable: role.isEnabled && role.isHittable, isButton: false)
     let viewport = app.frame
     let peerIndex = NativeButtonPeerPolicy.index(role: anchor, owner: bounds,
                                                  viewport: viewport, peers: facts)

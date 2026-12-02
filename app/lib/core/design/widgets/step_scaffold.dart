@@ -12,6 +12,7 @@ import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
 import 'balanced_text.dart';
+import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
 import '../theme/vault_icons.dart';
@@ -192,7 +193,7 @@ class StepScaffold extends StatelessWidget {
                                 padding: EdgeInsets.only(top: under),
                                 child: body!,
                               )
-                            : _EdgeFade(
+                            : EdgeFade(
                                 topExtent: under + 12,
                                 bottom: actions.isNotEmpty,
                                 child: SingleChildScrollView(
@@ -255,60 +256,6 @@ class StepScaffold extends StatelessWidget {
       child: VaultIosEdgeBack(enabled: true, onBack: back, child: page),
     );
   }
-}
-
-/// Masks scrolling content beneath the floating bar and above the action dock.
-class _EdgeFade extends StatelessWidget {
-  const _EdgeFade({
-    required this.topExtent,
-    required this.bottom,
-    required this.child,
-  });
-
-  final double topExtent;
-  final bool bottom;
-  final Widget child;
-
-  static double _shown(double t, {required bool deep}) {
-    final weighted = deep ? math.pow(t, 2.2).toDouble() : t;
-    return weighted * weighted * (3 - 2 * weighted);
-  }
-
-  @override
-  Widget build(BuildContext context) => ShaderMask(
-    blendMode: BlendMode.dstIn,
-    shaderCallback: (rect) {
-      const solid = Color(0xFFFFFFFF);
-      final bottomExtent = bottom ? 32.0 : 0.0;
-      if (rect.height <= topExtent + bottomExtent) {
-        return const LinearGradient(colors: [solid, solid]).createShader(rect);
-      }
-      final colors = <Color>[];
-      final stops = <double>[];
-      for (var i = 0; i <= 12; i++) {
-        final t = i / 12;
-        colors.add(solid.withValues(alpha: _shown(t, deep: topExtent > 48)));
-        stops.add(t * topExtent / rect.height);
-      }
-      if (bottom) {
-        for (var i = 0; i <= 12; i++) {
-          final t = i / 12;
-          colors.add(solid.withValues(alpha: _shown(1 - t, deep: false)));
-          stops.add(1 - (1 - t) * bottomExtent / rect.height);
-        }
-      } else {
-        colors.add(solid);
-        stops.add(1);
-      }
-      return LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: colors,
-        stops: stops,
-      ).createShader(rect);
-    },
-    child: child,
-  );
 }
 
 /// Bottom action area, padded for the home indicator.

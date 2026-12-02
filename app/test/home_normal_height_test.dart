@@ -51,7 +51,6 @@ void main() {
                 onAddress: () => addresses++,
                 warning: () {},
                 admittedWithRisk: true,
-                hasNetworkPath: true,
               ),
             ),
           ),
@@ -175,9 +174,18 @@ void main() {
           ),
         );
         await t.pumpAndSettle();
-        final hero = t.getRect(find.byKey(const ValueKey('home-lock-artwork')));
+        final hero = t.getRect(
+          find
+              .byWidgetPredicate(
+                (widget) =>
+                    widget is SizedBox &&
+                    widget.width == 186 &&
+                    widget.height == 286,
+              )
+              .first,
+        );
         final scan = vaultControl(VaultSemanticIds.actionScanRequest);
-        expect(hero.size, const Size(228, 286));
+        expect(hero.size, const Size(186, 286));
         expect(hero.center.dx, closeTo(size.width / 2, .01));
         expect(hero.left, greaterThanOrEqualTo(24));
         expect(hero.right, lessThanOrEqualTo(size.width - 24));

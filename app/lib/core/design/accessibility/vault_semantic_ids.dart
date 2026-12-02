@@ -77,6 +77,7 @@ abstract final class VaultSemanticIds {
   static const receiveAddressQr = 'vault.receive_address.qr';
   static const receiveAddressValue = 'vault.receive_address.value';
   static const homeConnectWallet = 'vault.home.connect_wallet';
+  static const homeUnlock = 'vault.home.unlock';
   static const settingsConnectWallet = 'vault.settings.connect_wallet';
   static const homeDismissIntroduction = 'vault.home.dismiss_introduction';
   static const actionScanRequest = 'vault.action.scan_request';

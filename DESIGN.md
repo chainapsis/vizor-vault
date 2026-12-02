@@ -361,13 +361,42 @@ cleanup run independently of animation.
   in Settings under **Name and picture**. Hidden vaults keep their fixed label
   and have no stored name or profile picture.
 - Home puts the selected vault's picture and name at the top and Settings at
-  the trailing edge. Place **Scan request** below the flat lock and keep
-  **Connect Vizor Wallet** and **My address** in a two-column row. The faint
-  ASCII field is decorative. The first arrival uses the shared flat reveal
-  for the same Home and actions. At 393 × 852 and normal text, both tiles
+  the trailing edge, level with the 40 pt picture. Render the bundled 3D
+  padlock, studio environment and material look in a 186 × 286 pt slot.
+  Place **Scan request** below it and keep **Connect Vizor Wallet** and
+  **My address** in a two-column row. The faint ASCII field is decorative.
+  The first Home turns, swells and lands over 2820 ms, revealing the layout
+  with a soft ring. Consume that arrival only after visible completion;
+  concealment pauses it and native lock or retirement takes priority. At 393 × 852 and normal text, both tiles
   and their labels fit with the connection notice. Keep current event
   guidance. Disabled shortcuts use secondary ink on a sunken surface with at
   least 4.5:1 contrast.
+- Scan first raises the key over 560 ms. Dragging seats it at 60 percent
+  travel or an upward fling of 800 pt/s; cancel and Back return the same
+  lock to rest. The key turns 30 degrees and the shackle rises over 900 ms,
+  with the bundled unlock cue and haptic at their defined times, before
+  existing native scanner admission. This cosmetic interaction grants no
+  signing or custody authority. On short screens or at large text sizes,
+  frame the lock and key together so the hint remains visible. Keep the
+  resting key below the entire viewport, including tall tablets; it enters
+  only when Scan request is activated.
+- Flutter GPU and Impeller draw the scene. Await shader, environment, model
+  and pipeline preparation before mounting it. If that path fails, keep a
+  neutral slot saying **The lock could not be drawn.** in secondary ink and preserve the
+  caller's existing Scan admission. Gyroscope tilt is limited to eight
+  degrees horizontally and five vertically. On iOS it runs only while the
+  owning Flutter scene is portrait; other or unknown orientations reset
+  the tilt, and returning to portrait starts from a fresh sample. Android
+  maps natural-device gyro axes into the owning Activity's current display
+  axes, including portrait on landscape-natural tablets. Cosmetic
+  motion, sensor work
+  and sound stop while Home is covered or inactive. Reduce Motion stops
+  tilt, turns, springs and the ring while retaining the same actions.
+- After the arrival, show the prototype's connection warning. Keep its
+  blocking action slot at 54 pt during first Home, with no strip,
+  hit target or accessibility action until that arrival has visibly completed.
+  Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
+  occupies Scan's place; an admitted warning sits beneath it.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
   on transaction and account QR screens where it identifies what is reviewed

@@ -14,6 +14,9 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let homeRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "HomePresentationEffects") {
+      HomePresentationEffects.register(with: homeRegistrar)
+    }
     let registrar = engineBridge.applicationRegistrar
     let messenger = registrar.messenger()
     let presentationRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "VaultNativeRecovery")
