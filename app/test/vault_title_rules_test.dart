@@ -241,7 +241,9 @@ void main() {
             : 'Protected storage is missing';
         expect(
           find.byWidgetPredicate(
-            (widget) => widget is BalancedText && widget.data == title,
+            (widget) => retirement
+                ? widget is BalancedText && widget.data == title
+                : widget is VaultStatusTitle && widget.title == title,
           ),
           findsOneWidget,
         );

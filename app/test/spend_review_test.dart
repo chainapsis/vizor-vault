@@ -668,7 +668,8 @@ void main() {
     expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
     expect(
       find.byWidgetPredicate(
-        (widget) => widget is ReviewActionAmount && widget.amountZat == 700,
+        (widget) =>
+            widget is CurrentReviewActionAmount && widget.amountZat == 700,
       ),
       findsOneWidget,
     );

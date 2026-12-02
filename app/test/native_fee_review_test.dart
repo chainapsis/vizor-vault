@@ -490,10 +490,10 @@ void main() {
           expect(find.text(ScreenCopy.transactionCount(3)), findsOneWidget);
           expect(find.text(ScreenCopy.networkFee), findsOneWidget);
           expect(find.text(ScreenCopy.intentTotal), findsOneWidget);
-          final headline = find.byType(ReviewActionAmount);
+          final headline = find.byType(CurrentReviewActionAmount);
           expect(headline, findsOneWidget);
           expect(
-            tester.widget<ReviewActionAmount>(headline).amountZat,
+            tester.widget<CurrentReviewActionAmount>(headline).amountZat,
             round.paymentOutputZat,
           );
           final cards = tester

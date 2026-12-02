@@ -42,6 +42,21 @@ Future<void> confirmPreparationChecks(WidgetTester tester) async {
   fail('Preparation confirmations did not stabilize within the bounded taps');
 }
 
+/// Uses the enabled checklist action and waits for its three public checks.
+Future<void> checkPhoneThroughPreparation(WidgetTester tester) async {
+  await confirmPreparationChecks(tester);
+  final action = vaultControl(VaultSemanticIds.setupCheckProtection);
+  await Scrollable.ensureVisible(tester.element(action), alignment: .5);
+  await tester.pumpAndSettle();
+  expect(action.hitTestable(), findsOneWidget);
+  await tester.tap(action);
+  await tester.pump();
+  for (var category = 0; category < 3; category++) {
+    await tester.pump(const Duration(milliseconds: 420));
+  }
+  await tester.pumpAndSettle();
+}
+
 /// Finds the widget that owns a stable app semantic identifier.
 ///
 /// Visible-copy assertions stay separate from control lookup so wording can be

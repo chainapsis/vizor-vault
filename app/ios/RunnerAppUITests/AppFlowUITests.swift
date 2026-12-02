@@ -1665,7 +1665,7 @@ final class AppFlowUITests: XCTestCase {
     if ProcessInfo.processInfo.environment["VAULT_SIGNING_UI_SAPLING_CYCLE"] == "1" {
       tap(identifier: "vault.action.scan_request")
       allowCameraIfPrompted()
-      waitForScreen(identifier: "vault.screen.review", expectedText: "Migration")
+      waitForScreen(identifier: "vault.screen.review", expectedText: "Move to Ironwood")
       tap(identifier: "vault.review.transaction_details")
       reveal("2 notes · Sapling")
       reveal("Ironwood")
@@ -2719,7 +2719,7 @@ final class AppFlowUITests: XCTestCase {
 
     let own = scenario == "sapling-own-ironwood"
     waitForScreen(identifier: "vault.screen.review",
-                  expectedText: own ? "Migration" : "Review payment")
+                  expectedText: own ? "Move to Ironwood" : "Review payment")
     let request = try XCTUnwrap(JSONSerialization.jsonObject(
       with: Data(contentsOf: root.appendingPathComponent("request.json"))) as? [String: Any])
     let expected = try XCTUnwrap(request["expectedReview"] as? [String: Any])
@@ -4800,9 +4800,9 @@ final class AppFlowUITests: XCTestCase {
     DarwinSignal.post("com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture")
     wait(for: [filled.expectation], timeout: 10)
     tap(identifier: "vault.native.passphrase.open")
-    authenticate("Allow")
     wait("Hidden vault opened.")
-    wait("Close hidden vault")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    wait(identifier: "vault.screen.settings")
     tap(identifier: "vault.action.back")
     waitForPassphraseHome()
 
@@ -4810,7 +4810,12 @@ final class AppFlowUITests: XCTestCase {
     tapAccountExportButton()
     XCTAssertTrue((1...6).contains(captureAccountQrFrames(attachmentPrefix: "viewing-only-hidden")))
     XCUIDevice.shared.press(.home)
+    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
+                  app.state == .runningBackgroundSuspended)
     app.activate()
+    wait("Enter a vault’s PIN")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    enterFlowMotionPIN("123456")
     waitForLockedHome()
     XCTAssertFalse(element("To your wallet app").exists)
     XCTAssertFalse(element("Hidden vault (Account\u{00A0}0)").exists)
@@ -4852,20 +4857,13 @@ final class AppFlowUITests: XCTestCase {
     DarwinSignal.post(fill)
     wait(for: [filled.expectation], timeout: 10)
     tap(identifier: "vault.native.passphrase.open")
-    authenticate("Deny")
-    wait("Try passcode again")
-    recordDesignScreen("passphrase-overlay-retry.png")
-    capturePassphraseEvidence("denied")
-
-    tap(identifier: "vault.native.passphrase.open")
-    authenticate("Allow")
     wait("Hidden vault opened.")
-    wait("Close hidden vault")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    wait(identifier: "vault.screen.settings")
     capturePassphraseEvidence("opened")
 
     tap(identifier: "vault.action.back")
-    tap(identifier: "vault.action.back")
-    wait("Hidden vault (Account\u{00A0}0)")
+    waitForPassphraseHome()
     tap(identifier: "vault.home.connect_wallet")
     tapAccountExportButton()
     let accountQrFrames = captureAccountQrFrames(attachmentPrefix: "passphrase-account")
@@ -4881,7 +4879,8 @@ final class AppFlowUITests: XCTestCase {
     try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("firstReview")
     slideToApprove(identifier: "vault.review.approve")
-    authenticate("Deny")
+    prepareSelectedWalletPIN(expectedPrompt: 1)
+    tap(identifier: "native.wallet.pin.back")
     wait("Signing stopped. Scan a new request when you are ready.")
     XCTAssertFalse(element("Step 2 of 2").exists)
     capturePassphraseEvidence("signingDenied")
@@ -4892,7 +4891,7 @@ final class AppFlowUITests: XCTestCase {
     try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("secondReview")
     slideToApprove(identifier: "vault.review.approve")
-    authenticate("Allow")
+    enterSelectedWalletPIN(expectedPrompt: 2)
     waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
     capturePassphraseEvidence("signed")
     let responseQrFrames = captureExpandedResponse(profile: "passphrase-hidden")
@@ -4900,11 +4899,14 @@ final class AppFlowUITests: XCTestCase {
     waitForPassphraseHome()
 
     openSettings()
-    tap(identifier: "vault.passphrase.close")
+    tap(identifier: "vault.passphrase.entry")
+    wait("Close now")
+    let close = element("Close now")
+    XCTAssertTrue(close.isHittable && close.isEnabled)
+    close.tap()
     wait("Hidden vault closed.")
     wait("Open hidden vault")
     capturePassphraseEvidence("closed")
-    tap(identifier: "vault.action.back")
     tap(identifier: "vault.action.back")
     waitForLockedHome()
     XCTAssertFalse(element("Hidden vault (Account\u{00A0}0)").exists)
@@ -4920,7 +4922,7 @@ final class AppFlowUITests: XCTestCase {
       "viewportPoints": ["width": Double(app.frame.width), "height": Double(app.frame.height)],
       "cases": [
         "mismatchBeforeAuthentication", "nativeFieldPublicFixtureInjection",
-        "credentialDenialAndRetry", "selectedAccountQr", "firstReviewWithoutKeyAccess",
+        "openWithoutAuthentication", "selectedAccountQr", "firstReviewWithoutKeyAccess",
         "deniedSigningWithoutResponse", "secondReviewWithoutKeyAccess",
         "freshProtectedSigningRead", "signedResponseQr", "freshCorrelationClose",
         "baseWarmReturn",
@@ -5855,7 +5857,28 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func restorePublicFixtureForPassphraseTest() {
-    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    let identifier = "vault.screen.welcome"
+    wait(identifier: identifier)
+    let screen = element(identifier: identifier)
+    XCTAssertTrue(screen.isEnabled)
+    let windows = app.windows.allElementsBoundByIndex.filter { window in
+      window.exists && window.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier == %@", identifier)).count == 1
+    }
+    XCTAssertEqual(windows.count, 1)
+    guard let window = windows.first else { return }
+    let titles = window.staticTexts.matching(NSPredicate(format: "label == %@", "Vizor Vault"))
+      .allElementsBoundByIndex.filter { title in
+        let frame = title.frame
+        return title.exists && !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+          screen.frame.contains(frame) && window.frame.contains(frame) && app.frame.contains(frame)
+      }
+    XCTAssertEqual(titles.count, 1, "Welcome needs one visible title in its owned window")
+    guard let restore = resolvedAction(identifier: "vault.setup.restore", ownerScreen: identifier,
+                                       requireButton: true) else {
+      XCTFail("The active Welcome screen needs its actionable Restore button"); return
+    }
+    XCTAssertEqual(restore.label, "Restore from secret passphrase")
     restoreFixture()
   }
 
@@ -6312,7 +6335,7 @@ final class AppFlowUITests: XCTestCase {
     if identifier == "vault.screen.review" { attachFirstScanProbe(reviewVisible: true) }
     let screen = element(identifier: identifier)
     if identifier == "vault.screen.review",
-       ["Review payment", "Review one-time payment", "Sign vote", "Shield funds", "Move to Ironwood", "Migration"].contains(expectedText) {
+       ["Review payment", "Review one-time payment", "Sign vote", "Shield funds", "Move to Ironwood"].contains(expectedText) {
       // Flutter may expose this static heading as a peer of the screen body
       // and give it no native hit point. Check the copy's window and visible
       // frame, then prove that the approval action belongs to the live review.
