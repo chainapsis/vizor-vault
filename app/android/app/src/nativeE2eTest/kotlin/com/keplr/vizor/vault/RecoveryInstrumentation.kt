@@ -2012,7 +2012,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
             val reviewTitle = when {
                 voting -> "Sign vote"
-                fixture.case == "base-owned-sapling-ironwood" -> "Migration"
+                fixture.case == "base-owned-sapling-ironwood" -> "Move to Ironwood"
                 fixture.case in setOf(
                     "base-owned-transparent-two-round",
                     "nfkd-hidden-owned-transparent-two-round",

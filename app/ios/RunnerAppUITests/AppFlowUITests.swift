@@ -1665,7 +1665,7 @@ final class AppFlowUITests: XCTestCase {
     if ProcessInfo.processInfo.environment["VAULT_SIGNING_UI_SAPLING_CYCLE"] == "1" {
       tap(identifier: "vault.action.scan_request")
       allowCameraIfPrompted()
-      waitForScreen(identifier: "vault.screen.review", expectedText: "Migration")
+      waitForScreen(identifier: "vault.screen.review", expectedText: "Move to Ironwood")
       tap(identifier: "vault.review.transaction_details")
       reveal("2 notes · Sapling")
       reveal("Ironwood")
@@ -2719,7 +2719,7 @@ final class AppFlowUITests: XCTestCase {
 
     let own = scenario == "sapling-own-ironwood"
     waitForScreen(identifier: "vault.screen.review",
-                  expectedText: own ? "Migration" : "Review payment")
+                  expectedText: own ? "Move to Ironwood" : "Review payment")
     let request = try XCTUnwrap(JSONSerialization.jsonObject(
       with: Data(contentsOf: root.appendingPathComponent("request.json"))) as? [String: Any])
     let expected = try XCTUnwrap(request["expectedReview"] as? [String: Any])
@@ -6328,7 +6328,7 @@ final class AppFlowUITests: XCTestCase {
     if identifier == "vault.screen.review" { attachFirstScanProbe(reviewVisible: true) }
     let screen = element(identifier: identifier)
     if identifier == "vault.screen.review",
-       ["Review payment", "Review one-time payment", "Sign vote", "Shield funds", "Move to Ironwood", "Migration"].contains(expectedText) {
+       ["Review payment", "Review one-time payment", "Sign vote", "Shield funds", "Move to Ironwood"].contains(expectedText) {
       // Flutter may expose this static heading as a peer of the screen body
       // and give it no native hit point. Check the copy's window and visible
       // frame, then prove that the approval action belongs to the live review.
