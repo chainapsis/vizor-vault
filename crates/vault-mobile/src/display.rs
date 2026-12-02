@@ -409,12 +409,11 @@ fn bounded_output_with_limit(
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
-    use vault_core::signing_round_capacity_fixture::{
+    use vault_store::signing_round_capacity_fixture::{
         SigningRoundCapacityShape, signing_round_capacity_fixture,
     };
-    use vault_core::{
-        native_vault::{VaultDraft, WORD_COUNT},
-        passphrase::NativePassphrase,
+    use vault_store::{
+        native_vault::VaultDraft, native_vault::WORD_COUNT, passphrase::NativePassphrase,
     };
 
     const ACCOUNT: &[u8] = include_bytes!("../../../fixtures/native-vault/account-export.cbor");

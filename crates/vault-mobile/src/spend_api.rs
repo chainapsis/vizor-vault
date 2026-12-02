@@ -8,16 +8,13 @@ use std::io::{self, Write};
 #[cfg(test)]
 use vault_core::spend::SpendPolicy;
 use vault_core::{
-    native_operation::{
-        SigningRoundMemberChangeIndexReview, SigningRoundPoolReview,
-        SigningRoundVerifiedIntermediate,
-    },
-    spend::{
-        ActionCount, AddressKind, InputAuthorization, OpaqueZeroOutputCount, OutputRole,
-        PoolBalance, ReceiverKind, ReviewPool, SignatureLocation, SpendMemoKind, SpendReview,
-        SpendScope,
-    },
-    transparent_inputs::{ReviewedTransparentInput, TransparentInputScope},
+    signing_round_verification::SigningRoundMemberChangeIndexReview,
+    signing_round_verification::SigningRoundPoolReview,
+    signing_round_verification::SigningRoundVerifiedIntermediate, spend::ActionCount,
+    spend::AddressKind, spend::InputAuthorization, spend::OpaqueZeroOutputCount, spend::OutputRole,
+    spend::PoolBalance, spend::ReceiverKind, spend::ReviewPool, spend::SignatureLocation,
+    spend::SpendMemoKind, spend::SpendReview, spend::SpendScope,
+    transparent_inputs::ReviewedTransparentInput, transparent_inputs::TransparentInputScope,
 };
 
 const MAX_REVIEW_JSON_BYTES: usize = 128 * 1024;
@@ -1487,9 +1484,9 @@ fn strict_round_review_json(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_core::native_vault::{VaultDraft, WORD_COUNT};
     use vault_protocol::{Message, ReviewHash};
-    fn vault_material() -> vault_core::native_vault::VaultMaterial {
+    use vault_store::native_vault::{VaultDraft, WORD_COUNT};
+    fn vault_material() -> vault_store::native_vault::VaultMaterial {
         let mut words = [0; WORD_COUNT];
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(&words, NetworkId::Mainnet).unwrap();

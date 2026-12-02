@@ -13,11 +13,9 @@ use sapling::{Node, Note, Rseed, value::NoteValue, zip32::DiversifiableFullViewi
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
-use vault_core::{
-    native_vault::VaultDraft,
-    spend::{SpendError, SpendPolicy},
-};
+use vault_core::{spend::SpendError, spend::SpendPolicy};
 use vault_protocol::{NetworkId, RequestId, SigningRequest};
+use vault_store::native_vault::VaultDraft;
 use vault_test_host::fixture::{
     SYNTHETIC_VAULT_SEED, signer_view_bytes, synthetic_nu6_3_target_height,
 };
@@ -636,8 +634,8 @@ fn sapling_outputs_require_complete_commitment_and_ciphertext_facts() {
 
 #[test]
 fn scoped_key_field_has_exact_cost_and_cannot_accompany_non_sapling_signatures() {
-    let fixture = vault_core::signing_round_capacity_fixture::signing_round_capacity_fixture(
-        vault_core::signing_round_capacity_fixture::SigningRoundCapacityShape::LowIndices,
+    let fixture = vault_store::signing_round_capacity_fixture::signing_round_capacity_fixture(
+        vault_store::signing_round_capacity_fixture::SigningRoundCapacityShape::LowIndices,
     );
     let original = fixture.response.encode_sensitive().unwrap();
     assert_eq!(original[0], 0xa9); // Current nine-field response map.
@@ -739,7 +737,7 @@ fn payment_destinations_keep_sapling_change_and_zero_padding_owned() {
 #[test]
 fn canonical_native_entry_refuses_direct_tex_and_external_sapling() {
     use vault_core::{
-        native_operation::NativeSigningRoundLimits,
+        signing_round_verification::SigningRoundLimits,
         signing_round_verification::SigningRoundPrepareError,
     };
     use vault_protocol::{
@@ -794,7 +792,7 @@ fn canonical_native_entry_refuses_direct_tex_and_external_sapling() {
                 let result = identity.prepare_signing_round_zero(
                     SpendPolicy::provisional(network),
                     request,
-                    NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                    SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
                 );
                 assert_eq!(result.err().unwrap(), expected);
             }
@@ -954,7 +952,7 @@ fn sapling_user_address_must_be_canonical_and_match_the_actual_receiver() {
 #[test]
 fn native_round_projects_and_signs_exact_scoped_responses_before_key_application() {
     use vault_core::{
-        native_operation::NativeSigningRoundLimits, signing_account::SigningAccountContext,
+        signing_account::SigningAccountContext, signing_round_verification::SigningRoundLimits,
         signing_round_verification::prepare_round_zero,
     };
     use vault_protocol::{
@@ -1033,7 +1031,7 @@ fn native_round_projects_and_signs_exact_scoped_responses_before_key_application
             )
             .unwrap();
             let limits =
-                NativeSigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 40)
+                SigningRoundLimits::new(40, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 40)
                     .unwrap();
             let prepared = identity
                 .prepare_signing_round_zero(

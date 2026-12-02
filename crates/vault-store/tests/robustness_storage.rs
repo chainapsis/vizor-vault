@@ -1,6 +1,6 @@
 #![cfg(feature = "native-vault")]
 use proptest::prelude::*;
-use vault_core::multi_wallet::{
+use vault_store::multi_wallet::{
     AttemptBudget, AttemptKind, Clock, DOCUMENT_BYTES, FAILURE_DECAY_MS, MultiWalletError,
     ROOT_RECORD_BYTES, RootRecord, VaultDocument,
 };
@@ -22,14 +22,14 @@ fn clock(ms: u64) -> Clock {
 
 fn occupied_fixture() -> &'static (RootRecord, Vec<u8>) {
     static STORE: std::sync::LazyLock<(RootRecord, Vec<u8>)> = std::sync::LazyLock::new(|| {
-        use vault_core::multi_wallet::{Passcode, WalletPlaintext};
+        use vault_store::multi_wallet::{Passcode, WalletPlaintext};
         let root = root();
         let mut document = VaultDocument::empty(&root).unwrap();
         let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
         for (i, digits) in [b"012345", b"543210"].iter().enumerate() {
             let mut indices = [0; 24];
             indices[23] = 102; // Existing public entropy-zero BIP39 vector, never displayed.
-            let material = vault_core::native_vault::VaultDraft::restore(&indices)
+            let material = vault_store::native_vault::VaultDraft::restore(&indices)
                 .unwrap()
                 .complete_restore()
                 .unwrap();

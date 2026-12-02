@@ -78,4 +78,3 @@ pub(super) fn sign_prepared(
         .finish();
     Ok((signed, signatures))
 }
-

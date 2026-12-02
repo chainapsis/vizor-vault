@@ -193,7 +193,6 @@ impl ValidatedSigningMember {
             Self::VotingDelegation(value) => value.invalidate_review_hash_for_test(),
         }
     }
-
 }
 
 #[derive(Clone, Copy)]

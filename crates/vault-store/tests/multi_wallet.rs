@@ -1,6 +1,6 @@
 #![cfg(feature = "native-vault")]
 
-use vault_core::multi_wallet::{
+use vault_store::multi_wallet::{
     AttemptBudget, AttemptKind, Clock, MultiWalletError, Passcode, RootRecord, VaultDocument,
     WalletPlaintext,
 };
@@ -18,7 +18,7 @@ fn pin(value: &[u8]) -> Passcode {
 fn wallet() -> WalletPlaintext {
     let mut words = [0; 24];
     words[23] = 102;
-    let material = vault_core::native_vault::VaultDraft::restore(&words)
+    let material = vault_store::native_vault::VaultDraft::restore(&words)
         .unwrap()
         .complete_restore()
         .unwrap();
@@ -30,7 +30,7 @@ fn reserve(
     root: &RootRecord,
     kind: AttemptKind,
     ms: u64,
-) -> vault_core::multi_wallet::Attempt {
+) -> vault_store::multi_wallet::Attempt {
     let reservation = budget.begin(kind, clock(ms), root).unwrap();
     let persisted = reservation.checkpoint().to_vec(); // Test-only in-memory persistence acknowledgement.
     budget
@@ -239,7 +239,7 @@ fn duplicate_passcode_is_rejected_and_reservation_cannot_be_reused() {
 
 #[test]
 fn startup_after_deletion_depends_only_on_remaining_occupancy() {
-    use vault_core::multi_wallet::StartupScreen;
+    use vault_store::multi_wallet::StartupScreen;
     let root = RootRecord::generate().unwrap();
     let mut doc = VaultDocument::empty(&root).unwrap();
     let mut budget = AttemptBudget::fresh(root.store_id(), clock(0));
@@ -270,7 +270,7 @@ fn startup_after_deletion_depends_only_on_remaining_occupancy() {
 
 #[test]
 fn a_zero_occupancy_startup_hint_does_not_authenticate_the_document() {
-    use vault_core::multi_wallet::StartupScreen;
+    use vault_store::multi_wallet::StartupScreen;
     let root = RootRecord::generate().unwrap();
     let document = VaultDocument::empty(&root).unwrap();
     let mut sealed = document.seal(&root).unwrap();

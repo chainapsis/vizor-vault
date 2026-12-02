@@ -299,4 +299,3 @@ pub(crate) fn shielded_action_signature(
         signature,
     })
 }
-

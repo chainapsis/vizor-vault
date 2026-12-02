@@ -261,7 +261,7 @@ proptest! {
             let prepared = prepare_round_zero(&context, policy, new_round.clone(), limits()).unwrap();
             // Exercise the production native round owner with the public entropy-zero fixture.
             let mut words=[0u16;24]; words[23]=102;
-            let material=vault_core::native_vault::VaultDraft::restore_for_network(&words,context.account_export().network).unwrap().complete_restore().unwrap();
+            let material=vault_store::native_vault::VaultDraft::restore_for_network(&words,context.account_export().network).unwrap().complete_restore().unwrap();
             let identity=material.process_viewing_identity().unwrap();
             let native=identity.prepare_signing_round_zero(policy,new_round.clone(),limits()).unwrap();
             let observed=native.review().binding();

@@ -6,14 +6,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use vault_core::{
-    native_vault::{VaultDraft, VaultMaterial},
-    signing_account::SigningAccountContext,
-    spend::SpendPolicy,
-};
+use vault_core::{signing_account::SigningAccountContext, spend::SpendPolicy};
 use vault_protocol::{
     AccountExport, Message, NetworkId, UrMessageType, signing_round::SigningRoundRequest,
 };
+use vault_store::{native_vault::VaultDraft, native_vault::VaultMaterial};
 const GOVERNANCE_BIP39: &str = "fixtures/governance-bip39-v1";
 const GOVERNANCE_RAW: &str = "fixtures/governance-v3";
 fn main() -> Result<()> {

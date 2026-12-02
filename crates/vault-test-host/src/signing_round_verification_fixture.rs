@@ -21,15 +21,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::{
-    native_operation::{
-        CompletedSigningRound, ComputedSigningPrefix, NativeSigningRoundLimits,
-        PreparedSigningRound, SigningRoundReview,
-    },
-    native_vault::{VaultDraft, VaultMaterial, VaultProcessViewingIdentity},
-    passphrase::NativePassphrase,
-    signing_account::SigningAccountContext,
-    signing_round_verification::{self as custody_rounds},
-    spend::{ReviewPool, SpendPolicy, SpendReview},
+    signing_account::SigningAccountContext, signing_round_verification as custody_rounds,
+    signing_round_verification::SigningRoundLimits, signing_round_verification::SigningRoundReview,
+    spend::ReviewPool, spend::SpendPolicy, spend::SpendReview,
     transparent_inputs::validate_transparent_inputs,
 };
 use vault_protocol::{
@@ -42,6 +36,11 @@ use vault_protocol::{
     signing_round::{
         AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
     },
+};
+use vault_store::{
+    native_operation::CompletedSigningRound, native_operation::ComputedSigningPrefix,
+    native_operation::PreparedSigningRound, native_vault::VaultDraft, native_vault::VaultMaterial,
+    native_vault::VaultProcessViewingIdentity, passphrase::NativePassphrase,
 };
 
 use crate::{
@@ -914,8 +913,8 @@ fn round_request(
     }
 }
 
-fn limits() -> NativeSigningRoundLimits {
-    NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64)
+fn limits() -> SigningRoundLimits {
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64)
         .expect("nonzero limits")
 }
 

@@ -653,7 +653,7 @@ pub(crate) fn reset_network_for_test() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_core::native_vault::{VaultDraft, WORD_COUNT};
+    use vault_store::native_vault::{VaultDraft, WORD_COUNT};
 
     fn payload(network: NetworkId) -> Zeroizing<[u8; PAYLOAD_BYTES]> {
         let mut words = Zeroizing::new([0; WORD_COUNT]);

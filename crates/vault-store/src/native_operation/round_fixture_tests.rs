@@ -13,9 +13,11 @@ use vault_protocol::{
 };
 
 use crate::{
-    native_vault::{VaultDraft, VaultMaterial, process_viewing_identity_from_raw_seed_for_test},
-    spend::{ReviewPool, SpendPolicy, bundle_sign_observer, reset_bundle_sign_observer},
+    native_vault::VaultDraft, native_vault::VaultMaterial,
+    native_vault::process_viewing_identity_from_raw_seed_for_test, spend::bundle_sign_observer,
+    spend::reset_bundle_sign_observer,
 };
+use vault_core::{spend::ReviewPool, spend::SpendPolicy};
 
 #[test]
 fn shielded_complete_zero_display_fact_preserves_legacy_round_binding() {
@@ -110,8 +112,8 @@ fn public_vault(network: NetworkId) -> VaultMaterial {
     draft.complete_restore().unwrap()
 }
 
-fn limits() -> NativeSigningRoundLimits {
-    NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+fn limits() -> SigningRoundLimits {
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
 }
 
 fn pool(

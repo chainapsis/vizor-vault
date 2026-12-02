@@ -1,7 +1,7 @@
 //! Native Rust selection and one-use wallet-setup admission boundary.
 
 use super::*;
-use vault_core::multi_wallet::{
+use vault_store::multi_wallet::{
     Attempt, CommittedDocument, CredentialMethod, MultiWalletError, Passcode, PasscodeChange,
     PendingWrite, RootRecord, SelectedWallet, UnlockedWallet, VaultDocument, WalletPlaintext,
     WalletSelection,
@@ -843,7 +843,7 @@ impl WalletRead {
     }
     pub fn with_material<T>(
         &self,
-        body: impl FnOnce(&vault_core::native_vault::VaultMaterial) -> T,
+        body: impl FnOnce(&vault_store::native_vault::VaultMaterial) -> T,
     ) -> Result<T, MultiWalletError> {
         if !self.is_current() {
             return Err(MultiWalletError::StaleSelection);
@@ -883,7 +883,7 @@ pub(crate) fn revoke_action_epoch_for_test() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_core::multi_wallet::{AttemptBudget, AttemptKind, Clock, RootRecord};
+    use vault_store::multi_wallet::{AttemptBudget, AttemptKind, Clock, RootRecord};
 
     fn clock(ms: u64) -> Clock {
         Clock {
@@ -913,7 +913,7 @@ mod tests {
         for (i, value) in [b"123456", b"234567"].into_iter().enumerate() {
             let mut words = [0; 24];
             words[23] = 102;
-            let material = vault_core::native_vault::VaultDraft::restore(&words)
+            let material = vault_store::native_vault::VaultDraft::restore(&words)
                 .unwrap()
                 .complete_restore()
                 .unwrap();

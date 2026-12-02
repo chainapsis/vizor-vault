@@ -1,8 +1,8 @@
 //! Measures public constructor fixtures without signing or baseline test execution.
-use vault_core::signing_round_capacity_fixture::{
+use vault_protocol::UrFragmentEncoder;
+use vault_store::signing_round_capacity_fixture::{
     SigningRoundCapacityShape, signing_round_capacity_fixture,
 };
-use vault_protocol::UrFragmentEncoder;
 fn main() -> anyhow::Result<()> {
     let mut results = Vec::new();
     for shape in [

@@ -24,16 +24,9 @@ pub mod spend;
 pub mod transparent_inputs;
 pub mod verified_facts;
 
-#[cfg(feature = "native-vault")]
-pub mod multi_wallet;
-#[cfg(feature = "native-vault")]
-pub mod wallet_start;
-
 mod verified_graph;
 
 mod signing_member;
-#[cfg(feature = "test-authorization")]
-pub mod signing_round_capacity_fixture;
 pub mod signing_round_verification;
 
 #[cfg(any(test, feature = "native-vault"))]
@@ -131,15 +124,6 @@ impl From<NetworkId> for ReviewNetwork {
         }
     }
 }
-
-#[cfg(feature = "native-vault")]
-pub mod native_operation;
-
-#[cfg(feature = "native-vault")]
-pub mod passphrase;
-
-#[cfg(feature = "native-vault")]
-pub mod native_vault;
 
 #[derive(Clone)]
 pub struct AccountContext {
@@ -269,8 +253,6 @@ impl AccountContext {
             .address_at(zip32::DiversifierIndex::from(index), Scope::External);
         orchard_only_address(self.network, &receiver)
     }
-
-
 }
 
 #[derive(Deserialize)]

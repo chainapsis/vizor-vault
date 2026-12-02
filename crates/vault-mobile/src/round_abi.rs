@@ -9,8 +9,8 @@ use std::{
 use std::cell::Cell;
 
 use vault_core::{
-    native_operation::NativeSigningRoundLimits,
-    spend::{PROVISIONAL_MAX_REVIEW_CBOR_BYTES, PROVISIONAL_MAX_REVIEW_ITEMS},
+    signing_round_verification::SigningRoundLimits, spend::PROVISIONAL_MAX_REVIEW_CBOR_BYTES,
+    spend::PROVISIONAL_MAX_REVIEW_ITEMS,
 };
 use vault_protocol::{
     MAX_ENVELOPE_BYTES, MAX_PCZT_BYTES, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES,
@@ -63,9 +63,9 @@ fn closed_round_review_bytes(facts: usize) -> Option<usize> {
     Some(closed_round_member_review_bytes()?.max(closed_round_aggregate_review_bytes(facts)?))
 }
 
-pub(super) fn closed_round_limits() -> Result<NativeSigningRoundLimits, VaultNativeStatus> {
+pub(super) fn closed_round_limits() -> Result<SigningRoundLimits, VaultNativeStatus> {
     let facts = closed_round_facts().ok_or(VaultNativeStatus::Internal)?;
-    NativeSigningRoundLimits::new(
+    SigningRoundLimits::new(
         CLOSED_ROUND_MEMBERS,
         facts,
         CLOSED_ROUND_SIGNATURES,
@@ -739,7 +739,7 @@ pub unsafe extern "C" fn vault_custody_round_finish(
     let _network_entry = crate::network_api::entry();
     catch_result(
         || {
-            if protected_record.is_null() || len != vault_core::native_vault::PAYLOAD_BYTES {
+            if protected_record.is_null() || len != vault_store::native_vault::PAYLOAD_BYTES {
                 return VaultRoundResponseResult::error(VaultNativeStatus::InvalidInput);
             }
             // SAFETY: Exact bounds were checked, and the caller contract keeps
@@ -1644,12 +1644,12 @@ mod tests {
             vault_custody_round_finish(
                 approved.lease,
                 std::ptr::null(),
-                vault_core::native_vault::PAYLOAD_BYTES,
+                vault_store::native_vault::PAYLOAD_BYTES,
             )
         };
         assert_eq!(null_record.status, VaultNativeStatus::InvalidInput);
         assert_eq!(null_record.remaining_ms, 0);
-        let oversized = [0u8; vault_core::native_vault::PAYLOAD_BYTES + 1];
+        let oversized = [0u8; vault_store::native_vault::PAYLOAD_BYTES + 1];
         let long_record = unsafe {
             vault_custody_round_finish(approved.lease, oversized.as_ptr(), oversized.len())
         };

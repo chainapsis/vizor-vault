@@ -13,15 +13,15 @@ use zcash_protocol::consensus::Parameters as _;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    FullViewingKey, NetworkId,
-    native_operation::{
-        CompletedSigningRound, ComputedSigningPrefix, NativeSigningRoundLimits,
-        NativeSigningRoundOperation, PreparedSigningRound, SigningRoundFinishError,
-        SigningRoundPrepareError,
-    },
-    signing_account::SigningAccountContext,
-    spend::SaplingKeyScope,
-    transparent_inputs::{TransparentAccountContext, TransparentChildId},
+    FullViewingKey, native_operation::CompletedSigningRound,
+    native_operation::ComputedSigningPrefix, native_operation::NativeSigningRoundOperation,
+    native_operation::PreparedSigningRound, native_operation::SigningRoundFinishError,
+    native_operation::SigningRoundLimits, native_operation::SigningRoundPrepareError,
+    transparent_inputs::TransparentChildId,
+};
+use vault_core::{
+    NetworkId, signing_account::SigningAccountContext, spend::SaplingKeyScope,
+    transparent_inputs::TransparentAccountContext,
 };
 
 mod backup_quiz;
@@ -473,7 +473,7 @@ impl VaultProcessViewingIdentity {
         &self,
         policy: crate::spend::SpendPolicy,
         request: vault_protocol::signing_round::SigningRoundRequest,
-        limits: NativeSigningRoundLimits,
+        limits: SigningRoundLimits,
     ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
         crate::native_operation::prepare_signing_round_zero(self, policy, request, limits)
     }
@@ -488,7 +488,7 @@ impl VaultProcessViewingIdentity {
         policy: crate::spend::SpendPolicy,
         request: vault_protocol::signing_round::SigningRoundRequest,
         prior: std::sync::Arc<ComputedSigningPrefix>,
-        limits: NativeSigningRoundLimits,
+        limits: SigningRoundLimits,
     ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
         crate::native_operation::prepare_signing_round_continuation(
             self, policy, request, prior, limits,
@@ -1040,7 +1040,7 @@ mod tests {
 
     #[test]
     fn prepared_operation_signs_owned_sapling_without_inserting_proof_keys() {
-        use crate::spend::{self, ReviewPool, SpendPolicy, SpendScope};
+        use vault_core::{spend, spend::ReviewPool, spend::SpendPolicy, spend::SpendScope};
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/sapling-owned-migration");
         for (network, label) in [
@@ -1573,7 +1573,10 @@ mod tests {
 
     #[test]
     fn viewing_address_checks_preserve_rotation_foreign_and_malformed_results() {
-        use crate::address_check::{AddressCheckError, AddressVerdict, verify_address};
+        use vault_core::{
+            address_check::AddressCheckError, address_check::AddressVerdict,
+            address_check::verify_address,
+        };
         let vault = confirmed(&synthetic_words());
         let account = vault.into_review_context().unwrap();
         let vectors: serde_json::Value = serde_json::from_slice(include_bytes!(

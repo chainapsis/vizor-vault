@@ -6,7 +6,6 @@ pub(crate) struct TransparentChildId {
     pub(crate) pubkey: [u8; 33],
 }
 
-
 impl TransparentAccountContext {
     /// Verifies that this retained public context belongs to the freshly
     /// selected O+T account before any member in a group is signed.
@@ -169,4 +168,3 @@ pub(crate) fn sign_transparent_inputs_prepared(
     }
     Ok(signatures)
 }
-

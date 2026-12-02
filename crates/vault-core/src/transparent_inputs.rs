@@ -90,8 +90,6 @@ impl TransparentAccountContext {
     pub fn serialized_account_pubkey(&self) -> [u8; 65] {
         fixed_account_pubkey_encoding(self.account_pubkey.serialize())
     }
-
-
 }
 
 /// Supported BIP-44 transparent address scopes.

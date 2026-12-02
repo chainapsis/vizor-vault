@@ -13,17 +13,14 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use vault_core::{
-    native_operation::NativeSigningRoundLimits,
-    native_vault::{VaultDraft, VaultMaterial},
-    spend::SpendPolicy,
-};
+use vault_core::{signing_round_verification::SigningRoundLimits, spend::SpendPolicy};
 use vault_protocol::{
     Message, NetworkId, ReviewHash, SigningResponse, UrMessageType, encode_ur_fragments,
     signing_round::{
         AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
     },
 };
+use vault_store::{native_vault::VaultDraft, native_vault::VaultMaterial};
 use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_protocol::consensus::Network;
 
@@ -260,8 +257,8 @@ fn public_vault(network: NetworkId) -> Result<VaultMaterial> {
         .map_err(|_| anyhow::anyhow!("confirm public BIP39 fixture"))
 }
 
-fn round_limits() -> Result<NativeSigningRoundLimits> {
-    NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64)
+fn round_limits() -> Result<SigningRoundLimits> {
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64)
         .map_err(|error| anyhow::anyhow!("construct fixture limits: {error:?}"))
 }
 

@@ -4,9 +4,6 @@ use fixture_tests::{
     install_empty_hidden_selection, install_nfkd_hidden_selection, nfkd_hidden_request,
     nonfinal_first_round, retained_round_fixture,
 };
-use vault_core::signing_round_capacity_fixture::{
-    SigningRoundCapacityShape, signing_round_capacity_fixture,
-};
 use vault_protocol::{
     PoolId, RequestId, ReviewHash, SigningRequest, UrFragmentEncoder,
     logical_manifest::{
@@ -15,12 +12,15 @@ use vault_protocol::{
     },
     signing_round::SigningRoundRequestChild,
 };
+use vault_store::signing_round_capacity_fixture::{
+    SigningRoundCapacityShape, signing_round_capacity_fixture,
+};
 use vault_test_host::round_tex_fixture::{
     OwnedLinkedFixtureBuild, build_owned_round_tex_fixture_for_seed_and_network,
 };
 
-fn limits() -> NativeSigningRoundLimits {
-    NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+fn limits() -> SigningRoundLimits {
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
 }
 
 fn age_neutral_round_metadata_past_timeout() {
@@ -1851,12 +1851,14 @@ fn pending_hidden_selection_cannot_cross_round_admission() {
 fn narrowed_sapling_refusals_preserve_their_native_causes() {
     assert_eq!(
         map_prepare(
-            vault_core::native_operation::SigningRoundPrepareError::ExternalSaplingRecipient
+            vault_core::signing_round_verification::SigningRoundPrepareError::ExternalSaplingRecipient
         ),
         VaultNativeStatus::ExternalSaplingRecipient
     );
     assert_eq!(
-        map_prepare(vault_core::native_operation::SigningRoundPrepareError::SaplingNewFunds),
+        map_prepare(
+            vault_core::signing_round_verification::SigningRoundPrepareError::SaplingNewFunds
+        ),
         VaultNativeStatus::SaplingNewFunds
     );
 }
@@ -1864,7 +1866,9 @@ fn narrowed_sapling_refusals_preserve_their_native_causes() {
 #[test]
 fn orchard_inflow_preserves_its_native_refusal_before_approval() {
     assert_eq!(
-        map_prepare(vault_core::native_operation::SigningRoundPrepareError::OrchardInflow),
+        map_prepare(
+            vault_core::signing_round_verification::SigningRoundPrepareError::OrchardInflow
+        ),
         VaultNativeStatus::OrchardInflow
     );
     assert_ne!(
@@ -1877,11 +1881,11 @@ fn orchard_inflow_preserves_its_native_refusal_before_approval() {
 fn round_zero_refusal_checks_identity_before_closed_continuation() {
     assert_eq!(VaultNativeStatus::RoundContinuationUnavailable as u32, 26);
     assert_eq!(
-        map_prepare(vault_core::native_operation::SigningRoundPrepareError::NotRoundZero),
+        map_prepare(vault_core::signing_round_verification::SigningRoundPrepareError::NotRoundZero),
         VaultNativeStatus::RoundContinuationUnavailable
     );
     assert_eq!(
-        map_prepare(vault_core::native_operation::SigningRoundPrepareError::Binding),
+        map_prepare(vault_core::signing_round_verification::SigningRoundPrepareError::Binding),
         VaultNativeStatus::BindingMismatch
     );
     let _guard = crate::lock_process_owner_for_test();
@@ -1974,17 +1978,19 @@ fn round_zero_refusal_checks_identity_before_closed_continuation() {
 fn prepare_resource_limit_is_typed_and_releases_its_exact_owner() {
     reset_worker_drain_probe();
     assert_eq!(
-        map_finish(vault_core::native_operation::SigningRoundFinishError::ResourceLimit),
+        map_finish(vault_store::native_operation::SigningRoundFinishError::ResourceLimit),
         VaultNativeStatus::ResourceLimit
     );
     assert_eq!(
-        map_projection(vault_core::native_operation::SigningRoundProjectionError::ResourceLimit),
+        map_projection(
+            vault_core::signing_round_verification::SigningRoundProjectionError::ResourceLimit
+        ),
         VaultNativeStatus::ResourceLimit
     );
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let fixture = retained_round_fixture(RetainedRoundCase::Ordinary);
-    let tiny_review = NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 1, 64).unwrap();
+    let tiny_review = SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 1, 64).unwrap();
     assert!(matches!(
         prepare_round_zero(
             fixture.request,

@@ -33,9 +33,9 @@ mod receive_issuance_tests {
     #[test]
     fn restored_viewing_key_discovers_notes_at_both_previously_issued_receivers() {
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            let original = AccountContext::from_synthetic_seed(network, &[11; 64]).unwrap();
-            let restored = AccountContext::from_synthetic_seed(network, &[11; 64]).unwrap();
-            let foreign = AccountContext::from_synthetic_seed(network, &[12; 64]).unwrap();
+            let original = crate::synthetic_account::account_context(network, &[11; 64]).unwrap();
+            let restored = crate::synthetic_account::account_context(network, &[11; 64]).unwrap();
+            let foreign = crate::synthetic_account::account_context(network, &[12; 64]).unwrap();
             let ivk =
                 PreparedIncomingViewingKey::new(&restored.orchard_fvk.to_ivk(Scope::External));
             let foreign_ivk =
@@ -128,4 +128,3 @@ fn verify_matching_transparent_account_key(
     }
     Ok(())
 }
-

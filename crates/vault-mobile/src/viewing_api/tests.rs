@@ -1,5 +1,5 @@
 use super::*;
-use vault_core::native_vault::{VaultDraft, WORD_COUNT};
+use vault_store::native_vault::{VaultDraft, WORD_COUNT};
 
 fn payload() -> Zeroizing<Vec<u8>> {
     let mut words = Zeroizing::new([0u16; WORD_COUNT]);
@@ -273,7 +273,7 @@ fn open_hidden(payload: &[u8], first: &[u8], second: &[u8]) -> VaultNativeToken 
 
 #[test]
 fn hidden_signing_and_settings_cannot_encrypt_base_activity() {
-    use vault_core::multi_wallet::*;
+    use vault_store::multi_wallet::*;
     let _serial = crate::global_c_abi_test_guard();
     reset_for_test();
     let payload = payload();

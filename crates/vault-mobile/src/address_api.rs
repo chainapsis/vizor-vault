@@ -471,7 +471,7 @@ pub unsafe extern "C" fn vault_custody_verify_address(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_core::native_vault::{PAYLOAD_BYTES, VaultDraft, WORD_COUNT};
+    use vault_store::native_vault::{PAYLOAD_BYTES, VaultDraft, WORD_COUNT};
 
     fn compute_payload(
         payload: &[u8],

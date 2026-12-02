@@ -19,12 +19,10 @@ use zeroize::Zeroizing;
 
 #[cfg(feature = "native-vault")]
 use crate::{
-    native_vault::{
-        FreshVaultSigningContext, VaultProcessViewingIdentity, VaultViewingIdentityBinding,
-    },
-    signing_member::MemberError,
-    spend::SpendPolicy,
+    native_vault::FreshVaultSigningContext, native_vault::VaultProcessViewingIdentity,
+    native_vault::VaultViewingIdentityBinding, signing_member::MemberError,
 };
+use vault_core::spend::SpendPolicy;
 
 struct NativeLease([u8; 32]);
 
@@ -35,24 +33,33 @@ impl Drop for NativeLease {
 }
 
 #[cfg(feature = "native-vault")]
-use crate::signing_round_verification::{
-    PreparedRoundState, RoundPrefixState, SigningMemberReview, SigningRoundLimits,
-    compute_candidate_review, pool_from_review, prepare_round,
+use vault_core::{
+    signing_round_verification::PreparedRoundState, signing_round_verification::RoundPrefixState,
+    signing_round_verification::SigningMemberReview,
+    signing_round_verification::SigningRoundLimits,
+    signing_round_verification::compute_candidate_review,
+    signing_round_verification::pool_from_review, signing_round_verification::prepare_round,
 };
 #[cfg(feature = "native-vault")]
-pub use crate::signing_round_verification::{
-    SigningRoundLimitError, SigningRoundMemberChangeIndexReview, SigningRoundPoolReview,
-    SigningRoundPrepareError, SigningRoundProjectionError, SigningRoundResponseProjection,
-    SigningRoundReview, SigningRoundReviewBinding, SigningRoundVerifiedIntermediate,
+use vault_core::{
+    signing_round_verification::SigningRoundLimitError,
+    signing_round_verification::SigningRoundMemberChangeIndexReview,
+    signing_round_verification::SigningRoundPoolReview,
+    signing_round_verification::SigningRoundPrepareError,
+    signing_round_verification::SigningRoundProjectionError,
+    signing_round_verification::SigningRoundResponseProjection,
+    signing_round_verification::SigningRoundReview,
+    signing_round_verification::SigningRoundReviewBinding,
+    signing_round_verification::SigningRoundVerifiedIntermediate,
 };
 #[cfg(all(test, feature = "native-vault"))]
-use crate::signing_round_verification::{
-    map_member_prepare_error, map_prefix_prepare_error, member_resource_bytes,
-    reject_unproven_future_transparent_parents, skip_next_prepare_future_parent_guard_for_test,
+use vault_core::{
+    signing_round_verification::map_member_prepare_error,
+    signing_round_verification::map_prefix_prepare_error,
+    signing_round_verification::member_resource_bytes,
+    signing_round_verification::reject_unproven_future_transparent_parents,
+    signing_round_verification::skip_next_prepare_future_parent_guard_for_test,
 };
-
-#[cfg(feature = "native-vault")]
-pub type NativeSigningRoundLimits = SigningRoundLimits;
 
 #[cfg(feature = "native-vault")]
 #[derive(Debug, PartialEq, Eq)]
@@ -219,9 +226,9 @@ impl PreparedSigningRound {
 ///
 /// ```compile_fail
 /// fn cannot_finish_with_host_seed(
-///     operation: vault_core::native_operation::NativeSigningRoundOperation,
+///     operation: vault_store::native_operation::NativeSigningRoundOperation,
 ///     lease: &[u8; 32],
-///     identity: &vault_core::native_vault::VaultProcessViewingIdentity,
+///     identity: &vault_store::native_vault::VaultProcessViewingIdentity,
 ///     seed: &[u8],
 /// ) {
 ///     let _ = operation.finish(lease, identity, seed);
@@ -432,7 +439,7 @@ fn fail_next_signing_round_finish_with_resource_limit() {
 ///
 /// ```compile_fail
 /// fn cannot_accept_candidate(
-///     completed: vault_core::native_operation::CompletedSigningRound,
+///     completed: vault_store::native_operation::CompletedSigningRound,
 /// ) {
 ///     completed.candidate().accept();
 /// }
@@ -500,7 +507,7 @@ pub(crate) fn prepare_signing_round_zero(
     identity: &VaultProcessViewingIdentity,
     policy: SpendPolicy,
     request: SigningRoundRequest,
-    limits: NativeSigningRoundLimits,
+    limits: SigningRoundLimits,
 ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
     let state = prepare_round(identity.signing_account(), policy, request, None, limits)?;
     Ok(PreparedSigningRound {
@@ -516,7 +523,7 @@ pub(crate) fn prepare_signing_round_continuation(
     policy: SpendPolicy,
     request: SigningRoundRequest,
     prior: Arc<ComputedSigningPrefix>,
-    limits: NativeSigningRoundLimits,
+    limits: SigningRoundLimits,
 ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
     let state = prepare_round(
         identity.signing_account(),
@@ -566,17 +573,17 @@ mod round_voting_tests;
 mod tests {
     use super::*;
     use crate::native_vault::process_viewing_identity_from_raw_seed_for_test;
-    use crate::spend::{SpendError, SpendPolicy};
-    use crate::verified_graph::tests::load_fixture;
-    use crate::verified_graph::{GraphCheckError, prefix::PrefixError};
+    use vault_core::verified_graph::tests::load_fixture;
+    use vault_core::{spend::SpendError, spend::SpendPolicy};
+    use vault_core::{verified_graph::GraphCheckError, verified_graph::prefix::PrefixError};
     use vault_protocol::{
         NetworkId, RequestId,
         logical_manifest::{LogicalManifestRound, LogicalOperationId, LogicalSigningManifest},
         signing_round::{AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild},
     };
 
-    fn round_limits() -> NativeSigningRoundLimits {
-        NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+    fn round_limits() -> SigningRoundLimits {
+        SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
     }
 
     fn fixture_round(
@@ -1097,7 +1104,7 @@ mod tests {
         ));
 
         let (_fixture, request) = fixture_round("direct-canonical", 1, 0);
-        let too_small = NativeSigningRoundLimits::new(1, 4096, 1, 1, 8 * 1024 * 1024, 1).unwrap();
+        let too_small = SigningRoundLimits::new(1, 4096, 1, 1, 8 * 1024 * 1024, 1).unwrap();
         assert!(matches!(
             identity.prepare_signing_round_zero(
                 SpendPolicy::provisional(NetworkId::Testnet),
@@ -1165,7 +1172,7 @@ mod tests {
         let review_bytes =
             aggregate_review_bytes.max(member_resource_bytes(&prepared.state.members).unwrap());
         let exact = || {
-            NativeSigningRoundLimits::new(
+            SigningRoundLimits::new(
                 members,
                 facts,
                 signatures,
@@ -1185,7 +1192,7 @@ mod tests {
                 .is_ok()
         );
         for limits in [
-            NativeSigningRoundLimits::new(
+            SigningRoundLimits::new(
                 members - 1,
                 facts,
                 signatures,
@@ -1194,7 +1201,7 @@ mod tests {
                 members,
             )
             .unwrap(),
-            NativeSigningRoundLimits::new(
+            SigningRoundLimits::new(
                 members,
                 facts - 1,
                 signatures,
@@ -1203,7 +1210,7 @@ mod tests {
                 members,
             )
             .unwrap(),
-            NativeSigningRoundLimits::new(
+            SigningRoundLimits::new(
                 members,
                 facts,
                 signatures - 1,
@@ -1212,7 +1219,7 @@ mod tests {
                 members,
             )
             .unwrap(),
-            NativeSigningRoundLimits::new(
+            SigningRoundLimits::new(
                 members,
                 facts,
                 signatures,
@@ -1221,7 +1228,7 @@ mod tests {
                 members,
             )
             .unwrap(),
-            NativeSigningRoundLimits::new(
+            SigningRoundLimits::new(
                 members,
                 facts,
                 signatures,
@@ -1230,7 +1237,7 @@ mod tests {
                 members,
             )
             .unwrap(),
-            NativeSigningRoundLimits::new(
+            SigningRoundLimits::new(
                 members,
                 facts,
                 signatures,
@@ -1273,12 +1280,14 @@ mod tests {
 
     #[test]
     fn future_round_parents_require_current_verified_ownership() {
-        use crate::spend::OutputRole;
-        use crate::transparent_inputs::{
-            ReviewedTransparentOutput, TransparentOutputClassification,
+        use vault_core::spend::OutputRole;
+        use vault_core::{
+            transparent_inputs::ReviewedTransparentOutput,
+            transparent_inputs::TransparentOutputClassification,
         };
-        use crate::verified_graph::{
-            RetainedGraphFacts, RetainedShieldedOutput, RetainedTransparentOutput,
+        use vault_core::{
+            verified_graph::RetainedGraphFacts, verified_graph::RetainedShieldedOutput,
+            verified_graph::RetainedTransparentOutput,
         };
         use vault_protocol::{
             AccountCommitment, PoolId, RequestDigest,
