@@ -131,7 +131,7 @@ abstract final class ScreenCopy {
       : 'Approving ${amountWithUnit(amount)} to $recipients recipients';
   static String approvingTransactions(int count) =>
       'Approving $count transactions';
-  static const enterWalletPasscode = 'Enter this vault’s passcode';
+  static const enterWalletPasscode = 'Enter this vault’s PIN or password';
   static const thisPhone = 'This phone';
   static const offlineUpdate = 'Update Vizor Vault';
   static const iosOfflineUpdateSource = 'iOS · App Store';

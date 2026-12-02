@@ -1007,7 +1007,7 @@ void main() {
             child: VaultStatusPanel(
               icon: VaultGlyph.lock,
               title: 'Unlock your wallet',
-              message: 'Enter this vault’s passcode',
+              message: 'Enter this vault’s PIN or password',
               primary: primary,
             ),
           ),
