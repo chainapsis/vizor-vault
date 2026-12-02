@@ -545,12 +545,15 @@ void main() {
       expect(service.starts, [id, id]);
       expect(service.terminated, isEmpty);
 
-      // Continuation scanning uses the retained-round close control.
+      // Continuation scanning uses the retained-round close control. The
+      // scanner's decorative breathing continues behind the modal sheet.
       await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Cancel remaining requests?'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.requestKeepSigning));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(app.requests.phase, RequestPhase.scanning);
       expect(app.requests.operationId, id);
       expect(service.terminated, isEmpty);
@@ -558,7 +561,8 @@ void main() {
       final terminate = Completer<void>();
       service.onTerminate = (_) => terminate.future;
       await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Cancel remaining requests?'), findsOneWidget);
       await tester.tap(vaultControl(VaultSemanticIds.requestCancelRemaining));
       await tester.pump();

@@ -144,7 +144,7 @@ void main() {
           await tester.pump();
         }
         expect(primary.hitTestable(), findsOneWidget);
-        final dock = setup || scenario == 'account'
+        final dock = setup || const {'account', 'removal'}.contains(scenario)
             ? find.byType(foundation.Dock)
             : find.byType(VaultActionDock);
         expect(

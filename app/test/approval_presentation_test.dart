@@ -19,6 +19,8 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/action_dock.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/theme/tokens.dart' show VaultSpace;
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
@@ -388,16 +390,32 @@ void main() {
           await _frames(tester);
           expect(controller.phase, RequestPhase.reviewing);
           final frozen = controller.review;
-          final source = tester.getRect(
-            find.byKey(const ValueKey('intent-from-alias')),
+          final sourceFinder = scenario == 'voting'
+              ? find.byWidgetPredicate(
+                  (widget) => widget is DetailRow && widget.label == 'Account',
+                )
+              : find.byKey(const ValueKey('intent-from-alias'));
+          final roundFinder = find.text(
+            scenario == 'voting'
+                ? 'Voting power · Round 1 of 2'
+                : 'Request 1 of 2',
           );
-          final request = tester.getRect(find.text('Request 1 of 2'));
+          final source = tester.getRect(sourceFinder);
+          final request = tester.getRect(roundFinder);
           final dock = tester.getRect(find.byType(ReviewApprovalDock));
           if (dense) {
             expect(find.byType(AppBar), findsOneWidget);
             expect(
               tester.getSize(find.byType(SlideToApprove)).width,
-              size.width - 2 * VaultSpacing.pageInset(size.width),
+              size.width -
+                  2 *
+                      (tester
+                              .widget<ReviewApprovalDock>(
+                                find.byType(ReviewApprovalDock),
+                              )
+                              .foundationAppearance
+                          ? VaultSpace.page
+                          : VaultSpacing.md),
             );
             expect(dock.height, lessThan(220));
           }
@@ -438,11 +456,8 @@ void main() {
           expect(controller.phase, RequestPhase.authorizing);
           expect(controller.review, same(frozen));
           expect(find.byType(SlideToApprove), findsNothing);
-          expect(
-            tester.getRect(find.byKey(const ValueKey('intent-from-alias'))),
-            source,
-          );
-          expect(tester.getRect(find.text('Request 1 of 2')), request);
+          expect(tester.getRect(sourceFinder), source);
+          expect(tester.getRect(roundFinder), request);
           // The approved pending dock includes its existing explanatory amount
           // line. Its content-driven height differs from the idle slider; the
           // bottom anchor, width and immutable review must remain unchanged.
