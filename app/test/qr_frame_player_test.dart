@@ -133,6 +133,36 @@ void _expectBarUnderPlate(WidgetTester tester, {required double side}) {
 }
 
 void main() {
+  testWidgets('timed QR caption wraps at full scale in a narrow pill', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: const Center(
+            child: SizedBox(
+              width: 200,
+              child: QrTimeLeftPill(remaining: Duration(seconds: 119)),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    final caption = find.text('Closes in 1:59');
+    expect(caption, findsOneWidget);
+    expect(tester.getSize(caption).height, greaterThan(32));
+    expect(tester.getSize(caption).width, lessThanOrEqualTo(162));
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('qr-time-left'))).value,
+      'Closes in 1:59',
+    );
+    semantics.dispose();
+  });
+
   testWidgets('account frame accessibility bounds match the visible QR plate', (
     tester,
   ) async {
@@ -231,7 +261,7 @@ void main() {
       expect(box.color, card);
       expect(box.border, isNull);
       expect(box.boxShadow, isNull);
-      expect(label.style?.fontSize, 16);
+      expect(label.style?.fontSize, 17);
       expect(label.style?.fontWeight, FontWeight.w500);
       expect(label.style?.color, heading);
       expect(clock.color, heading);

@@ -183,7 +183,7 @@ void main() {
     (const Size(375, 812), true),
     (const Size(393, 852), true),
   ]) {
-    testWidgets('all account densities fit at $size, timed: $timed', (
+    testWidgets('all account densities stay reachable at $size, timed: $timed', (
       tester,
     ) async {
       tester.view.devicePixelRatio = 1;
@@ -202,6 +202,13 @@ void main() {
       await tester.pumpWidget(_host(rig));
       await _pump(tester);
 
+      expect(rig.app.hasTimedAccountDisplay, timed);
+      final heading = tester.getRect(find.text(ScreenCopy.vaultQrCode));
+      final initialPlate = tester.getRect(
+        find.byKey(const ValueKey('qr-plate-square')),
+      );
+      expect(initialPlate.top - heading.bottom, closeTo(timed ? 16 : 31, .1));
+
       final scrollable = find.byType(Scrollable);
       final start = find.byKey(const ValueKey('account-wallet-start'));
       final caution = find.text(ScreenCopy.accountQrAccessCaution);
@@ -216,22 +223,28 @@ void main() {
           initialPlateSize,
           reason: 'density $level',
         );
-        final viewport = tester.getRect(scrollable);
-        expect(
-          tester.getRect(start).bottom,
-          lessThanOrEqualTo(viewport.bottom),
-        );
-        expect(
-          tester.getRect(caution).bottom,
-          lessThanOrEqualTo(viewport.bottom),
-        );
         final position = tester.state<ScrollableState>(scrollable).position;
-        expect(position.maxScrollExtent, 0, reason: 'density $level');
+        position.jumpTo(0);
+        await _pump(tester);
+        final viewport = tester.getRect(scrollable);
+        expect(viewport.contains(tester.getRect(plate).topLeft), isTrue);
+        expect(viewport.contains(tester.getRect(plate).bottomRight), isTrue);
+        // Full source-size metadata and the complete warning may scroll.
+        // They must remain reachable without reducing the QR or its quiet zone.
+        for (final fact in [start, caution]) {
+          await tester.ensureVisible(fact);
+          await _pump(tester);
+          final rect = tester.getRect(fact);
+          expect(rect.top, greaterThanOrEqualTo(viewport.top));
+          expect(rect.bottom, lessThanOrEqualTo(viewport.bottom));
+        }
         final pause = find.byKey(const ValueKey('qr-frame-play-pause'));
         final next = find.byKey(const ValueKey('qr-frame-next'));
         expect(find.text('Part 1 of ${frameCounts[level]}'), findsOneWidget);
         expect(find.bySemanticsLabel(ScreenCopy.pauseQr), findsOneWidget);
         expect(tester.getSize(pause).shortestSide, greaterThanOrEqualTo(48));
+        await tester.ensureVisible(pause);
+        await _pump(tester);
         await tester.tap(pause);
         await _pump(tester);
         expect(find.bySemanticsLabel(ScreenCopy.nextFrame), findsOneWidget);
@@ -241,6 +254,8 @@ void main() {
         expect(find.text('Part 2 of ${frameCounts[level]}'), findsOneWidget);
         expect(tester.getSize(plate), initialPlateSize);
         if (level < 2) {
+          await tester.ensureVisible(fallback);
+          await _pump(tester);
           await tester.tap(fallback);
           await _pump(tester);
           expect(
@@ -517,6 +532,8 @@ void main() {
           expect(matrix.height, closeTo(232, .001));
           expect(matrix.left - plate.left, 20);
           final heading = tester.getRect(find.text(ScreenCopy.vaultQrCode));
+          expect(rig.app.hasTimedAccountDisplay, isTrue);
+          // Timed exports retain the centered body heading and its 16pt gap.
           expect(plate.top - heading.bottom, closeTo(16, .1));
           final viewportRect = tester.getRect(find.byType(Scrollable).first);
           expect(viewportRect.contains(plate.topLeft), isTrue);

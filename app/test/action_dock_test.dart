@@ -125,6 +125,8 @@ void main() {
             ? vaultControl(VaultSemanticIds.accountExportApprove)
             : const {'phrase', 'removal'}.contains(scenario)
             ? find.byType(SlideToApprove)
+            : scenario == 'address'
+            ? vaultControl(VaultSemanticIds.actionPageClose)
             : scenario == 'request'
             ? vaultControl(VaultSemanticIds.requestCancel)
             : setup
@@ -144,7 +146,8 @@ void main() {
           await tester.pump();
         }
         expect(primary.hitTestable(), findsOneWidget);
-        final dock = setup || const {'account', 'removal'}.contains(scenario)
+        final dock =
+            setup || const {'account', 'address', 'removal'}.contains(scenario)
             ? find.byType(foundation.Dock)
             : find.byType(VaultActionDock);
         expect(
@@ -165,10 +168,13 @@ void main() {
                 ? 44
                 : const {
                     'account',
+                    'address',
                     'preparation',
                     'protection',
                   }.contains(scenario)
-                ? 50
+                ? scenario == 'address'
+                      ? 54
+                      : 50
                 : 56,
           ),
         );

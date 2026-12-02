@@ -127,17 +127,19 @@ class VaultPage extends StatelessWidget {
   const VaultPage({
     required this.child,
     this.verticalInset = VaultSpacing.md,
+    this.maxWidth = VaultSizing.contentWidth,
     this.horizontalInset,
     super.key,
   });
   final Widget child;
   final double verticalInset;
+  final double maxWidth;
   final double? horizontalInset;
 
   @override
   Widget build(BuildContext context) => Center(
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
+      constraints: BoxConstraints(maxWidth: maxWidth),
       child: LayoutBuilder(
         builder: (context, bounds) => Padding(
           padding: EdgeInsets.symmetric(

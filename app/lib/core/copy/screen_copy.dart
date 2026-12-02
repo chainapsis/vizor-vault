@@ -73,7 +73,7 @@ abstract final class ScreenCopy {
   static const walletLabel = 'Vault';
   static const walletStarted = 'Started';
   static const hiddenWalletQrScope = 'Hidden vault (Account 0)';
-  static const pickWalletStartOnVizor = 'Pick the start date on Vizor.';
+  static const pickWalletStartOnVizor = 'Pick the start date in Vizor Wallet.';
   static String birthdateMonth(String month) => 'Birthdate: $month';
   static const accountQrAccessCaution =
       "Anyone who scans this can see this vault's activity.";
@@ -320,18 +320,20 @@ abstract final class ScreenCopy {
   static const checkReceiveAddress = 'Check receive address';
   static const closeAddressCheck = 'Close address check';
   static const addressCheckConfirms = 'What this check confirms';
-  static const checkingAddress = 'Checking this address…';
+  static const checkingAddress = 'Checking address…';
   static const addressCheckUnavailable = 'Address check unavailable';
   static const scanAddressAgain = 'Return home and scan the address again.';
   static const scanReceiveAddressInVizor =
-      'Scan the receive address QR in Vizor.';
+      'Scan the receive address QR in Vizor Wallet.';
   static const addressQrOnly = 'QR scan only (no text OCR).';
   static const addressResultType = 'Type';
   static const addressResultShielded = 'Shielded';
   static const addressResultWallet = 'Vault';
   static const changeAddress = 'This is a change address';
   static const checkReceivingAddress = 'Check this receiving address';
-  static String addressNotFrom(String account) => 'Not from $account';
+  static const addressNotFromVault = 'Not an address from this Vizor Vault';
+  static const doNotReceiveAtForeignAddress =
+      "Don't use it to receive into this wallet.";
   static const addressNotConfirmed = 'Address not confirmed';
   static String addressShieldedOwnershipUnconfirmedBody(String account) =>
       "This phone couldn't confirm that this shielded address belongs to $account. This check doesn't verify one-time addresses. If you expected an address from $account, check the account selected in your wallet app.";

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +11,9 @@ import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/design_tokens.dart';
+import '../../../core/design/haptics.dart';
+import '../../../core/design/widgets/pool_badge.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/review_parts.dart' show AddressBlock;
 import '../../../core/design/widgets/pressable.dart';
@@ -20,16 +24,39 @@ import '../../../core/qr/widgets/qr_presentation_surface.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
-class ReceiveAddressScreen extends StatelessWidget {
+class ReceiveAddressScreen extends StatefulWidget {
   const ReceiveAddressScreen({
     super.key,
     required this.controller,
     this.presentationService,
   });
 
-  static final _platformPresentation = PlatformQrPresentationClient();
   final AppController controller;
   final QrPresentationClient? presentationService;
+
+  @override
+  State<ReceiveAddressScreen> createState() => _ReceiveAddressScreenState();
+}
+
+class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
+  static final _platformPresentation = PlatformQrPresentationClient();
+  AppController get controller => widget.controller;
+  int _turns = 0;
+
+  Future<void> _rotate() async {
+    final owner = controller;
+    final before = owner.accountDisplay?.receiveAddress;
+    Haptics.tap();
+    await owner.rotateReceiveAddress();
+    final after = owner.accountDisplay?.receiveAddress;
+    if (mounted &&
+        identical(owner, controller) &&
+        before != null &&
+        after != null &&
+        before != after) {
+      setState(() => _turns++);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +83,7 @@ class ReceiveAddressScreen extends StatelessWidget {
           if (id != null && display != null)
             QrPresentationSurface(
               key: ObjectKey(display),
-              service: presentationService ?? _platformPresentation,
+              service: widget.presentationService ?? _platformPresentation,
               id: id,
               boostBrightness: false,
               preparing: _qr(display, preparing: true),
@@ -73,67 +100,78 @@ class ReceiveAddressScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _qr(display),
+                  // Native concealment removes the old display before this one
+                  // arrives. Animate only the new QR; never retain old frames.
+                  TweenAnimationBuilder<double>(
+                    key: ValueKey(_turns),
+                    tween: Tween(begin: _turns == 0 ? 1 : .96, end: 1),
+                    duration: VaultMotion.reduced(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 240),
+                    curve: VaultMotion.easeOut,
+                    builder: (_, value, child) =>
+                        Transform.scale(scale: value, child: child),
+                    child: _qr(display),
+                  ),
                   const SizedBox(height: 12),
-                  Text(
-                    ScreenCopy.shieldedReceiveWallet(wallet),
-                    textAlign: TextAlign.center,
-                    style: context.type.callout.copyWith(
-                      color: context.secondaryText,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const PoolIcon(shielded: true),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          ScreenCopy.shieldedReceiveWallet(wallet),
+                          textAlign: TextAlign.center,
+                          style: context.type.callout.copyWith(
+                            color: context.secondaryText,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 24),
                   GroupCard(
                     dividerIndent: 16,
                     children: [
                       Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 16,
-                        ),
+                        padding: const EdgeInsets.all(16),
                         child: Semantics(
                           identifier: VaultSemanticIds.receiveAddressValue,
                           label: display.receiveAddress,
                           excludeSemantics: true,
-                          child: AddressBlock(display.receiveAddress!),
-                        ),
-                      ),
-                      Pressable(
-                        scale: 0.985,
-                        identifier: VaultSemanticIds.receiveAddressRotate,
-                        semanticLabel: ScreenCopy.rotateAddress,
-                        onPressed: blocked || controller.busy
-                            ? null
-                            : controller.rotateReceiveAddress,
-                        builder: (context, pressed) => ColoredBox(
-                          color: pressed
-                              ? context.colors.surfaceSunken
-                              : context.colors.surface,
-                          child: const Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 14,
-                            ),
-                            child: Row(
-                              children: [
-                                VaultIcon(VaultGlyph.retry, size: 22),
-                                SizedBox(width: 12),
-                                Expanded(child: Text(ScreenCopy.rotateAddress)),
-                              ],
+                          child: AnimatedSize(
+                            duration: VaultMotion.reduced(context)
+                                ? Duration.zero
+                                : VaultMotion.base,
+                            curve: VaultMotion.easeOut,
+                            alignment: Alignment.topCenter,
+                            child: TweenAnimationBuilder<double>(
+                              key: ValueKey(_turns),
+                              tween: Tween(begin: _turns == 0 ? 1 : 0, end: 1),
+                              duration: VaultMotion.reduced(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 240),
+                              curve: VaultMotion.easeOut,
+                              builder: (_, value, child) => Opacity(
+                                opacity: value,
+                                child: Transform.translate(
+                                  offset: Offset(0, 6 * (1 - value)),
+                                  child: child,
+                                ),
+                              ),
+                              child: AddressBlock(display.receiveAddress!),
                             ),
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    ScreenCopy.receiveWalletExplanation(wallet),
-                    textAlign: TextAlign.center,
-                    style: context.type.callout.copyWith(
-                      color: context.secondaryText,
-                    ),
+                  const SizedBox(height: 8),
+                  _RotateAddressButton(
+                    turns: _turns,
+                    onPressed: blocked || controller.busy ? null : _rotate,
                   ),
                 ],
               ),
@@ -155,10 +193,6 @@ class ReceiveAddressScreen extends StatelessWidget {
               label: ScreenCopy.showMyAddress,
               onPressed: controller.revealAccount,
             ),
-          VaultButton(
-            label: ScreenCopy.done,
-            onPressed: controller.closeAccountReveal,
-          ),
           VaultButton.plain(
             label: ScreenCopy.checkAnAddress,
             icon: const VaultIcon(VaultGlyph.qrScan, size: 18),
@@ -166,6 +200,10 @@ class ReceiveAddressScreen extends StatelessWidget {
             onPressed: blocked || controller.busy
                 ? null
                 : controller.checkFromReceiveAddress,
+          ),
+          VaultButton(
+            label: ScreenCopy.done,
+            onPressed: controller.closeAccountReveal,
           ),
         ],
       ),
@@ -181,5 +219,62 @@ class ReceiveAddressScreen extends StatelessWidget {
     platePadding: 12,
     preparing: preparing,
     semanticsIdentifierForPosition: (_) => VaultSemanticIds.receiveAddressQr,
+  );
+}
+
+class _RotateAddressButton extends StatelessWidget {
+  const _RotateAddressButton({required this.turns, required this.onPressed});
+  final int turns;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Pressable(
+      identifier: VaultSemanticIds.receiveAddressRotate,
+      semanticLabel: ScreenCopy.rotateAddress,
+      onPressed: onPressed,
+      builder: (context, pressed) {
+        final ink = pressed || onPressed == null
+            ? context.colors.inkSecondary
+            : context.colors.ink;
+        return ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TweenAnimationBuilder<double>(
+                  key: ValueKey(turns),
+                  tween: Tween(
+                    begin: turns == 0 ? 0 : (turns - 1) * .5,
+                    end: turns * .5,
+                  ),
+                  duration: VaultMotion.reduced(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 300),
+                  curve: VaultMotion.easeOut,
+                  builder: (_, value, child) => Transform.rotate(
+                    angle: value * 2 * math.pi,
+                    child: child,
+                  ),
+                  child: VaultIcon(VaultGlyph.retry, size: 22, color: ink),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    ScreenCopy.rotateAddress,
+                    style: context.type.body.copyWith(
+                      color: ink,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
   );
 }
