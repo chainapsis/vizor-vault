@@ -5,13 +5,19 @@ final class HomeRotation {
     required this.x,
     required this.y,
     required this.timestamp,
-  });
+  }) : isReset = false;
+  const HomeRotation.reset() : x = 0, y = 0, timestamp = 0, isReset = true;
   final double x, y, timestamp;
+  final bool isReset;
 
   factory HomeRotation.parse(Object? value) {
-    if (value is! Map ||
-        value.length != 5 ||
-        (value['version'] is! int || value['version'] != 1) ||
+    if (value is! Map || value['version'] is! int || value['version'] != 1) {
+      throw const FormatException('Invalid Home motion sample');
+    }
+    if (value.length == 2 && value['reset'] == true) {
+      return const HomeRotation.reset();
+    }
+    if (value.length != 5 ||
         !value.keys.every(
           const {'version', 'x', 'y', 'z', 'timestamp'}.contains,
         )) {
