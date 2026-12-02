@@ -70,127 +70,102 @@ class WelcomeScreen extends StatelessWidget {
                           constraints: BoxConstraints(
                             minHeight: bounds.maxHeight,
                           ),
-                          child: _WelcomeLayout(
-                            children: [
-                              if (onBack != null)
-                                Align(
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: Padding(
-                                    padding: const EdgeInsetsDirectional.only(
-                                      start: 12,
-                                    ),
-                                    child: BackChevron(onPressed: onBack),
-                                  ),
-                                )
-                              else
-                                const SizedBox.shrink(),
-                              const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 24),
-                                child: Center(
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: ExcludeSemantics(
-                                      child: Reveal(
-                                        child: VaultLogoMetal(
-                                          size: VaultLogoMetal.heroSize,
-                                        ),
+                          child: notice != null || onBack != null
+                              ? _currentContent(context)
+                              : _WelcomeLayout(
+                                  children: [
+                                    const SizedBox.shrink(),
+                                    const Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        vertical: 24,
                                       ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: VaultSpace.page,
-                                    ),
-                                    child: Column(
-                                      children: [
-                                        Reveal(
-                                          index: 5,
-                                          child: Semantics(
-                                            header: true,
-                                            child: BalancedText(
-                                              ScreenCopy.productName,
-                                              textAlign: TextAlign.center,
-                                              style: type.displayLarge.copyWith(
-                                                color: colors.ink,
+                                      child: Center(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: ExcludeSemantics(
+                                            child: Reveal(
+                                              child: VaultLogoMetal(
+                                                size: VaultLogoMetal.heroSize,
                                               ),
                                             ),
                                           ),
                                         ),
-                                        const SizedBox(height: VaultSpace.sm),
-                                        Reveal(
-                                          index: 7,
-                                          child: BalancedText(
-                                            ScreenCopy
-                                                .offlineSignerForVizorWallet,
-                                            textAlign: TextAlign.center,
-                                            style: type.lead.copyWith(
-                                              color: colors.inkSecondary,
-                                            ),
-                                          ),
-                                        ),
-                                        if (notice case final message?) ...[
-                                          const SizedBox(height: 20),
-                                          VaultSurface(
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Semantics(
-                                                  liveRegion: true,
-                                                  child: Text(message),
-                                                ),
-                                                if (onReviewExposure != null)
-                                                  TextButton(
-                                                    onPressed: onReviewExposure,
-                                                    child: const Text(
-                                                      ScreenCopy
-                                                          .recoveryWordsMayBeExposed,
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(height: 52),
-                                  Reveal(
-                                    index: 9,
-                                    child: Dock(
-                                      below: const ExcludeSemantics(
-                                        child: VizorShield(),
                                       ),
+                                    ),
+                                    Column(
+                                      mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        VaultButton(
-                                          key: const ValueKey('welcome-create'),
-                                          label: 'Set up new vault',
-                                          glow: true,
-                                          identifier:
-                                              VaultSemanticIds.setupCreate,
-                                          onPressed: onCreate,
-                                        ),
-                                        VaultButton.secondary(
-                                          key: const ValueKey(
-                                            'welcome-restore',
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: VaultSpace.page,
                                           ),
-                                          label:
-                                              'Restore from secret passphrase',
-                                          identifier:
-                                              VaultSemanticIds.setupRestore,
-                                          onPressed: onRestore,
+                                          child: Column(
+                                            children: [
+                                              Reveal(
+                                                index: 5,
+                                                child: Semantics(
+                                                  header: true,
+                                                  child: BalancedText(
+                                                    ScreenCopy.productName,
+                                                    textAlign: TextAlign.center,
+                                                    style: type.displayLarge
+                                                        .copyWith(
+                                                          color: colors.ink,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(
+                                                height: VaultSpace.sm,
+                                              ),
+                                              Reveal(
+                                                index: 7,
+                                                child: BalancedText(
+                                                  ScreenCopy
+                                                      .offlineSignerForVizorWallet,
+                                                  textAlign: TextAlign.center,
+                                                  style: type.lead.copyWith(
+                                                    color: colors.inkSecondary,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 52),
+                                        Reveal(
+                                          index: 9,
+                                          child: Dock(
+                                            below: const ExcludeSemantics(
+                                              child: VizorShield(),
+                                            ),
+                                            children: [
+                                              VaultButton(
+                                                key: const ValueKey(
+                                                  'welcome-create',
+                                                ),
+                                                label: 'Set up new vault',
+                                                glow: true,
+                                                identifier: VaultSemanticIds
+                                                    .setupCreate,
+                                                onPressed: onCreate,
+                                              ),
+                                              VaultButton.secondary(
+                                                key: const ValueKey(
+                                                  'welcome-restore',
+                                                ),
+                                                label: 'Restore from secret passphrase',
+                                                identifier: VaultSemanticIds
+                                                    .setupRestore,
+                                                onPressed: onRestore,
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ],
                                     ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
+                                  ],
+                                ),
                         ),
                       ),
                     ),
@@ -203,6 +178,105 @@ class WelcomeScreen extends StatelessWidget {
       },
     ),
   );
+
+  Widget _currentContent(BuildContext context) {
+    final colors = context.colors;
+    final type = context.type;
+    final screen = MediaQuery.sizeOf(context);
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final brandSize = math.min(
+      VaultLogoMetal.heroSize,
+      math.min(screen.width * .64, screen.height * .34 / scale),
+    );
+    return IntrinsicHeight(
+      child: Column(
+        children: [
+          if (onBack != null)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 12),
+                child: BackChevron(onPressed: onBack),
+              ),
+            ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Center(
+                child: SizedBox.square(
+                  dimension: brandSize,
+                  child: ExcludeSemantics(
+                    child: Reveal(child: VaultLogoMetal(size: brandSize)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: VaultSpace.page),
+            child: Column(
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    ScreenCopy.productName,
+                    textAlign: TextAlign.center,
+                    style: type.displayLarge.copyWith(color: colors.ink),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  ScreenCopy.offlineSignerForVizorWallet,
+                  textAlign: TextAlign.center,
+                  style: type.lead.copyWith(color: colors.inkSecondary),
+                ),
+                if (notice case final message?) ...[
+                  const SizedBox(height: 20),
+                  VaultSurface(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Semantics(liveRegion: true, child: Text(message)),
+                        if (onReviewExposure != null)
+                          TextButton(
+                            onPressed: onReviewExposure,
+                            child: const Text(
+                              ScreenCopy.recoveryWordsMayBeExposed,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 52),
+          Dock(
+            children: [
+              VaultButton(
+                key: const ValueKey('welcome-create'),
+                label: 'Set up new vault',
+                glow: true,
+                identifier: VaultSemanticIds.setupCreate,
+                onPressed: onCreate,
+              ),
+              VaultButton.secondary(
+                key: const ValueKey('welcome-restore'),
+                label: 'Restore from secret passphrase',
+                identifier: VaultSemanticIds.setupRestore,
+                onPressed: onRestore,
+              ),
+              const Padding(
+                padding: EdgeInsets.only(top: 10),
+                child: ExcludeSemantics(child: VizorShield()),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Measures the words/actions first, then gives the artwork the remaining room.

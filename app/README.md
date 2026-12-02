@@ -8,9 +8,8 @@ The UI follows the root `DESIGN.md` contract and bundles Geist, Geist Mono, Youn
 
 Run checks from the repository root with `bash scripts/verify.sh host|android|ios`. Flutter is pinned through FVM in `app/.fvmrc`; Android and iOS builds invoke the shared native build script. Physical-device installation and production signing are separate work.
 
-Android JVM tests include Robolectric SDK 36 and require JDK 21. Set `JAVA_HOME`
-to that JDK and pass `--add-exports=java.base/jdk.internal.access=ALL-UNNAMED`
-to the test JVM, for example through `JAVA_TOOL_OPTIONS`, when running the
-Android lane. The app still compiles Java 17 bytecode.
+Android JVM tests include Robolectric SDK 36 and require JDK 21 or newer. Set
+`JAVA_HOME` to that JDK. The Android lane checks this before building, and Gradle
+supplies the test-worker module export. The app still compiles Java 17 bytecode.
 
 Generate the deterministic Flutter review captures from `app/` with `fvm flutter test --no-pub test/visual_capture_test.dart`. The test loads the Material Icons font from Flutter's bundled `fonts/MaterialIcons-Regular.otf` asset, so plain host verification and focused capture runs produce the same icon rendering. Outputs are written to `artifacts/flutter-captures/` at 390 logical pixels and at 320 logical pixels with 200% text scaling.

@@ -244,6 +244,15 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
+  Native-only review types retain their centered figures, flat grouped cards
+  and card-style details entry. Their request chrome uses a 16-point gutter
+  and 68-point navigation slots. Arbitrary memo data and transparent batch
+  members keep that presentation while preserving full native facts and
+  bound detail routes. Exact values in these reviews keep recognized address
+  prefixes together before grouping the remaining characters in fours.
+  Timed responses, native-only request types and ordinary continuation
+  responses retain the centered body title and existing response instructions;
+  untimed final payments and vote continuations use the canonical QR layout.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
   across density changes. For multipart displays, expose the visible part
   and playback controls. A coarser level is available through **Scan not
@@ -367,6 +376,13 @@ Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
 
+Keep the existing presentation for backup-confirmation, invalid-checksum,
+commit and return-to-draft states. Recovery views with design evidence use
+fixed logical tracking; native text defaults retain tracking that scales with
+the text, including credential and extra-word views outside this recovery
+composition. Quiz feedback and the entered-word review sheet have their own
+design and keep their recovery presentation.
+
 ## Do's and Don'ts
 
 ### Setup and Home
@@ -377,6 +393,8 @@ cleanup run independently of animation.
   viewing and sending on the second phone, keeping keys and signing on this
   phone, and the QR-only exchange. The additional-vault introduction instead
   shows the avatar strip, capacity of five and unique-credential guidance.
+  Welcome with an interruption notice or an explicit Back action keeps its
+  existing responsive artwork, text and action layout.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading
@@ -384,6 +402,9 @@ cleanup run independently of animation.
   after a result that needs attention. Observed connections and the phone
   passcode check are advisory here. Confirmed key protection enables
   native setup.
+  A missing protection profile keeps the existing immediate unconfirmed
+  result, checks and disabled continuation, without the staged readiness
+  animation used for the designed results.
 - Confirm the PIN or password and make the biometric choice before creating
   or entering words. After verified backup or validated restore entry, commit
   the vault in the native flow. After word 24, **Continue** on the entry screen.
@@ -425,17 +446,11 @@ cleanup run independently of animation.
   motion, sensor work
   and sound stop while Home is covered or inactive. Reduce Motion stops
   tilt, turns, springs and the ring while retaining the same actions.
-- After the arrival, the connection warning precedes the Connect banner.
-  A new private-state interruption notice takes precedence over that
-  informational sheet. Retire only its exact route without accepting risk or
-  acknowledging the pending notice; stale Ignore callbacks remain inactive.
-  Keep its blocking action slot at 54 pt during first Home, with no strip,
+- After the arrival, show the prototype's connection warning. Keep its
+  blocking action slot at 54 pt during first Home, with no strip,
   hit target or accessibility action until that arrival has visibly completed.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
-  occupies Scan's place; an admitted warning sits beneath it. Show
-  **Connect Vizor Wallet** once per install across all vaults after the
-  warning clears. Record consumption when the banner actually paints in
-  the visible viewport, and retain that preference when vaults are removed.
+  occupies Scan's place; an admitted warning sits beneath it.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
   on transaction and account QR screens where it identifies what is reviewed

@@ -34,6 +34,37 @@ List<String> reviewAddressGroups(String address) {
   ]);
 }
 
+const _reviewAddressPrefixes = [
+  'zregtestsapling1',
+  'ztestsapling1',
+  'texregtest1',
+  'uregtest1',
+  'textest1',
+  'utest1',
+  'tex1',
+  'zs1',
+  'u1',
+];
+
+/// Groups complete display characters in fours after a known address HRP.
+///
+/// Transparent Base58 prefixes remain in the first group. This is cosmetic;
+/// it neither validates an address nor infers a selected output pool.
+List<String> currentReviewAddressGroups(String address) {
+  final value = address.trim();
+  final lower = value.toLowerCase();
+  final prefix = _reviewAddressPrefixes.where(lower.startsWith).firstOrNull;
+  final offset = prefix?.length ?? 0;
+  return List.unmodifiable([
+    if (offset != 0) value.substring(0, offset),
+    for (var index = offset; index < value.length; index += 4)
+      value.substring(
+        index,
+        index + 4 > value.length ? value.length : index + 4,
+      ),
+  ]);
+}
+
 /// Isolates numeric and visible-escape runs only in mixed-direction memo paint.
 /// The original sanitized semantic label and immutable memo bytes stay separate.
 String memoDirectionalText(String value) {

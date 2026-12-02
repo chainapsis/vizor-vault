@@ -68,6 +68,8 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // Robolectric SDK 36 accesses SharedSecrets from its test workers.
+            it.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
             // Robolectric retains SDK/class-loader state between classes. Bound
             // each worker and recycle it before the full suite exhausts its heap.
             it.maxHeapSize = "2g"

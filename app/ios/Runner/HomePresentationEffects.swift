@@ -30,31 +30,6 @@ struct IOSHomeMotionProjection {
   }
 }
 
-/// Install-wide, non-secret presentation state, independent of vault storage.
-final class IOSHomeConnectBannerPreferences {
-  static let key = "vault_ui_connect_banner_seen"
-  private let defaults: UserDefaults
-
-  init(defaults: UserDefaults = .standard) { self.defaults = defaults }
-
-  func read() throws -> Bool {
-    guard let value = defaults.object(forKey: Self.key) else { return false }
-    guard let number = value as? NSNumber,
-          CFGetTypeID(number) == CFBooleanGetTypeID() else { throw Failure.unavailable }
-    return number.boolValue
-  }
-
-  func consume() throws -> Bool {
-    // Synchronize even for an idempotent retry: a previous failed flush may
-    // already have changed this process's in-memory value.
-    defaults.set(true, forKey: Self.key)
-    guard defaults.synchronize(), try read() else { throw Failure.unavailable }
-    return true
-  }
-
-  private enum Failure: Error { case unavailable }
-}
-
 /// Cosmetic Home effects only. This service has no wallet or custody access.
 final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandler {
   static let methodChannelName = "com.keplr.vizor.vault/home_presentation"
@@ -68,7 +43,6 @@ final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandl
     queue.maxConcurrentOperationCount = 1
     return queue
   }()
-  private let banner = IOSHomeConnectBannerPreferences()
   private var motionChannel: FlutterEventChannel?
   private var sink: FlutterEventSink?
   private weak var registrar: FlutterPluginRegistrar?
@@ -97,7 +71,7 @@ final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandl
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    guard ["prepare", "sound", "stop", "bannerRead", "bannerConsume", "knock", "unlock"].contains(call.method) else {
+    guard ["prepare", "sound", "stop", "knock", "unlock"].contains(call.method) else {
       result(FlutterMethodNotImplemented)
       return
     }
@@ -107,11 +81,6 @@ final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandl
     }
     guard !disposed else { result(unavailable()); return }
     switch call.method {
-    case "bannerRead", "bannerConsume":
-      do {
-        let consumed = try call.method == "bannerConsume" ? banner.consume() : banner.read()
-        result(["version": 1, "consumed": consumed])
-      } catch { result(unavailable()) }
     case "stop":
       stop()
       result(["version": 1])

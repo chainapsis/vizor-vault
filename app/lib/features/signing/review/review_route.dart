@@ -6,6 +6,7 @@ import '../../../core/review/review_format.dart' show formatZat;
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
+import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/vault_components.dart';
 import 'review_presentation.dart';
@@ -247,6 +248,162 @@ class ReviewActionAmount extends StatelessWidget {
       ),
     );
   }
+}
+
+// Current amount geometry for native review types absent from the prototype.
+class CurrentReviewActionAmount extends StatelessWidget {
+  const CurrentReviewActionAmount({
+    super.key,
+    required this.action,
+    required this.amountZat,
+    this.eyebrowStyle,
+    this.uniformDenomination = false,
+    this.centered = false,
+    this.centeredFigureSize = 44,
+  });
+  final String action;
+  final int amountZat;
+  final TextStyle? eyebrowStyle;
+  final bool uniformDenomination, centered;
+  final double centeredFigureSize;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    key: const ValueKey('review-action-amount'),
+    label: ScreenCopy.actionAmount(action, formatZat(amountZat)),
+    excludeSemantics: true,
+    child: LayoutBuilder(
+      builder: (context, bounds) {
+        TextStyle effectiveStyle(TextStyle style) {
+          final inherited = DefaultTextStyle.of(context).style.merge(style);
+          return MediaQuery.boldTextOf(context)
+              ? inherited.copyWith(fontWeight: FontWeight.bold)
+              : inherited;
+        }
+
+        final figureStyle = centered
+            ? context.type.display.copyWith(
+                fontSize: centeredFigureSize,
+                height: 50 / 44,
+                fontFeatures: VaultType.liningFigures,
+              )
+            : VaultType.amount;
+        final style = effectiveStyle(
+          figureStyle.copyWith(color: Theme.of(context).colorScheme.onSurface),
+        );
+        final actionStyle = effectiveStyle(
+          eyebrowStyle ?? Theme.of(context).textTheme.labelLarge!,
+        );
+        final scaler = MediaQuery.textScalerOf(context);
+        final full = formatReviewZecAmount(amountZat);
+        final unitStyle = effectiveStyle(
+          uniformDenomination
+              ? figureStyle
+              : centered
+              ? context.type.title2
+              : Theme.of(context).textTheme.titleMedium!,
+        ).copyWith(color: Theme.of(context).colorScheme.onSurface);
+        final preferredSize = style.fontSize!;
+        final preferredRendered = scaler.scale(preferredSize);
+        final minimumRendered = math.min(25.5, preferredRendered);
+        double logicalSize(double rendered) {
+          var low = 0.0;
+          var high = preferredSize;
+          for (var step = 0; step < 24; step++) {
+            final middle = (low + high) / 2;
+            if (scaler.scale(middle) < rendered) {
+              low = middle;
+            } else {
+              high = middle;
+            }
+          }
+          return high;
+        }
+
+        TextStyle fittedUnitStyle(double size) => unitStyle.copyWith(
+          fontSize: logicalSize(
+            math.min(
+              scaler.scale(unitStyle.fontSize!),
+              scaler.scale(size) * (uniformDenomination ? 1 : .6),
+            ),
+          ),
+        );
+        InlineSpan amountSpan(double size, {required bool unit}) => TextSpan(
+          style: style.copyWith(fontSize: size),
+          children: [
+            TextSpan(text: full),
+            if (unit)
+              TextSpan(
+                text: ScreenCopy.zecSuffix,
+                style: fittedUnitStyle(size),
+              ),
+          ],
+        );
+        double width(double size, {required bool unit}) {
+          final painter = TextPainter(
+            text: amountSpan(size, unit: unit),
+            textDirection: TextDirection.ltr,
+            textScaler: scaler,
+          )..layout();
+          final result = painter.width;
+          painter.dispose();
+          return result;
+        }
+
+        double? fittingSize({required bool unit}) {
+          for (
+            var rendered = preferredRendered;
+            rendered > minimumRendered;
+            rendered -= 2
+          ) {
+            final size = logicalSize(rendered);
+            if (width(size, unit: unit) <= bounds.maxWidth) return size;
+          }
+          final size = logicalSize(minimumRendered);
+          return width(size, unit: unit) <= bounds.maxWidth ? size : null;
+        }
+
+        final inlineSize = fittingSize(unit: true);
+        final size =
+            inlineSize ??
+            fittingSize(unit: false) ??
+            logicalSize(minimumRendered);
+        Widget exactAmount(bool unit) => Text.rich(
+          amountSpan(size, unit: unit),
+          textAlign: centered ? TextAlign.center : TextAlign.start,
+          softWrap: false,
+          maxLines: 1,
+          overflow: TextOverflow.visible,
+        );
+        final amount = (uniformDenomination || centered) && inlineSize == null
+            ? Column(
+                crossAxisAlignment: centered
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.start,
+                children: [
+                  exactAmount(false),
+                  Text(
+                    ScreenCopy.zecSuffix.trim(),
+                    style: fittedUnitStyle(size),
+                  ),
+                ],
+              )
+            : exactAmount(true);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!centered) ...[
+              Text(action, style: actionStyle),
+              const SizedBox(height: VaultSpacing.xxs),
+            ],
+            KeyedSubtree(
+              key: const ValueKey('review-headline-number'),
+              child: amount,
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }
 
 @immutable

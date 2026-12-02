@@ -16,6 +16,8 @@ import 'pool_badge.dart';
 import 'pressable.dart';
 import 'slide_to_confirm.dart';
 import 'step_scaffold.dart';
+import '../../../features/signing/review/review_presentation.dart'
+    show reviewAddressGroups;
 
 /// Renders admitted review facts and routes actions back to the current owner.
 class ReviewScaffold extends StatelessWidget {
@@ -419,6 +421,7 @@ class AddressBlock extends StatelessWidget {
     final c = context.colors;
     return VaultChunkedValue(
       address,
+      groupBuilder: reviewAddressGroups,
       semanticsLabel: semanticsLabel ?? ScreenCopy.fullAddress(address),
       color: c.ink,
       alternateColor: c.inkSecondary,
