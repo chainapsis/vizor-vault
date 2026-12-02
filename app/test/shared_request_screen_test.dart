@@ -1352,6 +1352,25 @@ void main() {
         if (board == 'R2') {
           expect(find.text(heading), findsOneWidget);
           expect(find.byType(AmountHero), findsNothing);
+          final card = tester
+              .widgetList<DecoratedBox>(
+                find.descendant(
+                  of: find.byType(CurrentDetailsLink),
+                  matching: find.byType(DecoratedBox),
+                ),
+              )
+              .map((box) => box.decoration)
+              .whereType<ShapeDecoration>()
+              .single;
+          expect(
+            card.shadows,
+            viewport.brightness == Brightness.light ? hasLength(4) : isNull,
+          );
+          final approval = tester.widget<SlideToApprove>(
+            find.byType(SlideToApprove),
+          );
+          expect(approval.foundationAppearance, isTrue);
+          expect(approval.currentReviewAppearance, isTrue);
           final frozen = value.controller.review! as SharedRoundReviewReady;
           final hero = tester.widget<CurrentAmountHero>(
             find.byType(CurrentAmountHero),

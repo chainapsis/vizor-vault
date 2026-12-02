@@ -39,6 +39,7 @@ class SlideToApprove extends StatefulWidget {
     this.tone = ApprovalTone.signing,
     this.semanticsIdentifier,
     this.foundationAppearance = false,
+    this.currentReviewAppearance = false,
   });
 
   final String binding;
@@ -56,6 +57,9 @@ class SlideToApprove extends StatefulWidget {
   /// Uses the shared review palette with the same approval admission.
   final bool foundationAppearance;
 
+  /// Retains the current native-review paint within the shared review palette.
+  final bool currentReviewAppearance;
+
   @override
   State<SlideToApprove> createState() => _SlideToApproveState();
 }
@@ -63,9 +67,14 @@ class SlideToApprove extends StatefulWidget {
 class _SlideToApproveState extends State<SlideToApprove>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   static const _completionThreshold = 0.95;
-  double get _knobDiameter =>
-      widget.foundationAppearance ? 64 : VaultSizing.slider - 8;
-  double get _knobInset => widget.foundationAppearance ? 0 : 4;
+  bool get _designedFoundation =>
+      widget.foundationAppearance && !widget.currentReviewAppearance;
+  double get _knobDiameter => _designedFoundation
+      ? 64
+      : widget.foundationAppearance
+      ? 56
+      : VaultSizing.slider - 8;
+  double get _knobInset => _designedFoundation ? 0 : 4;
   static const _knobHitSlop = 8.0;
   static const _verticalToleranceInTrackHeights = 1.5;
 
@@ -177,7 +186,7 @@ class _SlideToApproveState extends State<SlideToApprove>
   );
 
   double _trackHeight(BuildContext context, double availableWidth) {
-    if (widget.foundationAppearance) {
+    if (_designedFoundation) {
       double measure(String label) {
         final width = math.max(1.0, availableWidth - 136);
         final caption = _approvalCaption(
@@ -240,7 +249,7 @@ class _SlideToApproveState extends State<SlideToApprove>
       availableWidth,
       _visibleLabel(context),
     );
-    return fitted;
+    return widget.foundationAppearance ? math.max(64.0, fitted) : fitted;
   }
 
   void _completeIntent() {
@@ -256,7 +265,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     _position
       ..stop()
       ..value = 1;
-    if (widget.foundationAppearance) {
+    if (_designedFoundation) {
       _settlement.value = visualStart;
       _settleFoundation(_settlement, 1, response: .22);
     }
@@ -278,7 +287,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     if (resetPosition && _position.value != 0) {
       if (!animate || VaultMotion.reduced(context)) {
         _position.value = 0;
-      } else if (widget.foundationAppearance) {
+      } else if (_designedFoundation) {
         _settleFoundation(_position, 0, response: .34);
       } else {
         _position.animateBack(
@@ -596,7 +605,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     final held = _completed || _dragging;
     final trackColor = foundation == null
         ? fill
-        : destructive
+        : _designedFoundation && destructive
         ? Color.alphaBlend(foundation.dangerWash, foundation.surfaceSunken)
         : foundation.surfaceSunken;
     final knobColor = foundation == null
@@ -644,9 +653,10 @@ class _SlideToApproveState extends State<SlideToApprove>
               if (!_dragging) _cancelIntent();
             },
             child: AnimatedOpacity(
-              duration: foundation != null ? VaultMotion.quick : Duration.zero,
+              duration: _designedFoundation ? VaultMotion.quick : Duration.zero,
               curve: VaultMotion.easeOut,
-              opacity: widget.enabled
+              opacity:
+                  widget.enabled || (foundation != null && !_designedFoundation)
                   ? 1
                   : foundation != null
                   ? .4
@@ -673,7 +683,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                           decoration: BoxDecoration(
                             color: trackColor,
                             borderRadius: BorderRadius.circular(
-                              foundation != null
+                              _designedFoundation
                                   ? height / 2
                                   : VaultRadii.approval,
                             ),
@@ -698,7 +708,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                           ),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(
-                              foundation != null
+                              _designedFoundation
                                   ? height / 2
                                   : VaultRadii.approval,
                             ),
@@ -710,7 +720,7 @@ class _SlideToApproveState extends State<SlideToApprove>
                                       _knobDiameter -
                                       _knobInset * 2,
                                 );
-                                if (foundation != null) {
+                                if (_designedFoundation) {
                                   return _foundationTrack(
                                     context,
                                     height,
@@ -942,6 +952,7 @@ class ReviewApprovalDock extends StatelessWidget {
     this.tone = ApprovalTone.signing,
     this.presentationLabel,
     this.foundationAppearance = false,
+    this.currentReviewAppearance = false,
     this.approvalSemanticsIdentifier,
     this.cancelSemanticsIdentifier,
   });
@@ -957,6 +968,7 @@ class ReviewApprovalDock extends StatelessWidget {
   final String? compactLabel;
   final String? presentationLabel;
   final bool foundationAppearance;
+  final bool currentReviewAppearance;
   final String cancelLabel;
   final ApprovalTone tone;
   final ValueChanged<double>? onProgressChanged;
@@ -995,6 +1007,7 @@ class ReviewApprovalDock extends StatelessWidget {
             compactLabel: compactLabel,
             presentationLabel: presentationLabel,
             foundationAppearance: foundationAppearance,
+            currentReviewAppearance: currentReviewAppearance,
             tone: tone,
             onProgressChanged: onProgressChanged,
             semanticsIdentifier: approvalSemanticsIdentifier,
@@ -1065,7 +1078,7 @@ class ReviewApprovalDock extends StatelessWidget {
         ],
       ],
     );
-    return foundationAppearance
+    return foundationAppearance && !currentReviewAppearance
         ? Dock(children: [content])
         : VaultActionDock(child: content);
   }
