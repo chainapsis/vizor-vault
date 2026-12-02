@@ -32,13 +32,12 @@ impl Drop for NativeLease {
     }
 }
 
-#[cfg(feature = "native-vault")]
 use vault_core::{
-    signing_round_verification::PreparedRoundState, signing_round_verification::RoundPrefixState,
-    signing_round_verification::SigningMemberReview,
-    signing_round_verification::SigningRoundLimits,
-    signing_round_verification::compute_candidate_review,
-    signing_round_verification::pool_from_review, signing_round_verification::prepare_round,
+    round_validation::{
+        ComputedPrefix, ValidatedRound, prepare as prepare_round,
+        recompute_candidate_review as compute_candidate_review,
+    },
+    signing_round_verification::{SigningMemberReview, SigningRoundLimits},
 };
 #[cfg(feature = "native-vault")]
 use vault_core::{
@@ -60,6 +59,7 @@ use vault_core::{
     signing_round_verification::reject_unproven_future_transparent_parents,
     signing_round_verification::skip_next_prepare_future_parent_guard_for_test,
 };
+use vault_protocol::logical_manifest::LogicalSigningManifest;
 
 #[cfg(feature = "native-vault")]
 #[derive(Debug, PartialEq, Eq)]
@@ -82,13 +82,14 @@ pub enum SigningRoundFinishError {
 
 #[cfg(feature = "native-vault")]
 pub struct ComputedSigningPrefix {
-    state: Arc<RoundPrefixState>,
+    state: Arc<ComputedPrefix>,
+    manifest: Arc<LogicalSigningManifest>,
 }
 
 #[cfg(feature = "native-vault")]
 impl ComputedSigningPrefix {
     pub fn digest(&self) -> [u8; 32] {
-        self.state.inner.digest()
+        self.state.digest()
     }
     #[cfg(test)]
     pub(crate) fn accepted_round_index(&self) -> u32 {
@@ -102,7 +103,8 @@ impl ComputedSigningPrefix {
 
 #[cfg(feature = "native-vault")]
 pub struct PreparedSigningRound {
-    state: PreparedRoundState,
+    state: ValidatedRound,
+    limits: SigningRoundLimits,
     identity: VaultViewingIdentityBinding,
     prior: Option<Arc<ComputedSigningPrefix>>,
 }
@@ -110,10 +112,10 @@ pub struct PreparedSigningRound {
 #[cfg(feature = "native-vault")]
 impl PreparedSigningRound {
     pub fn review(&self) -> &SigningRoundReview {
-        &self.state.review
+        self.state.review()
     }
     pub fn projected_prefix_digest(&self) -> [u8; 32] {
-        self.state.candidate.digest()
+        self.state.projected_prefix_digest()
     }
     pub fn final_round(&self) -> bool {
         self.state.final_round()
@@ -128,16 +130,9 @@ impl PreparedSigningRound {
         &self,
     ) -> impl ExactSizeIterator<Item = (u32, SigningMemberReview<'_>, ReviewHash)> + '_ {
         self.state
-            .members
-            .iter()
-            .zip(self.state.request.children())
-            .map(|(member, child)| {
-                (
-                    child.global_ordinal(),
-                    member.review(),
-                    *member.review_hash(),
-                )
-            })
+            .member_reviews()
+            .zip(self.state.member_review_hashes())
+            .map(|((ordinal, review), (_, hash))| (ordinal, review, hash))
     }
     pub fn response_projection(
         &self,
@@ -157,11 +152,11 @@ impl PreparedSigningRound {
             .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
         encoded.extend_from_slice(b"SRVW\x02");
         encoded.extend_from_slice(
-            &u32::try_from(self.state.members.len())
+            &u32::try_from(self.state.members().len())
                 .map_err(|_| SigningRoundProjectionError::ResourceLimit)?
                 .to_be_bytes(),
         );
-        for (member, child) in self.state.members.iter().zip(self.state.request.children()) {
+        for (ordinal, member) in self.state.members() {
             let review = Zeroizing::new(
                 member
                     .canonical_review_bytes()
@@ -172,7 +167,7 @@ impl PreparedSigningRound {
                 .checked_add(9)
                 .and_then(|value| value.checked_add(review.len()))
                 .ok_or(SigningRoundProjectionError::ResourceLimit)?;
-            if next > self.state.limits.max_review_bytes {
+            if next > self.limits.max_review_bytes {
                 return Err(SigningRoundProjectionError::ResourceLimit);
             }
             encoded
@@ -182,10 +177,10 @@ impl PreparedSigningRound {
                         .ok_or(SigningRoundProjectionError::ResourceLimit)?,
                 )
                 .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
-            encoded.extend_from_slice(&child.global_ordinal().to_be_bytes());
+            encoded.extend_from_slice(&ordinal.to_be_bytes());
             encoded.push(match member.purpose() {
-                crate::signing_round_verification::SigningPurpose::Payment => 0,
-                crate::signing_round_verification::SigningPurpose::VotingDelegation => 1,
+                vault_core::signing_round_verification::SigningPurpose::Payment => 0,
+                vault_core::signing_round_verification::SigningPurpose::VotingDelegation => 1,
             });
             encoded.extend_from_slice(
                 &u32::try_from(review.len())
@@ -201,7 +196,7 @@ impl PreparedSigningRound {
         self,
         observed: SigningRoundReviewBinding,
     ) -> Result<NativeSigningRoundOperation, SigningRoundApprovalError> {
-        if observed != self.state.review.binding {
+        if observed != self.state.review().binding() {
             return Err(SigningRoundApprovalError::BindingMismatch);
         }
         let mut lease = NativeLease([0; 32]);
@@ -265,15 +260,10 @@ impl NativeSigningRoundOperation {
             state,
             identity,
             prior: native_prior,
+            limits: _,
         } = self.prepared;
-        let PreparedRoundState {
-            request,
-            members,
-            candidate: prepared_candidate,
-            prior,
-            review: prepared_review,
-            limits,
-        } = state;
+        let (request, members, prepared_candidate, prior, prepared_review, limits) =
+            state.into_parts();
         if identity != context.identity().binding() {
             return Err(SigningRoundFinishError::IdentityMismatch);
         }
@@ -288,11 +278,14 @@ impl NativeSigningRoundOperation {
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
         for member in members {
             fresh.push(
-                member
-                    .revalidate(context.identity().signing_account(), &context)
-                    .map_err(|error| {
-                        map_member_finish_error(error, SigningRoundFinishError::Revalidation)
-                    })?,
+                crate::signing_member::revalidate(
+                    member,
+                    context.identity().signing_account(),
+                    &context,
+                )
+                .map_err(|error| {
+                    map_member_finish_error(error, SigningRoundFinishError::Revalidation)
+                })?,
             );
         }
         #[cfg(test)]
@@ -306,7 +299,7 @@ impl NativeSigningRoundOperation {
             refs.push((child.global_ordinal(), member.as_ref()));
         }
         let (candidate, review) = {
-            let manifest = match &prior {
+            let manifest = match &native_prior {
                 Some(prefix) => prefix.manifest.as_ref(),
                 None => request
                     .manifest()
@@ -323,7 +316,7 @@ impl NativeSigningRoundOperation {
                 &request,
                 manifest,
                 round,
-                prior.as_deref().map(|prefix| &prefix.inner),
+                prior.as_deref(),
                 &refs,
                 &limits,
             )
@@ -331,7 +324,7 @@ impl NativeSigningRoundOperation {
             (candidate, review)
         };
         if candidate.canonical_cbor() != prepared_candidate.canonical_cbor()
-            || review.binding != prepared_review.binding
+            || review.binding() != prepared_review.binding()
         {
             return Err(SigningRoundFinishError::BindingMismatch);
         }
@@ -393,7 +386,7 @@ impl NativeSigningRoundOperation {
             .map_err(|_| SigningRoundFinishError::Revalidation)?;
         let typed_response = SigningRoundResponse::new_with_sapling_proof_keys(
             &request,
-            ReviewHash::new(review.binding.0),
+            ReviewHash::new(*review.binding().as_bytes()),
             AcceptedPrefixDigest::new(candidate.digest()),
             items,
             sapling_proof_keys,
@@ -402,22 +395,15 @@ impl NativeSigningRoundOperation {
         let canonical_response = typed_response
             .encode_sensitive()
             .map_err(|_| SigningRoundFinishError::Protocol)?;
-        let manifest = match prior {
-            Some(prefix) => Arc::clone(&prefix.manifest),
-            None => Arc::new(
-                request
-                    .into_round_zero_manifest()
-                    .map_err(|_| SigningRoundFinishError::BindingMismatch)?,
-            ),
-        };
+        let (candidate, manifest) = candidate
+            .into_prefix(request, prior)
+            .map_err(|_| SigningRoundFinishError::BindingMismatch)?;
         Ok(CompletedSigningRound {
             typed_response,
             canonical_response,
             candidate: ComputedSigningPrefix {
-                state: Arc::new(RoundPrefixState {
-                    inner: candidate,
-                    manifest,
-                }),
+                state: Arc::new(candidate),
+                manifest,
             },
         })
     }
@@ -512,6 +498,7 @@ pub(crate) fn prepare_signing_round_zero(
     let state = prepare_round(identity.signing_account(), policy, request, None, limits)?;
     Ok(PreparedSigningRound {
         state,
+        limits,
         identity: identity.binding(),
         prior: None,
     })
@@ -534,9 +521,21 @@ pub(crate) fn prepare_signing_round_continuation(
     )?;
     Ok(PreparedSigningRound {
         state,
+        limits,
         identity: identity.binding(),
         prior: Some(prior),
     })
+}
+
+fn pool_from_review(
+    pool: vault_core::spend::ReviewPool,
+) -> Result<vault_protocol::PoolId, SigningRoundPrepareError> {
+    match pool {
+        vault_core::spend::ReviewPool::Transparent => Ok(vault_protocol::PoolId::Transparent),
+        vault_core::spend::ReviewPool::Orchard => Ok(vault_protocol::PoolId::Orchard),
+        vault_core::spend::ReviewPool::Ironwood => Ok(vault_protocol::PoolId::Ironwood),
+        vault_core::spend::ReviewPool::Sapling => Ok(vault_protocol::PoolId::Sapling),
+    }
 }
 
 #[cfg(feature = "native-vault")]

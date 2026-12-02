@@ -28,8 +28,9 @@ impl Drop for BoundMemberResponse {
 pub use crate::signing_member::{SigningMemberReview, SigningPurpose};
 use crate::{
     governance::prefix::{ComputedVotingPrefix, compute_voting_prefix},
+    round_validation::ValidatedMember,
     signing_account::SigningAccountContext,
-    signing_member::{MemberError, SigningMemberRef, ValidatedSigningMember},
+    signing_member::{MemberError, SigningMemberRef},
     spend::{OutputRole, ReviewPool, SpendError, SpendPolicy, transparent_change_index_unusual},
     transparent_inputs::TransparentOutputClassification,
     verified_graph::prefix::{ComputedNativePrefix, PrefixError, compute_prefix_round},
@@ -332,7 +333,7 @@ impl CustodyFreeVerifiedPrefix {
 
 pub(crate) struct PreparedRoundState {
     pub(crate) request: SigningRoundRequest,
-    pub(crate) members: Vec<ValidatedSigningMember>,
+    pub(crate) members: Vec<ValidatedMember>,
     pub(crate) candidate: ComputedPurposePrefix,
     pub(crate) prior: Option<Arc<RoundPrefixState>>,
     pub(crate) review: SigningRoundReview,
@@ -496,7 +497,7 @@ pub(crate) fn prepare_round(
         .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
     for child in request.children() {
         members.push(
-            ValidatedSigningMember::validate(context, policy, child.request())
+            ValidatedMember::validate(context, policy, child.request())
                 .map_err(map_member_prepare_error)?,
         );
     }
@@ -713,7 +714,7 @@ impl PreparedRoundState {
 }
 
 pub(crate) fn member_resource_bytes(
-    members: &[ValidatedSigningMember],
+    members: &[ValidatedMember],
 ) -> Result<usize, SigningRoundPrepareError> {
     members
         .iter()

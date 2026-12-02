@@ -28,6 +28,7 @@ mod verified_graph;
 
 mod signing_member;
 pub mod signing_round_verification;
+pub mod round_validation;
 
 #[cfg(any(test, feature = "native-vault"))]
 use orchard::keys::SpendingKey;
