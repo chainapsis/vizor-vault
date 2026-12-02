@@ -588,6 +588,21 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('This phone is not offline'), findsOneWidget);
+      final groups = find.byType(GroupCard);
+      expect(groups, findsNWidgets(2));
+      for (final group in groups.evaluate()) {
+        final decoration = tester
+            .widgetList<DecoratedBox>(
+              find.descendant(
+                of: find.byWidget(group.widget),
+                matching: find.byType(DecoratedBox),
+              ),
+            )
+            .map((box) => box.decoration)
+            .whereType<ShapeDecoration>()
+            .first;
+        expect(decoration.shadows, hasLength(4));
+      }
       expect(
         tester
             .widgetList<StatusRow>(find.byType(StatusRow))
