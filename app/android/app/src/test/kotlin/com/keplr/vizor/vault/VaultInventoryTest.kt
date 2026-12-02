@@ -84,7 +84,9 @@ class VaultInventoryTest {
         for (key in listOf(null, publicKey, javax.crypto.spec.SecretKeySpec(ByteArray(32), "HmacSHA256"))) {
             val keys = object : VaultKeys by present {
                 override fun observationForInventory(form: AndroidVaultStorageForm): VaultKeyObservation {
-                    requireInventoryKey(key)
+                    (key as? javax.crypto.SecretKey)
+                        ?.takeIf { it.algorithm == "AES" }
+                        ?: throw VaultInventoryMismatch()
                     error("Wrong key cannot produce an observation")
                 }
             }
