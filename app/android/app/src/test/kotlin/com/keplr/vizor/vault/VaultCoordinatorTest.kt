@@ -313,13 +313,11 @@ class VaultCoordinatorTest {
         for ((status, code) in cases) {
             assertEquals(code, unifiedFailure(status))
             assertEquals(code, VaultBeginRejection(status).code)
-            for (consume in listOf<(ByteArray) -> ByteArray>(
-                    { consumeNativeProductPacket(it, 1024) }, ::consumeNativeDisplayPacket)) {
-                val packet = ByteBuffer.allocate(4).putInt(status).array()
-                val failure = runCatching { consume(packet) }.exceptionOrNull() as VaultFailure
-                assertEquals(code, failure.code)
-                assertTrue(packet.all { it == 0.toByte() })
-            }
+            val product = ByteBuffer.allocate(4).putInt(status).array()
+            val productFailure = runCatching { consumeNativeProductPacket(product, 1024) }
+                .exceptionOrNull() as VaultFailure
+            assertEquals(code, productFailure.code)
+            assertTrue(product.all { it == 0.toByte() })
             val account = ByteBuffer.allocate(12).putInt(status).array()
             val failure = runCatching { consumeNativeAccountDisplayPacket(account) }.exceptionOrNull() as VaultFailure
             assertEquals(code, failure.code)
@@ -334,11 +332,30 @@ class VaultCoordinatorTest {
         assertEquals(expected, (runCatching { consumeNativeBeginPacket(begin) }
             .exceptionOrNull() as VaultBeginRejection).code)
         assertTrue(begin.all { it == 0.toByte() })
-        for (consume in listOf<(ByteArray) -> ByteArray>(
-            { consumeNativeProductPacket(it, 1024) }, ::consumeNativeDisplayPacket)) {
-            val packet = ByteBuffer.allocate(4).putInt(26).array()
-            assertEquals(expected, (runCatching { consume(packet) }.exceptionOrNull() as VaultFailure).code)
-            assertTrue(packet.all { it == 0.toByte() })
+        val packet = ByteBuffer.allocate(4).putInt(26).array()
+        assertEquals(expected, (runCatching { consumeNativeProductPacket(packet, 1024) }
+            .exceptionOrNull() as VaultFailure).code)
+        assertTrue(packet.all { it == 0.toByte() })
+    }
+
+    @Test fun productPacketRequiresABoundedBodyAndErasesEveryInput() {
+        val body = byteArrayOf(1, 2, 3)
+        val valid = ByteBuffer.allocate(4 + body.size).putInt(0).put(body).array()
+        val decoded = consumeNativeProductPacket(valid, 3)
+        assertArrayEquals(body, decoded)
+        assertTrue(valid.all { it == 0.toByte() })
+        decoded.fill(0)
+
+        for (invalid in listOf(
+            byteArrayOf(),
+            ByteBuffer.allocate(4).putInt(0).array(),
+            ByteBuffer.allocate(8).putInt(0).putInt(1).array(),
+            ByteBuffer.allocate(5).putInt(7).put(1).array(),
+        )) {
+            val failure = runCatching { consumeNativeProductPacket(invalid, 3) }
+                .exceptionOrNull() as VaultFailure
+            assertEquals(VaultFailureCode.NATIVE, failure.code)
+            assertTrue(invalid.all { it == 0.toByte() })
         }
     }
 

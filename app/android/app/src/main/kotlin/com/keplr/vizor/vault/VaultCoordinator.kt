@@ -281,37 +281,6 @@ private fun consumePassphraseCloseBeginPacket(packet: ByteArray): PassphraseClos
     } finally { packet.fill(0) }
 }
 
-internal fun consumeNativeDisplayPacket(packet: ByteArray): ByteArray {
-    try {
-        if (packet.size !in 4..(4 + 96 * 1024)) throw VaultFailure(VaultFailureCode.NATIVE)
-        val status = ByteBuffer.wrap(packet).int
-        if (status != 0) {
-            if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
-            throw VaultFailure(when (status) {
-                11 -> VaultFailureCode.NETWORK_MISMATCH
-                13 -> VaultFailureCode.RESOURCE_LIMIT
-                19 -> VaultFailureCode.UNSUPPORTED_ADDRESS
-                27 -> VaultFailureCode.EXTERNAL_SAPLING_RECIPIENT
-                28 -> VaultFailureCode.ORCHARD_INFLOW
-                29 -> VaultFailureCode.SAPLING_NEW_FUNDS
-                20 -> VaultFailureCode.CONSENSUS_BRANCH_EXPIRY
-                21 -> VaultFailureCode.ONE_TIME_ADDRESS_VERIFICATION_DISABLED
-                1 -> VaultFailureCode.INVALID_INPUT
-                3 -> VaultFailureCode.BINDING_MISMATCH
-                8 -> VaultFailureCode.SIGNING_FAILED
-                9 -> VaultFailureCode.STORAGE
-                5 -> VaultFailureCode.EXPIRED
-                22 -> VaultFailureCode.UNSUPPORTED_REQUEST
-                23 -> VaultFailureCode.UNSUPPORTED_VERSION
-                26 -> VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE
-                else -> VaultFailureCode.NATIVE
-            })
-        }
-        if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)
-        return packet.copyOfRange(4, packet.size)
-    } finally { packet.fill(0) }
-}
-
 /** Account renderer metadata is unbound; the export owner retains its captured lifetime. */
 internal fun consumeNativeAccountDisplayPacket(packet: ByteArray): ByteArray {
     try {
