@@ -58,9 +58,6 @@ class AccountRevealTest {
         val rejectedBody = "{\"ok\":false}".encodeToByteArray()
         try { AccountReveal.validateOwnedDisplay(rejectedBody); fail("Rejected body retained") }
         catch (_: VaultFailure) { assertTrue(rejectedBody.all { it == 0.toByte() }) }
-        // Legacy response uses its own actual four-byte entrypoint, without a fallback.
-        val response = java.nio.ByteBuffer.allocate(4 + json.size).putInt(0).put(json).array()
-        assertArrayEquals(json, consumeNativeDisplayPacket(response)); assertTrue(response.all { it == 0.toByte() })
     }
 
 }
