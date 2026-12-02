@@ -23,6 +23,7 @@ private final class IOSWalletPasswordField: IOSPrivateTextField {
 
   func setCredentialRevealed(_ revealed: Bool) {
     isSecureTextEntry = !revealed
+    if #available(iOS 17.0, *) { inlinePredictionType = .no }
     revealControl?.setImage(IOSVaultIcon.eye.image, for: .normal)
     revealControl?.accessibilityLabel = "\(revealed ? "Hide" : "Show") \(credentialLabel)"
   }

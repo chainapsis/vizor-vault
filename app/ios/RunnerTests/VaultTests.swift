@@ -4055,6 +4055,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(field.smartDashesType, .no)
         XCTAssertEqual(field.smartInsertDeleteType, .no)
         XCTAssertEqual(field.autocapitalizationType, .none)
+        if #available(iOS 17.0, *) { XCTAssertEqual(field.inlinePredictionType, .no) }
         XCTAssertNil(field.restorationIdentifier)
         XCTAssertEqual(field.borderStyle, .none)
         XCTAssertEqual(field.backgroundColor, IOSRecoveryStyle.base)
