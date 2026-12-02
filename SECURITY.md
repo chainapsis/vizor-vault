@@ -67,8 +67,10 @@ for example by showing Vault a crafted signing request.
 
 ### Not a vulnerability
 
-- Attacks that need a compromised OS, keyboard or accessibility service, or
-  physical access to an unlocked phone.
+- Attacks that need a compromised OS, keyboard or accessibility service.
+- Physical access to an unlocked phone, limited to what Vault shows or does
+  without asking for a vault credential. Getting around Vault's own PIN or
+  password, biometric check or attempt limit stays High.
 - The review appears on the phone's ordinary screen. No hardware-trusted
   display exists on either platform.
 - Copies of secrets inside dependencies, the OS or the hardware. Vault erases
