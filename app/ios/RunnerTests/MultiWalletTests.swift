@@ -859,6 +859,36 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertEqual(result.delayMilliseconds, 0, file: file, line: line)
   }
 
+  func testSelectedAuthorizationSurvivesTemporaryInactivityButNotSelectionLock() throws {
+    XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
+    defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }
+    let (store, _, directory) = try selectedReauthorizationStore(
+      pins: [[1, 2, 3, 4, 5, 6]])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(admission: admission)
+    let bridge = NativeBridge(
+      testVault: coordinator, admission: admission, testMultiWallet: store)
+    let session = try store.selectionSession()
+    var ticket: UInt64 = 0
+    onMain {
+      bridge.didBecomeActive()
+      ticket = bridge.selectedAuthorizationMutationTicket()
+      XCTAssertTrue(bridge.selectedAuthorizationCanStart())
+      XCTAssertTrue(bridge.selectedAuthorizationIsCurrent(ticket, selectedSession: session))
+      bridge.willResignActive()
+      XCTAssertFalse(bridge.selectedAuthorizationCanStart(),
+        "Temporary inactivity must not admit a new protected action")
+    }
+    XCTAssertEqual(try store.selectionSession(), session)
+    XCTAssertTrue(bridge.selectedAuthorizationIsCurrent(ticket, selectedSession: session),
+      "A captured authorization must survive authentication-owned inactivity")
+    onMain { bridge.didBecomeActive() }
+    try store.lockUntilSettled()
+    XCTAssertFalse(bridge.selectedAuthorizationIsCurrent(ticket, selectedSession: session),
+      "Lock must still revoke the exact captured selection")
+  }
+
   func testSelectedReauthorizationRejectsIncompletePINAndMissingGrantWithoutRead() throws {
     XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
     defer { XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue) }

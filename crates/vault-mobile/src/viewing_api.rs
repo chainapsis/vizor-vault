@@ -148,10 +148,7 @@ pub(super) struct ViewingOwner {
     active_hidden: Option<ActiveHiddenContext>,
     closing_hidden: Option<ClosingHiddenContext>,
     export_worker_claims: usize,
-    pub(super) accepted_round: Option<round_api::AcceptedPrefixOwner>,
-    pub(super) closing_round: Option<round_api::ClosingRoundMarker>,
-    pub(super) round_worker_claims: usize,
-    pub(super) round_worker_fault: bool,
+    pub(super) round: round_api::RoundRuntime,
 }
 
 #[derive(Clone)]
@@ -387,13 +384,12 @@ pub(super) fn cleanup_if_poisoned() -> bool {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let retired_session = std::mem::take(&mut session.state);
-    let retired_viewing = std::mem::take(&mut *viewing);
+    let mut retired_viewing = std::mem::take(&mut *viewing);
     viewing.generation = retired_viewing.generation.wrapping_add(1);
     // Worker drops release payloads before these counts. Keep them to avoid
     // underflow or a false drain claim while poisoned workers are unwinding.
     viewing.export_worker_claims = retired_viewing.export_worker_claims;
-    viewing.round_worker_claims = retired_viewing.round_worker_claims;
-    viewing.round_worker_fault = retired_viewing.round_worker_fault;
+    viewing.round.preserve_work_from(&mut retired_viewing.round);
     drop(session);
     drop(viewing);
     // Round/authorization destructors may reenter the viewing owner.
@@ -504,14 +500,14 @@ pub(super) fn with_one_time_policy_update(
         Ok(value) => value,
         Err(_) => return VaultNativeStatus::Internal,
     };
-    if viewing.round_worker_fault {
+    if viewing.round.worker_faulted() {
         return VaultNativeStatus::Internal;
     }
     if selection_mutation_pending(&viewing)
-        || viewing.closing_round.is_some()
-        || viewing.accepted_round.is_some()
+        || viewing.round.closing.is_some()
+        || viewing.round.accepted.is_some()
         || viewing.export_worker_claims != 0
-        || viewing.round_worker_claims != 0
+        || viewing.round.worker_count() != 0
     {
         return VaultNativeStatus::Pending;
     }
@@ -637,8 +633,8 @@ fn with_publication_fence<T>(
     let viewing = healthy_lock()?;
     let current = (selected_identity(&viewing).is_some()
         && viewing.generation == generation
-        && viewing.accepted_round.is_none()
-        && viewing.closing_round.is_none())
+        && viewing.round.accepted.is_none()
+        && viewing.round.closing.is_none())
         || generation == 0;
     let mut session = OWNER
         .get_or_init(|| Mutex::new(SessionOwner::default()))
@@ -834,8 +830,8 @@ pub extern "C" fn vault_viewing_install_commit(install: VaultNativeToken) -> Vau
         }
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
         if matches!(session.state, SessionState::Round(_))
-            || owner.accepted_round.is_some()
-            || owner.closing_round.is_some()
+            || owner.round.accepted.is_some()
+            || owner.round.closing.is_some()
         {
             return Err(VaultNativeStatus::Pending);
         }
@@ -895,7 +891,7 @@ pub extern "C" fn vault_passphrase_context_begin() -> VaultPassphraseContextBegi
             return Err(VaultNativeStatus::Pending);
         }
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
-        if !session.is_idle() || owner.accepted_round.is_some() || owner.closing_round.is_some() {
+        if !session.is_idle() || owner.round.accepted.is_some() || owner.round.closing.is_some() {
             return Err(VaultNativeStatus::Pending);
         }
         let target_generation = owner.generation.wrapping_add(1);
@@ -1179,7 +1175,7 @@ pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> 
             return Err(VaultNativeStatus::ViewingUnavailable);
         }
         let session = session.lock().map_err(|_| VaultNativeStatus::Internal)?;
-        if !session.is_idle() || owner.accepted_round.is_some() || owner.closing_round.is_some() {
+        if !session.is_idle() || owner.round.accepted.is_some() || owner.round.closing.is_some() {
             return Err(VaultNativeStatus::Pending);
         }
         let pending = owner
@@ -1266,19 +1262,19 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
             }
             let token = *closing.token;
             closing.kind = ClosingKind::ContextClose;
-            let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session)?;
-            let expected = round_api::closing_identity(&owner);
+            let retirement = round_api::begin_lifecycle_retirement(&mut owner, &mut session)?;
+            let expected = retirement.identity();
             if let Some(closing) = owner.closing_hidden.as_mut() {
                 closing.round_closing = expected;
             }
-            if retirement.is_none() {
+            if !retirement.has_detached_payload() {
                 session.state = SessionState::Idle;
             }
             drop(session);
             drop(owner);
             #[cfg(test)]
             round_api::pause_before_lifecycle_retirement_drop_for_test();
-            drop(retirement);
+            let _ = retirement.release();
             return Ok(VaultNativeToken { bytes: token });
         }
         let (token, authorization, identity, selected_changed) =
@@ -1297,8 +1293,8 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
         if selected_changed {
             owner.generation = owner.generation.wrapping_add(1);
         }
-        let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session)?;
-        if retirement.is_none() {
+        let retirement = round_api::begin_lifecycle_retirement(&mut owner, &mut session)?;
+        if !retirement.has_detached_payload() {
             session.state = SessionState::Idle;
         }
         owner.closing_hidden = Some(ClosingHiddenContext {
@@ -1306,7 +1302,7 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
             authorization,
             identity,
             kind: ClosingKind::ContextClose,
-            round_closing: round_api::closing_identity(&owner),
+            round_closing: retirement.identity(),
         });
         let result = VaultNativeToken {
             bytes: *owner
@@ -1319,7 +1315,7 @@ pub extern "C" fn vault_passphrase_context_close_begin() -> VaultPassphraseConte
         drop(owner);
         #[cfg(test)]
         round_api::pause_before_lifecycle_retirement_drop_for_test();
-        drop(retirement);
+        let _ = retirement.release();
         Ok(result)
     })
     .unwrap_or(Err(VaultNativeStatus::Internal));
@@ -1353,7 +1349,7 @@ pub extern "C" fn vault_passphrase_context_close_commit(
         }
         let expected = closing.round_closing;
         if closing.has_claims()
-            || owner.round_worker_claims != 0
+            || owner.round.worker_count() != 0
             || !round_api::finish_lifecycle_retirement(&mut owner, expected)
         {
             return Err(VaultNativeStatus::Pending);
@@ -1433,24 +1429,23 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
         if changed {
             owner.generation = owner.generation.wrapping_add(1);
         }
-        let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session)?;
-        let expected = round_api::closing_identity(&owner);
+        let retirement = round_api::begin_lifecycle_retirement(&mut owner, &mut session)?;
+        let expected = retirement.identity();
         if let Some(closing) = owner.closing_hidden.as_mut() {
             closing.round_closing = expected;
         }
-        if retirement.is_none() {
+        if !retirement.has_detached_payload() {
             session.state = SessionState::Idle;
         }
-        let detached_round_payload = retirement.is_some();
         drop(session);
         drop(owner);
         #[cfg(test)]
         round_api::pause_before_lifecycle_retirement_drop_for_test();
-        drop(retirement);
+        let retirement = retirement.release();
         #[cfg(test)]
         round_api::pause_before_lifecycle_final_fence_for_test();
         let mut owner = healthy_lock()?;
-        let pending = detached_round_payload
+        let pending = retirement.had_detached_payload()
             || if switch_epoch.is_some() {
                 // This exact switch may contain its own new-wallet ACK material;
                 // only other workers belong to the outgoing drain.
@@ -1460,8 +1455,8 @@ fn invalidate_viewing(switch_epoch: Option<u64>) -> VaultNativeStatus {
             }
             || owner.wallet_worker.strong_count() != 0
             || owner.export_worker_claims != 0
-            || owner.round_worker_claims != 0
-            || !round_api::finish_lifecycle_retirement(&mut owner, expected);
+            || owner.round.worker_count() != 0
+            || !retirement.finish_lifecycle(&mut owner);
         if pending {
             return Ok(VaultNativeStatus::Pending);
         }
@@ -1652,10 +1647,10 @@ mod tests {
             .is_err()
         );
         assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Internal);
-        assert_eq!(cleanup_lock().round_worker_claims, 1);
+        assert_eq!(cleanup_lock().round.worker_count(), 1);
         assert!(authorization.strong_count() > 0);
         drop(claim);
-        assert_eq!(cleanup_lock().round_worker_claims, 0);
+        assert_eq!(cleanup_lock().round.worker_count(), 0);
         assert_eq!(authorization.strong_count(), 0);
         assert_eq!(identity.strong_count(), 0);
         assert!(is_poisoned());
