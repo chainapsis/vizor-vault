@@ -4,7 +4,6 @@ import 'dart:ui';
 
 enum VaultGlyph {
   arrowDown,
-  arrowInward,
   arrowOutward,
   arrowRight,
   back,
@@ -51,7 +50,6 @@ enum VaultGlyph {
 /// Shared immutable fill paths. Callers must not modify the result.
 Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.arrowDown => _arrowDown,
-  VaultGlyph.arrowInward => _arrowInward,
   VaultGlyph.arrowOutward => _arrowOutward,
   VaultGlyph.arrowRight => _arrowRight,
   VaultGlyph.back => _back,
@@ -118,30 +116,6 @@ final Path _arrowDown = Path()
   ..quadraticBezierTo(11.461521, 2.7, 12, 2.7)
   ..quadraticBezierTo(12.538477, 2.7, 12.919239, 3.080761)
   ..quadraticBezierTo(13.299999, 3.461522, 13.3, 4)
-  ..close();
-
-final Path _arrowInward = Path()
-  ..moveTo(7.919239, 6.080761)
-  ..lineTo(15.7, 13.861522)
-  ..lineTo(15.7, 9)
-  ..quadraticBezierTo(15.699999, 8.461521, 16.080761, 8.080761)
-  ..quadraticBezierTo(16.461521, 7.7, 17, 7.7)
-  ..quadraticBezierTo(17.538477, 7.7, 17.919237, 8.080761)
-  ..quadraticBezierTo(18.299997, 8.461521, 18.299999, 9)
-  ..lineTo(18.299999, 16.999998)
-  ..quadraticBezierTo(18.299999, 17.538477, 17.919237, 17.919237)
-  ..quadraticBezierTo(17.538477, 18.299997, 17, 18.299999)
-  ..lineTo(9, 18.299999)
-  ..quadraticBezierTo(8.461521, 18.299997, 8.080761, 17.919237)
-  ..quadraticBezierTo(7.699999, 17.538477, 7.7, 17)
-  ..quadraticBezierTo(7.699999, 16.461521, 8.080761, 16.080761)
-  ..quadraticBezierTo(8.461521, 15.7, 9, 15.7)
-  ..lineTo(13.861522, 15.7)
-  ..lineTo(6.080761, 7.919239)
-  ..quadraticBezierTo(5.7, 7.538477, 5.7, 6.999999)
-  ..quadraticBezierTo(5.7, 6.461522, 6.080761, 6.080761)
-  ..quadraticBezierTo(6.461522, 5.7, 7, 5.7)
-  ..quadraticBezierTo(7.538477, 5.7, 7.919239, 6.080761)
   ..close();
 
 final Path _arrowOutward = Path()
