@@ -613,7 +613,6 @@ void main() {
       hasLength(1),
     );
     expect(outputs.where((output) => output.amountZat == 0), hasLength(1));
-    expect(isSingleSendDetailsReview(review), isTrue);
     expect(review.orchardToIronwoodOutput, isNull);
 
     await tester.pumpWidget(

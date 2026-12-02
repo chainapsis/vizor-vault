@@ -1,0 +1,197 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
+import 'package:vizor_vault/features/settings/native/security_log_client.dart';
+import 'package:vizor_vault/features/settings/screens/settings_screen.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+import 'support/visual_capture_helpers.dart';
+import 'support/vault_semantic_finders.dart';
+
+final class FailingLog implements SecurityLogClient {
+  bool failRead = false;
+  @override
+  Future<List<SecurityLogEvent>> read(String session) async {
+    if (failRead) throw const NativeFailure('vault_unavailable');
+    return [];
+  }
+
+  @override
+  Future<void> recordSignal(String session, SecurityEventKind kind) async {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadCaptureFonts);
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  var failCapture = false;
+  var captureCalls = 0;
+  Completer<Object?>? pendingCapture;
+  setUp(() {
+    failCapture = false;
+    captureCalls = 0;
+    pendingCapture = null;
+    WalletSelectionController.observe('0100000000000000');
+    messenger.setMockMethodCallHandler(PlatformCapabilityClient.channel, (
+      call,
+    ) async {
+      if (call.method == 'walletSelectionSession') {
+        captureCalls++;
+        if (pendingCapture != null) return pendingCapture!.future;
+        if (failCapture) throw PlatformException(code: 'vault_unavailable');
+        return {'version': 1, 'session': WalletSelectionController.latest};
+      }
+      throw MissingPluginException(call.method);
+    });
+  });
+  tearDown(
+    () => messenger.setMockMethodCallHandler(
+      PlatformCapabilityClient.channel,
+      null,
+    ),
+  );
+
+  Future<AppController> mount(WidgetTester tester, FailingLog log) async {
+    final signer = VaultController(CustodyObservationNative());
+    final app = AppController(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      passphraseService: PassphraseFake(),
+      securityLogService: log,
+    );
+    addTearDown(app.dispose);
+    addTearDown(signer.dispose);
+    await app.refreshInventory();
+    app.selectSection(AppSection.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: SettingsScreen(controller: app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return app;
+  }
+
+  Future<void> tapLog(WidgetTester tester) async {
+    final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
+    await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(row.hitTestable(), findsOneWidget);
+    final reads = captureCalls;
+    await tester.tap(row.hitTestable());
+    await tester.pump();
+    expect(captureCalls, reads + 1);
+  }
+
+  testWidgets('Settings explains a failed Security log summary read', (
+    tester,
+  ) async {
+    await mount(tester, FailingLog()..failRead = true);
+    await tester.ensureVisible(find.text('Security log'));
+    expect(
+      find.descendant(
+        of: vaultControl(VaultSemanticIds.settingsSecurityLog),
+        matching: find.text(ShellCopy.couldnTLoadTapToRetry),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Settings explains a failed Security log opening', (
+    tester,
+  ) async {
+    await mount(tester, FailingLog());
+    failCapture = true;
+    await tapLog(tester);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: vaultControl(VaultSemanticIds.settingsSecurityLog),
+        matching: find.text(ShellCopy.couldnTLoadTapToRetry),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final openingFailure in [false, true]) {
+    testWidgets(
+      'Security log retry clears the ${openingFailure ? 'open' : 'read'} failure',
+      (tester) async {
+        final log = FailingLog()..failRead = !openingFailure;
+        await mount(tester, log);
+        final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
+        if (openingFailure) {
+          failCapture = true;
+          await tapLog(tester);
+          await tester.pumpAndSettle();
+        }
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.text(ShellCopy.couldnTLoadTapToRetry),
+          ),
+          findsOneWidget,
+        );
+        log.failRead = false;
+        failCapture = false;
+        await tapLog(tester);
+        await tester.pumpAndSettle();
+        expect(find.text('No events yet.'), findsOneWidget);
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: row, matching: find.text('0 events')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.text(ShellCopy.couldnTLoadTapToRetry),
+          ),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('late Security log open failure cannot publish after Lock', (
+    tester,
+  ) async {
+    final app = await mount(tester, FailingLog());
+    final pending = Completer<Object?>();
+    pendingCapture = pending;
+    final row = vaultControl(VaultSemanticIds.settingsSecurityLog);
+    await tapLog(tester);
+    await tester.pump();
+    app.onLifecycle(AppLifecycleState.paused);
+    pending.completeError(PlatformException(code: 'vault_unavailable'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: row,
+        matching: find.text(ShellCopy.couldnTLoadTapToRetry),
+      ),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+}

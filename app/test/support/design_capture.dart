@@ -79,6 +79,15 @@ Future<void> loadIosCaptureFonts() async {
   }
 }
 
+Future<void> _loadMenloCaptureFont() async {
+  if (!Platform.isMacOS) return;
+  final file = File('/System/Library/Fonts/Menlo.ttc');
+  if (!file.existsSync()) return;
+  final font = FontLoader('Menlo')
+    ..addFont(file.readAsBytes().then(ByteData.sublistView));
+  await font.load();
+}
+
 Future<void> loadCaptureFonts() async {
   final geist = FontLoader('Geist')
     ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
@@ -97,6 +106,9 @@ Future<void> loadCaptureFonts() async {
     youngSerif.load(),
     materialIcons.load(),
     loadIosCaptureFonts(),
+    if (_rulesCapture ||
+        const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isNotEmpty)
+      _loadMenloCaptureFont(),
   ]);
 }
 

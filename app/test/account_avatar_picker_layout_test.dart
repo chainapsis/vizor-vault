@@ -120,6 +120,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('avatar-layout-open')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('avatar-preview')), findsNothing);
+      expect(find.text('Profile image'), findsOneWidget);
+      final close = tester.getRect(find.byKey(const ValueKey('avatar-cancel')));
+      expect(close.right, view.size.width - VaultSheetTokens.closeEnd);
+      expect(close.size, const Size.square(48));
       expect(find.text('Profile 01'), findsNothing);
       for (final avatar in AccountAvatar.values) {
         expect(find.bySemanticsLabel(avatar.label), findsOneWidget);
@@ -162,13 +166,15 @@ void main() {
       final card = tester.getRect(
         find.byKey(const ValueKey('avatar-sheet-surface')),
       );
-      expect(card.left, 16);
-      expect(card.right, view.size.width - 16);
-      expect(card.bottom, view.size.height - 16);
+      expect(card.left, 0);
+      expect(card.right, view.size.width);
+      expect(card.bottom, view.size.height);
       expect(card.top, greaterThanOrEqualTo(47 + 72));
       expect(
         (surface.shape! as RoundedSuperellipseBorder).borderRadius,
-        BorderRadius.circular(VaultSheetTokens.radius),
+        const BorderRadius.vertical(
+          top: Radius.circular(VaultSheetTokens.radius),
+        ),
       );
       final save = find.byKey(const ValueKey('avatar-save'));
       final cancel = find.byKey(const ValueKey('avatar-cancel'));
