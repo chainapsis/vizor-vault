@@ -419,7 +419,9 @@ cleanup run independently of animation.
   caller's existing Scan admission. Gyroscope tilt is limited to eight
   degrees horizontally and five vertically. On iOS it runs only while the
   owning Flutter scene is portrait; other or unknown orientations reset
-  the tilt, and returning to portrait starts from a fresh sample. Cosmetic
+  the tilt, and returning to portrait starts from a fresh sample. Android
+  maps natural-device gyro axes into the owning Activity's current display
+  axes, including portrait on landscape-natural tablets. Cosmetic
   motion, sensor work
   and sound stop while Home is covered or inactive. Reduce Motion stops
   tilt, turns, springs and the ring while retaining the same actions.
