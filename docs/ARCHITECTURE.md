@@ -10,13 +10,17 @@ Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
 | --- | --- |
 | Vizor / online test host | Sync, note selection, proposal/PCZT, proofs, original-PCZT signature verification, finalization and broadcast |
 | Flutter | Routes, verified review, visible session state and private presentation leases |
-| Rust | Bounded protocol parsing, ownership/policy validation, immutable requests, native session authority and signing |
+| `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
+| `vault-store` | Custody, storage, native session authority and secret signing; depends on core |
+| `vault-protocol` | Bounded QR framing, schemas and request/response binding |
 | Android / iOS native | Custody, credential/biometric and recovery-word UI, camera, QR publication and lifecycle cleanup |
 | JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles and non-secret results |
 
 Both platforms use Flutter; Android and iOS/iPadOS remain product targets.
 Keep host proving/network dependencies out of mobile builds and verify their
 feature graphs independently. Pinned versions live in manifests and Cargo.lock.
+Vizor uses protocol/core only; mobile uses store/core, and the fixture host
+enables store test authorization.
 
 ## Coordination ownership
 
@@ -60,7 +64,7 @@ foreground return.
 
 Validate the same immutable request that is reviewed and signed. Fresh native
 authorization and an intent-bound one-use grant precede protected retrieval;
-the core derives a fresh context from that material and compares it with the
+store derives a fresh context from that material and compares it with the
 current authorization identity. Plain completion APIs are fixture-only.
 Cancellation, Lock, background, expiry and replacement invalidate approval.
 

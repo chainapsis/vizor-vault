@@ -17,6 +17,21 @@ FORBIDDEN_PACKAGES = {
 }
 FORBIDDEN_FEATURES = {"circuit", "circuits", "prover", "tx-extractor", "local-prover"}
 
+# Mobile intentionally depends on store. Keep these core-only exclusions out of
+# FORBIDDEN_PACKAGES, which the mobile graph checker imports.
+CORE_FORBIDDEN_DIRECT = {"vault-store", "getrandom", "bip39", "subtle", "argon2",
+                         "chacha20poly1305", "sha2_secret", "poly1305"}
+CORE_REMOVED_FEATURES = {"native-vault", "test-authorization"}
+
+
+def validate_core_manifest(manifest):
+    violations = []
+    for name in sorted(set(manifest.get("dependencies", {})) & CORE_FORBIDDEN_DIRECT):
+        violations.append({"package": name, "features": [], "reason": "custody-only direct dependency"})
+    for name in sorted(set(manifest.get("features", {})) & CORE_REMOVED_FEATURES):
+        violations.append({"package": "vault-core", "features": [name], "reason": "removed custody feature"})
+    return violations
+
 
 def main():
     command = [
@@ -24,7 +39,10 @@ def main():
         "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{f}",
     ]
     output = subprocess.check_output(command, cwd=ROOT, text=True)
-    violations = []
+    metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=ROOT, text=True))
+    package = next(package for package in metadata["packages"] if package["name"] == "vault-core")
+    manifest = {"dependencies": {dependency.get("rename") or dependency["name"]: dependency for dependency in package["dependencies"]}, "features": package["features"]}
+    violations = validate_core_manifest(manifest)
     packages = set()
     for line in output.splitlines():
         package, features = line.split("|", 1)
@@ -32,13 +50,14 @@ def main():
         enabled = set(features.removesuffix(" (*)").split(",")) - {""}
         packages.add(name)
         forbidden = sorted(enabled & (FORBIDDEN_FEATURES | {"native-vault", "test-authorization"}))
-        if name in FORBIDDEN_PACKAGES or forbidden:
+        if name in FORBIDDEN_PACKAGES or name == "vault-store" or forbidden:
             violations.append({"package": name, "features": forbidden})
     destination = ROOT / "artifacts" / "signer-boundary.json"
     destination.parent.mkdir(exist_ok=True)
     destination.write_text(json.dumps({
         "command": command,
         "scope": "normal and build dependency graph, signer selected independently",
+        "direct_dependencies": sorted(manifest.get("dependencies", {})),
         "package_count": len(packages),
         "packages": sorted(packages),
         "violations": violations,

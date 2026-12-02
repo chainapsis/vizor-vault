@@ -11,10 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def validate_mobile_privileges(metadata, reachable_packages):
-    """Require exclusive mobile privilege in the selected normal/build graph."""
+    """Require mobile as the sole direct store consumer in its normal/build graph."""
     consumers = sorted(package["name"] for package in metadata["packages"]
         if package["name"] in reachable_packages
-        and any(dependency["name"] == "vault-core" and "native-vault" in dependency["features"]
+        and any(dependency["name"] == "vault-store"
                 for dependency in package["dependencies"]))
     if consumers != ["vault-mobile"]:
         raise AssertionError(consumers)
@@ -34,7 +34,7 @@ def main():
     spec = importlib.util.spec_from_file_location("signer_boundary", ROOT / "scripts/check-signer-boundary.py")
     baseline = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(baseline)
-    forbidden = baseline.FORBIDDEN_FEATURES | {"test-authorization"}
+    forbidden = baseline.FORBIDDEN_FEATURES | {"native-vault", "test-authorization"}
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
         cwd=ROOT, text=True))
@@ -44,29 +44,28 @@ def main():
                    "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{f}"]
         output = subprocess.check_output(command, cwd=ROOT, text=True)
         packages = set()
-        native_vault_seen = False
+        store_seen = False
         for line in output.splitlines():
             package, features = line.split("|", 1)
             name = package.split()[0]
             enabled = set(features.removesuffix(" (*)").split(",")) - {""}
             assert name not in baseline.FORBIDDEN_PACKAGES, (target, name)
             assert not enabled & forbidden, (target, name, enabled & forbidden)
-            if "native-vault" in enabled:
-                assert name == "vault-core", (target, name)
-                native_vault_seen = True
+            if name == "vault-store":
+                store_seen = True
             if name == "bip39":
                 validate_bip39_features(enabled)
             packages.add(name)
-        assert native_vault_seen, target
+        assert store_seen, target
         consumers = validate_mobile_privileges(metadata, packages)
         records.append({"target": target, "package_count": len(packages), "command": command,
-                        "privileged_core_consumers": consumers})
+                        "store_consumers": consumers})
     name = "mobile-boundary.json"
     destination = ROOT / "artifacts" / name
     destination.parent.mkdir(exist_ok=True)
     destination.write_text(json.dumps({"result": "passed", "networks": ["mainnet", "testnet"], "targets": records,
-        "privileged_core_consumers": sorted({name for record in records
-            for name in record["privileged_core_consumers"]}),
+        "store_consumers": sorted({name for record in records
+            for name in record["store_consumers"]}),
         "scope": "independent normal/build feature graphs; source and final artifacts need separate inspection",
     }, indent=2) + "\n")
     print("Runtime-network mobile graphs: all three targets exclude prover, database, network client and test authorization.")

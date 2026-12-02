@@ -1,6 +1,6 @@
 # vault-test-host
 
-Host-only crate for the Vault workspace. It builds public synthetic fixtures and runs end-to-end checks against `vault-core` and `vault-protocol`. It is not part of the app and is not a default workspace member.
+Host-only crate for the Vault workspace. It builds public synthetic fixtures and runs end-to-end checks against `vault-core`, `vault-store` and `vault-protocol`. It is not part of the app and is not a default workspace member.
 
 ## Public fixture publication
 

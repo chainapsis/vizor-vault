@@ -1,4 +1,3 @@
-
 use vault_store::multi_wallet::{
     AttemptBudget, AttemptKind, Clock, MultiWalletError, Passcode, RootRecord, VaultDocument,
     WalletPlaintext,

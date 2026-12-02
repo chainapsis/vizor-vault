@@ -63,7 +63,7 @@ def render(rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=Path(__file__).resolve().parents[1] / "fixtures/wallet-start/mainnet-header-times.csv")
-    parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "crates/vault-core/src/wallet_start/table.rs")
+    parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "crates/vault-store/src/wallet_start/table.rs")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     result = render(read_source(args.input.read_bytes()))

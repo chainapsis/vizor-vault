@@ -1,7 +1,7 @@
 //! Public viewing-only address vectors through the current address verifier.
 use orchard::keys::{FullViewingKey, Scope, SpendingKey};
 use vault_core::{
-    AccountContext, NetworkId,
+    NetworkId,
     address_check::{AddressCheckError, AddressVerdict, verify_address},
 };
 use zcash_keys::address::UnifiedAddress;
