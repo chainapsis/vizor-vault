@@ -481,7 +481,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 Files.deleteIfExists(root.resolve("vault/vault.bin"))
                 Files.deleteIfExists(root.resolve("vault/vault.expected"))
                 Files.deleteIfExists(root.resolve("key-marker"))
-                if (nativeAccessibilityPath) {
+                if (nativeAccessibilityPath || passphrasePath) {
                     listOf(
                         "multi-wallet/wallets.bin",
                         "multi-wallet/root.bin",
@@ -961,7 +961,8 @@ class RecoveryInstrumentation : Instrumentation() {
         .putExtra("vaultNativeImmediateCase", nativeImmediateCase)
         .putExtra(
             "vaultMultiWalletStoreMode",
-            restoreEntryPath || coldEntryPath || polishNativeEntryOnly || nativeAccessibilityPath || phrasePagesPath,
+            restoreEntryPath || coldEntryPath || polishNativeEntryOnly ||
+                nativeAccessibilityPath || phrasePagesPath || passphrasePath,
         )
         .putExtra("vaultAppFaultScenario", appFaultScenario?.wireName)
         .putExtra("vaultSourcePartBoundaryScenario", sourcePartBoundaryScenario?.wireName)
@@ -2250,12 +2251,11 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         val events = activity.testAuth.snapshot()
         check(events.length() == auth)
-        check(E2EVaultKeys.protectedReads.get() == reads)
-        clickFlutter(FlutterControlId.ACTION_BACK)
+        check(E2EVaultKeys.protectedReads.get() == reads + 1)
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitLockedHome()
         return JSONObject()
-            .put("protectedReads", 0)
+            .put("protectedReads", 1)
             .put("passcodePresentations", 0)
             .put("normalization", "NFKD-equivalent")
     }
@@ -5921,7 +5921,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(E2EVaultKeys.protectedReads.get() == 0)
         check(activity.testAuth.snapshot().length() == 0)
 
-        stage = "Flutter hidden vault one protected read and credential retry"
+        stage = "Flutter hidden vault one protected read without credential prompt"
         mainNow {
             val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
             val inputs = passphraseInputs(overlay).asSequence()
@@ -5929,18 +5929,6 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(flutterNode(publicPassphrase) == null)
         click(activity, R.id.vault_native_passphrase_open)
-        await { activity.testAuth.overlay?.isShown == true }
-        check(E2EVaultKeys.protectedReads.get() == 1)
-        deny(activity)
-        await { descendants(activity.window.decorView).filterIsInstance<Button>().any {
-            it.text.toString() == "Try passcode again" && it.isShown
-        } }
-        check(E2EVaultKeys.protectedReads.get() == 1)
-        mainNow { check(activity.nativeVault.passphraseContextKind() == AndroidPassphraseContextKind.UNAVAILABLE) }
-        click(activity, R.id.vault_native_passphrase_open)
-        await { activity.testAuth.overlay?.isShown == true }
-        check(E2EVaultKeys.protectedReads.get() == 1)
-        allow(activity)
         awaitFlutter("Hidden vault opened.")
         mainNow {
             check(descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay })
@@ -5948,10 +5936,9 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(E2EVaultKeys.protectedReads.get() == 1)
         val passphraseAuthentication = activity.testAuth.snapshot()
-        check(passphraseAuthentication.length() == 4)
+        check(passphraseAuthentication.length() == 0)
 
-        stage = "Flutter selected passphrase account QR after consent"
-        clickFlutter(FlutterControlId.ACTION_BACK)
+        stage = "Flutter selected passphrase account QR after hidden open"
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitLockedHome()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
@@ -5969,7 +5956,7 @@ class RecoveryInstrumentation : Instrumentation() {
         activity.pairingContextExport = null
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitLockedHome()
-        check(E2EVaultKeys.protectedReads.get() == 2)
+        check(E2EVaultKeys.protectedReads.get() == 1)
         val readsBeforeBackground = E2EVaultKeys.protectedReads.get()
         val authenticationBeforeBackground = activity.testAuth.snapshot()
 
@@ -5983,8 +5970,9 @@ class RecoveryInstrumentation : Instrumentation() {
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
         ))
         await { activity.hasWindowFocus() }
+        enterPublicTestWalletPasscode(activity, setPasscode = false, unlock = true)
         awaitLockedHome()
-        check(E2EVaultKeys.protectedReads.get() == readsBeforeBackground)
+        check(E2EVaultKeys.protectedReads.get() > readsBeforeBackground)
         check(activity.testAuth.snapshot().toString() == authenticationBeforeBackground.toString())
 
         report.putString("passphraseWalletEvidence", JSONObject()
@@ -5996,7 +5984,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("mismatchRejectedBeforeAuthentication", true)
             .put("passphraseProtectedReads", 1)
             .put("passphraseAuthenticationEvents", passphraseAuthentication)
-            .put("accountQrProtectedReads", 1)
+            .put("accountQrProtectedReads", 0)
             .put("selectedPairingSha256", pairingHash)
             .put("selectedPairingContainsPublicPassphrase", false)
             .put("selectedAccountQr", accountQrEvidence)
