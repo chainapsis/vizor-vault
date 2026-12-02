@@ -110,7 +110,9 @@ fn restored_fresh_material_signs_every_actual_producer_bundle_and_original_pczt(
             request.network(),
         )
         .unwrap();
-        let completed = fresh.finish_signing_round(operation, &lease).unwrap();
+        let completed = fresh
+            .finish_signing_round_authorized(operation, &lease, &identity)
+            .unwrap();
         let verified =
             rounds::prepare_round_zero(identity.signing_account(), policy, request, limits())
                 .unwrap();
@@ -171,10 +173,10 @@ fn restored_voting_rejects_another_custody_identity_or_lease_without_a_response(
                     .map(|index| index as u16)
                     .collect();
                 let other = restored_material(&words, request.network());
-                other.finish_signing_round(operation, &lease)
+                other.finish_signing_round_authorized(operation, &lease, &identity)
             } else {
                 lease[0] ^= 1;
-                restore(f).finish_signing_round(operation, &lease)
+                restore(f).finish_signing_round_authorized(operation, &lease, &identity)
             };
             assert!(matches!(
                 (wrong_material, result),
