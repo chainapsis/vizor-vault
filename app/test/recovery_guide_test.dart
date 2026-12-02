@@ -129,7 +129,7 @@ void main() {
             if (surface.endsWith('guide')) {
               expect(
                 tester.widget<AppBar>(find.byType(AppBar)).leadingWidth,
-                68,
+                58,
               );
             }
             expect(find.text('Check again'), findsNothing);

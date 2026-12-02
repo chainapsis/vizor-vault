@@ -155,7 +155,7 @@ void main() {
         ),
       );
       final paragraph = _paragraph(tester);
-      expect(paragraph.textScaler.scale(28), scaler.scale(28).clamp(0, 42));
+      expect(paragraph.textScaler.scale(28), scaler.scale(28));
       expect(paragraph.textDirection, TextDirection.rtl);
       expect(paragraph.locale, const Locale('en', 'GB'));
       expect(paragraph.text.style!.letterSpacing, 2);
@@ -190,7 +190,7 @@ void main() {
       );
       final paragraph = _paragraph(tester);
       expect(paragraph.text.style!.fontSize, 16);
-      expect(paragraph.textScaler.scale(16), 24);
+      expect(paragraph.textScaler.scale(16), 32);
       expect(_wordWidth(paragraph, word), greaterThan(100));
       expect(
         paragraph.getBoxesForSelection(
@@ -216,48 +216,47 @@ void main() {
     expect(find.text(heading), findsOneWidget);
   });
 
-  testWidgets(
-    'current status block keeps title cap and full-scaled source detail',
-    (tester) async {
-      await tester.pumpWidget(
-        _host(
-          width: 320,
-          child: const VaultStatusBlock(
-            icon: VaultGlyph.warning,
-            title: title,
-            body: 'Return home and scan the address again.',
-            liveRegion: true,
-          ),
+  testWidgets('status block title and detail follow the system scale', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        width: 320,
+        child: const VaultStatusBlock(
+          icon: VaultGlyph.warning,
+          title: title,
+          body: 'Return home and scan the address again.',
+          liveRegion: true,
         ),
-      );
-      final heading = find.descendant(
-        of: find.byType(VaultStatusBlock),
-        matching: find.byWidgetPredicate(
-          (w) => w is VaultStatusTitle && w.title == title,
-        ),
-      );
-      expect(heading, findsOneWidget);
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.descendant(of: heading, matching: find.byType(RichText)).first,
-      );
-      _expectWholeWord(paragraph, title, 'unavailable');
-      expect(paragraph.text.style!.fontSize, 28);
-      expect(paragraph.textScaler.scale(28), 42);
-      final body = tester.widget<Text>(
-        find.text('Return home and scan the address again.'),
-      );
-      expect(body.style!.fontSize, 16);
-      expect(body.style!.height, 24 / 16);
-      final bodyParagraph = tester.renderObject<RenderParagraph>(
-        find.descendant(
-          of: find.text('Return home and scan the address again.'),
-          matching: find.byType(RichText),
-        ),
-      );
-      expect(bodyParagraph.textScaler.scale(16), 32);
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    final heading = find.descendant(
+      of: find.byType(VaultStatusBlock),
+      matching: find.byWidgetPredicate(
+        (w) => w is VaultStatusTitle && w.title == title,
+      ),
+    );
+    expect(heading, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: heading, matching: find.byType(RichText)).first,
+    );
+    _expectWholeWord(paragraph, title, 'unavailable');
+    expect(paragraph.text.style!.fontSize, 28);
+    expect(paragraph.textScaler.scale(28), 56);
+    final body = tester.widget<Text>(
+      find.text('Return home and scan the address again.'),
+    );
+    expect(body.style!.fontSize, 16);
+    expect(body.style!.height, 24 / 16);
+    final bodyParagraph = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.text('Return home and scan the address again.'),
+        matching: find.byType(RichText),
+      ),
+    );
+    expect(bodyParagraph.textScaler.scale(16), 32);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('unbounded width keeps the original status style', (
     tester,

@@ -738,8 +738,8 @@ reserve. Other native input, composition, limit and finishing statuses retain
 their existing row metrics. The exact-space warning keeps its existing native
 label treatment; exact comparison alone does not supply a designed warning.
 Designed result titles and factual rows reflow and scroll at full system scale.
-Native-only status and removal titles retain the existing VaultStatusTitle
-scale cap of 1.5; their body copy retains the system scaler.
+Status and removal titles (VaultStatusTitle) follow the full system scaler, like
+their body copy; a single word wider than the line still breaks where it must.
 
 ### Blocking results and recovery guidance
 
@@ -761,8 +761,8 @@ does not establish the designed network-mismatch state. Preserve typed causes,
 support sanitization, corrective actions and route/lifecycle ownership.
 
 Native-only storage, recovery guidance, phrase consent, capacity and confirmed
-removal keep their existing presentation, 16-point page gutter and 68-point
-navigation slots. Capacity keeps its title/body and Done callback without an
+removal use the shared page chrome: the 24-point page gutter and the default
+58-point navigation slot. Capacity keeps its title/body and Done callback without an
 invented result badge. Removal keeps its no-action close/reopen terminal.
 VaultStatusBlock retains its status title, 10-point body gap and 16/24 secondary
 body; VaultStatusPanel limits the status block to 310 points and uses VaultSurface

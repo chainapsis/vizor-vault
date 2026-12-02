@@ -57,8 +57,6 @@ class RecoveryGuide extends StatelessWidget {
       child: Scaffold(
         appBar: vaultAppBar(
           context,
-          leadingWidth: 68,
-          leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
           leading: VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.actionBack,
             child: IconButton(
@@ -71,7 +69,6 @@ class RecoveryGuide extends StatelessWidget {
         ),
         body: SafeArea(
           child: VaultPage(
-            horizontalInset: 16,
             verticalInset: 0,
             child: ScrollAffordance(
               builder: (scroll) => ListView(

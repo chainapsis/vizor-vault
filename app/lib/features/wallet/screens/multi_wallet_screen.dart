@@ -21,8 +21,6 @@ class WalletRemovedScreen extends StatelessWidget {
     child: Scaffold(
       appBar: vaultAppBar(
         context,
-        leadingWidth: 68,
-        leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
         title: Text(
           ShellCopy.vizorVault,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -33,7 +31,6 @@ class WalletRemovedScreen extends StatelessWidget {
       ),
       body: SafeArea(
         child: VaultPage(
-          horizontalInset: 16,
           child: VaultShortStatusLayout(
             child: Padding(
               padding: const EdgeInsets.only(bottom: 40),
@@ -76,8 +73,6 @@ class WalletFullScreen extends StatelessWidget {
     child: Scaffold(
       appBar: vaultAppBar(
         context,
-        leadingWidth: 68,
-        leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
         leading: IconButton(
           tooltip: ShellCopy.back,
           onPressed: onDone,
@@ -91,7 +86,6 @@ class WalletFullScreen extends StatelessWidget {
       ),
       body: SafeArea(
         child: VaultPage(
-          horizontalInset: 16,
           child: Column(
             children: [
               Expanded(

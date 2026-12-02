@@ -717,15 +717,9 @@ class StorageScreen extends StatelessWidget {
     return Scaffold(
       appBar: loading
           ? null
-          : vaultAppBar(
-              context,
-              leadingWidth: 68,
-              leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
-              title: const SizedBox.shrink(),
-            ),
+          : vaultAppBar(context, title: const SizedBox.shrink()),
       body: SafeArea(
         child: VaultPage(
-          horizontalInset: 16,
           child: Builder(
             builder: (context) {
               final content = VaultStatusPanel(

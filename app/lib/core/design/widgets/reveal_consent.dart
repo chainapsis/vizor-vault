@@ -80,8 +80,6 @@ class _RevealConsentState extends State<RevealConsent> {
     child: Scaffold(
       appBar: vaultAppBar(
         context,
-        leadingWidth: 68,
-        leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
         title: widget.presentation == RevealConsentPresentation.recoveryWords
             ? const SizedBox.shrink()
             : Text(widget.title),
@@ -94,7 +92,6 @@ class _RevealConsentState extends State<RevealConsent> {
       ),
       body: SafeArea(
         child: VaultPage(
-          horizontalInset: 16,
           verticalInset: 0,
           child: Padding(
             padding: const EdgeInsets.only(top: 16),

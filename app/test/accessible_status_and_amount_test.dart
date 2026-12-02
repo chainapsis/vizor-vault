@@ -32,40 +32,36 @@ RenderParagraph paragraph(WidgetTester tester, Finder parent) =>
 void main() {
   setUpAll(loadCaptureFonts);
 
-  testWidgets(
-    'only status titles cap scaling; body and button keep system size',
-    (t) async {
-      await t.pumpWidget(
-        host(
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const VaultStatusTitle('Remove this vault?'),
-              const Text('Body', style: TextStyle(fontSize: 15)),
-              TextButton(
-                onPressed: () {},
-                child: const Text('Action', style: TextStyle(fontSize: 16)),
-              ),
-            ],
-          ),
+  testWidgets('status titles, body and button keep the system scale', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      host(
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const VaultStatusTitle('Remove this vault?'),
+            const Text('Body', style: TextStyle(fontSize: 15)),
+            TextButton(
+              onPressed: () {},
+              child: const Text('Action', style: TextStyle(fontSize: 16)),
+            ),
+          ],
         ),
-      );
-      final title = paragraph(t, find.byType(VaultStatusTitle));
-      expect(title.textScaler.scale(28), 42);
-      expect(
-        t.renderObject<RenderParagraph>(find.text('Body')).textScaler.scale(15),
-        30,
-      );
-      expect(
-        t
-            .renderObject<RenderParagraph>(find.text('Action'))
-            .textScaler
-            .scale(16),
-        32,
-      );
-      expect(t.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    final title = paragraph(t, find.byType(VaultStatusTitle));
+    expect(title.textScaler.scale(28), 56);
+    expect(
+      t.renderObject<RenderParagraph>(find.text('Body')).textScaler.scale(15),
+      30,
+    );
+    expect(
+      t.renderObject<RenderParagraph>(find.text('Action')).textScaler.scale(16),
+      32,
+    );
+    expect(t.takeException(), isNull);
+  });
 
   testWidgets(
     'long amount and TAZ occupy one complete visible line at 200 percent',

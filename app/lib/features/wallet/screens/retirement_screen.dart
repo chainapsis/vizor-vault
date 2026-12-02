@@ -306,8 +306,6 @@ class _RetirementScreenState extends State<RetirementScreen> {
         backgroundColor: context.colors.canvas,
         appBar: vaultAppBar(
           context,
-          leadingWidth: 68,
-          leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
           title: const SizedBox.shrink(),
           trailing: VaultCloseButton(
             padding: const EdgeInsets.only(right: 16),
@@ -322,7 +320,6 @@ class _RetirementScreenState extends State<RetirementScreen> {
         ),
         body: SafeArea(
           child: VaultPage(
-            horizontalInset: 16,
             child: VaultShortStatusLayout(
               child: Column(
                 key: const ValueKey('retirement-decision-content'),
