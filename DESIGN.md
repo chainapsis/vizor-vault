@@ -709,9 +709,7 @@ authoritative.
 
 The connection panel uses source 164 pt height, 64 pt symbol, 4800 ms amber ripples
 and green ASCII texture. Manual/unknown is a separate neutral state. Stop its
-decorative clocks when inactive, concealed or reduced. Home's network warning
-uses a top-rounded sheet with fixed signal/grip/Close, scrolling centered copy
-and grouped native facts, and fixed source Dock actions. Ignore until Vizor Vault
+decorative clocks when inactive, concealed or reduced. Ignore until Vizor Vault
 locks retains the captured wallet epoch; unknown never becomes observed-off.
 The source check-result notice swaps in after the actual native refresh.
 
@@ -753,7 +751,7 @@ logo176. Optional navigation context
 stays in the bar. Only a confirmed pre-approval refusal receives Nothing was signed.
 A signed/uncertain response, storage fault or phrase failure never inherits it.
 
-Support rows on the designed refusals belong to the measured Dock before the
+Optional support rows belong to the measured Dock before the
 corrective actions. Other refusals and inline diagnostic variants retain the
 existing StepScaffold, padded hero and unsigned-note pill. An unverified network
 does not establish the designed network-mismatch state. Preserve typed causes,
