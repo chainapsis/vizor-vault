@@ -16,10 +16,39 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/widgets/vault_components.dart';
 
+/// Owns only this informational sheet, so a private-state notice can replace it.
+class HomeConnectionWarningPresentation {
+  ModalRoute<dynamic>? _route;
+  bool _retired = false;
+
+  bool get isCurrent => !_retired && _route?.isCurrent == true;
+
+  void attach(ModalRoute<dynamic> route) {
+    _route = route;
+    if (_retired) _remove(route);
+  }
+
+  void retire() {
+    _retired = true;
+    if (_route case final route?) _remove(route);
+  }
+
+  void _remove(ModalRoute<dynamic> route) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final navigator = route.navigator;
+      if (route.isActive && navigator?.mounted == true) {
+        navigator!.removeRoute(route);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+}
+
 Future<void> showHomeConnectionWarning(
   BuildContext context,
-  AppController controller,
-) async {
+  AppController controller, {
+  required HomeConnectionWarningPresentation presentation,
+}) async {
   final connections = controller.connections;
   if (connections == null ||
       connections.observation.homeBlockingCauses.isEmpty) {
@@ -29,10 +58,18 @@ Future<void> showHomeConnectionWarning(
   await showVaultDetailsSheet<void>(
     context,
     title: ScreenCopy.thisPhoneNow,
-    child: _ConnectionRemediation(
-      connections: connections,
-      onIgnore: () =>
-          controller.ignoreHomeConnectionWarning(walletEpoch: walletEpoch),
+    child: Builder(
+      builder: (context) {
+        presentation.attach(ModalRoute.of(context)!);
+        return _ConnectionRemediation(
+          connections: connections,
+          onIgnore: () {
+            if (!presentation.isCurrent) return false;
+            controller.ignoreHomeConnectionWarning(walletEpoch: walletEpoch);
+            return true;
+          },
+        );
+      },
     ),
   );
 }
@@ -44,7 +81,7 @@ class _ConnectionRemediation extends StatefulWidget {
   });
 
   final ConnectionStateController connections;
-  final VoidCallback onIgnore;
+  final bool Function() onIgnore;
 
   @override
   State<_ConnectionRemediation> createState() => _ConnectionRemediationState();
@@ -135,8 +172,10 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
               identifier: VaultSemanticIds.homeIgnoreConnectionWarning,
               child: TextButton(
                 onPressed: () {
-                  widget.onIgnore();
-                  Navigator.of(context).pop();
+                  if (widget.onIgnore() &&
+                      ModalRoute.of(context)?.isCurrent == true) {
+                    Navigator.of(context).pop();
+                  }
                 },
                 child: const Text(ScreenCopy.ignoreAndProceed),
               ),

@@ -881,6 +881,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _attentionShowing = false;
   int _attentionGeneration = 0;
   _HomeAttentionRoutes? _attentionRoutes;
+  HomeConnectionWarningPresentation? _connectionWarning;
 
   @override
   void initState() {
@@ -894,11 +895,18 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!identical(oldWidget.controller, controller)) {
       oldWidget.controller.removeListener(_retireAttentionIfOutsideHome);
       _retireAttention();
+      _connectionWarning?.retire();
       controller.addListener(_retireAttentionIfOutsideHome);
     }
   }
 
   void _retireAttentionIfOutsideHome() {
+    if (controller.pendingHomeAttention != null ||
+        controller.stage != AppStage.shell ||
+        controller.section != AppSection.home ||
+        !controller.hasLockedVault) {
+      _connectionWarning?.retire();
+    }
     if (_attentionShowing &&
         (controller.stage != AppStage.shell ||
             controller.section != AppSection.home ||
@@ -926,7 +934,32 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     controller.removeListener(_retireAttentionIfOutsideHome);
     _retireAttention();
+    _connectionWarning?.retire();
     super.dispose();
+  }
+
+  Future<void> _showConnectionWarning() async {
+    if (_connectionWarning != null ||
+        controller.pendingHomeAttention != null ||
+        _attentionShowing ||
+        controller.stage != AppStage.shell ||
+        controller.section != AppSection.home) {
+      return;
+    }
+    final presentation = HomeConnectionWarningPresentation();
+    _connectionWarning = presentation;
+    try {
+      await showHomeConnectionWarning(
+        context,
+        controller,
+        presentation: presentation,
+      );
+    } finally {
+      if (identical(_connectionWarning, presentation)) {
+        _connectionWarning = null;
+      }
+      if (mounted) _scheduleAttention(controller.pendingHomeAttention);
+    }
   }
 
   Future<void> _showAttentionSupport(
@@ -1239,7 +1272,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ? () => unawaited(controller.closePassphraseWallet())
               : null,
           warning: showsWarning
-              ? () => unawaited(showHomeConnectionWarning(context, controller))
+              ? () => unawaited(_showConnectionWarning())
               : null,
           admittedWithRisk: showsWarning && !connectionBlocked,
           unavailable: controller.homeAccessUnavailable

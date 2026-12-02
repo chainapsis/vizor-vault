@@ -388,6 +388,9 @@ cleanup run independently of animation.
   and sound stop while Home is covered or inactive. Reduce Motion stops
   tilt, turns, springs and the ring while retaining the same actions.
 - After the arrival, the connection warning precedes the Connect banner.
+  A new private-state interruption notice takes precedence over that
+  informational sheet. Retire only its exact route without accepting risk or
+  acknowledging the pending notice; stale Ignore callbacks remain inactive.
   Keep its blocking action slot at 54 pt during first Home, with no strip,
   hit target or accessibility action until that arrival has visibly completed.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
