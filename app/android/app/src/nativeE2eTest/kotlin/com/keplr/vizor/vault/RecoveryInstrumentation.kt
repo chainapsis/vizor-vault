@@ -6891,6 +6891,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native accessibility removal headings and cancel"
         val inventoryBefore = mainNowResult { activity.inspectNativeInventory() }
         check(inventoryBefore.state != VaultInventoryState.EMPTY)
+        val walletName = mainNowResult { checkNotNull(WalletPresentation.read().name) }
         var removal: Result<VaultRetirementOutcome>? = null
         mainNow { activity.presentRetirement("99".repeat(32)) { removal = it } }
         await {
@@ -6906,7 +6907,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(descendants(overlay).filterIsInstance<TextView>().any {
                 it.text.toString() == activity.getString(
                     R.string.native_wallet_remove_body,
-                    checkNotNull(currentBaseWalletName),
+                    walletName,
                 )
             })
             val back = descendants(overlay).filterIsInstance<android.widget.ImageButton>()
@@ -9158,13 +9159,12 @@ class RecoveryInstrumentation : Instrumentation() {
                     if (sibling !== modal) check(sibling.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
                 }
                 if (modal is WalletPasscodeOverlay) {
-                    // PIN exposes the shared screen-title bar and the current
-                    // passcode prompt as the two visible heading landmarks.
+                    // PIN exposes its current prompt as the visible heading landmark.
                     val headings = descendants(modal).filterIsInstance<TextView>().filter {
                         it.isShown && it.isAccessibilityHeading && !it.text.isNullOrEmpty()
                     }.toList()
-                    check(headings.size == 2)
-                    check(headings.map { it.text.toString() }.distinct().size == 2)
+                    check(headings.size == 1)
+                    check(headings.map { it.text.toString() }.distinct().size == headings.size)
                 } else check(!modal.accessibilityPaneTitle.isNullOrEmpty())
                 descendants(modal).filterIsInstance<Button>().forEach { button ->
                     val background = button.background
