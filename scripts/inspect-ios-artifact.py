@@ -110,7 +110,11 @@ EXPECTED_DEPENDENCIES = {
         "/System/Library/Frameworks/Foundation.framework/Foundation",
         "/usr/lib/libobjc.A.dylib",
         "/usr/lib/libSystem.B.dylib",
+        # HomePresentationEffects owns local unlock audio, haptics and gyro tilt.
+        "/System/Library/Frameworks/AVFAudio.framework/AVFAudio",
         "/System/Library/Frameworks/AVFoundation.framework/AVFoundation",
+        "/System/Library/Frameworks/CoreHaptics.framework/CoreHaptics",
+        "/System/Library/Frameworks/CoreMotion.framework/CoreMotion",
         "/System/Library/Frameworks/QuartzCore.framework/QuartzCore",
         "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
         "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",

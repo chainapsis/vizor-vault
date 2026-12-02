@@ -10,7 +10,7 @@ import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 
 import 'dart:async';
-import 'dart:ui' show SemanticsAction;
+import 'dart:ui' show SemanticsAction, SemanticsActionEvent;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -753,7 +753,27 @@ void main() {
               .getRect(vaultControl(VaultSemanticIds.actionScanRequest))
               .center,
         );
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        final key = vaultControl(VaultSemanticIds.homeUnlock);
+        // An unavailable host GPU opens the scanner directly. A rendered lock
+        // first exposes its real accessibility unlock action.
+        if (key.evaluate().isNotEmpty) {
+          final semantics = tester.ensureSemantics();
+          await tester.pump();
+          final unlock = tester.getSemantics(key);
+          tester.binding.performSemanticsAction(
+            SemanticsActionEvent(
+              nodeId: unlock.id,
+              viewId: tester.view.viewId,
+              type: SemanticsAction.tap,
+            ),
+          );
+          semantics.dispose();
+        }
+        for (var frame = 0; frame < 30; frame++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
         expect(intro, findsNothing);
         expect(find.text('Scan request'), findsOneWidget);
         expect(find.text('Testnet'), findsNothing);

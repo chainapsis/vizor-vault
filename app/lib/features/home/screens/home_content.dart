@@ -1332,40 +1332,46 @@ class _HomeContentState extends State<HomeContent>
                           if (widget.unavailable != null)
                             SizedBox(height: 320, child: widget.unavailable)
                           else
-                            SizedBox(
-                              key: _lockSlot,
-                              width: 186,
-                              height: _lockSlotHeight,
-                              child: _loadError != null
-                                  ? Center(
-                                      child: Text(
-                                        'The lock could not be drawn.',
-                                        textAlign: TextAlign.center,
-                                        style: t.footnote.copyWith(
-                                          color: c.inkSecondary,
+                            KeyedSubtree(
+                              key: const ValueKey('home-lock-artwork'),
+                              child: SizedBox(
+                                key: _lockSlot,
+                                width: 186,
+                                height: _lockSlotHeight,
+                                child: _loadError != null
+                                    ? Center(
+                                        child: Text(
+                                          'The lock could not be drawn.',
+                                          textAlign: TextAlign.center,
+                                          style: t.footnote.copyWith(
+                                            color: c.inkSecondary,
+                                          ),
                                         ),
-                                      ),
-                                    )
-                                  : _skeletonDue
-                                  // In quickly, out quicker; gone before the
-                                  // lock fades in.
-                                  ? TweenAnimationBuilder<double>(
-                                      tween: Tween(
-                                        begin: 0,
-                                        end: _skeletonShown ? 1 : 0,
-                                      ),
-                                      duration: _skeletonShown
-                                          ? VaultMotion.base
-                                          : VaultMotion.quick,
-                                      curve: VaultMotion.easeOut,
-                                      builder: (context, shown, child) =>
-                                          Opacity(opacity: shown, child: child),
-                                      child: TickerMode(
-                                        enabled: _shown,
-                                        child: const LockSkeleton(),
-                                      ),
-                                    )
-                                  : null,
+                                      )
+                                    : _skeletonDue
+                                    // In quickly, out quicker; gone before the
+                                    // lock fades in.
+                                    ? TweenAnimationBuilder<double>(
+                                        tween: Tween(
+                                          begin: 0,
+                                          end: _skeletonShown ? 1 : 0,
+                                        ),
+                                        duration: _skeletonShown
+                                            ? VaultMotion.base
+                                            : VaultMotion.quick,
+                                        curve: VaultMotion.easeOut,
+                                        builder: (context, shown, child) =>
+                                            Opacity(
+                                              opacity: shown,
+                                              child: child,
+                                            ),
+                                        child: TickerMode(
+                                          enabled: _shown,
+                                          child: const LockSkeleton(),
+                                        ),
+                                      )
+                                    : null,
+                              ),
                             ),
                           if (widget.unavailable == null) ...[
                             const SizedBox(height: 71),
@@ -1456,11 +1462,15 @@ class _HomeContentState extends State<HomeContent>
                 ),
                 const SizedBox(height: _nameGap),
                 Swap(
-                  child: Text(
-                    name,
+                  child: Semantics(
                     key: ValueKey(name),
-                    textAlign: TextAlign.center,
-                    style: t.headline.copyWith(color: c.ink),
+                    identifier: VaultSemanticIds.homeWalletName,
+                    header: true,
+                    child: Text(
+                      name,
+                      textAlign: TextAlign.center,
+                      style: t.headline.copyWith(color: c.ink),
+                    ),
                   ),
                 ),
               ],

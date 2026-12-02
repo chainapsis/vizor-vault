@@ -148,7 +148,7 @@ void main() {
             );
             expect(tester.widget<VaultButton>(scan).onPressed, isNull);
             expect(
-              find.byKey(const ValueKey('home-scan-progress')),
+              vaultControl(VaultSemanticIds.actionScanRequest),
               findsOneWidget,
             );
           }
@@ -252,8 +252,14 @@ void main() {
             await refresh;
             await tester.pump();
             expect(
-              find.byKey(const ValueKey('home-scan-progress')),
-              findsNothing,
+              tester
+                  .widget<VaultButton>(
+                    vaultControlAncestor<VaultButton>(
+                      VaultSemanticIds.actionScanRequest,
+                    ),
+                  )
+                  .onPressed,
+              isNotNull,
             );
           }
           expect(tester.takeException(), isNull);
