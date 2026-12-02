@@ -842,7 +842,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Vault records do not match'), findsOneWidget);
+    expect(find.text('Wallet records do not match'), findsOneWidget);
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Create Wallet'), findsNothing);
@@ -860,7 +860,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Protected storage is missing'), findsOneWidget);
     expect(
-      find.textContaining('Your vault data could not be found'),
+      find.textContaining('Your wallet data could not be found'),
       findsOneWidget,
     );
     expect(find.text('Create Wallet'), findsNothing);
@@ -1108,7 +1108,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         final advice = find.text(
-          'Close this app completely, then reopen it to check your vault.',
+          'Close this app completely, then reopen it to check your wallet.',
         );
         expect(find.text('Storage could not be checked'), findsOneWidget);
         expect(advice, findsOneWidget);
