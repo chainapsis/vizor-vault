@@ -12,18 +12,16 @@ mod sealed {
     pub trait InlineKey {}
 
     // zakura-sapling-crypto 5.4.0: extended metadata/chain code/diversifier key,
-    // expanded ask/nsk/ovk, and proof ak/nsk are all inline. The signing key's
+    // expanded ask/nsk/ovk are all inline. The signing key's
     // nested scalar and verification point also own no indirect resources.
     impl InlineKey for sapling::zip32::ExtendedSpendingKey {}
     impl InlineKey for sapling::keys::ExpandedSpendingKey {}
-    impl InlineKey for sapling::ProofGenerationKey {}
 }
 
 // MaybeUninit suppresses nested destructors. A dependency adding one must fail
 // compilation instead of silently bypassing its resource or cleanup contract.
 const _: () = assert!(!needs_drop::<sapling::zip32::ExtendedSpendingKey>());
 const _: () = assert!(!needs_drop::<sapling::keys::ExpandedSpendingKey>());
-const _: () = assert!(!needs_drop::<sapling::ProofGenerationKey>());
 
 /// One initialized key, borrowed in place and erased before its storage retires.
 /// Assignment of a replacement owner drops and erases the previous owner.
@@ -151,26 +149,20 @@ mod tests {
     }
 
     #[test]
-    fn drop_erases_all_three_inline_key_types() {
+    fn drop_erases_both_inline_signing_key_types() {
         check_drop(extended(0x42));
         check_drop(expanded(0x42));
-        check_drop(expanded(0x42).proof_generation_key());
     }
 
     #[test]
-    fn early_error_erases_all_three_inline_key_types() {
+    fn early_error_erases_both_inline_signing_key_types() {
         check_error(extended(0x42));
         check_error(expanded(0x42));
-        check_error(expanded(0x42).proof_generation_key());
     }
 
     #[test]
     fn replacement_erases_each_previous_slot_before_retirement() {
         check_replacement(extended(0x42), extended(0x43));
         check_replacement(expanded(0x42), expanded(0x43));
-        check_replacement(
-            expanded(0x42).proof_generation_key(),
-            expanded(0x43).proof_generation_key(),
-        );
     }
 }

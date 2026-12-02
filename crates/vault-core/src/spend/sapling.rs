@@ -75,7 +75,7 @@ fn fact_scope(
 fn checked_proof_key(
     expected: &sapling::keys::FullViewingKey,
     raw: &[u8; 64],
-) -> Result<SaplingKeySlot<sapling::ProofGenerationKey>, SpendError> {
+) -> Result<SaplingKeySlot, SpendError> {
     use pasta_curves::group::ff::PrimeField;
     if raw[..32] != expected.vk.ak.to_bytes() {
         return Err(SpendError::ReviewBinding);
