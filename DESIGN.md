@@ -567,8 +567,6 @@ even when every personal checkbox is checked.
   started on the second phone. Put the viewing-access disclosure before the
   QR action and move it into the scroll body at large text. The action
   explicitly acknowledges viewing access and opens the QR directly.
-  A native connection-failure message keeps its existing outlined warning
-  symbol and ordinary text wrapping. It does not inherit the designed warning mark.
 - Open **Connect Vizor Wallet** from Home or Settings. On the account QR,
   **Done** conceals the QR and returns to the originating section. Completion
   confirms the local display ended. Keep viewing-QR metadata
@@ -604,9 +602,6 @@ even when every personal checkbox is checked.
   The native AddressScreen verification card is distinct from the full-screen
   scanner checking state. Keep its 16-point gutter, 68-point header slots and
   reserved action-dock height, with cancellation in the header.
-  Its native card says Checking this address; the full-screen scanner keeps
-  Checking address. When My address has no display, preserve Done before
-  Check an address; the designed displayed-address page keeps its own order.
 - Address scanner brackets settle1.08→1 in360ms,breathe by2percent over1800ms
   each way,and close to.94 over260ms on actual reading. Geometry and native
   admission stay fixed. Designed address verdict badges are72pt; only a fully-proven
