@@ -6,6 +6,7 @@ import '../native/address_check_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
 import '../state/address_controller.dart';
 import '../../../core/native/widgets/scan_presentation_commit.dart';
+import '../../../core/design/widgets/action_dock.dart';
 import '../../../core/design/widgets/step_scaffold.dart' show Dock;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/widgets/pool_badge.dart';
@@ -26,6 +27,8 @@ import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
+import '../../signing/review/current_review_parts.dart'
+    show CurrentAddressBlock;
 
 class AddressScreen extends StatelessWidget {
   const AddressScreen({
@@ -50,6 +53,9 @@ class AddressScreen extends StatelessWidget {
       final result = controller.verification;
       final verifying = controller.phase == AddressPhase.verifying;
       final unavailable = result == null && !verifying;
+      final currentPresentation = result == null
+          ? unavailable
+          : !_designedAddressResult(result);
       return ScanPresentationCommit(
         binding: controller.presentationPending ? result : null,
         onRendered: () => controller.acknowledgeRenderedResult(result!),
@@ -59,6 +65,10 @@ class AddressScreen extends StatelessWidget {
           child: Scaffold(
             appBar: vaultAppBar(
               context,
+              leadingWidth: currentPresentation ? 68 : 58,
+              leadingPadding: currentPresentation
+                  ? const EdgeInsets.symmetric(horizontal: 10)
+                  : const EdgeInsets.only(left: 10),
               title: result == null
                   ? const Text(ScreenCopy.checkReceiveAddress)
                   : const SizedBox.shrink(),
@@ -79,6 +89,9 @@ class AddressScreen extends StatelessWidget {
                       identifier: verifying
                           ? VaultSemanticIds.actionCancel
                           : VaultSemanticIds.actionClose,
+                      padding: EdgeInsets.only(
+                        right: currentPresentation ? 16 : 10,
+                      ),
                       onPressed: onExit,
                     ),
             ),
@@ -86,11 +99,14 @@ class AddressScreen extends StatelessWidget {
               absorbing: controller.presentationPending,
               child: SafeArea(
                 child: VaultPage(
-                  maxWidth: result == null
+                  maxWidth: currentPresentation || result == null
                       ? VaultSizing.contentWidth
                       : double.infinity,
+                  horizontalInset: currentPresentation ? 16 : null,
                   verticalInset: result != null
-                      ? 32
+                      ? currentPresentation
+                            ? 20
+                            : 32
                       : unavailable
                       ? 0
                       : VaultSpacing.lg,
@@ -142,10 +158,11 @@ class AddressScreen extends StatelessWidget {
                                       child: Text(line),
                                     ),
                                 ],
-                                const SizedBox(height: 28),
+                                SizedBox(height: currentPresentation ? 20 : 28),
                                 _AddressWell(
                                   address: result.address,
                                   kind: _addressKindLabel(result),
+                                  currentPresentation: currentPresentation,
                                   shielded: switch (result.kind) {
                                     AddressKind.ua
                                         when result.receiverMask & ~0x05 == 0 =>
@@ -207,35 +224,67 @@ class AddressScreen extends StatelessWidget {
                 ),
               ),
             ),
-            bottomNavigationBar: Dock(
-              key: ValueKey(
-                result != null
-                    ? 'address-result-decision-dock'
-                    : 'address-check-action-dock',
-              ),
-              children: [
-                if (result != null)
-                  foundation.VaultButton(
-                    label: ScreenCopy.done,
-                    onPressed: controller.presentationPending ? null : onExit,
-                    identifier: VaultSemanticIds.responseHideHome,
+            bottomNavigationBar: currentPresentation
+                ? VaultActionDock(
+                    key: ValueKey(
+                      result != null
+                          ? 'address-result-decision-dock'
+                          : 'address-check-action-dock',
+                    ),
+                    child: result != null
+                        ? VaultButton(
+                            label: ScreenCopy.done,
+                            onPressed: controller.presentationPending
+                                ? null
+                                : onExit,
+                            semanticsIdentifier:
+                                VaultSemanticIds.responseHideHome,
+                          )
+                        : controller.busy
+                        ? VaultButton(
+                            label: ScreenCopy.cancel,
+                            kind: VaultButtonKind.secondary,
+                            onPressed: onExit,
+                            semanticsIdentifier: VaultSemanticIds.actionCancel,
+                          )
+                        : VaultButton(
+                            label: ScreenCopy.close,
+                            onPressed: onExit,
+                            semanticsIdentifier:
+                                VaultSemanticIds.actionPageClose,
+                          ),
                   )
-                else if (verifying)
-                  const SizedBox(height: VaultSizing.primaryAction)
-                else if (controller.busy)
-                  foundation.VaultButton.secondary(
-                    label: ScreenCopy.cancel,
-                    onPressed: onExit,
-                    identifier: VaultSemanticIds.actionCancel,
-                  )
-                else
-                  foundation.VaultButton(
-                    label: ScreenCopy.close,
-                    onPressed: onExit,
-                    identifier: VaultSemanticIds.actionPageClose,
+                : Dock(
+                    key: ValueKey(
+                      result != null
+                          ? 'address-result-decision-dock'
+                          : 'address-check-action-dock',
+                    ),
+                    children: [
+                      if (result != null)
+                        foundation.VaultButton(
+                          label: ScreenCopy.done,
+                          onPressed: controller.presentationPending
+                              ? null
+                              : onExit,
+                          identifier: VaultSemanticIds.responseHideHome,
+                        )
+                      else if (verifying)
+                        const SizedBox(height: VaultSizing.primaryAction)
+                      else if (controller.busy)
+                        foundation.VaultButton.secondary(
+                          label: ScreenCopy.cancel,
+                          onPressed: onExit,
+                          identifier: VaultSemanticIds.actionCancel,
+                        )
+                      else
+                        foundation.VaultButton(
+                          label: ScreenCopy.close,
+                          onPressed: onExit,
+                          identifier: VaultSemanticIds.actionPageClose,
+                        ),
+                    ],
                   ),
-              ],
-            ),
           ),
         ),
       );
@@ -318,6 +367,11 @@ class _AddressCheckingCard extends StatelessWidget {
   );
 }
 
+bool _designedAddressResult(AddressVerification result) =>
+    result.verdict == AddressVerdict.ownedReceive ||
+    (result.verdict == AddressVerdict.foreign &&
+        !_shieldedOwnershipUnconfirmed(result));
+
 class _AddressVerdictHeading extends StatelessWidget {
   const _AddressVerdictHeading({required this.result, required this.account});
   final AddressVerification result;
@@ -325,6 +379,11 @@ class _AddressVerdictHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final designed = _designedAddressResult(result);
+    final narrowLargeText =
+        !designed &&
+        MediaQuery.sizeOf(context).width <= 360 &&
+        MediaQuery.textScalerOf(context).scale(1) > 1.5;
     final tone = switch (result.verdict) {
       AddressVerdict.ownedReceive => ResultTone.ok,
       AddressVerdict.ownedChange ||
@@ -339,8 +398,23 @@ class _AddressVerdictHeading extends StatelessWidget {
       liveRegion: true,
       child: Column(
         children: [
-          ExcludeSemantics(child: ResultBadge(tone: tone)),
-          const SizedBox(height: 24),
+          ExcludeSemantics(
+            child: ResultBadge(
+              tone: tone,
+              size: designed
+                  ? 72
+                  : narrowLargeText
+                  ? 44
+                  : 68,
+            ),
+          ),
+          SizedBox(
+            height: designed
+                ? 24
+                : narrowLargeText
+                ? 12
+                : 16,
+          ),
           LayoutBuilder(
             builder: (context, bounds) {
               final title = _verdictTitle(result, account);
@@ -349,8 +423,9 @@ class _AddressVerdictHeading extends StatelessWidget {
               final locale = Localizations.maybeLocaleOf(context);
               final layout = balancedTitleLayout(
                 title: title,
-                style: DefaultTextStyle.of(context).style
-                    .merge(context.type.title),
+                style: DefaultTextStyle.of(context).style.merge(
+                  narrowLargeText ? context.type.headline : context.type.title,
+                ),
                 scaler: scaler,
                 direction: direction,
                 locale: locale,
@@ -498,15 +573,19 @@ class _AddressWell extends StatelessWidget {
     required this.kind,
     this.wallet,
     this.shielded,
+    this.currentPresentation = false,
   });
   final String address;
   final String kind;
   final String? wallet;
   final bool? shielded;
+  final bool currentPresentation;
 
   @override
   Widget build(BuildContext context) {
-    final text = AddressBlock(address);
+    final Widget text = currentPresentation
+        ? CurrentAddressBlock(address)
+        : AddressBlock(address);
     if (wallet case final owner?) {
       return GroupCard(
         key: const ValueKey('address-verified-facts'),

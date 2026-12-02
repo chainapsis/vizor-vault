@@ -223,6 +223,7 @@ internal class NativeDashedNotice(
     icon: NativeVizorGlyph = NativeVizorGlyph.SHIELD,
     ink: Int? = null,
     identifier: Int = R.id.vault_native_setup_phrase_notice,
+    trackingScalesWithText: Boolean = true,
 ) : FrameLayout(context) {
     init {
         val density = resources.displayMetrics.density
@@ -233,7 +234,7 @@ internal class NativeDashedNotice(
         val accent = if (dark) VaultFoundationTokens.Dark.accent else VaultFoundationTokens.Light.accent
         id = identifier
         isSaveEnabled = false
-        addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
+        addView(NativeVizorText(context, VaultFoundationTokens.callout, trackingScalesWithText = trackingScalesWithText).apply {
             setText(text)
             setTextColor(style.secondary)
             typeface = Typeface.create(Typeface.DEFAULT, 600, false)
@@ -319,11 +320,13 @@ internal class NativeVizorTitle(
     context: Context,
     private val nominalSp: Float,
     private val role: NativeVizorTitleRole = NativeVizorTitleRole.STANDARD,
+    private val trackingScalesWithText: Boolean = true,
 ) : TextView(context) {
     init {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, nominalSp)
         fontFeatureSettings = "lnum"
-        letterSpacing = nativeLogicalTracking(context, -0.4f, textSize)
+        letterSpacing = if (trackingScalesWithText) -0.4f / nominalSp
+            else nativeLogicalTracking(context, -0.4f, textSize)
         includeFontPadding = false
         hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
         breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED
@@ -337,9 +340,10 @@ internal class NativeVizorTitle(
             minOf(systemNominal, nominalSp * resources.displayMetrics.density * 1.5f) else systemNominal
         val trackingPx = -0.4f * resources.displayMetrics.density
         val fitted = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
-            nominal else fitWholeWordTitle(text, paint, nominal, width, floor = 1f, trackingPx = trackingPx)
+            nominal else if (trackingScalesWithText) fitWholeWordTitle(text, paint, nominal, width, floor = 1f)
+            else fitWholeWordTitle(text, paint, nominal, width, floor = 1f, trackingPx = trackingPx)
         if (kotlin.math.abs(textSize - fitted) > 0.1f || (role == NativeVizorTitleRole.STATUS && textSize > nominal)) setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
-        letterSpacing = trackingPx / textSize
+        if (!trackingScalesWithText) letterSpacing = trackingPx / textSize
         val leading = kotlin.math.round(fitted * (nominalSp + 4f) / nominalSp).toInt().coerceAtLeast(1)
         // Use one line-box authority: TextView spacing plus a height span would
         // apply the natural-font correction twice on real native font metrics.
@@ -558,6 +562,14 @@ internal fun addNativeVizorCoverMark(cover: FrameLayout) {
 }
 
 
+private fun fitWholeWordTitle(text: CharSequence, paint: Paint, nominal: Float, width: Int, floor: Float): Float {
+    val measuring = Paint(paint).apply { textSize = nominal }
+    val longest = text.split(Regex("\\s+")).maxOfOrNull(measuring::measureText) ?: 0f
+    return if (width > 0 && longest > width)
+        maxOf(floor, nominal * (width - 1).coerceAtLeast(1) / longest)
+    else nominal
+}
+
 private fun fitWholeWordTitle(text: CharSequence, paint: Paint, nominal: Float, width: Int, floor: Float,
                               trackingPx: Float): Float {
     if (width <= 0) return nominal
@@ -648,9 +660,11 @@ internal class NativeVizorText(
     private val sizeSp: Float,
     var lineBoxSp: Float,
     private val wholeWordFloorSp: Float? = null,
+    private var trackingScalesWithText: Boolean = true,
 ) : TextView(context) {
     private var logicalTracking: Float? = null
     fun setLogicalTracking(points: Float) {
+        trackingScalesWithText = false
         logicalTracking = points
         letterSpacing = nativeLogicalTracking(context, points, textSize)
     }
@@ -666,10 +680,12 @@ internal class NativeVizorText(
     }
     init { setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp); includeFontPadding = false }
 
-    constructor(context: Context, role: VaultFoundationTokens.TypeRole, wholeWordFloorSp: Float? = null) :
-        this(context, role.sizeSp, role.lineHeightSp, wholeWordFloorSp) {
+    constructor(context: Context, role: VaultFoundationTokens.TypeRole, wholeWordFloorSp: Float? = null,
+                trackingScalesWithText: Boolean = true) :
+        this(context, role.sizeSp, role.lineHeightSp, wholeWordFloorSp, trackingScalesWithText) {
         typeface = role.typeface()
-        setLogicalTracking(role.trackingSp)
+        if (trackingScalesWithText) letterSpacing = role.trackingSp / role.sizeSp
+        else setLogicalTracking(role.trackingSp)
         if (role.tabular) fontFeatureSettings = "tnum"
     }
 
@@ -681,14 +697,15 @@ internal class NativeVizorText(
             val nominal = sp(sizeSp)
             val width = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
             val fitted = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
-                nominal else fitWholeWordTitle(text, paint, nominal, width, sp(wholeWordFloorSp), trackingPx)
-            if (kotlin.math.abs(textSize - fitted) > 0.0001f) {
+                nominal else if (trackingScalesWithText) fitWholeWordTitle(text, paint, nominal, width, sp(wholeWordFloorSp))
+                else fitWholeWordTitle(text, paint, nominal, width, sp(wholeWordFloorSp), trackingPx)
+            if (kotlin.math.abs(textSize - fitted) > (if (trackingScalesWithText) 0.1f else 0.0001f)) {
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
             }
             fitted * lineBoxSp / sizeSp
         }.let { kotlin.math.round(it).toInt().coerceAtLeast(1) }
         val trackingEm = trackingPx / textSize
-        if (kotlin.math.abs(letterSpacing - trackingEm) > 0.000001f) letterSpacing = trackingEm
+        if (!trackingScalesWithText && kotlin.math.abs(letterSpacing - trackingEm) > 0.000001f) letterSpacing = trackingEm
         if (lineSpacingExtra != 0f || lineSpacingMultiplier != 1f) setLineSpacing(0f, 1f)
         val paragraph = text as? android.text.Spanned
         val span = paragraph?.getSpans(0, paragraph.length, android.text.style.LineHeightSpan.Standard::class.java)?.singleOrNull()

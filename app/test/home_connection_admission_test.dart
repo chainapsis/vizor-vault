@@ -4,6 +4,8 @@ import 'package:vizor_vault/features/connectivity/native/connection_state_client
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/vault_sheet.dart'
+    show VaultFloatingSheet;
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -113,17 +115,30 @@ void main() {
           await tester.ensureVisible(action);
           await tester.tap(action);
           await tester.pumpAndSettle();
-          expect(
-            find.text('This phone is connected to a network'),
-            findsOneWidget,
+          if (ios) {
+            expect(find.text(ScreenCopy.thisPhoneNow), findsOneWidget);
+            expect(
+              find.text('This phone is connected to a network'),
+              findsNothing,
+            );
+            expect(find.byType(VaultFloatingSheet), findsOneWidget);
+          } else {
+            expect(
+              find.text('This phone is connected to a network'),
+              findsOneWidget,
+            );
+            expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
+            expect(find.byType(VaultFloatingSheet), findsNothing);
+          }
+          final panel = tester.widget<ConnectionSignalPanel>(
+            find.byType(ConnectionSignalPanel),
           );
+          expect(panel.signal, ConnectionSignal.active);
+          expect(panel.currentUi, ios);
+          expect(panel.height, ios ? 120 : 164);
           expect(
-            tester
-                .widget<ConnectionSignalPanel>(
-                  find.byType(ConnectionSignalPanel),
-                )
-                .signal,
-            ConnectionSignal.active,
+            tester.getSize(find.byType(ConnectionSignalPanel)).height,
+            ios ? 120 : 164,
           );
           await captureDesignSurface(
             tester,

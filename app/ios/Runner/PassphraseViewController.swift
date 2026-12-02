@@ -48,11 +48,13 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private lazy var confirmationGroup = inputGroup(label: confirmationLabel, field: confirmation)
   private lazy var errorLabel = IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(
     size: 16, lineHeight: 22, weight: .medium, tracking: -0.31, tabular: false))
+  private lazy var currentErrorLabel = IOSNativeTextLabel(size: 16, weight: "Medium", lineHeight: 22)
   private let errorGroup = UIStackView()
+  private var errorReserveHeight: NSLayoutConstraint?
+  private var errorLeading: NSLayoutConstraint?
   private let errorReserve = UIView()
   private let spaceWarningGroup = UIStackView()
-  private lazy var spaceWarningLabel = IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(
-    size: 16, lineHeight: 22, weight: .medium, tracking: -0.31, tabular: false))
+  private lazy var spaceWarningLabel = IOSNativeTextLabel(size: 16, weight: "Medium", lineHeight: 22)
   private lazy var submitButton = IOSRecoveryButton(title: IOSNativeCopy.openWallet, filled: true)
   private let cancelButton = IOSHiddenBackButton()
   #if DEBUG
@@ -80,7 +82,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   var testNavigationTitle: UILabel { navigationTitle }
   var testFirstGroup: UIView { firstGroup }
   var testConfirmationGroup: UIView { confirmationGroup }
-  var testError: String? { errorLabel.text }
+  var testError: String? { errorLabel.text ?? currentErrorLabel.text }
+  var testErrorLabel: UILabel { errorLabel.isHidden ? currentErrorLabel : errorLabel }
   #endif
 
   init(
@@ -188,13 +191,23 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     errorGroup.isHidden = true
     errorGroup.axis = .horizontal; errorGroup.alignment = .top
     errorGroup.addArrangedSubview(errorLabel)
+    currentErrorLabel.numberOfLines = 0
+    currentErrorLabel.textColor = IOSRecoveryStyle.role(0x963E49, 0xED9FA7)
+    currentErrorLabel.font = IOSRecoveryStyle.font(14, "Medium")
+    currentErrorLabel.adjustsFontForContentSizeCategory = true
+    currentErrorLabel.isHidden = true
+    errorGroup.addArrangedSubview(currentErrorLabel)
     errorGroup.isHidden = true
     errorGroup.translatesAutoresizingMaskIntoConstraints = false
     errorReserve.addSubview(errorGroup)
+    let errorReserveHeight = errorReserve.heightAnchor.constraint(greaterThanOrEqualToConstant: 34)
+    let errorLeading = errorGroup.leadingAnchor.constraint(equalTo: errorReserve.leadingAnchor, constant: 4)
+    self.errorReserveHeight = errorReserveHeight
+    self.errorLeading = errorLeading
     NSLayoutConstraint.activate([
-      errorReserve.heightAnchor.constraint(greaterThanOrEqualToConstant: 34),
+      errorReserveHeight,
       errorGroup.topAnchor.constraint(equalTo: errorReserve.topAnchor),
-      errorGroup.leadingAnchor.constraint(equalTo: errorReserve.leadingAnchor, constant: 4),
+      errorLeading,
       errorGroup.trailingAnchor.constraint(equalTo: errorReserve.trailingAnchor),
       errorGroup.bottomAnchor.constraint(lessThanOrEqualTo: errorReserve.bottomAnchor),
     ])
@@ -203,6 +216,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     spaceWarningGroup.axis = .horizontal; spaceWarningGroup.alignment = .top
     spaceWarningLabel.text = IOSNativeCopy.passphraseSpaceWarning
     spaceWarningLabel.numberOfLines = 0
+    spaceWarningLabel.font = IOSRecoveryStyle.font(14, "Medium")
+    spaceWarningLabel.adjustsFontForContentSizeCategory = true
     spaceWarningLabel.textColor = IOSRecoveryStyle.heading
     spaceWarningGroup.addArrangedSubview(spaceWarningLabel)
     spaceWarningGroup.isHidden = true; column.addArrangedSubview(spaceWarningGroup)
@@ -470,7 +485,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     case .success:
       break // The terminal begin callback owns successful publication.
     case .failure(.passphraseMismatch):
-      showInputError(IOSNativeCopy.passphrasesDoNotMatch)
+      showInputError(IOSNativeCopy.passphrasesDoNotMatch, prototypeMismatch: true)
     case .failure(.invalidInput):
       showInputError(IOSNativeCopy.passphraseInvalid)
     case .failure(.resourceLimit):
@@ -488,10 +503,10 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     }
   }
 
-  private func showInputError(_ message: String) {
+  private func showInputError(_ message: String, prototypeMismatch: Bool = false) {
     updateSubmitAvailability()
     revealInput(restoreKeyboard: true)
-    showError(message)
+    showError(message, prototypeMismatch: prototypeMismatch)
   }
 
   func textFieldDidBeginEditing(_ textField: UITextField) { updateInputBorders() }
@@ -576,9 +591,15 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     }
   }
 
-  private func showError(_ message: String) {
-    errorLabel.text = message
-    errorLabel.isHidden = false
+  private func showError(_ message: String, prototypeMismatch: Bool = false) {
+    errorLabel.text = prototypeMismatch ? message : nil
+    currentErrorLabel.text = prototypeMismatch ? nil : message
+    errorLabel.isHidden = !prototypeMismatch
+    currentErrorLabel.isHidden = prototypeMismatch
+    errorReserveHeight?.constant = prototypeMismatch ? 34 : 0
+    errorLeading?.constant = prototypeMismatch ? 4 : 0
+    column.setCustomSpacing(prototypeMismatch ? 0 : 12, after: confirmationGroup)
+    column.setCustomSpacing(prototypeMismatch ? 0 : 12, after: errorReserve)
     errorGroup.isHidden = false
     UIAccessibility.post(notification: .announcement, argument: message)
   }

@@ -34,10 +34,16 @@ class SectionLabel extends StatelessWidget {
 
 /// A rounded card holding rows separated by inset hairlines.
 class GroupCard extends StatelessWidget {
-  const GroupCard({super.key, required this.children, this.dividerIndent = 56});
+  const GroupCard({
+    super.key,
+    required this.children,
+    this.dividerIndent = 56,
+    this.elevated = true,
+  });
 
   final List<Widget> children;
   final double dividerIndent;
+  final bool elevated;
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +63,7 @@ class GroupCard extends StatelessWidget {
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: c.surface,
-        shadows: VaultShadows.raised(c),
+        shadows: elevated ? VaultShadows.raised(c) : null,
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(VaultRadius.card),
         ),
@@ -74,10 +80,16 @@ enum CheckState { ok, warn, pending, idle }
 
 /// Round status glyph: a check, an alert, or a spinner while checking.
 class StatusGlyph extends StatelessWidget {
-  const StatusGlyph(this.state, {super.key, this.size = 26});
+  const StatusGlyph(
+    this.state, {
+    super.key,
+    this.size = 26,
+    this.currentUi = false,
+  });
 
   final CheckState state;
   final double size;
+  final bool currentUi;
 
   @override
   Widget build(BuildContext context) {
@@ -88,7 +100,14 @@ class StatusGlyph extends StatelessWidget {
         icon: VaultIcons.okFill,
         color: c.ok,
       ),
-      CheckState.warn => WarnMark(key: const ValueKey('warn'), size: size),
+      CheckState.warn =>
+        currentUi
+            ? _mark(
+                key: const ValueKey('warn'),
+                icon: VaultIcons.warnFill,
+                color: c.warn,
+              )
+            : WarnMark(key: const ValueKey('warn'), size: size),
       CheckState.pending => SizedBox(
         key: const ValueKey('pending'),
         width: size,
@@ -141,14 +160,17 @@ class StatusRow extends StatelessWidget {
     required this.label,
     required this.state,
     this.value,
+    this.currentUi = false,
   });
 
   final String label;
   final CheckState state;
   final String? value;
+  final bool currentUi;
 
   @override
   Widget build(BuildContext context) {
+    if (currentUi) return _currentBuild(context);
     final c = context.colors;
     final t = context.type;
     final valueColor = switch (state) {
@@ -246,6 +268,50 @@ class StatusRow extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _currentBuild(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    final valueColor = switch (state) {
+      CheckState.ok => c.ok,
+      CheckState.warn => c.warnInk,
+      _ => c.inkTertiary,
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            StatusGlyph(state, currentUi: true),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(label, style: t.body.copyWith(color: c.ink)),
+            ),
+            if (value != null) ...[
+              const SizedBox(width: 12),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * .46,
+                ),
+                child: Swap(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    value!,
+                    key: ValueKey(value),
+                    textAlign: TextAlign.end,
+                    style: t.callout.copyWith(
+                      color: valueColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

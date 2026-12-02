@@ -1,3 +1,4 @@
+import '../features/connectivity/native/connection_state_client.dart';
 import '../features/home/state/home_attention.dart';
 import '../features/connectivity/widgets/home_connection_warning.dart';
 import '../core/copy/screen_copy.dart';
@@ -31,6 +32,7 @@ import '../features/connectivity/state/connection_state_controller.dart';
 import '../core/design/theme/app_theme.dart';
 import '../features/home/widgets/home_presentation.dart';
 import '../features/home/screens/home_content.dart';
+import '../features/home/screens/home_status_content.dart';
 import '../features/home/widgets/padlock_preload.dart';
 import '../features/setup/screens/setup_screens.dart';
 import '../features/settings/screens/settings_screen.dart';
@@ -885,6 +887,7 @@ class _HomeScreenState extends State<HomeScreen> {
   AppController get controller => widget.controller;
   ConnectionStateController? get connectionState => widget.connectionState;
   Widget? _homePaint;
+  bool _hasDesignHome = false;
   bool? _animateHomeEntrance;
   bool _attentionScheduled = false;
   bool _attentionShowing = false;
@@ -948,15 +951,28 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _showConnectionWarning() async {
-    if (_connectionWarning != null ||
+    final connections = controller.connections;
+    if (connections == null ||
+        _connectionWarning != null ||
         controller.pendingHomeAttention != null ||
         _attentionShowing ||
         controller.stage != AppStage.shell ||
         controller.section != AppSection.home) {
       return;
     }
-    final presentation = HomeConnectionWarningPresentation();
-    _connectionWarning = presentation;
+    late final HomeConnectionWarningPresentation presentation;
+    presentation = HomeConnectionWarningPresentation(
+      onCurrentUiChanged: (_) {
+        if (mounted && identical(_connectionWarning, presentation)) {
+          setState(() {});
+        }
+      },
+    );
+    presentation.showCurrentUi(
+      homeConnectionWarningNeedsCurrentUi(connections.observation) ||
+          connections.settingsFailure != null,
+    );
+    setState(() => _connectionWarning = presentation);
     try {
       await showHomeConnectionWarning(
         context,
@@ -965,7 +981,11 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     } finally {
       if (identical(_connectionWarning, presentation)) {
-        _connectionWarning = null;
+        if (mounted) {
+          setState(() => _connectionWarning = null);
+        } else {
+          _connectionWarning = null;
+        }
       }
       if (mounted) _scheduleAttention(controller.pendingHomeAttention);
     }
@@ -1252,48 +1272,112 @@ class _HomeScreenState extends State<HomeScreen> {
             (observation?.homeBlockingCauses.isNotEmpty ?? false) &&
             !controller.homeAccessUnavailable;
         final passphrase = controller.homeShowsPassphraseBadge;
-        _homePaint = HomeContent(
-          firstRun: widget.firstRun,
-          onArrivalComplete: widget.onDismissIntroduction,
-          isHidden: passphrase,
-          animateEntrance: _animateHomeEntrance ??= !scannerOwnsForeground,
-          scrollStorageKey: PageStorageKey((
-            'home-scroll',
-            controller.walletPresentationEpoch,
-          )),
-          name: controller.homeAccessUnavailable
-              ? AppCopy.walletUnavailable
-              : passphrase
-              ? AppCopy.passphraseWallet
-              : controller.homeWalletName,
-          avatar: passphrase
-              ? const PassphraseWalletAvatar()
-              : controller.homeAvatarReady
-              ? AccountAvatarImage(avatar: controller.homeAvatar, size: 40)
-              : const SizedBox.shrink(),
-          onSettings: controller.busy || _attentionShowing || attention != null
-              ? null
-              : () => controller.selectSection(AppSection.settings),
-          onConnect: enabled ? controller.openAccountReveal : null,
-          onAddress: enabled ? controller.openReceiveAddress : null,
-          onScan: enabled ? controller.openUnifiedScan : null,
-          passphraseClose: passphrase && enabled
-              ? () => unawaited(controller.closePassphraseWallet())
-              : null,
-          warning: showsWarning
-              ? () => unawaited(_showConnectionWarning())
-              : null,
-          admittedWithRisk: showsWarning && !connectionBlocked,
-          unavailable: controller.homeAccessUnavailable
-              ? HomeAccessPanel(
-                  title: ShellCopy.checkThisWallet,
-                  message: [
-                    ShellCopy.checkThisWalletBeforeContinuing,
-                    ?ShellCopy.homeNotice(null, controller.recoveryMessage),
-                  ].join('\n'),
-                  action: _CheckWalletButton(controller: controller),
-                )
-              : null,
+        final animateEntrance = _animateHomeEntrance ??= !scannerOwnsForeground;
+        final scrollKey = PageStorageKey((
+          'home-scroll',
+          controller.walletPresentationEpoch,
+        ));
+        final name = controller.homeAccessUnavailable
+            ? AppCopy.walletUnavailable
+            : passphrase
+            ? AppCopy.passphraseWallet
+            : controller.homeWalletName;
+        final avatar = passphrase
+            ? const PassphraseWalletAvatar()
+            : controller.homeAvatarReady
+            ? AccountAvatarImage(avatar: controller.homeAvatar, size: 40)
+            : const SizedBox.shrink();
+        final VoidCallback? onSettings =
+            controller.busy || _attentionShowing || attention != null
+            ? null
+            : () => controller.selectSection(AppSection.settings);
+        final VoidCallback? onConnect = enabled
+            ? controller.openAccountReveal
+            : null;
+        final VoidCallback? onAddress = enabled
+            ? controller.openReceiveAddress
+            : null;
+        final VoidCallback? closePassphrase = passphrase && enabled
+            ? () => unawaited(controller.closePassphraseWallet())
+            : null;
+        final VoidCallback? warning = showsWarning
+            ? () => unawaited(_showConnectionWarning())
+            : null;
+        final currentUi =
+            controller.homeAccessUnavailable ||
+            (controller.busy && !scannerOwnsForeground) ||
+            attention != null ||
+            _attentionShowing ||
+            (_connectionWarning?.usesCurrentUi ?? false);
+        if (!currentUi) _hasDesignHome = true;
+        _homePaint = Stack(
+          fit: StackFit.expand,
+          children: [
+            if (_hasDesignHome)
+              Offstage(
+                offstage: currentUi,
+                child: ExcludeFocus(
+                  excluding: currentUi,
+                  child: TickerMode(
+                    enabled: !currentUi,
+                    child: HomeContent(
+                      firstRun: widget.firstRun,
+                      onArrivalComplete: widget.onDismissIntroduction,
+                      isHidden: passphrase,
+                      animateEntrance: animateEntrance,
+                      scrollStorageKey: scrollKey,
+                      name: name,
+                      avatar: avatar,
+                      onSettings: onSettings,
+                      onConnect: onConnect,
+                      onAddress: onAddress,
+                      onScan: enabled ? controller.openUnifiedScan : null,
+                      passphraseClose: closePassphrase,
+                      warning: warning,
+                      autoShowWarning:
+                          observation != null &&
+                          !homeConnectionWarningNeedsCurrentUi(observation),
+                      admittedWithRisk: showsWarning && !connectionBlocked,
+                    ),
+                  ),
+                ),
+              ),
+            if (currentUi)
+              HomeStatusContent(
+                name: name,
+                avatar: avatar,
+                onSettings: onSettings,
+                onScan: enabled ? controller.openUnifiedScan : null,
+                onConnect: onConnect,
+                onAddress: onAddress,
+                animateEntrance: animateEntrance,
+                scanBusy: controller.busy && !scannerOwnsForeground,
+                scrollStorageKey: PageStorageKey((
+                  'home-status-scroll',
+                  controller.walletPresentationEpoch,
+                )),
+                passphraseClose: closePassphrase,
+                warning: warning,
+                admittedWithRisk: showsWarning && !connectionBlocked,
+                hasNetworkPath:
+                    observation?.networkStatus ==
+                        NetworkConnectionStatus.detected ||
+                    observation?.wifi == ConnectionSetting.on,
+                unavailable: controller.homeAccessUnavailable
+                    ? HomeAccessPanel(
+                        title: ShellCopy.checkThisWallet,
+                        message: [
+                          ShellCopy.checkThisWalletBeforeContinuing,
+                          ?ShellCopy.homeNotice(
+                            null,
+                            controller.recoveryMessage,
+                          ),
+                        ].join('\n'),
+                        action: _CheckWalletButton(controller: controller),
+                      )
+                    : null,
+              ),
+          ],
         );
         return HomeVisibility(
           active:

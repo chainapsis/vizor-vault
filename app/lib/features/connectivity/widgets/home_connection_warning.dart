@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/haptics.dart';
-import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
+import '../../../core/design/theme/design_tokens.dart'
+    show VaultMotion, VaultSizing, VaultSheetTokens;
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
@@ -26,12 +27,42 @@ import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_components.dart';
 
+import '../../../core/design/widgets/task_components.dart';
+import '../../../core/design/widgets/vault_sheet.dart';
+import '../../../core/design/motion/vault_motion.dart' show VaultIosEdgeBack;
+
+bool homeConnectionWarningNeedsCurrentUi(ConnectionObservation observation) =>
+    [
+      observation.airplaneMode,
+      observation.wifi,
+      observation.bluetooth,
+      observation.locationServices,
+    ].contains(ConnectionSetting.unknown) ||
+    (observation.support != ConnectionSupport.observed &&
+        observation.networkStatus == NetworkConnectionStatus.unknown);
+
 /// Owns only this informational sheet, so a private-state notice can replace it.
 class HomeConnectionWarningPresentation {
+  HomeConnectionWarningPresentation({this.onCurrentUiChanged});
+
+  final ValueChanged<bool>? onCurrentUiChanged;
   ModalRoute<dynamic>? _route;
   bool _retired = false;
+  bool _usesCurrentUi = false;
 
   bool get isCurrent => !_retired && _route?.isCurrent == true;
+  bool get usesCurrentUi => _usesCurrentUi;
+
+  void showCurrentUi(bool value) {
+    if (_retired || value == _usesCurrentUi) return;
+    _usesCurrentUi = value;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (isCurrent && _usesCurrentUi == value) {
+        onCurrentUiChanged?.call(value);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   void attach(ModalRoute<dynamic> route) {
     _route = route;
@@ -65,19 +96,36 @@ Future<void> showHomeConnectionWarning(
     return;
   }
   final walletEpoch = controller.walletPresentationEpoch;
+  final maxHeight = VaultFloatingSheet.maxHeightFor(context);
+  final initialCurrent =
+      homeConnectionWarningNeedsCurrentUi(connections.observation) ||
+      connections.settingsFailure != null;
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    clipBehavior: Clip.antiAlias,
+    clipBehavior: Clip.none,
+    showDragHandle: false,
+    elevation: initialCurrent ? 0 : null,
+    barrierColor: initialCurrent ? VaultSheetTokens.scrim : null,
+    constraints: initialCurrent
+        ? const BoxConstraints(maxWidth: VaultSizing.contentWidth)
+        : null,
+    sheetAnimationStyle: initialCurrent
+        ? VaultMotion.reduced(context)
+              ? AnimationStyle.noAnimation
+              : const AnimationStyle(
+                  duration: VaultSheetTokens.enter,
+                  reverseDuration: VaultSheetTokens.exit,
+                )
+        : null,
     backgroundColor: Colors.transparent,
-    shape: const RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-    ),
     builder: (context) {
       presentation.attach(ModalRoute.of(context)!);
       return _ConnectionRemediation(
         connections: connections,
+        maxHeight: maxHeight,
+        onCurrentUiChanged: presentation.showCurrentUi,
         onIgnore: () {
           if (!presentation.isCurrent) return false;
           controller.ignoreHomeConnectionWarning(walletEpoch: walletEpoch);
@@ -92,10 +140,14 @@ class _ConnectionRemediation extends StatefulWidget {
   const _ConnectionRemediation({
     required this.connections,
     required this.onIgnore,
+    required this.maxHeight,
+    required this.onCurrentUiChanged,
   });
 
   final ConnectionStateController connections;
   final bool Function() onIgnore;
+  final double maxHeight;
+  final ValueChanged<bool> onCurrentUiChanged;
 
   @override
   State<_ConnectionRemediation> createState() => _ConnectionRemediationState();
@@ -110,6 +162,12 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     listenable: widget.connections,
     builder: (context, _) {
       final observation = widget.connections.observation;
+      final useCurrent =
+          _checking ||
+          widget.connections.settingsFailure != null ||
+          homeConnectionWarningNeedsCurrentUi(observation);
+      widget.onCurrentUiChanged(useCurrent);
+      if (useCurrent) return _currentFrame(context);
       final android = observation.support == ConnectionSupport.observed;
       final active = observation.homeBlockingCauses;
       final c = context.colors;
@@ -195,153 +253,263 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 ),
               ),
       );
-      return ColoredBox(
-        color: c.canvas,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ConnectionSignalPanel(
-              signal: online
-                  ? ConnectionSignal.active
-                  : clean
-                  ? ConnectionSignal.observedOff
-                  : ConnectionSignal.manual,
-              surface: c.canvas,
-              onClose: _close,
-            ),
-            Flexible(
-              child: EdgeFade.whenScrollable(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 22, 24, 16),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Swap(
-                        child: BalancedText(
-                          online
-                              ? 'This phone is connected to a network'
-                              : clean
-                              ? 'This phone is offline'
-                              : 'Check this phone',
-                          key: ValueKey((online, clean)),
-                          textAlign: TextAlign.center,
-                          style: context.type.title2.copyWith(color: c.ink),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Swap(
-                        child: BalancedText(
-                          online
-                              ? 'Turn on Airplane mode before you sign.'
-                              : clean
-                              ? 'Nothing is on. You can sign now.'
-                              : 'Confirm the settings this phone cannot read.',
-                          key: ValueKey((online, clean)),
-                          textAlign: TextAlign.center,
-                          style: context.type.callout.copyWith(
-                            color: c.inkSecondary,
+      return ClipRSuperellipse(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        child: ColoredBox(
+          color: c.canvas,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ConnectionSignalPanel(
+                signal: online
+                    ? ConnectionSignal.active
+                    : clean
+                    ? ConnectionSignal.observedOff
+                    : ConnectionSignal.manual,
+                surface: c.canvas,
+                onClose: _close,
+              ),
+              Flexible(
+                child: EdgeFade.whenScrollable(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(24, 22, 24, 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Swap(
+                          child: BalancedText(
+                            online
+                                ? 'This phone is connected to a network'
+                                : clean
+                                ? 'This phone is offline'
+                                : 'Check this phone',
+                            key: ValueKey((online, clean)),
+                            textAlign: TextAlign.center,
+                            style: context.type.title2.copyWith(color: c.ink),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 22),
-                      if (!android) ConnectionPathNotice(observation),
-                      if (VaultMotion.reduced(context))
-                        facts
-                      else
-                        Shaker(trigger: _misses, child: facts),
-                      const SizedBox(height: 16),
-                      if (android) ...[
-                        if (active.contains(ConnectionWarningCause.wifiOn) ||
-                            active.contains(ConnectionWarningCause.bluetoothOn))
-                          foundation.VaultButton.secondary(
-                            label: ShellCopy.openConnectionSettings,
-                            onPressed: widget.connections.openSettings,
-                          ),
-                        if (active.contains(
-                          ConnectionWarningCause.locationServicesOn,
-                        )) ...[
-                          const SizedBox(height: 8),
-                          foundation.VaultButton.secondary(
-                            label: ScreenCopy.openLocationSettings,
-                            onPressed: () => widget.connections.openSettings(
-                              target: ConnectionSettingsTarget.location,
-                            ),
-                          ),
-                        ],
-                      ] else ...[
-                        BalancedText(
-                          ScreenCopy.openControlCenterAdvice,
-                          style: context.type.callout.copyWith(
-                            color: c.inkSecondary,
-                          ),
-                        ),
-                        if (active.contains(
-                          ConnectionWarningCause.locationServicesOn,
-                        )) ...[
-                          const SizedBox(height: 8),
-                          BalancedText(
-                            ScreenCopy.locationSettingsAdvice,
+                        const SizedBox(height: 6),
+                        Swap(
+                          child: BalancedText(
+                            online
+                                ? 'Turn on Airplane mode before you sign.'
+                                : clean
+                                ? 'Nothing is on. You can sign now.'
+                                : 'Confirm the settings this phone cannot read.',
+                            key: ValueKey((online, clean)),
+                            textAlign: TextAlign.center,
                             style: context.type.callout.copyWith(
                               color: c.inkSecondary,
                             ),
                           ),
-                        ],
-                      ],
-                      if (widget.connections.settingsFailure
-                          case final failure?)
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(controllerMessageText(failure)),
                         ),
-                    ],
+                        const SizedBox(height: 22),
+                        if (!android) ConnectionPathNotice(observation),
+                        if (VaultMotion.reduced(context))
+                          facts
+                        else
+                          Shaker(trigger: _misses, child: facts),
+                        const SizedBox(height: 16),
+                        if (android) ...[
+                          if (active.contains(ConnectionWarningCause.wifiOn) ||
+                              active.contains(
+                                ConnectionWarningCause.bluetoothOn,
+                              ))
+                            foundation.VaultButton.secondary(
+                              label: ShellCopy.openConnectionSettings,
+                              onPressed: widget.connections.openSettings,
+                            ),
+                          if (active.contains(
+                            ConnectionWarningCause.locationServicesOn,
+                          )) ...[
+                            const SizedBox(height: 8),
+                            foundation.VaultButton.secondary(
+                              label: ScreenCopy.openLocationSettings,
+                              onPressed: () => widget.connections.openSettings(
+                                target: ConnectionSettingsTarget.location,
+                              ),
+                            ),
+                          ],
+                        ] else ...[
+                          BalancedText(
+                            ScreenCopy.openControlCenterAdvice,
+                            style: context.type.callout.copyWith(
+                              color: c.inkSecondary,
+                            ),
+                          ),
+                          if (active.contains(
+                            ConnectionWarningCause.locationServicesOn,
+                          )) ...[
+                            const SizedBox(height: 8),
+                            BalancedText(
+                              ScreenCopy.locationSettingsAdvice,
+                              style: context.type.callout.copyWith(
+                                color: c.inkSecondary,
+                              ),
+                            ),
+                          ],
+                        ],
+                        if (widget.connections.settingsFailure
+                            case final failure?)
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(controllerMessageText(failure)),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            Dock(
-              children: [
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (VaultMotion.reduced(context))
-                      notice
-                    else
-                      AnimatedSize(
-                        duration: VaultMotion.base,
-                        curve: VaultMotion.easeOut,
-                        alignment: Alignment.topCenter,
-                        child: notice,
+              Dock(
+                children: [
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (VaultMotion.reduced(context))
+                        notice
+                      else
+                        AnimatedSize(
+                          duration: VaultMotion.base,
+                          curve: VaultMotion.easeOut,
+                          alignment: Alignment.topCenter,
+                          child: notice,
+                        ),
+                      foundation.VaultButton(
+                        label: ScreenCopy.checkAgain,
+                        onPressed: _checking ? null : _check,
                       ),
-                    foundation.VaultButton(
-                      label: ScreenCopy.checkAgain,
-                      onPressed: _checking ? null : _check,
-                    ),
-                    if (online) ...[
-                      const SizedBox(height: Dock.gap),
-                      foundation.VaultButton.plain(
-                        identifier:
-                            VaultSemanticIds.homeIgnoreConnectionWarning,
-                        label: ScreenCopy.ignoreAndProceed,
-                        onPressed: () {
-                          Haptics.warning();
-                          if (widget.onIgnore() &&
-                              ModalRoute.of(context)?.isCurrent == true) {
-                            Navigator.of(context).pop();
-                          }
-                        },
-                      ),
+                      if (online) ...[
+                        const SizedBox(height: Dock.gap),
+                        foundation.VaultButton.plain(
+                          identifier:
+                              VaultSemanticIds.homeIgnoreConnectionWarning,
+                          label: ScreenCopy.ignoreAndProceed,
+                          onPressed: () {
+                            Haptics.warning();
+                            if (widget.onIgnore() &&
+                                ModalRoute.of(context)?.isCurrent == true) {
+                              Navigator.of(context).pop();
+                            }
+                          },
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-              ],
-            ),
-          ],
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       );
     },
   );
+
+  Widget _currentFrame(BuildContext context) => PopScope(
+    child: VaultIosEdgeBack(
+      enabled: true,
+      onBack: _close,
+      child: VaultFloatingSheet(
+        maxHeight: widget.maxHeight,
+        child: VaultSheetContents(
+          title: ScreenCopy.thisPhoneNow,
+          onClose: _close,
+          child: _currentContents(context),
+        ),
+      ),
+    ),
+  );
+
+  Widget _currentContents(BuildContext context) {
+    final observation = widget.connections.observation;
+    final android = observation.support == ConnectionSupport.observed;
+    final active = observation.homeBlockingCauses;
+    String setting(ConnectionSetting value) => switch (value) {
+      ConnectionSetting.on => ShellCopy.on,
+      ConnectionSetting.off => ShellCopy.off,
+      ConnectionSetting.unknown => ShellCopy.checkManually,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        ConnectionSignalPanel(
+          currentUi: true,
+          signal: active.isEmpty
+              ? ConnectionSignal.manual
+              : ConnectionSignal.active,
+          height: 120,
+        ),
+        if (!android) ConnectionPathNotice(observation),
+        if (!android &&
+            observation.networkStatus == NetworkConnectionStatus.unknown)
+          const ConnectionFactRow(
+            label: ScreenCopy.networkConnection,
+            value: ShellCopy.checkManually,
+          ),
+        ConnectionFactRow(
+          label: ShellCopy.airplaneMode,
+          value: setting(observation.airplaneMode),
+        ),
+        ConnectionFactRow(
+          label: ShellCopy.wiFi,
+          value: setting(observation.wifi),
+          attention: active.contains(ConnectionWarningCause.wifiOn),
+        ),
+        ConnectionFactRow(
+          label: ShellCopy.bluetooth,
+          value: setting(observation.bluetooth),
+          attention: active.contains(ConnectionWarningCause.bluetoothOn),
+        ),
+        ConnectionFactRow(
+          label: ScreenCopy.locationServices,
+          value: setting(observation.locationServices),
+          attention: active.contains(ConnectionWarningCause.locationServicesOn),
+        ),
+        if (android) ...[
+          if (active.contains(ConnectionWarningCause.wifiOn) ||
+              active.contains(ConnectionWarningCause.bluetoothOn))
+            VaultButton(
+              label: ShellCopy.openConnectionSettings,
+              kind: VaultButtonKind.secondary,
+              onPressed: widget.connections.openSettings,
+            ),
+          if (active.contains(ConnectionWarningCause.locationServicesOn))
+            VaultButton(
+              label: ScreenCopy.openLocationSettings,
+              kind: VaultButtonKind.secondary,
+              onPressed: () => widget.connections.openSettings(
+                target: ConnectionSettingsTarget.location,
+              ),
+            ),
+        ] else ...[
+          const Text(ScreenCopy.openControlCenterAdvice),
+          if (active.contains(ConnectionWarningCause.locationServicesOn))
+            const Text(ScreenCopy.locationSettingsAdvice),
+        ],
+        if (widget.connections.settingsFailure case final failure?)
+          Text(controllerMessageText(failure)),
+        VaultButton(
+          label: ScreenCopy.checkAgain,
+          onPressed: _checking ? null : _check,
+        ),
+        if (active.isNotEmpty)
+          VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.homeIgnoreConnectionWarning,
+            child: TextButton(
+              onPressed: () {
+                if (widget.onIgnore() &&
+                    ModalRoute.of(context)?.isCurrent == true) {
+                  Navigator.of(context).pop();
+                }
+              },
+              child: const Text(ScreenCopy.ignoreAndProceed),
+            ),
+          ),
+      ],
+    );
+  }
 
   void _close() {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
@@ -353,14 +521,19 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     await widget.connections.refresh();
     if (!mounted) return;
     final offline = widget.connections.observation.homeBlockingCauses.isEmpty;
+    final currentUi =
+        widget.connections.settingsFailure != null ||
+        homeConnectionWarningNeedsCurrentUi(widget.connections.observation);
     setState(() {
       _checking = false;
-      if (!offline) _misses++;
+      if (!offline && !currentUi) _misses++;
     });
-    if (offline) {
-      Haptics.success();
-    } else {
-      Haptics.warning();
+    if (!currentUi) {
+      if (offline) {
+        Haptics.success();
+      } else {
+        Haptics.warning();
+      }
     }
     if (offline && ModalRoute.of(context)?.isCurrent == true) {
       Navigator.of(context).pop();

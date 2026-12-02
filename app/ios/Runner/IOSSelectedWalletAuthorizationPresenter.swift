@@ -19,24 +19,43 @@ protocol IOSSelectedWalletAuthorizationHost: AnyObject {
 /// Owns the one native PIN/password presentation that can produce a selected-
 /// wallet continuation grant. It never consumes the grant or reads custody.
 final class IOSSelectedWalletAuthorizationPresenter {
-  private final class GrantCleanup {
+  final class GrantCleanup {
     private let lock = NSLock()
     private var token = Data()
+    #if DEBUG
+    var afterEraseForTesting: ((Data) -> Void)?
+    #endif
 
-    func retain(_ value: Data) {
-      lock.lock(); token = value; lock.unlock()
+    deinit { token.resetBytes(in: token.startIndex..<token.endIndex) }
+
+    func retainGrant(from result: IOSWalletAttemptResult) -> IOSWalletAttemptResult {
+      guard result.outcome == .ok else { return result }
+      lock.lock(); token = result.continuation; lock.unlock()
+      // The flow retains its result through revoked-success cleanup. Keeping
+      // its Data alias would make cleanup erase a copy-on-write allocation.
+      return IOSWalletAttemptResult(
+        outcome: result.outcome, delayMilliseconds: result.delayMilliseconds,
+        continuation: Data(), credentialIdentity: result.credentialIdentity,
+        biometricEnrollmentRetired: result.biometricEnrollmentRetired)
     }
 
     func transfer() -> Data {
       lock.lock(); defer { lock.unlock() }
-      let value = token
-      token.removeAll(keepingCapacity: false)
-      return value
+      var owned = Data()
+      swap(&owned, &token)
+      return owned
     }
 
-    func release(using store: IOSMultiWalletStore) throws {
-      let value = transfer()
-      if !value.isEmpty { try store.releasePending(value) }
+    func release(using releasePending: (Data) throws -> Void) throws {
+      var owned = transfer()
+      guard !owned.isEmpty else { return }
+      defer {
+        owned.resetBytes(in: owned.startIndex..<owned.endIndex)
+        #if DEBUG
+        afterEraseForTesting?(owned)
+        #endif
+      }
+      try releasePending(owned)
     }
   }
 
@@ -112,18 +131,20 @@ final class IOSSelectedWalletAuthorizationPresenter {
           pin: pin, intent: request.intent,
           selectedSession: selectedSession,
           current: { current() && attemptCurrent() })
-        if result.outcome == .ok { cleanup.retain(result.continuation) }
-        return result
+        return cleanup.retainGrant(from: result)
       },
-      revokedSuccessCleanup: { [store] in try cleanup.release(using: store) })
+      revokedSuccessCleanup: { [store] in
+        try cleanup.release(using: { try store.releasePending($0) })
+      })
     flow = next
     next.start { [weak self, weak next, weak host] result in
       guard let self else { completion(.failure(.cancelled)); return }
       if self.flow === next { self.flow = nil }
       switch result {
       case .success(let value) where value.outcome == .ok:
-        let grant = cleanup.transfer()
+        var grant = cleanup.transfer()
         guard grant.count == 32, grant.contains(where: { $0 != 0 }) else {
+          grant.resetBytes(in: grant.startIndex..<grant.endIndex)
           completion(.failure(.storage)); return
         }
         completion(.success(grant))

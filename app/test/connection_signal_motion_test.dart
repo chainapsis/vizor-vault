@@ -15,6 +15,7 @@ void main() {
     Widget page({
       bool visible = true,
       bool reduced = false,
+      bool currentUi = false,
       ConnectionSignal signal = ConnectionSignal.active,
     }) => MaterialApp(
       theme: buildAppTheme(Brightness.light),
@@ -22,25 +23,48 @@ void main() {
         data: MediaQueryData(disableAnimations: reduced),
         child: TickerMode(
           enabled: visible,
-          child: Scaffold(body: ConnectionSignalPanel(signal: signal)),
+          child: Scaffold(
+            body: ConnectionSignalPanel(signal: signal, currentUi: currentUi),
+          ),
         ),
       ),
     );
-    double wave() {
+    dynamic ripple() {
       final paints = tester.widgetList<CustomPaint>(find.byType(CustomPaint));
       final dynamic painter = paints
           .singleWhere(
             (p) => p.painter.runtimeType.toString() == '_RipplePainter',
           )
           .painter;
-      return painter.wave.value as double;
+      return painter;
     }
+
+    double wave() => ripple().wave.value as double;
 
     await tester.pumpWidget(page());
     await tester.pump(const Duration(milliseconds: 100));
     final moving = wave();
     await tester.pump(const Duration(milliseconds: 100));
     expect(wave(), greaterThan(moving));
+    final Animation<double> retainedWave = ripple().wave;
+    final Animation<double> retainedPresence = ripple().presence;
+    await tester.pumpWidget(page(currentUi: true));
+    final currentWave = retainedWave.value;
+    final currentPresence = retainedPresence.value;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(retainedWave.value, currentWave);
+    expect(retainedPresence.value, currentPresence);
+    expect(
+      tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .where(
+            (paint) => paint.painter.runtimeType.toString() == '_RipplePainter',
+          ),
+      isEmpty,
+    );
+    await tester.pumpWidget(page());
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(wave(), greaterThan(currentWave));
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();
     final inactive = wave();

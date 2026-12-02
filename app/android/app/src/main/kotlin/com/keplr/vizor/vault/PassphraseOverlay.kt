@@ -45,6 +45,7 @@ internal class AndroidPassphraseOverlay(
     private val errorInk = android.graphics.Color.parseColor(if (AppAppearance.isDark(context)) "#ED9FA7" else "#963E49")
     private val buttonFill = style.control
     private val buttonInk = style.onControl
+    private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -65,6 +66,11 @@ internal class AndroidPassphraseOverlay(
         isSaveEnabled = false
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         visibility = View.GONE
+    }
+    private val statusSlot = FrameLayout(context).apply {
+        minimumHeight = dp(34)
+        isSaveEnabled = false
+        addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
     }
     private val spaceWarning = LinearLayout(context).apply {
         tag = R.string.native_passphrase_space_warning
@@ -171,11 +177,7 @@ internal class AndroidPassphraseOverlay(
         )
         column.addView(inputCard(resources.getString(R.string.native_passphrase_field), first), rowParams(28))
         column.addView(inputCard(resources.getString(R.string.native_passphrase_confirmation_field), confirmation), rowParams(12))
-        column.addView(FrameLayout(context).apply {
-            minimumHeight = dp(34)
-            isSaveEnabled = false
-            addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
-        }, rowParams(0))
+        column.addView(statusSlot, rowParams(0))
         column.addView(spaceWarning, rowParams(18))
         column.addView(warningNotice(), rowParams(0))
         val fieldWatcher = object : TextWatcher {
@@ -266,7 +268,7 @@ internal class AndroidPassphraseOverlay(
                         showStatus(resources.getString(R.string.native_wallet_finishing_message))
                     }
                     AndroidPassphraseSubmitResult.MISMATCH ->
-                        showStatus(resources.getString(R.string.native_passphrase_mismatch), error = true)
+                        showStatus(resources.getString(R.string.native_passphrase_mismatch), error = true, prototypeMismatch = true)
                     AndroidPassphraseSubmitResult.RESOURCE_LIMIT ->
                         showStatus(resources.getString(R.string.native_passphrase_too_long), error = true)
                     AndroidPassphraseSubmitResult.INVALID_INPUT ->
@@ -298,13 +300,19 @@ internal class AndroidPassphraseOverlay(
         if (!visible) spaceWarning.visibility = View.GONE
     }
 
-    private fun showStatus(message: String, error: Boolean = false) {
+    private fun showStatus(message: String, error: Boolean = false, prototypeMismatch: Boolean = false) {
+        status.typeface = if (prototypeMismatch) medium else regular
+        status.setLogicalTracking(if (prototypeMismatch) VaultFoundationTokens.callout.trackingSp else 0f)
+        statusSlot.minimumHeight = if (prototypeMismatch) dp(34) else 0
+        (status.layoutParams as LayoutParams).marginStart = if (prototypeMismatch) dp(4) else 0
+        (statusSlot.layoutParams as LinearLayout.LayoutParams).topMargin = if (prototypeMismatch) 0 else dp(12)
+        statusSlot.requestLayout()
         status.visibility = View.VISIBLE
         status.text = message
         status.setTextColor(if (error) errorInk else bodyInk)
         status.setPadding(0, 0, 0, 0)
         status.background = null
-        status.lineBoxSp = 22f
+        status.lineBoxSp = if (prototypeMismatch) 22f else if (error) 20f else 21f
         status.compoundDrawablePadding = dp(8)
         status.setCompoundDrawablesRelative(if (error)
             nativeVizorGlyph(context, NativeVizorGlyph.WARNING, errorInk).drawable.apply { setBounds(0, 0, dp(18), dp(18)) }

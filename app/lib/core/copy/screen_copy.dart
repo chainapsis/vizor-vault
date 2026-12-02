@@ -170,7 +170,7 @@ abstract final class ScreenCopy {
       'Your secret passphrase gives full access to your funds. View it in private, and never share or record it.';
   static const delegationRecipientLabel = 'Delegation recipient';
   static const snapshotAndRoundProvenance =
-      'Round name and snapshot are from Vizor Wallet.';
+      'Snapshot and round name are from your wallet app.';
   static const accountLabel = 'Account';
   // Approved shared signing presentation.
   static const youSend = 'You send',
@@ -664,7 +664,7 @@ abstract final class ScreenCopy {
   static const amountBeforeRounding = 'Amount before rounding';
   static const snapshotHeight = 'Snapshot height';
   static const snapshotFromWallet =
-      'Round name and snapshot are from Vizor Wallet.';
+      'Snapshot and round name are from your wallet app.';
   static String stageAndPart(int stage, int part) =>
       'Stage $stage · Part $part';
   static const scheduleDetail =
