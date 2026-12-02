@@ -1465,6 +1465,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                           ? ScreenCopy.slideToSign
                           : null,
                       foundationAppearance: fidelityReview,
+                      currentReviewAppearance:
+                          fidelityReview && currentPresentation,
                       compactLabel:
                           approvalAction.startsWith(ScreenCopy.sendVerbPrefix)
                           ? ScreenCopy.slideTo(approvalAction)

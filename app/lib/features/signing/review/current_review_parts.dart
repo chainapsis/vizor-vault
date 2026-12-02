@@ -37,6 +37,7 @@ class _CurrentGroupCard extends StatelessWidget {
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: c.surface,
+        shadows: VaultShadows.raised(c),
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(VaultRadius.card),
         ),
