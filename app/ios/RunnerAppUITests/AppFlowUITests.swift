@@ -2115,9 +2115,7 @@ final class AppFlowUITests: XCTestCase {
       app.state == .runningBackgroundSuspended)
     wait(for: [backgroundDrain.expectation], timeout: 20)
     app.activate()
-    wait("Enter a vault’s PIN")
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    enterFlowMotionPIN("123456")
+    unlockPublicFixtureWithPIN("123456")
     waitForLockedHome()
     XCTAssertEqual(selectedWalletName(), baseWalletName)
     XCTAssertFalse(element("Close hidden vault now").exists)
@@ -4819,9 +4817,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
                   app.state == .runningBackgroundSuspended)
     app.activate()
-    wait("Enter a vault’s PIN")
-    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    enterFlowMotionPIN("123456")
+    unlockPublicFixtureWithPIN("123456")
     waitForLockedHome()
     XCTAssertFalse(element("To your wallet app").exists)
     XCTAssertEqual(selectedWalletName(), baseWalletName)
@@ -5754,6 +5750,16 @@ final class AppFlowUITests: XCTestCase {
 
   private func enterFlowMotionPIN(_ pin: String) {
     for digit in pin { app.buttons[String(digit)].tap() }
+  }
+
+  private func unlockPublicFixtureWithPIN(_ pin: String) {
+    wait("Choose how to unlock")
+    let method = app.segmentedControls["native.wallet.credential.method"].buttons["6-digit PIN"]
+    XCTAssertTrue(method.isHittable && method.isEnabled)
+    method.tap()
+    wait("Enter a vault’s PIN")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+    enterFlowMotionPIN(pin)
   }
 
   /// Generated provenance, the native editor, backup challenge, commit,
