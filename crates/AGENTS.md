@@ -71,9 +71,11 @@ dependency update, protocol change or broader key access.
     formatting, affected-crate static checks and focused tests, then the required
     signer/native/protocol checks for the change. Preserve the independent
     signer and host-prover feature graphs; a workspace-wide all-features run is
-    not a substitute. Use the task-owned build target. Documentation-only work
-    needs link, scope and diff checks, not a native rebuild. Report unrun checks
-    and keep host evidence separate from physical acceptance.
+    not a substitute. Build into your own worktree's `target/`, as
+    `scripts/verify.sh` does, not a target directory shared with another
+    task. Documentation-only work needs link, scope and diff checks, not a
+    native rebuild. Report unrun checks and keep host evidence separate from
+    physical acceptance.
 
 ## Source map
 
