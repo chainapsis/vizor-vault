@@ -1550,7 +1550,9 @@ class _HomeContentState extends State<HomeContent>
         left: 0,
         right: 0,
         top: keyBottom + _hintGap,
-        child: Opacity(opacity: opacity, child: child),
+        child: IgnorePointer(
+          child: Opacity(opacity: opacity, child: child),
+        ),
       );
     },
   );
