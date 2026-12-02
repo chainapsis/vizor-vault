@@ -27,8 +27,10 @@ first installed. An issue that needs one of these to be compromised first is
 outside this model.
 
 Vault does not trust Vizor, the device Vizor runs on, or any QR code it scans.
-A vulnerability is something an attacker can cause by controlling one of these,
-for example by showing Vault a crafted signing request.
+It also does not trust a person who holds the phone but not the vault's PIN or
+password, even when the phone itself is unlocked. A vulnerability is something
+an attacker can cause by controlling one of these, for example by showing Vault
+a crafted signing request or by getting around Vault's own authentication.
 
 ## Severity
 
