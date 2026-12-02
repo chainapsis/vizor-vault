@@ -1,6 +1,5 @@
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
-import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
