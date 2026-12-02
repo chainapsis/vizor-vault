@@ -4800,8 +4800,8 @@ final class AppFlowUITests: XCTestCase {
     DarwinSignal.post("com.keplr.vizor.vault.passphrase-e2e.fill-public-fixture")
     wait(for: [filled.expectation], timeout: 10)
     tap(identifier: "vault.native.passphrase.open")
-    authenticate("Allow")
     wait("Hidden vault opened.")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     wait("Close hidden vault")
     tap(identifier: "vault.action.back")
     waitForPassphraseHome()
@@ -4852,14 +4852,8 @@ final class AppFlowUITests: XCTestCase {
     DarwinSignal.post(fill)
     wait(for: [filled.expectation], timeout: 10)
     tap(identifier: "vault.native.passphrase.open")
-    authenticate("Deny")
-    wait("Try passcode again")
-    recordDesignScreen("passphrase-overlay-retry.png")
-    capturePassphraseEvidence("denied")
-
-    tap(identifier: "vault.native.passphrase.open")
-    authenticate("Allow")
     wait("Hidden vault opened.")
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     wait("Close hidden vault")
     capturePassphraseEvidence("opened")
 
@@ -4881,7 +4875,8 @@ final class AppFlowUITests: XCTestCase {
     try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("firstReview")
     slideToApprove(identifier: "vault.review.approve")
-    authenticate("Deny")
+    prepareSelectedWalletPIN(expectedPrompt: 1)
+    tap(identifier: "native.wallet.pin.back")
     wait("Signing stopped. Scan a new request when you are ready.")
     XCTAssertFalse(element("Step 2 of 2").exists)
     capturePassphraseEvidence("signingDenied")
@@ -4892,7 +4887,7 @@ final class AppFlowUITests: XCTestCase {
     try verifyPassphraseHiddenReview()
     capturePassphraseEvidence("secondReview")
     slideToApprove(identifier: "vault.review.approve")
-    authenticate("Allow")
+    enterSelectedWalletPIN(expectedPrompt: 2)
     waitForScreen(identifier: "vault.screen.response", expectedText: "Step 2 of 2")
     capturePassphraseEvidence("signed")
     let responseQrFrames = captureExpandedResponse(profile: "passphrase-hidden")
@@ -4920,7 +4915,7 @@ final class AppFlowUITests: XCTestCase {
       "viewportPoints": ["width": Double(app.frame.width), "height": Double(app.frame.height)],
       "cases": [
         "mismatchBeforeAuthentication", "nativeFieldPublicFixtureInjection",
-        "credentialDenialAndRetry", "selectedAccountQr", "firstReviewWithoutKeyAccess",
+        "openWithoutAuthentication", "selectedAccountQr", "firstReviewWithoutKeyAccess",
         "deniedSigningWithoutResponse", "secondReviewWithoutKeyAccess",
         "freshProtectedSigningRead", "signedResponseQr", "freshCorrelationClose",
         "baseWarmReturn",
