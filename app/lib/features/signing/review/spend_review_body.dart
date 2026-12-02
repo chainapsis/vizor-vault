@@ -388,11 +388,6 @@ String _networkLabel(SpendNetwork network) => switch (network) {
   SpendNetwork.testnet => ScreenCopy.zcashTestnet,
 };
 
-bool isSingleSendDetailsReview(SpendReview review) =>
-    review.schemaVersion == 2 &&
-    review.scope is SingleSpendScope &&
-    review.paymentDestinations.isNotEmpty;
-
 bool isSingleSendRoundDetailsReview(NativeSigningRoundReview review) =>
     review.isPayment &&
     review.roundCount == 1 &&
