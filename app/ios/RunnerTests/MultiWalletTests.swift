@@ -679,6 +679,23 @@ final class MultiWalletTests: XCTestCase {
         $0.accessibilityIdentifier == "native.wallet.password.input"
       } as? UITextField
       guard let field else { XCTFail("Password field is missing"); return }
+      XCTAssertTrue(field.isSecureTextEntry)
+      XCTAssertEqual(field.autocapitalizationType, .none)
+      XCTAssertEqual(field.autocorrectionType, .no)
+      XCTAssertEqual(field.spellCheckingType, .no)
+      XCTAssertEqual(field.smartDashesType, .no)
+      XCTAssertEqual(field.smartQuotesType, .no)
+      XCTAssertEqual(field.smartInsertDeleteType, .no)
+      let reveal = descendants(controller.view).first {
+        ($0 as? UIButton)?.accessibilityLabel == "Show password"
+      } as? UIButton
+      guard let reveal else { XCTFail("Password reveal control is missing"); return }
+      if #available(iOS 17.0, *) { XCTAssertEqual(field.inlinePredictionType, .no) }
+      reveal.sendActions(for: .touchUpInside)
+      XCTAssertFalse(field.isSecureTextEntry)
+      if #available(iOS 17.0, *) { XCTAssertEqual(field.inlinePredictionType, .no) }
+      reveal.sendActions(for: .touchUpInside)
+      XCTAssertTrue(field.isSecureTextEntry)
       XCTAssertFalse(controller.textField(
         field, shouldChangeCharactersIn: NSRange(location: 0, length: 0),
         replacementString: "Password1!"))

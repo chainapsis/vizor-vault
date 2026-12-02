@@ -56,6 +56,10 @@ dependency update, protocol change or broader key access.
    ordering, cancellation fences, committed-work drain and stale-callback
    rejection intact. Handle poison through the existing fail-closed/cleanup
    contract; never resume signing from uncertain state merely to keep running.
+   When both are needed, lock Viewing before Session. Validate/sign and destroy
+   detached payloads outside owner locks. A drain claim releases its count only
+   after payload, authorization and identity drop; preserve sticky accounting
+   faults and exact closing-marker matching through retirement escalation.
 
 9. **Use the smallest useful abstraction.** Start with concrete functions and
    existing types. Add traits, generics, macros or crates for an actual caller
@@ -70,6 +74,26 @@ dependency update, protocol change or broader key access.
     not a substitute. Use the task-owned build target. Documentation-only work
     needs link, scope and diff checks, not a native rebuild. Report unrun checks
     and keep host evidence separate from physical acceptance.
+
+## Source map
+
+- `vault-core/`: transaction validation, immutable review/signing and custody
+  domain rules. `vault-protocol/`: bounded QR framing and request/response binding.
+- `vault-mobile/src/lib.rs`: C ABI entry points and the process-wide
+  `SessionOwner`. `viewing_api.rs` owns `VIEWING`, selection and cleanup.
+- `vault-mobile/src/round_api.rs`: shared round types, runtime, ledger and guards.
+  Its `round_api/` children separate intake, signing, response and retirement.
+- `vault-mobile/src/viewing_api/`: base installation, temporary passphrase
+  contexts, network activation and wallet selection under the shared owner.
+- `vault-test-host/`: synthetic producers, proving, finalization and response
+  verification. Keep its dependencies out of the mobile signer.
+
+## Test placement
+
+Keep private unit tests in their owning module, either inline or in a
+`#[cfg(test)]` child such as `round_api/tests.rs` or `viewing_api/tests.rs`.
+Use each crate's top-level `tests/` for integration tests of its public interface.
+Do not widen production visibility merely to relocate a private unit test.
 
 References: [official Rust style](https://doc.rust-lang.org/style-guide/),
 [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/) and selected

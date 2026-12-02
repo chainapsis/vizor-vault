@@ -84,6 +84,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var unlockCaptureCreating = false
     private var unlockCapturePIN = false
     private var randomPersonaCapture = false
+    private var malformedPasswordExpectedEnabled: Boolean? = null
     private var currentBaseWalletName: String? = null
     private var retirementAuthPath = false
     private var stage = "startup"
@@ -155,6 +156,11 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!unlockCapturePIN || unlockCaptureCreating)
             randomPersonaCapture = arguments.getString("randomPersona") == "true"
             check(!randomPersonaCapture || (!unlockCaptureCreating && !unlockCapturePIN))
+            malformedPasswordExpectedEnabled = arguments.getString("malformedPasswordExpectedEnabled")?.let {
+                check(it == "true" || it == "false")
+                it == "true"
+            }
+            check(malformedPasswordExpectedEnabled == null || (!unlockCaptureCreating && !unlockCapturePIN))
         }
         nativeRemoveControls = arguments?.getString("nativeRemoveControls")?.also { check(it in setOf("light", "dark")) }
         if (lane == "walkthrough-r3") {
@@ -357,7 +363,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 return
             }
             unlockCaptureTheme?.let { theme ->
-                runVaultUnlockCapture(theme, unlockCaptureCreating, unlockCapturePIN, report)
+                runVaultUnlockCapture(theme, unlockCaptureCreating, unlockCapturePIN,
+                    malformedPasswordExpectedEnabled, report)
                 finish(Activity.RESULT_OK, report)
                 return
             }
@@ -3880,7 +3887,8 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun runVaultUnlockCapture(
-        theme: AppAppearance.Theme, creating: Boolean, usePIN: Boolean, report: Bundle,
+        theme: AppAppearance.Theme, creating: Boolean, usePIN: Boolean,
+        malformedExpectedEnabled: Boolean?, report: Bundle,
     ) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         AppAppearance.write(targetContext, theme)
@@ -4081,6 +4089,23 @@ class RecoveryInstrumentation : Instrumentation() {
         capture("locked-method")
         selectWalletCredential(window, "Password")
         await { descendants(window).filterIsInstance<WalletPasswordOverlay>().any { it.isShown } }
+        if (malformedExpectedEnabled != null) {
+            mainNow {
+                val overlay = descendants(window).filterIsInstance<WalletPasswordOverlay>().single { it.isShown }
+                val input = descendants(overlay).filterIsInstance<EditText>().single { it.isShown }
+                input.setText("abcdefgh!")
+                val submit = descendants(overlay).filterIsInstance<Button>().single {
+                    it.isShown && it.text.toString() == "Continue"
+                }
+                check(submit.isEnabled == malformedExpectedEnabled) {
+                    "Malformed existing password Continue enabled=${submit.isEnabled}, expected=$malformedExpectedEnabled"
+                }
+            }
+            capture("unlock-password-malformed")
+            report.putString("stream",
+                "Public malformed existing password rendered with Continue enabled=$malformedExpectedEnabled.\n")
+            return
+        }
         capture("unlock-password")
         enterPassword("WrongFixture2!")
         await { descendants(window).filterIsInstance<TextView>().any {
