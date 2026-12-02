@@ -4070,12 +4070,6 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void dismissRecoveryMessage() {
-    if (!recoveryMessageDismissible) return;
-    recoveryMessage = null;
-    notifyListeners();
-  }
-
   bool get recoveryMessageDismissible =>
       recoveryMessage == AppMessage.setupCompleted ||
       recoveryMessage == AppMessage.appSettingsUnavailable ||

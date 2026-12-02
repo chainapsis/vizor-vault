@@ -5,6 +5,7 @@ import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     as foundation;
@@ -23,12 +24,14 @@ import 'support/vault_semantic_finders.dart';
 typedef _ProductRig = ({
   AppController app,
   VaultController signer,
+  CustodyObservationNative native,
   RecordingAccountService accounts,
   RecordingAddressService addresses,
 });
 
 Future<_ProductRig> _productRig(String scenario) async {
-  final signer = VaultController(CustodyObservationNative());
+  final native = CustodyObservationNative();
+  final signer = VaultController(native);
   final accounts = RecordingAccountService();
   final addresses = RecordingAddressService();
   accounts.onReveal = () async => AccountDisplay.fromNative(
@@ -56,12 +59,14 @@ Future<_ProductRig> _productRig(String scenario) async {
     addressCameraService: RequestCamera(),
     initialStage: scenario == 'storage-fault'
         ? AppStage.loading
-        : empty
+        : scenario == 'protection'
         ? AppStage.protection
+        : empty
+        ? AppStage.welcome
         : AppStage.shell,
   );
   await app.refreshInventory();
-  if (scenario != 'protection' && scenario != 'storage-fault') {
+  if (!empty && scenario != 'storage-fault') {
     await app.runCapabilityProbe();
   }
   if (empty) {
@@ -71,7 +76,6 @@ Future<_ProductRig> _productRig(String scenario) async {
       await app.begin();
     }
     app.continueSetupIntroduction();
-    if (scenario != 'protection') await app.inspectProtection();
   }
   switch (scenario) {
     case 'account-consent':
@@ -99,7 +103,13 @@ Future<_ProductRig> _productRig(String scenario) async {
     case 'removal':
       app.openRetirement();
   }
-  return (app: app, signer: signer, accounts: accounts, addresses: addresses);
+  return (
+    app: app,
+    signer: signer,
+    native: native,
+    accounts: accounts,
+    addresses: addresses,
+  );
 }
 
 void _disposeProductRig(_ProductRig rig) {
@@ -249,6 +259,23 @@ void main() {
         // ProductShell starts a bounded 900 ms padlock preload on entry.
         await tester.pump(const Duration(milliseconds: 900));
         await _renderStableFrame(tester);
+        if (const {'create', 'restore'}.contains(entry.key)) {
+          expect(
+            rig.app.setupMode,
+            entry.key == 'create' ? RecoveryMode.create : RecoveryMode.restore,
+          );
+          expect(rig.app.stage, AppStage.checklist);
+          await confirmPreparationChecks(tester);
+          final check = vaultControl(VaultSemanticIds.setupCheckProtection);
+          await tester.ensureVisible(check);
+          await tester.pumpAndSettle();
+          expect(check.hitTestable(), findsOneWidget);
+          expect(rig.native.probeCalls, 0);
+          await tester.tap(check);
+          await tester.pump();
+          expect(rig.native.probeCalls, 1);
+          expect(rig.app.stage, AppStage.protection);
+        }
         if (const {'protection', 'create', 'restore'}.contains(entry.key)) {
           // Three check categories resolve sequentially at 420 ms each.
           for (var row = 0; row < 3; row++) {
@@ -257,7 +284,16 @@ void main() {
           await _renderStableFrame(tester);
         }
         if (const {'create', 'restore'}.contains(entry.key)) {
-          await confirmPreparationChecks(tester);
+          expect(rig.app.stage, AppStage.protection);
+          expect(
+            vaultControl(
+              entry.key == 'create'
+                  ? VaultSemanticIds.setupCreate
+                  : VaultSemanticIds.setupRestore,
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('Continue'), findsOneWidget);
         }
         if (primaryControls.isNotEmpty) {
           await _makeVisible(tester, primaryControls.first);

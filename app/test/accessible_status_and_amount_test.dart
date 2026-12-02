@@ -7,7 +7,6 @@ import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
-import 'package:vizor_vault/core/design/widgets/grouped.dart';
 
 import 'support/design_capture.dart';
 
@@ -104,7 +103,7 @@ void main() {
       );
       final row = find.text('Details for support');
       expect(
-        find.ancestor(of: row, matching: find.byType(GroupCard)),
+        find.ancestor(of: row, matching: find.byType(VaultSurface)),
         findsOneWidget,
       );
       await t.tap(row);

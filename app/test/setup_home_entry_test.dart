@@ -91,9 +91,21 @@ void main() {
             expect(position.count, 3);
           }
 
+          expect(controller.setupMode, mode);
+          expect(controller.stage, AppStage.checklist);
           assertPrepareProgress();
-          await controller.inspectProtection();
-          await tester.pumpAndSettle();
+          await checkPhoneThroughPreparation(tester);
+          expect(controller.stage, AppStage.protection);
+          expect(controller.setupMode, mode);
+          expect(controller.recoveryProfiles, isNotEmpty);
+          expect(
+            vaultControl(
+              mode == RecoveryMode.create
+                  ? VaultSemanticIds.setupCreate
+                  : VaultSemanticIds.setupRestore,
+            ),
+            findsOneWidget,
+          );
           assertPrepareProgress();
           recovery.onLaunch = () async {
             vault

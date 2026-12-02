@@ -391,15 +391,20 @@ void main() {
     });
   }
 
-  test('setup completion notice is dismissible without clearing connection guidance', () async {
-    await completeSetup();
-    expect(app.connectionIntroductionPending, isTrue);
-
-    app.dismissRecoveryMessage();
-
-    expect(app.recoveryMessage, isNull);
-    expect(app.connectionIntroductionPending, isTrue);
-  });
+  test(
+    'a Home notice ACK preserves completed setup connection guidance',
+    () async {
+      await completeSetup();
+      expect(app.connectionIntroductionPending, isTrue);
+      app.reportApplicationSettingsFailure();
+      final notice = app.pendingHomeAttention!;
+      expect(notice.appMessage, AppMessage.appSettingsUnavailable);
+      app.acknowledgeHomeAttention(notice);
+      expect(app.recoveryMessage, isNull);
+      expect(app.pendingHomeAttention, isNull);
+      expect(app.connectionIntroductionPending, isTrue);
+    },
+  );
 
   test('bootstrap and later inventory checks do not emit completion', () async {
     vault
