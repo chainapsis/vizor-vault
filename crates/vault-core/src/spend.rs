@@ -403,6 +403,18 @@ pub(crate) fn spend_preflight_error(error: crate::Error) -> SpendError {
 }
 
 impl ValidatedSpend {
+    pub fn pczt(&self) -> &[u8] {
+        &self.exact_pczt
+    }
+
+    pub fn account_context(&self) -> &AccountContext {
+        &self.account
+    }
+
+    pub fn transparent_context(&self) -> Option<&TransparentAccountContext> {
+        self.transparent_context.as_ref()
+    }
+
     /// Revalidates the exact retained request and review without native authority.
     pub fn revalidate_exact(self) -> Result<Self, SpendError> {
         revalidate_validated_spend(&self)
@@ -433,7 +445,7 @@ impl ValidatedSpend {
         &self.verified_facts
     }
     #[cfg(feature = "native-vault")]
-    pub(crate) fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
+    pub fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
         encode_review_cbor(&self.review)
     }
     #[cfg(all(test, feature = "native-vault"))]
@@ -442,7 +454,7 @@ impl ValidatedSpend {
         bytes[0] ^= 1;
         self.review_hash = ReviewHash::new(bytes);
     }
-    pub(crate) fn account_commitment(&self) -> vault_protocol::AccountCommitment {
+    pub fn account_commitment(&self) -> vault_protocol::AccountCommitment {
         self.account_commitment
     }
 }

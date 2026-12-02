@@ -26,9 +26,9 @@ pub mod verified_facts;
 
 mod verified_graph;
 
+pub mod round_validation;
 mod signing_member;
 pub mod signing_round_verification;
-pub mod round_validation;
 
 #[cfg(any(test, feature = "native-vault"))]
 use orchard::keys::SpendingKey;
@@ -234,16 +234,16 @@ impl AccountContext {
         Ok(context)
     }
 
-    pub(crate) fn sapling_dfvk(&self) -> &sapling::zip32::DiversifiableFullViewingKey {
+    pub fn sapling_dfvk(&self) -> &sapling::zip32::DiversifiableFullViewingKey {
         &self.sapling_dfvk
     }
 
-    pub(crate) fn transparent_account_pubkey(&self) -> [u8; 65] {
+    pub fn transparent_account_pubkey(&self) -> [u8; 65] {
         self.transparent_account_pubkey
     }
 
     #[cfg(feature = "native-vault")]
-    pub(crate) fn orchard_fvk_bytes(&self) -> [u8; 96] {
+    pub fn orchard_fvk_bytes(&self) -> [u8; 96] {
         self.orchard_fvk.to_bytes()
     }
 

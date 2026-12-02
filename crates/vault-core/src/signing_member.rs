@@ -64,7 +64,7 @@ impl ValidatedSigningMember {
         &self,
     ) -> Result<std::collections::BTreeSet<crate::spend::SaplingKeyScope>, MemberError> {
         match self {
-            Self::Payment(value) => value.sapling_scopes().map_err(MemberError::Spend),
+            Self::Payment(value) => value.sapling_key_scopes().map_err(MemberError::Spend),
             Self::VotingDelegation(_) => Ok(std::collections::BTreeSet::new()),
         }
     }

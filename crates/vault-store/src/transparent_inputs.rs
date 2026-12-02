@@ -1,3 +1,20 @@
+#[cfg(test)]
+use crate::{derive_matching_spending_key, network_params};
+use pczt::{Pczt, roles::signer::Signer};
+use serde::Deserialize;
+use serde_with::{As, Same};
+use std::collections::BTreeMap;
+#[cfg(test)]
+use transparent::keys::{AccountPrivKey, NonHardenedChildIndex, TransparentKeyScope};
+use vault_core::{
+    AccountContext,
+    transparent_inputs::{
+        ReviewedTransparentInput, TransparentAccountContext, TransparentInputError,
+        TransparentInputScope, TransparentInputSignature, validate_transparent_inputs,
+    },
+};
+use vault_protocol::NetworkId;
+
 #[cfg(feature = "native-vault")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TransparentChildId {
@@ -167,4 +184,87 @@ pub(crate) fn sign_transparent_inputs_prepared(
         });
     }
     Ok(signatures)
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+struct TransparentBundleWire {
+    inputs: Vec<TransparentInputWire>,
+    #[serde(rename = "outputs")]
+    _outputs: Vec<TransparentOutputWire>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+struct TransparentInputWire {
+    #[serde(rename = "prevout_txid")]
+    _prevout_txid: [u8; 32],
+    #[serde(rename = "prevout_index")]
+    _prevout_index: u32,
+    #[serde(rename = "sequence")]
+    _sequence: Option<u32>,
+    #[serde(rename = "required_time_lock_time")]
+    _required_time_lock_time: Option<u32>,
+    #[serde(rename = "required_height_lock_time")]
+    _required_height_lock_time: Option<u32>,
+    #[serde(rename = "script_sig")]
+    _script_sig: Option<Vec<u8>>,
+    #[serde(rename = "value")]
+    _value: u64,
+    #[serde(rename = "script_pubkey")]
+    _script_pubkey: Vec<u8>,
+    #[serde(rename = "redeem_script")]
+    _redeem_script: Option<Vec<u8>>,
+    #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
+    partial_signatures: BTreeMap<[u8; 33], Vec<u8>>,
+    #[serde(rename = "sighash_type")]
+    _sighash_type: u8,
+    #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
+    #[serde(rename = "bip32_derivation")]
+    _bip32_derivation: BTreeMap<[u8; 33], Zip32Wire>,
+    #[serde(rename = "ripemd160_preimages")]
+    _ripemd160_preimages: BTreeMap<[u8; 20], Vec<u8>>,
+    #[serde(rename = "sha256_preimages")]
+    _sha256_preimages: BTreeMap<[u8; 32], Vec<u8>>,
+    #[serde(rename = "hash160_preimages")]
+    _hash160_preimages: BTreeMap<[u8; 20], Vec<u8>>,
+    #[serde(rename = "hash256_preimages")]
+    _hash256_preimages: BTreeMap<[u8; 32], Vec<u8>>,
+    #[serde(rename = "proprietary")]
+    _proprietary: BTreeMap<String, Vec<u8>>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+struct TransparentOutputWire {
+    #[serde(rename = "value")]
+    _value: u64,
+    #[serde(rename = "script_pubkey")]
+    _script_pubkey: Vec<u8>,
+    #[serde(rename = "redeem_script")]
+    _redeem_script: Option<Vec<u8>>,
+    #[serde(with = "As::<BTreeMap<[Same; 33], Same>>")]
+    #[serde(rename = "bip32_derivation")]
+    _bip32_derivation: BTreeMap<[u8; 33], Zip32Wire>,
+    #[serde(rename = "user_address")]
+    _user_address: Option<String>,
+    #[serde(rename = "proprietary")]
+    _proprietary: BTreeMap<String, Vec<u8>>,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+struct Zip32Wire {
+    #[serde(rename = "seed_fingerprint")]
+    _seed_fingerprint: [u8; 32],
+    #[serde(rename = "derivation_path")]
+    _derivation_path: Vec<u32>,
+}
+
+fn transparent_wire(pczt: &Pczt) -> Result<TransparentBundleWire, TransparentInputError> {
+    let bytes = postcard::to_allocvec(pczt.transparent())
+        .map_err(|error| TransparentInputError::Pczt(format!("transparent encoding: {error}")))?;
+    #[serde(rename = "postcard")]
+    _postcard::from_bytes(&bytes)
+        .map_err(|error| TransparentInputError::Pczt(format!("transparent decoding: {error}")))
 }

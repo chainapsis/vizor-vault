@@ -1,3 +1,20 @@
+use std::collections::BTreeSet;
+
+use orchard::keys::SpendAuthorizingKey;
+use pczt::{Pczt, roles::signer::Signer};
+use vault_core::spend::{ReviewPool, SignatureLocation, SpendError, ValidatedSpend};
+use vault_protocol::{
+    ActionSignature, PoolId, RequestDigest, RequestId, ReviewHash, SigningResponse,
+};
+
+use crate::transparent_inputs::{TransparentChildId, sign_transparent_inputs_prepared};
+#[cfg(test)]
+use crate::{derive_matching_spending_key, transparent_inputs::sign_transparent_inputs};
+
+#[path = "spend/sapling.rs"]
+mod sapling_spend;
+pub(crate) use sapling_spend::SaplingKeyScope;
+
 #[cfg(test)]
 pub(crate) fn sign_fixture_member(
     validated: ValidatedSpend,
@@ -45,16 +62,16 @@ pub(crate) fn sign_revalidated_spend_prepared(
         .map_err(|_| SpendError::SeedMismatch)?;
     let ask = SpendAuthorizingKey::from(&sk);
     let mut pczt =
-        Pczt::parse(&validated.exact_pczt).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
+        Pczt::parse(validated.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     pczt.resolve_fields()
         .map_err(|e| SpendError::InvalidCommitment(format!("field resolution: {e}")))?;
-    let transparent_signatures = match &validated.transparent_context {
+    let transparent_signatures = match validated.transparent_context() {
         Some(context) => sign_transparent_inputs_prepared(
-            validated.policy.network,
+            validated.account_context().network(),
             &pczt,
             context,
-            &validated.account,
-            &validated.review.transparent_inputs,
+            validated.account_context(),
+            &validated.review().transparent_inputs,
             keys,
         )
         .map_err(|error| SpendError::TransparentInput(error.to_string()))?,
@@ -95,20 +112,20 @@ fn sign_revalidated_spend(
     validated: ValidatedSpend,
     seed: &[u8],
 ) -> Result<SignedSpend, SpendError> {
-    let sk = derive_matching_spending_key(&validated.account, seed)
+    let sk = derive_matching_spending_key(validated.account_context(), seed)
         .map_err(|_| SpendError::SeedMismatch)?;
     let ask = SpendAuthorizingKey::from(&sk);
     let mut pczt =
-        Pczt::parse(&validated.exact_pczt).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
+        Pczt::parse(validated.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     pczt.resolve_fields()
         .map_err(|e| SpendError::InvalidCommitment(format!("field resolution: {e}")))?;
-    let transparent_signatures = match &validated.transparent_context {
+    let transparent_signatures = match validated.transparent_context() {
         Some(context) => sign_transparent_inputs(
-            validated.policy.network,
+            validated.account_context().network(),
             &pczt,
             context,
-            &validated.account,
-            &validated.review.transparent_inputs,
+            validated.account_context(),
+            &validated.review().transparent_inputs,
             seed,
         )
         .map_err(|error| SpendError::TransparentInput(error.to_string()))?,
@@ -126,19 +143,19 @@ fn finish_revalidated_spend(
     sapling_signatures: Vec<ActionSignature>,
 ) -> Result<SignedSpend, SpendError> {
     let other_required: Vec<_> = validated
-        .review
+        .review()
         .required_signatures
         .iter()
         .filter(|location| location.pool != ReviewPool::Sapling)
         .cloned()
         .collect();
-    let expected_sapling = validated.review.required_signatures.len() - other_required.len();
+    let expected_sapling = validated.review().required_signatures.len() - other_required.len();
     if sapling_signatures.len() != expected_sapling {
         return Err(SpendError::WrongRequestProfile);
     }
     let signed = sign_shielded_actions(pczt, &other_required, ask)?;
-    let mut signatures = Vec::with_capacity(validated.review.required_signatures.len());
-    for location in &validated.review.required_signatures {
+    let mut signatures = Vec::with_capacity(validated.review().required_signatures.len());
+    for location in &validated.review().required_signatures {
         let signature = if location.pool == ReviewPool::Transparent {
             let signature = transparent_signatures
                 .iter()
@@ -169,13 +186,13 @@ fn finish_revalidated_spend(
 
     Ok(SignedSpend {
         #[cfg(test)]
-        request_id: validated.request_id,
+        request_id: *validated.request_id(),
         #[cfg(test)]
-        account_commitment: validated.account_commitment,
+        account_commitment: validated.account_commitment(),
         #[cfg(test)]
-        request_digest: validated.request_digest,
+        request_digest: *validated.request_digest(),
         #[cfg(test)]
-        review_hash: validated.review_hash,
+        review_hash: *validated.review_hash(),
         signatures,
     })
 }
@@ -225,10 +242,12 @@ pub(crate) fn shielded_action_signature(
             action_index: location.action_index,
         })?;
     Ok(ActionSignature {
-        pool: location
-            .pool
-            .signature_pool()
-            .ok_or(SpendError::UnsupportedInputPool)?,
+        pool: match location.pool {
+            ReviewPool::Orchard => PoolId::Orchard,
+            ReviewPool::Ironwood => PoolId::Ironwood,
+            ReviewPool::Transparent => PoolId::Transparent,
+            ReviewPool::Sapling => PoolId::Sapling,
+        },
         action_index: location.action_index,
         signature,
     })

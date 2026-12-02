@@ -98,6 +98,10 @@ pub struct ValidatedVotingDelegation {
 }
 
 impl ValidatedVotingDelegation {
+    pub fn pczt(&self) -> &[u8] {
+        self.request.pczt()
+    }
+
     /// Revalidates the exact immutable voting request and its review bindings.
     pub fn revalidate_exact(
         self,

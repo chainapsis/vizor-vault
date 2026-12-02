@@ -21,6 +21,17 @@ impl SaplingKeyScope {
 }
 
 impl ValidatedSpend {
+    pub fn sapling_scopes(
+        &self,
+    ) -> Result<BTreeSet<vault_protocol::SaplingProofKeyScope>, SpendError> {
+        self.sapling_key_scopes().map(|scopes| {
+            scopes
+                .into_iter()
+                .map(SaplingKeyScope::wire_scope)
+                .collect()
+        })
+    }
+
     pub(crate) fn verify_sapling_proof_keys(
         &self,
         keys: &[vault_protocol::ScopedSaplingProofKey],
@@ -38,7 +49,7 @@ impl ValidatedSpend {
         }
         Ok(())
     }
-    pub(crate) fn sapling_scopes(&self) -> Result<BTreeSet<SaplingKeyScope>, SpendError> {
+    pub(crate) fn sapling_key_scopes(&self) -> Result<BTreeSet<SaplingKeyScope>, SpendError> {
         self.verified_facts
             .shielded_inputs
             .iter()
