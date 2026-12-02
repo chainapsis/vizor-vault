@@ -7,6 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
+import 'package:vizor_vault/core/design/widgets/metal_knob.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -71,6 +74,159 @@ void main() {
 
   Future<TestGesture> startSlide(WidgetTester tester, {int pointer = 1}) =>
       tester.startGesture(knobCenter(tester), pointer: pointer);
+
+  testWidgets(
+    'foundation matches the source track and retains exact 95 percent admission',
+    (tester) async {
+      var approvals = 0;
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 342,
+                child: SlideToApprove(
+                  foundationAppearance: true,
+                  binding: 'foundation-exact',
+                  label: 'Slide to send 1 ZEC',
+                  onCompleted: () => approvals++,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final track = find.byKey(const ValueKey('slide-to-approve-control'));
+      final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
+      final label = find.byKey(const ValueKey('slide-to-approve-label'));
+      final trail = find.byKey(const ValueKey('slide-to-approve-progress'));
+      final bounds = tester.getRect(track);
+      expect(bounds.height, 64);
+      expect(tester.getSize(knob), const Size.square(64));
+      expect(tester.getRect(knob).left, bounds.left);
+      expect(tester.getRect(label).center.dx, bounds.center.dx);
+      expect(tester.widget<Text>(label).style?.fontSize, 17);
+      expect(tester.getSize(trail), const Size(64, 64));
+      final bar = tester.widget<DecoratedBox>(trail);
+      expect(
+        (bar.decoration as ShapeDecoration).color,
+        tester.element(track).colors.primary,
+      );
+      // Starting on the lettering cannot become an approval, even at the end.
+      final outside = await tester.startGesture(bounds.center);
+      await outside.moveTo(bounds.centerRight);
+      await outside.up();
+      expect(approvals, 0);
+      final travel = bounds.width - 64;
+      final incomplete = await startSlide(tester);
+      await incomplete.moveBy(Offset(travel * .94, 0));
+      await tester.pump();
+      expect(tester.widget<MetalKnob>(knob).pressed, isTrue);
+      expect(find.text('Release to confirm'), findsNothing);
+      await incomplete.up();
+      await tester.pumpAndSettle();
+      expect(approvals, 0);
+      final complete = await startSlide(tester);
+      await complete.moveBy(Offset(travel * .951, 0));
+      await tester.pump();
+      expect(find.text('Release to confirm'), findsNWidgets(2));
+      expect(
+        tester.getSemantics(find.byType(SlideToApprove)).label,
+        'Slide to send 1 ZEC',
+      );
+      expect(approvals, 0);
+      await complete.up();
+      await tester.pumpAndSettle();
+      expect(approvals, 1);
+      expect(tester.getRect(knob).right, bounds.right);
+      expect(tester.getSize(trail).width, bounds.width);
+      expect(tester.widget<MetalKnob>(knob).done, isTrue);
+      expect(
+        tester.getSemantics(find.byType(SlideToApprove)),
+        isSemantics(isButton: true, isEnabled: false, hasTapAction: false),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(approvals, 1);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    },
+  );
+
+  for (final width in [320.0, 900.0]) {
+    testWidgets(
+      'foundation dock uses source gutters and full caption at width $width',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: Size(width, 1000),
+                textScaler: TextScaler.linear(width == 320 ? 2 : 1),
+                padding: const EdgeInsets.only(bottom: 34),
+              ),
+              child: Scaffold(
+                bottomNavigationBar: ReviewApprovalDock(
+                  foundationAppearance: true,
+                  binding: 'foundation-dock',
+                  showCancel: false,
+                  label: 'Slide to send 142.22500001 ZEC',
+                  summary: const Text('Summary'),
+                  onCompleted: () {},
+                  onCancel: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        final track = tester.getRect(
+          find.byKey(const ValueKey('slide-to-approve-control')),
+        );
+        expect(find.byType(Dock), findsOneWidget);
+        expect(track.left, 24);
+        expect(track.right, width - 24);
+        expect(track.bottom, 1000 - 34);
+        expect(find.text('Summary'), findsOneWidget);
+        final label = find.byKey(const ValueKey('slide-to-approve-label'));
+        final text = tester.widget<Text>(label);
+        expect(visibleApprovalCaption(text), 'Slide to send 142.22500001 ZEC');
+        expect(text.maxLines, isNull);
+        expect(text.overflow, isNull);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: label, matching: find.byType(RichText)).first,
+        );
+        expect(paragraph.text.style?.fontSize, 17);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        final labelRect = tester.getRect(label);
+        expect(labelRect.center.dx, track.center.dx);
+        expect(track.contains(labelRect.topLeft), isTrue);
+        expect(track.contains(labelRect.bottomRight), isTrue);
+        if (width == 320) {
+          expect(track.height, greaterThan(64));
+          // A tall resting bar must not expose primary ink around the knob.
+          expect(
+            tester
+                .getSize(
+                  find.byKey(const ValueKey('slide-to-approve-progress')),
+                )
+                .width,
+            0,
+          );
+          expect(
+            find.byKey(const ValueKey('expanded-approval-bar-label')),
+            findsOneWidget,
+          );
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('dense approval keeps the compact action and X on one row', (
     tester,

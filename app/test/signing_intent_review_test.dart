@@ -13,6 +13,7 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/note.dart';
+import 'package:vizor_vault/core/design/widgets/disclosure_row.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart';
@@ -85,53 +86,66 @@ Map<String, dynamic> _selfPaymentRound({
 }
 
 void main() {
-  testWidgets(
-    'RTL memo preserves numeric group paint order and exact semantic text',
-    (tester) async {
-      const memo = 'שלום 123 456';
-      final semantics = tester.ensureSemantics();
-      try {
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Directionality(
-              textDirection: TextDirection.rtl,
-              child: const Scaffold(
-                body: SizedBox(
-                  width: 390,
-                  child: IntentSummaryRow(label: ScreenCopy.memo, value: memo),
+  for (final sourceMessage in [false, true]) {
+    testWidgets(
+      'RTL memo preserves numeric group paint order and exact semantic text sourceMessage=$sourceMessage',
+      (tester) async {
+        const memo = 'שלום 123 456';
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light),
+              home: Directionality(
+                textDirection: TextDirection.rtl,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 390,
+                    child: sourceMessage
+                        ? const ReviewMessageRow(value: memo)
+                        : const IntentSummaryRow(
+                            label: ScreenCopy.memo,
+                            value: memo,
+                          ),
+                  ),
                 ),
               ),
             ),
-          ),
-        );
-        final field = find.byWidgetPredicate(
-          (w) => w is Text && w.semanticsLabel == memo,
-        );
-        expect(field, findsOneWidget);
-        final text = tester.widget<Text>(field).data!;
-        final paragraph = tester.renderObject<RenderParagraph>(
-          find.descendant(of: field, matching: find.byType(RichText)),
-        );
-        final first = paragraph.getBoxesForSelection(
-          TextSelection(
-            baseOffset: text.indexOf('123'),
-            extentOffset: text.indexOf('123') + 3,
-          ),
-        );
-        final second = paragraph.getBoxesForSelection(
-          TextSelection(
-            baseOffset: text.indexOf('456'),
-            extentOffset: text.indexOf('456') + 3,
-          ),
-        );
-        expect(first.single.left, lessThan(second.single.left));
-        expect(find.bySemanticsLabel(memo), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      } finally {
-        semantics.dispose();
-      }
-    },
-  );
+          );
+          final field = find.byWidgetPredicate(
+            (w) => w is Text && w.semanticsLabel == memo,
+          );
+          expect(field, findsOneWidget);
+          final text = tester.widget<Text>(field).data!;
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: field, matching: find.byType(RichText)),
+          );
+          final first = paragraph.getBoxesForSelection(
+            TextSelection(
+              baseOffset: text.indexOf('123'),
+              extentOffset: text.indexOf('123') + 3,
+            ),
+          );
+          final second = paragraph.getBoxesForSelection(
+            TextSelection(
+              baseOffset: text.indexOf('456'),
+              extentOffset: text.indexOf('456') + 3,
+            ),
+          );
+          expect(first.single.left, lessThan(second.single.left));
+          expect(tester.widget<Text>(field).semanticsLabel, memo);
+          // MergeSemantics embeds the LTR message within the RTL page.
+          expect(
+            tester.getSemantics(field).label,
+            sourceMessage ? 'Message\n\u202a$memo\u202c' : memo,
+          );
+          expect(tester.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  }
 
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
@@ -377,6 +391,13 @@ void main() {
         findsNothing,
       );
       expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byType(CurrentReviewActionAmount),
+        ),
+        findsNothing,
+      );
+      expect(
         find.descendant(of: sheet, matching: find.byType(VerifiedRecipient)),
         findsNothing,
       );
@@ -610,7 +631,8 @@ void main() {
       );
       expect(
         find.byWidgetPredicate(
-          (widget) => widget is ReviewActionAmount && widget.amountZat == 0,
+          (widget) =>
+              widget is CurrentReviewActionAmount && widget.amountZat == 0,
         ),
         findsOneWidget,
       );
@@ -656,7 +678,7 @@ void main() {
         expect(
           find.byWidgetPredicate(
             (widget) =>
-                widget is ReviewActionAmount &&
+                widget is CurrentReviewActionAmount &&
                 widget.amountZat == (zeroValue ? 0 : 10000),
           ),
           findsOneWidget,
@@ -738,7 +760,8 @@ void main() {
       );
       expect(
         find.byWidgetPredicate(
-          (widget) => widget is ReviewActionAmount && widget.amountZat == 0,
+          (widget) =>
+              widget is CurrentReviewActionAmount && widget.amountZat == 0,
         ),
         findsOneWidget,
       );
@@ -939,7 +962,12 @@ void main() {
         final memoValue = find.text(memo);
         expect(memoValue, findsOneWidget);
         expect(tester.widget<Text>(memoLabel).style?.fontSize, 16);
-        expect(tester.widget<Text>(memoValue).style?.fontSize, 16);
+        // Large text uses the existing two-line disclosure preview role.
+        expect(
+          tester.widget<Text>(memoValue).style?.fontSize,
+          scale == 2 ? 16 : 17,
+        );
+        expect(tester.widget<Text>(memoValue).semanticsLabel, memo);
         if (scale == 2) {
           expect(
             tester.getTopLeft(memoValue).dy -
@@ -951,6 +979,21 @@ void main() {
             tester.getTopLeft(memoLabel).dx,
           );
           expect(tester.widget<Text>(memoValue).textAlign, TextAlign.start);
+          expect(find.byType(VaultDisclosureRow), findsOneWidget);
+          expect(tester.widget<Text>(memoValue).maxLines, 2);
+          expect(
+            tester.widget<Text>(memoValue).overflow,
+            TextOverflow.ellipsis,
+          );
+          await tester.tap(memoLabel);
+          await tester.pumpAndSettle();
+          final fullMemo = tester.widget<Text>(find.text(memo));
+          expect(fullMemo.data, memo);
+          expect(fullMemo.semanticsLabel, memo);
+          expect(fullMemo.maxLines, isNull);
+          expect(fullMemo.overflow, isNull);
+        } else {
+          expect(find.byType(VaultDisclosureRow), findsNothing);
         }
         expect(tester.takeException(), isNull);
       },
@@ -1172,11 +1215,12 @@ void main() {
         );
 
         expect(wordBoxes, hasLength(1));
-        expect(wordBoxes.single.left, greaterThanOrEqualTo(0));
-        // Glyph bounds can extend by a subpixel after the paragraph width rounds.
+        // Selection bounds include half the negative tracking at both edges.
+        // Keep this subpixel allowance separate from the one-line word check.
+        expect(wordBoxes.single.left, greaterThanOrEqualTo(-.5));
         expect(
           wordBoxes.single.right,
-          lessThanOrEqualTo(paragraph.size.width + .1),
+          lessThanOrEqualTo(paragraph.size.width + .5),
         );
         expect(MediaQuery.textScalerOf(tester.element(countText)).scale(1), 2);
         // The source card merges its text into one accessibility node.
@@ -1226,7 +1270,8 @@ void main() {
     expect(find.text(ScreenCopy.youSend), findsOneWidget);
     expect(
       find.byWidgetPredicate(
-        (widget) => widget is ReviewActionAmount && widget.amountZat == 0,
+        (widget) =>
+            widget is CurrentReviewActionAmount && widget.amountZat == 0,
       ),
       findsOneWidget,
     );

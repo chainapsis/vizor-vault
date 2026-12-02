@@ -10,6 +10,7 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 
 import 'support/connection_state_fake.dart';
 import 'support/custody_fakes.dart';
@@ -22,7 +23,12 @@ import 'support/vault_semantic_finders.dart';
 void _opaque(WidgetTester tester, Finder target) {
   for (final element
       in find.ancestor(of: target, matching: find.byType(Opacity)).evaluate()) {
-    expect((element.widget as Opacity).opacity, 1);
+    final owners = <String>[];
+    element.visitAncestorElements((ancestor) {
+      owners.add(ancestor.widget.runtimeType.toString());
+      return owners.length < 4;
+    });
+    expect((element.widget as Opacity).opacity, 1, reason: owners.join(' > '));
   }
   for (final element
       in find
@@ -165,26 +171,26 @@ void main() {
             expect(opacity('scan-card-opacity'), 0);
             expect(opacity('scan-card-scrim'), 0);
             var previousCardOpacity = 0.0;
-            var previousCardTop = initialCard.top;
             frame('open', 0);
-            for (var ms = 16; ms < 220; ms += 16) {
+            for (var ms = 16; ms < 450; ms += 16) {
               await tester.pump(const Duration(milliseconds: 16));
               stationaryHome();
               expect(mounts, 0, reason: 'camera before card arrived at $ms ms');
               final current = tester.getRect(card);
-              expect(current.size, initialCard.size);
+              expect(current, initialCard);
               expect(
                 opacity('scan-card-opacity'),
                 greaterThan(previousCardOpacity),
               );
               expect(opacity('scan-card-scrim'), opacity('scan-card-opacity'));
-              expect(current.top, lessThanOrEqualTo(previousCardTop));
+              expect(
+                opacity('scan-card-opacity'),
+                closeTo(VaultMotion.easeInOut.transform(ms / 450), 0.001),
+              );
               previousCardOpacity = opacity('scan-card-opacity');
-              previousCardTop = current.top;
-              if (reduced) expect(current, initialCard);
               frame('open', ms);
             }
-            await tester.pump(const Duration(milliseconds: 12));
+            await tester.pump(const Duration(milliseconds: 2));
             stationaryHome();
             final animation = tester
                 .widget<FadeTransition>(
@@ -197,10 +203,10 @@ void main() {
               reason: 'card ${animation.value} ${animation.status}',
             );
             final arrivedCard = tester.getRect(card);
-            frame('open', 220);
-            expect(arrivedCard.size, initialCard.size);
-            expect(initialCard.top - arrivedCard.top, reduced ? 0 : 16);
+            frame('open', 450);
+            expect(arrivedCard, initialCard);
             _opaque(tester, find.byKey(const ValueKey('motion-test-camera')));
+            await tester.pump(const Duration(milliseconds: 1));
 
             if (action == VaultSemanticIds.actionScanRequest) {
               await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
@@ -211,6 +217,22 @@ void main() {
               await tester.binding.handlePopRoute();
             }
             await tester.pump();
+            final closingAnimation = tester
+                .widget<FadeTransition>(
+                  find.byKey(const ValueKey('scan-card-opacity')),
+                )
+                .opacity;
+            // The address path also retires its selected owner. Wait for that
+            // hidden ACK at the same clock time before measuring the fade.
+            for (
+              var tick = 0;
+              tick < 10 && closingAnimation.status != AnimationStatus.reverse;
+              tick++
+            ) {
+              await tester.pump();
+            }
+            expect(closingAnimation.status, AnimationStatus.reverse);
+            await tester.pump(); // Start the fade after the hidden-frame ACK.
             expect(service.cancellations, hasLength(1));
             expect(
               find.byKey(const ValueKey('motion-test-camera')),
@@ -218,38 +240,35 @@ void main() {
             );
             final closingCard = tester.getRect(card);
             previousCardOpacity = 1;
-            previousCardTop = closingCard.top;
-            var sawScrimOnly = false;
-            for (var ms = 0; ms < 440; ms += 16) {
+            for (var ms = 0; ms < 200; ms += 16) {
               stationaryHome();
-              if (card.evaluate().isNotEmpty) {
-                final current = tester.getRect(card);
-                expect(current.size, arrivedCard.size);
-                if (reduced) expect(current, closingCard);
-                final cardOpacity = opacity('scan-card-opacity');
-                final scrimOpacity = opacity('scan-card-scrim');
-                expect(cardOpacity, lessThanOrEqualTo(previousCardOpacity));
-                expect(current.top, greaterThanOrEqualTo(previousCardTop));
-                if (cardOpacity > 0) expect(scrimOpacity, 1);
-                if (cardOpacity == 0 && scrimOpacity > 0 && scrimOpacity < 1) {
-                  sawScrimOnly = true;
-                }
-                previousCardOpacity = cardOpacity;
-                previousCardTop = current.top;
-                frame('close', ms);
-              }
+              expect(card, findsOneWidget);
+              expect(tester.getRect(card), closingCard);
+              final cardOpacity = opacity('scan-card-opacity');
+              final scrimOpacity = opacity('scan-card-scrim');
+              expect(cardOpacity, lessThanOrEqualTo(previousCardOpacity));
+              expect(scrimOpacity, cardOpacity);
+              expect(
+                cardOpacity,
+                closeTo(Curves.easeOut.transform(1 - ms / 200), 0.001),
+              );
+              previousCardOpacity = cardOpacity;
+              frame('close', ms);
               expect(
                 find.byKey(const ValueKey('motion-test-camera')),
                 findsNothing,
               );
-              await tester.pump(const Duration(milliseconds: 16));
+              await tester.pump(Duration(milliseconds: ms == 192 ? 8 : 16));
             }
-            await tester.pumpAndSettle();
+            expect(opacity('scan-card-opacity'), 0);
+            expect(opacity('scan-card-scrim'), 0);
+            // Flutter settles a finite animation on the first tick after its
+            // duration, once the final transparent frame has been rendered.
+            await tester.pump(const Duration(milliseconds: 1));
             stationaryHome();
             expect(app.stage, AppStage.shell);
             expect(card, findsNothing);
             expect(mounts, 1);
-            expect(sawScrimOnly, isTrue);
             expect(service.cancellations, hasLength(1));
             expect(tester.takeException(), isNull);
             if (Platform.environment['VAULT_SCAN_MOTION_CAPTURE_DIR']

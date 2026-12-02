@@ -1,8 +1,9 @@
 // Adapted from Nikita’s Vault UI: lib/features/signing/widgets/review_parts.dart.
-// Source SHA-256: aa5d4d6fdff3205441a019b79573a182570e3fd85dabb3286bafc4649187f0dd.
+// Source SHA-256: 194c72301a0397da30ce6099dd54143400c090fe1fb9491b69e9822023de4116.
 import 'package:material_ui/material_ui.dart';
 
 import '../../copy/screen_copy.dart';
+import '../accessibility/vault_identified_semantics.dart';
 import '../theme/design_tokens.dart';
 import 'vault_components.dart' show VaultChunkedValue;
 import '../theme/theme.dart';
@@ -10,9 +11,13 @@ import '../theme/typography.dart' as typography;
 import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'grouped.dart';
+import 'balanced_text.dart';
+import 'pool_badge.dart';
 import 'pressable.dart';
 import 'slide_to_confirm.dart';
 import 'step_scaffold.dart';
+import '../../../features/signing/review/review_presentation.dart'
+    show reviewAddressGroups;
 
 /// Renders admitted review facts and routes actions back to the current owner.
 class ReviewScaffold extends StatelessWidget {
@@ -40,7 +45,8 @@ class ReviewScaffold extends StatelessWidget {
     title: title,
     close: true,
     onClose: onClose,
-    content: [hero, const SizedBox(height: 28), ...content],
+    headingGap: 8,
+    content: [hero, const SizedBox(height: 24), ...content],
     actions: [
       SlideToConfirm(
         label: approvalLabel,
@@ -145,49 +151,50 @@ class AmountHero extends StatelessWidget {
     );
     final unitStyle = t.title2.copyWith(
       fontSize: 26,
-      fontWeight: FontWeight.w600,
+      fontWeight: FontWeight.w500,
       color: c.inkSecondary,
     );
 
     // Full width, so the heading is centred on the page whatever its parts.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        const SizedBox(width: double.infinity),
-        if (chip != null) ...[chip!, const SizedBox(height: 18)],
-        if (eyebrow != null)
-          Text(
-            eyebrow!,
-            textAlign: TextAlign.center,
-            style: t.footnote.copyWith(
-              color: c.inkSecondary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        Semantics(
-          label: '$amount $unit',
-          excludeSemantics: true,
-          // One line always: a long amount shrinks rather than breaks.
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(text: amount, style: figure),
-                  TextSpan(text: ' $unit', style: unitStyle),
-                ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 44),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          const SizedBox(width: double.infinity),
+          if (chip != null) ...[chip!, const SizedBox(height: 18)],
+          if (eyebrow != null)
+            BalancedText(
+              eyebrow!,
+              textAlign: TextAlign.center,
+              style: t.footnote.copyWith(
+                color: c.inkSecondary,
+                fontWeight: FontWeight.w600,
               ),
-              maxLines: 1,
+            ),
+          Semantics(
+            label: '$amount $unit',
+            excludeSemantics: true,
+            child: Column(
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(amount, maxLines: 1, style: figure),
+                ),
+                Text(unit, style: unitStyle),
+              ],
             ),
           ),
-        ),
-        if (caption != null)
-          Text(
-            caption!,
-            textAlign: TextAlign.center,
-            style: t.body.copyWith(color: c.inkSecondary),
-          ),
-      ],
+          if (caption != null) ...[
+            const SizedBox(height: 6),
+            BalancedText(
+              caption!,
+              textAlign: TextAlign.center,
+              style: t.body.copyWith(color: c.inkSecondary),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -202,6 +209,7 @@ class DetailRow extends StatelessWidget {
     required this.label,
     this.value,
     this.valueContent,
+    this.valueLeading,
     this.emphasis = false,
     this.valueColor,
     this.below,
@@ -211,6 +219,7 @@ class DetailRow extends StatelessWidget {
   final String label;
   final String? value;
   final Widget? valueContent;
+  final Widget? valueLeading;
 
   /// The row that matters most (total leaving).
   final bool emphasis;
@@ -250,17 +259,153 @@ class DetailRow extends StatelessWidget {
               runSpacing: 2,
               children: [
                 Text(label, style: labelStyle),
-                if (value != null) Text(value!, style: valueStyle),
+                if (value != null && valueLeading == null)
+                  Text(value!, style: valueStyle),
+                if (value != null && valueLeading != null)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      valueLeading!,
+                      const SizedBox(width: 6),
+                      Flexible(child: Text(value!, style: valueStyle)),
+                    ],
+                  ),
                 if (valueContent != null)
                   DefaultTextStyle(style: valueStyle, child: valueContent!),
               ],
             ),
-            if (below != null) ...[const SizedBox(height: 10), below!],
+            if (below != null) ...[const SizedBox(height: 8), below!],
           ],
         ),
       ),
     );
   }
+}
+
+/// A caveated request type among the verified facts, below the payee.
+class KindRow extends StatelessWidget {
+  const KindRow(this.kind, {super.key, this.caveat});
+  final String kind;
+  final String? caveat;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final value = context.type.body.copyWith(
+      color: c.ink,
+      fontWeight: FontWeight.w500,
+    );
+    final labelStyle = context.type.body.copyWith(color: c.inkSecondary);
+    final caveatStyle = value.copyWith(
+      color: c.warnInk,
+      fontWeight: FontWeight.w600,
+    );
+    double widthOf(String text, TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: MediaQuery.boldTextOf(context)
+              ? style.copyWith(fontWeight: FontWeight.bold)
+              : style,
+        ),
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: Directionality.of(context),
+        maxLines: 1,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final available = box.maxWidth - widthOf('Type', labelStyle) - 16;
+            final words = [
+              for (final word in kind.split(RegExp(r'\s+'))) (word, value),
+              if (caveat != null)
+                for (final word in caveat!.split(RegExp(r'\s+')))
+                  (word, caveatStyle),
+            ];
+            final stacked = words.any(
+              (word) => widthOf(word.$1, word.$2) > available,
+            );
+            Widget values() => Column(
+              crossAxisAlignment: stacked
+                  ? CrossAxisAlignment.start
+                  : CrossAxisAlignment.end,
+              children: [
+                Text(
+                  kind,
+                  textAlign: stacked ? TextAlign.start : TextAlign.end,
+                  style: value,
+                ),
+                if (caveat != null)
+                  Text(
+                    caveat!,
+                    textAlign: stacked ? TextAlign.start : TextAlign.end,
+                    style: caveatStyle,
+                  ),
+              ],
+            );
+            if (stacked) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Type', style: labelStyle),
+                  const SizedBox(height: 2),
+                  values(),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Type', style: labelStyle),
+                const SizedBox(width: 16),
+                Expanded(child: values()),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// The verified recipient has its own card before message and fee facts.
+class PayeeCard extends StatelessWidget {
+  const PayeeCard({
+    super.key,
+    required this.kind,
+    required this.address,
+    required this.transparent,
+    this.addressIdentifier,
+    this.addressKey,
+  });
+  final String kind, address;
+  final bool transparent;
+  final String? addressIdentifier;
+  final Key? addressKey;
+
+  @override
+  Widget build(BuildContext context) => Section(
+    children: [
+      DetailRow(
+        label: ScreenCopy.to,
+        value: kind,
+        valueLeading: PoolIcon(shielded: !transparent),
+        valueColor: transparent ? context.colors.warnInk : null,
+        below: VaultIdentifiedSemantics(
+          key: addressKey,
+          identifier: addressIdentifier,
+          child: AddressBlock(address),
+        ),
+      ),
+    ],
+  );
 }
 
 /// A whole address, in groups of four in a fixed-width face, alternating
@@ -276,12 +421,14 @@ class AddressBlock extends StatelessWidget {
     final c = context.colors;
     return VaultChunkedValue(
       address,
+      groupBuilder: reviewAddressGroups,
       semanticsLabel: semanticsLabel ?? ScreenCopy.fullAddress(address),
       color: c.ink,
       alternateColor: c.inkSecondary,
       alignedColumns: true,
       style: const TextStyle(
-        fontFamily: VaultType.valueFamily,
+        fontFamily: 'Menlo',
+        fontFamilyFallback: ['Courier', 'monospace'],
         fontSize: 17,
         height: 24 / 17,
         fontWeight: FontWeight.w700,
@@ -300,6 +447,7 @@ class NavRow extends StatelessWidget {
     this.subtitle,
     this.tag,
     this.tagWarn = false,
+    this.trailingBelow,
     this.trailing,
     this.identifier,
   });
@@ -311,6 +459,7 @@ class NavRow extends StatelessWidget {
   /// Said after the subtitle, e.g. the address kind.
   final String? tag;
   final bool tagWarn;
+  final Widget? trailingBelow;
 
   /// An amount on the right.
   final String? trailing;
@@ -355,28 +504,29 @@ class NavRow extends StatelessWidget {
                           ),
                       ],
                     ),
-                    if (subtitle != null || tag != null)
+                    if (subtitle != null ||
+                        tag != null ||
+                        trailingBelow != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              if (subtitle != null) TextSpan(text: subtitle),
-                              if (subtitle != null && tag != null)
-                                const TextSpan(text: ' · '),
-                              if (tag != null)
-                                TextSpan(
-                                  text: tag,
-                                  style: tagWarn
-                                      ? TextStyle(
-                                          color: c.warnInk,
-                                          fontWeight: FontWeight.w600,
-                                        )
-                                      : null,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          runSpacing: 2,
+                          children: [
+                            Text(subtitle ?? '', style: sub),
+                            if (trailingBelow != null)
+                              trailingBelow!
+                            else if (tag != null)
+                              Text(
+                                tag!,
+                                style: sub.copyWith(
+                                  color: tagWarn ? c.warnInk : c.inkSecondary,
+                                  fontWeight: tagWarn ? FontWeight.w600 : null,
                                 ),
-                            ],
-                          ),
-                          style: sub,
+                              ),
+                          ],
                         ),
                       ),
                   ],
@@ -409,16 +559,50 @@ class DetailsLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GroupCard(
-      dividerIndent: 16,
-      children: [
-        NavRow(
-          title: label,
-          subtitle: subtitle,
-          identifier: identifier,
-          onTap: onPressed,
+    final c = context.colors;
+    return Center(
+      child: Pressable(
+        identifier: identifier,
+        semanticLabel: label,
+        onPressed: onPressed,
+        builder: (context, pressed) => ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        label,
+                        style: context.type.body.copyWith(
+                          color: pressed ? c.ink : c.inkSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      VaultIcons.chevronRight,
+                      size: 22,
+                      color: pressed ? c.inkSecondary : c.inkTertiary,
+                    ),
+                  ],
+                ),
+                if (subtitle != null)
+                  Text(
+                    subtitle!,
+                    textAlign: TextAlign.center,
+                    style: context.type.callout.copyWith(color: c.inkSecondary),
+                  ),
+              ],
+            ),
+          ),
         ),
-      ],
+      ),
     );
   }
 }

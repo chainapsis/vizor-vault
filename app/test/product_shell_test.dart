@@ -1715,7 +1715,7 @@ void main() {
           expect(check.hitTestable(), findsOneWidget);
           await tester.tap(check);
           await tester.pump();
-          await tester.pump(const Duration(milliseconds: 220));
+          await tester.pump(const Duration(milliseconds: 451));
           expect(app.stage, AppStage.unifiedScan);
           expect(app.unified.purpose, UnifiedScanPurpose.address);
           await app.closeUnifiedScan();
@@ -1728,9 +1728,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(scan.hitTestable(), findsOneWidget);
           await tester.tap(scan);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 900));
-          await tester.pumpAndSettle();
+          await _pumpLookingScanEntry(tester);
           expect(app.stage, AppStage.unifiedScan);
           expect(app.unified.purpose, UnifiedScanPurpose.any);
           expect(find.byType(HomeScreen), findsAtLeastNWidgets(1));
@@ -2476,6 +2474,29 @@ void main() {
   });
 }
 
+Future<void> _pumpLookingScanEntry(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump();
+  // Looking brackets intentionally keep breathing after the local entry.
+  await tester.pump(const Duration(milliseconds: 801));
+  await tester.pump();
+}
+
+void _expectOpaqueHome(WidgetTester tester) {
+  final target = vaultControl(VaultSemanticIds.actionScanRequest);
+  expect(find.byType(HomeScreen), findsOneWidget);
+  for (final element
+      in find.ancestor(of: target, matching: find.byType(Opacity)).evaluate()) {
+    expect((element.widget as Opacity).opacity, 1);
+  }
+  for (final element
+      in find
+          .ancestor(of: target, matching: find.byType(FadeTransition))
+          .evaluate()) {
+    expect((element.widget as FadeTransition).opacity.value, 1);
+  }
+}
+
 void _homeEntryRouteTests() {
   group('Home private entry motion', () {
     Future<
@@ -2566,14 +2587,14 @@ void _homeEntryRouteTests() {
           final page = tester.getRect(find.byType(UnifiedScanScreen));
           final frame = find.byKey(const ValueKey('scan-modal-card'));
           final initial = tester.getTopLeft(frame);
-          await tester.pump(const Duration(milliseconds: 110));
-          expect(tester.getTopLeft(frame).dx, initial.dx);
-          expect(tester.getTopLeft(frame).dy, lessThan(initial.dy));
+          await tester.pump(const Duration(milliseconds: 225));
+          expect(tester.getTopLeft(frame), initial);
           expect(tester.getRect(find.byType(UnifiedScanScreen)), page);
           expect(fixture.mounts, isEmpty);
           fixture.app.notifyListeners();
           await tester.pump();
-          await tester.pump(const Duration(milliseconds: 110));
+          await tester.pump(const Duration(milliseconds: 225));
+          expect(tester.getTopLeft(frame), initial);
           expect(fixture.mounts, hasLength(1));
           expect(
             find.byKey(const ValueKey('mounted-test-camera')),
@@ -2589,9 +2610,12 @@ void _homeEntryRouteTests() {
           );
           expect(opacity.opacity, 1);
           final closing = fixture.app.closeUnifiedScan();
-          await tester.pumpAndSettle();
+          await tester.pump();
+          await tester.pump();
           await closing;
+          await tester.pump();
           expect(fixture.app.stage, AppStage.shell);
+          _expectOpaqueHome(tester);
           expect(fixture.service.cancellations, hasLength(1));
         },
       );
@@ -2612,7 +2636,7 @@ void _homeEntryRouteTests() {
           try {
             final fixture = await mount(tester);
             await fixture.app.openUnifiedScan();
-            await tester.pumpAndSettle();
+            await _pumpLookingScanEntry(tester);
             expect(fixture.service.starts, hasLength(1));
             expect(fixture.mounts, hasLength(1));
             switch (input) {
@@ -2635,10 +2659,17 @@ void _homeEntryRouteTests() {
                       null,
                     );
             }
-            await tester.pumpAndSettle();
+            for (var tick = 0; tick < 8; tick++) {
+              await tester.pump();
+            }
+            await tester.pump(const Duration(milliseconds: 201));
+            for (var tick = 0; tick < 4; tick++) {
+              await tester.pump();
+            }
             expect(fixture.service.cancellations, hasLength(1));
             expect(fixture.app.stage, AppStage.shell);
             expect(find.byType(UnifiedScanScreen), findsNothing);
+            _expectOpaqueHome(tester);
           } finally {
             debugDefaultTargetPlatformOverride = null;
           }
@@ -2668,7 +2699,7 @@ void _homeEntryRouteTests() {
     });
 
     testWidgets(
-      'quick X before220ms closes the admitted owner without mounting a camera',
+      'quick X before450ms closes the admitted owner without mounting a camera',
       (tester) async {
         final fixture = await mount(tester);
         await fixture.app.openUnifiedScan();
@@ -2724,10 +2755,10 @@ void _homeEntryRouteTests() {
           find.byKey(const ValueKey('scan-entry-camera-placeholder')),
           findsOneWidget,
         );
-        await tester.pump(const Duration(milliseconds: 110));
+        await tester.pump(const Duration(milliseconds: 225));
         expect(tester.getRect(card), rectangle);
         expect(fixture.mounts, isEmpty);
-        await tester.pump(const Duration(milliseconds: 110));
+        await tester.pump(const Duration(milliseconds: 225));
         expect(tester.getRect(card), rectangle);
         expect(fixture.mounts, hasLength(1));
         expect(

@@ -1,6 +1,11 @@
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/features/signing/review/payment_details_screen.dart';
 
+import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
+import 'package:vizor_vault/features/signing/review/current_payment_details_screen.dart';
+import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
+import 'package:vizor_vault/core/design/widgets/balanced_text.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -19,6 +24,7 @@ import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
+import 'package:vizor_vault/core/review/review_memo.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
@@ -38,7 +44,7 @@ import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart'
-    show IntentSummaryRow;
+    show ReviewMessageRow;
 import 'package:vizor_vault/features/wallet/widgets/passphrase_wallet_badge.dart';
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/features/scanning/widgets/scan_progress_bar.dart';
@@ -1213,6 +1219,101 @@ void main() {
     return value;
   }
 
+  testWidgets(
+    'single payment memo type preserves the current-only boundary and frozen details',
+    (tester) async {
+      for (final (fixture, current) in [
+        ('text-memo', false),
+        ('empty-memo', false),
+        ('binary-memo', true),
+      ]) {
+        final value = rig(nativeReview: _nativeMigrationReview(fixture));
+        await _reachReview(tester, value, walletName: 'Vault 1');
+        final frozen = value.controller.review! as SharedRoundReviewReady;
+        final review = frozen.review.members.single.review.review;
+        final output = review.paymentDestinations.single;
+        expect(
+          output.memo!.kind,
+          current
+              ? ReviewMemoKind.arbitrary
+              : fixture == 'empty-memo'
+              ? ReviewMemoKind.empty
+              : ReviewMemoKind.text,
+        );
+        final immutableMemo = output.memo!.hex;
+        if (current) {
+          expect(find.byType(PayeeCard), findsNothing);
+          expect(find.byType(AmountHero), findsNothing);
+          expect(
+            tester
+                .widget<CurrentAddressBlock>(find.byType(CurrentAddressBlock))
+                .address,
+            output.address,
+          );
+          expect(
+            tester
+                .widget<CurrentReviewActionAmount>(
+                  find.byType(CurrentReviewActionAmount),
+                )
+                .amountZat,
+            frozen.review.paymentOutputZat,
+          );
+          expect(
+            tester
+                .widget<CurrentDetailRow>(
+                  find.widgetWithText(CurrentDetailRow, 'Total leaving'),
+                )
+                .value,
+            formatZat(frozen.review.totalLeavingZat),
+          );
+        } else {
+          expect(find.byType(CurrentAddressBlock), findsNothing);
+          expect(find.byType(CurrentReviewActionAmount), findsNothing);
+          expect(
+            tester.widget<PayeeCard>(find.byType(PayeeCard)).address,
+            output.address,
+          );
+          expect(
+            tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+            formatReviewZecAmount(output.amountZat),
+          );
+        }
+        final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+        await tester.ensureVisible(details);
+        await tester.pumpAndSettle();
+        await tester.tap(details);
+        await tester.pumpAndSettle();
+        if (current) {
+          expect(find.byType(PaymentDetailsScreen), findsNothing);
+          expect(
+            tester
+                .widget<CurrentPaymentDetailsScreen>(
+                  find.byType(CurrentPaymentDetailsScreen),
+                )
+                .review,
+            same(review),
+          );
+        } else {
+          expect(find.byType(CurrentPaymentDetailsScreen), findsNothing);
+          expect(
+            tester
+                .widget<PaymentDetailsScreen>(find.byType(PaymentDetailsScreen))
+                .review,
+            same(review),
+          );
+        }
+        expect(value.controller.review, same(frozen));
+        expect(output.memo!.hex, immutableMemo);
+        expect(value.finishCalls, 0);
+        await tester.tap(find.text('Back to review'));
+        await tester.pumpAndSettle();
+        expect(value.controller.review, same(frozen));
+        expect(value.finishCalls, 0);
+        await _closeController(tester, value.controller);
+      }
+    },
+  );
+
   for (final viewport in captureViewports) {
     for (final (board, fixture, heading) in [
       ('R2', 'migration-orchard', 'Move to Ironwood'),
@@ -1225,8 +1326,18 @@ void main() {
         configureCaptureViewport(tester, viewport, safeArea: true);
         final value = rig(nativeReview: _nativeMigrationReview(fixture));
         await _reachReview(tester, value, walletName: 'Vault 1');
-        expect(find.text(heading), findsOneWidget);
         if (board == 'R2') {
+          expect(find.text(heading), findsNothing);
+          expect(find.byType(AmountHero), findsNothing);
+          final frozen = value.controller.review! as SharedRoundReviewReady;
+          final hero = tester.widget<CurrentAmountHero>(
+            find.byType(CurrentAmountHero),
+          );
+          expect(
+            hero.amount,
+            formatReviewZecAmount(frozen.review.internalOutputZat),
+          );
+          expect(hero.unit, 'TAZ');
           expect(find.text('Vault 1'), findsOneWidget);
           expect(find.text('Account 0'), findsNothing);
           expect(find.text('Orchard'), findsOneWidget);
@@ -1240,6 +1351,7 @@ void main() {
             findsOneWidget,
           );
         }
+        if (board != 'R2') expect(find.text(heading), findsOneWidget);
         expect(find.text('Review swap deposit'), findsNothing);
         expect(find.text('Fund gift cards'), findsNothing);
         expect(find.text('Refund address · yours'), findsNothing);
@@ -1485,12 +1597,15 @@ void main() {
               find.widgetWithText(DetailRow, 'Total leaving'),
             );
             expect(leaving.value, formatZat(frozen.review.totalLeavingZat));
-            final chip = tester.widget<KindChip>(find.byType(KindChip));
+            // The verified public count and Sapling disclosure above carry
+            // the warning; mixed recipients have no aggregate type chip.
+            expect(find.byType(KindChip), findsNothing);
             expect(
-              chip.label,
-              transactions ? 'Mixed · 1 transparent' : 'Mixed · 2 transparent',
+              destinations.where(
+                (output) => output.pool == SpendPool.transparent,
+              ),
+              hasLength(transactions ? 1 : 2),
             );
-            expect(chip.tone, ChipTone.warn);
             await captureDesignSurface(
               tester,
               boundaryKey: boundary,
@@ -1535,10 +1650,30 @@ void main() {
               await tester.tap(row);
               await tester.pumpAndSettle();
               expect(find.byType(SlideToApprove), findsNothing);
-              expect(
-                tester.widget<AmountHero>(find.byType(AmountHero)).amount,
-                formatReviewZecAmount(output.amountZat),
-              );
+              if (transactions && output.pool == SpendPool.transparent) {
+                expect(find.byType(AmountHero), findsNothing);
+                final hero = tester.widget<CurrentAmountHero>(
+                  find.byType(CurrentAmountHero),
+                );
+                expect(hero.amount, formatReviewZecAmount(output.amountZat));
+                expect(find.byType(CurrentAddressBlock), findsOneWidget);
+                final address = tester.widget<CurrentAddressBlock>(
+                  find.byType(CurrentAddressBlock),
+                );
+                expect(address.address, output.address);
+              } else {
+                expect(find.byType(CurrentAmountHero), findsNothing);
+                expect(
+                  tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+                  formatReviewZecAmount(output.amountZat),
+                );
+                expect(
+                  tester
+                      .widget<AddressBlock>(find.byType(AddressBlock))
+                      .address,
+                  output.address,
+                );
+              }
               expect(
                 find.text(
                   output.pool == SpendPool.transparent
@@ -1567,7 +1702,7 @@ void main() {
             await tester.tap(collectionDetails);
             await tester.pumpAndSettle();
             final wallet = find.text(
-              transactions ? 'Vault 1' : 'Vault 1 · Zcash testnet',
+              transactions ? 'Vault 1' : 'Vault 1 · Testnet',
             );
             expect(wallet, findsOneWidget);
             expect(find.textContaining('Account 0'), findsNothing);
@@ -1677,9 +1812,9 @@ void main() {
               viewport: viewport,
               primaryControls: const ['Back to review'],
             );
-            final wallet = find.text('Vault 1 · Zcash testnet');
+            final wallet = find.text('Vault 1 · Testnet');
             expect(wallet, findsOneWidget);
-            expect(find.text('Account 0 · Zcash testnet'), findsNothing);
+            expect(find.text('Account 0 · Testnet'), findsNothing);
             await tester.ensureVisible(wallet);
             await tester.pumpAndSettle();
             await captureDesignSurface(
@@ -1694,14 +1829,17 @@ void main() {
             expect(controller.review, same(frozen));
             expect(service.approvals, isEmpty);
           } else if (!continued) {
-            expect(find.text(title), findsOneWidget);
+            expect(find.text(title), findsNothing);
+            expect(find.byType(AmountHero), findsNothing);
             expect(find.text('Vault 1'), findsOneWidget);
             expect(
               find.text(saplingAmountWarning),
               scenario == 'ironwood' ? findsOneWidget : findsNothing,
             );
             expect(
-              tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+              tester
+                  .widget<CurrentAmountHero>(find.byType(CurrentAmountHero))
+                  .amount,
               amount,
             );
             expect(
@@ -1726,15 +1864,25 @@ void main() {
             await tester.pump();
             await tester.tap(details);
             await tester.pumpAndSettle();
+            expect(find.byType(CurrentPaymentDetailsScreen), findsOneWidget);
+            expect(find.byType(PaymentDetailsScreen), findsNothing);
             expect(find.text(ScreenCopy.transactionDetails), findsOneWidget);
             expect(find.text('Migration'), findsOneWidget);
             expect(find.text('Stays shielded'), findsOneWidget);
-            expect(find.text('Vault 1 · Zcash testnet'), findsOneWidget);
-            expect(find.text('Account 0 · Zcash testnet'), findsNothing);
+            expect(
+              find.text('Vault 1 · ${ScreenCopy.zcashTestnet}'),
+              findsOneWidget,
+            );
+            expect(
+              find.text('Account 0 · ${ScreenCopy.zcashTestnet}'),
+              findsNothing,
+            );
             void expectDetail(String label, String value) {
               expect(
                 tester
-                    .widget<DetailRow>(find.widgetWithText(DetailRow, label))
+                    .widget<CurrentDetailRow>(
+                      find.widgetWithText(CurrentDetailRow, label),
+                    )
                     .value,
                 value,
               );
@@ -1801,6 +1949,45 @@ void main() {
           await tester.pump(const Duration(milliseconds: 180));
           expect(controller.phase, RequestPhase.responded);
           expect(controller.responseHasNextRound, continued);
+          if (scenario == 'payment-continuation') {
+            expect(controller.hasTimedResponseDeadline, isFalse);
+            expect(controller.review, same(frozen));
+            expect(
+              find.widgetWithText(VaultStatusTitle, ScreenCopy.scanResponse),
+              findsOneWidget,
+            );
+            expect(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget.runtimeType == Text &&
+                    (widget as Text).data ==
+                        'Then scan the next request from Vizor.',
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is BalancedText &&
+                    widget.data == ScreenCopy.responseNextInstruction,
+              ),
+              findsNothing,
+            );
+            final responseScroll = tester.widget<SingleChildScrollView>(
+              find.byKey(const ValueKey('shared-request-scroll')),
+            );
+            expect(
+              responseScroll.padding,
+              const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            );
+            expect(
+              vaultControl(VaultSemanticIds.actionScanNextRequest),
+              findsOneWidget,
+            );
+            expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+            expect(service.approvals, hasLength(1));
+          }
+
           final qr = find.byWidgetPredicate(
             (widget) =>
                 widget is CustomPaint && widget.painter is QrMatrixPainter,
@@ -1879,10 +2066,37 @@ void main() {
             ? ScreenCopy.reviewOneTimePayment
             : ScreenCopy.reviewPayment;
         expect(find.text(title), findsOneWidget);
-        expect(
-          find.text(ScreenCopy.oneTimeExperimentalChip),
-          oneTime ? findsOneWidget : findsNothing,
+        final oneTimeType = find.byWidgetPredicate(
+          (widget) =>
+              widget is KindRow &&
+              widget.kind == 'One-time address' &&
+              widget.caveat == 'Experimental',
         );
+        expect(oneTimeType, oneTime ? findsOneWidget : findsNothing);
+        expect(find.byType(KindChip), findsNothing);
+        if (oneTime) {
+          expect(find.text('One-time address'), findsOneWidget);
+          final caveat = find.text('Experimental');
+          expect(caveat, findsOneWidget);
+          final caveatParagraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: caveat, matching: find.byType(RichText)),
+          );
+          expect(
+            caveatParagraph.getBoxesForSelection(
+              const TextSelection(baseOffset: 0, extentOffset: 12),
+            ),
+            hasLength(1),
+            reason: 'The experimental warning remains a complete word at large text',
+          );
+          expect(
+            tester.widget<Text>(caveat).style?.color,
+            tester.element(caveat).colors.warnInk,
+          );
+          expect(
+            tester.getTopLeft(oneTimeType).dy,
+            greaterThan(tester.getBottomLeft(find.byType(PayeeCard)).dy),
+          );
+        }
         final frozen = value.controller.review! as SharedRoundReviewReady;
         final review = frozen.review.members.single.review.review;
         final recipient = review.payments.single;
@@ -2053,9 +2267,13 @@ void main() {
     WidgetTester tester, {
     required double bottom,
     double top = 20,
+    double inset = 24,
   }) {
     final finder = find.byKey(const ValueKey('shared-request-scroll'));
     final scroll = tester.widget<SingleChildScrollView>(finder);
+    final padding = scroll.padding! as EdgeInsets;
+    expect(padding.left, inset);
+    expect(padding.right, inset);
     final content = scroll.child! as Container;
     final column = find
         .descendant(of: finder, matching: find.byType(Column))
@@ -2184,7 +2402,7 @@ void main() {
       final finish = Completer<Map<String, dynamic>>();
       final value = rig(finishReply: finish);
       await _reachReview(tester, value);
-      expectRequestBodyTop(tester, bottom: 0, top: 6);
+      expectRequestBodyTop(tester, bottom: 0, top: 16);
       expect(
         find.byKey(const ValueKey('review-request-context')),
         findsNothing,
@@ -2195,7 +2413,7 @@ void main() {
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.authorizing);
       expect(value.controller.review, same(frozen));
-      expectRequestBodyTop(tester, bottom: 0, top: 6);
+      expectRequestBodyTop(tester, bottom: 0, top: 16);
       finish.complete({
         'version': 1,
         'id': value.id,
@@ -2207,7 +2425,7 @@ void main() {
       await signing;
       await _pumpFrames(tester, count: 8);
       expect(value.controller.phase, RequestPhase.responded);
-      expectRequestBodyTop(tester, bottom: 16, top: 12);
+      expectRequestBodyTop(tester, bottom: 16, top: 12, inset: 16);
       final code = tester.getRect(
         find.byKey(const ValueKey('qr-plate-square')),
       );
@@ -2260,7 +2478,7 @@ void main() {
       await _finishScanCompletion(tester);
       expect(find.text('Sign vote'), findsOneWidget);
       expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
-      expectRequestBodyTop(tester, bottom: 20, top: 6);
+      expectRequestBodyTop(tester, bottom: 20, top: 16);
       await _closeController(tester, controller);
     });
   }
@@ -2666,7 +2884,8 @@ void main() {
     expect(round.externalOutgoingZat, 0);
     expect(round.hasExternalPayment, isTrue);
     expect(find.bySemanticsLabel('You send 0 TAZ'), findsOneWidget);
-    expect(find.text('Shielded payments'), findsOneWidget);
+    expect(find.text('Shielded payments'), findsNothing);
+    expect(find.byType(KindChip), findsNothing);
     expect(
       tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
       approvalLabel,
@@ -3467,105 +3686,152 @@ void main() {
 
   for (final viewport in captureViewports) {
     for (final more in [false, true]) {
-      testWidgets('signed voting response more=$more at ${viewport.name}', (
-        tester,
-      ) async {
-        configureCaptureViewport(tester, viewport, safeArea: true);
-        late RecordingSharedSpendService service;
-        service = RecordingSharedSpendService(
-          canonicalRound: true,
-          roundReviewBuilder: (id) => {
-            ...service.votingRoundReview(id),
-            'roundCount': more ? 2 : 1,
-            'final_round': !more,
-          },
-        )..installChannel();
-        final display = jsonDecode(
-          File('../fixtures/native-vault/response-display.json')
-              .readAsStringSync(),
-        ) as Map<String, dynamic>;
-        service.presentationFrame =
-            (display['frames'] as List).single as Map<String, dynamic>;
-        final controller = SharedRequestController(
-          service,
-          waitForHiddenFrame: () async {},
-          camera: _AllowedCamera(),
-        );
-        addTearDown(() async {
-          if (controller.hasOwner) await controller.close(terminal: true);
-          controller.dispose();
-          await service.dispose();
-        });
-        final boundary = GlobalKey();
-        await controller.start();
-        await tester.pumpWidget(
-          RepaintBoundary(
-            key: boundary,
-            child: MaterialApp(
-              debugShowCheckedModeBanner: false,
-              theme: buildAppTheme(viewport.brightness),
-              home: SharedRequestScreen(
-                controller: controller,
-                onExit: controller.close,
-                cameraBuilder: _CameraPreview().build,
-                presentationService: _PresentationService(),
+      for (final timed in [false, true]) {
+        testWidgets(
+          'signed voting response more=$more timed=$timed at ${viewport.name}',
+          (tester) async {
+            configureCaptureViewport(tester, viewport, safeArea: true);
+            late RecordingSharedSpendService service;
+            service = RecordingSharedSpendService(
+              canonicalRound: true,
+              autoClose: timed,
+              roundReviewBuilder: (id) => {
+                ...service.votingRoundReview(id),
+                'roundCount': more ? 2 : 1,
+                'final_round': !more,
+              },
+            )..installChannel();
+            final display = jsonDecode(
+              File('../fixtures/native-vault/response-display.json')
+                  .readAsStringSync(),
+            ) as Map<String, dynamic>;
+            service.presentationFrame =
+                (display['frames'] as List).single as Map<String, dynamic>;
+            final controller = SharedRequestController(
+              service,
+              waitForHiddenFrame: () async {},
+              camera: _AllowedCamera(),
+            );
+            addTearDown(() async {
+              if (controller.hasOwner) await controller.close(terminal: true);
+              controller.dispose();
+              await service.dispose();
+            });
+            final boundary = GlobalKey();
+            await controller.start();
+            await tester.pumpWidget(
+              RepaintBoundary(
+                key: boundary,
+                child: MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: buildAppTheme(viewport.brightness),
+                  home: SharedRequestScreen(
+                    controller: controller,
+                    onExit: controller.close,
+                    cameraBuilder: _CameraPreview().build,
+                    presentationService: _PresentationService(),
+                  ),
+                ),
               ),
-            ),
-          ),
-        );
-        service.emitScanReady(controller.operationId!, remainingMs: 300000);
-        await _pumpFrames(tester);
-        await _finishScanCompletion(tester);
-        expect(controller.phase, RequestPhase.reviewing);
-        await controller.approve();
-        await _pumpFrames(tester, count: 12);
-        expect(controller.phase, RequestPhase.responded);
-        expect(service.approvals, hasLength(1));
-        expect(find.text(ScreenCopy.scanResponse), findsOneWidget);
-        expect(
-          find.text(ScreenCopy.voteResponseStep(1, more ? 2 : 1)),
-          findsOneWidget,
-        );
-        expect(
-          find.text(
-            more
-                ? ScreenCopy.responseNextInstruction
-                : ScreenCopy.responseDelegatingInstruction,
-          ),
-          findsOneWidget,
-        );
-        final plate = tester.getRect(
-          find.byKey(const ValueKey('qr-plate-square')),
-        );
-        final scroll = tester.getRect(find.byType(Scrollable).first);
-        expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
-        expect(plate.top, greaterThanOrEqualTo(scroll.top));
-        final exitLabel = more ? ScreenCopy.scanNextRequest : ScreenCopy.done;
-        expect(find.text(exitLabel).hitTestable(), findsOneWidget);
-        expect(find.text(ScreenCopy.done).hitTestable(), findsOneWidget);
-        expect(
-          vaultControl(VaultSemanticIds.actionClose),
-          more ? findsOneWidget : findsNothing,
-        );
-        expect(
-          find.text(ScreenCopy.scanNextRequest),
-          more ? findsOneWidget : findsNothing,
-        );
-        await captureDesignSurface(
-          tester,
-          boundaryKey: boundary,
-          scenario: more ? 'voting-response-next' : 'voting-response-final',
-          viewport: viewport,
-          primaryControls: [exitLabel],
-          evidence: {
-            'fixture': 'frozen public QR raster for presentation only',
-            'roundCount': more ? 2 : 1,
-            'approvalCount': service.approvals.length,
-            'plateSide': plate.width,
+            );
+            service.emitScanReady(controller.operationId!, remainingMs: 300000);
+            await _pumpFrames(tester);
+            await _finishScanCompletion(tester);
+            expect(controller.phase, RequestPhase.reviewing);
+            final frozen = controller.review;
+            await controller.approve();
+            await _pumpFrames(tester, count: 12);
+            expect(controller.phase, RequestPhase.responded);
+            expect(service.approvals, hasLength(1));
+            expect(controller.review, same(frozen));
+            expect(controller.hasTimedResponseDeadline, timed);
+            expect(
+              find.byType(VaultStatusTitle),
+              timed ? findsOneWidget : findsNothing,
+            );
+            final responseScroll = tester.widget<SingleChildScrollView>(
+              find.byKey(const ValueKey('shared-request-scroll')),
+            );
+            expect(
+              responseScroll.padding,
+              timed
+                  ? const EdgeInsets.fromLTRB(16, 12, 16, 16)
+                  : const EdgeInsets.fromLTRB(24, 16, 24, 16),
+            );
+            final instruction = more
+                ? timed
+                      ? 'Then scan the next request from Vizor.'
+                      : ScreenCopy.responseNextInstruction
+                : timed
+                ? 'Screen stays awake. Scan this with Vizor to finish delegating.'
+                : ScreenCopy.responseDelegatingInstruction;
+            if (timed) {
+              expect(
+                find.byWidgetPredicate(
+                  (widget) =>
+                      widget.runtimeType == Text &&
+                      (widget as Text).data == instruction,
+                ),
+                findsOneWidget,
+              );
+              expect(
+                find.byWidgetPredicate(
+                  (widget) =>
+                      widget is BalancedText && widget.data == instruction,
+                ),
+                findsNothing,
+              );
+            } else {
+              expect(
+                find.byWidgetPredicate(
+                  (widget) =>
+                      widget is BalancedText && widget.data == instruction,
+                ),
+                findsOneWidget,
+              );
+            }
+            expect(find.text(ScreenCopy.scanResponse), findsOneWidget);
+            expect(
+              find.text(ScreenCopy.voteResponseStep(1, more ? 2 : 1)),
+              findsOneWidget,
+            );
+            expect(find.text(instruction), findsOneWidget);
+            final plate = tester.getRect(
+              find.byKey(const ValueKey('qr-plate-square')),
+            );
+            final scroll = tester.getRect(find.byType(Scrollable).first);
+            expect(plate.bottom, lessThanOrEqualTo(scroll.bottom));
+            expect(plate.top, greaterThanOrEqualTo(scroll.top));
+            final exitLabel = more
+                ? ScreenCopy.scanNextRequest
+                : ScreenCopy.done;
+            expect(find.text(exitLabel).hitTestable(), findsOneWidget);
+            expect(find.text(ScreenCopy.done).hitTestable(), findsOneWidget);
+            expect(
+              vaultControl(VaultSemanticIds.actionClose),
+              more ? findsOneWidget : findsNothing,
+            );
+            expect(
+              find.text(ScreenCopy.scanNextRequest),
+              more ? findsOneWidget : findsNothing,
+            );
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: more ? 'voting-response-next' : 'voting-response-final',
+              viewport: viewport,
+              primaryControls: [exitLabel],
+              evidence: {
+                'fixture': 'frozen public QR raster for presentation only',
+                'roundCount': more ? 2 : 1,
+                'approvalCount': service.approvals.length,
+                'plateSide': plate.width,
+              },
+            );
+            await _closeController(tester, controller);
           },
         );
-        await _closeController(tester, controller);
-      });
+      }
     }
   }
 
@@ -3703,15 +3969,30 @@ void main() {
           of: find.byKey(const ValueKey('review-headline-number')),
           matching: find.byType(RichText),
         );
-        final visible = number
+        final visibleLines = number
             .evaluate()
             .map(
               (e) => (e.widget as RichText).text.toPlainText(
                 includeSemanticsLabels: false,
               ),
             )
-            .join();
-        expect(visible, '$expected TAZ');
+            .toList();
+        expect(visibleLines, [expected, 'TAZ']);
+        final hero = tester.widget<AmountHero>(find.byType(AmountHero));
+        expect(hero.amount, expected);
+        expect(hero.unit, 'TAZ');
+        final valueLine = find.descendant(
+          of: find.byType(AmountHero),
+          matching: find.text(expected),
+        );
+        final unitLine = find.descendant(
+          of: find.byType(AmountHero),
+          matching: find.text('TAZ'),
+        );
+        expect(
+          tester.getTopLeft(unitLine).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(valueLine).dy),
+        );
         expect(
           tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
           'Slide to send $expected TAZ',
@@ -3827,8 +4108,7 @@ void main() {
           }
           final memo = find.byWidgetPredicate(
             (widget) =>
-                widget is IntentSummaryRow &&
-                widget.label == 'Message' &&
+                widget is ReviewMessageRow &&
                 widget.value ==
                     (expected.pool == SpendPool.transparent
                         ? ScreenCopy.noTransparentMemo
@@ -4130,7 +4410,11 @@ void main() {
       find.bySemanticsIdentifier(VaultSemanticIds.screenReview),
       findsOneWidget,
     );
-    expect(find.text('Move to Ironwood'), findsOneWidget);
+    expect(find.text('Move to Ironwood'), findsNothing);
+    expect(
+      tester.widget<CurrentAmountHero>(find.byType(CurrentAmountHero)).amount,
+      '142.22500001',
+    );
     expect(find.text('Review payment'), findsNothing);
     expect(
       tester

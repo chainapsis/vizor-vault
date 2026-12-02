@@ -1,5 +1,11 @@
 import '../wallet/signer_network_client.dart';
 
+/// Human-readable review height; native facts and technical bytes stay unchanged.
+String formatBlockHeight(int height) => height.toString().replaceAllMapped(
+  RegExp(r'\B(?=(\d{3})+(?!\d))'),
+  (_) => ',',
+);
+
 String formatZat(int amount) {
   if (amount < 0) throw const FormatException('Negative amount');
   final whole = amount ~/ 100000000;

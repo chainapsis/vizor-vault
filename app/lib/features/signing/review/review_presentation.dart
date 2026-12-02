@@ -21,6 +21,19 @@ String compactReviewAddress(String address) {
   return '${trimmed.substring(0, 7)}…${trimmed.substring(trimmed.length - 7)}';
 }
 
+/// Groups every complete display character in fours, from the first position.
+/// This is cosmetic; the full original value remains the semantic source.
+List<String> reviewAddressGroups(String address) {
+  final value = address.trim();
+  return List.unmodifiable([
+    for (var index = 0; index < value.length; index += 4)
+      value.substring(
+        index,
+        index + 4 > value.length ? value.length : index + 4,
+      ),
+  ]);
+}
+
 const _reviewAddressPrefixes = [
   'zregtestsapling1',
   'ztestsapling1',
@@ -37,7 +50,7 @@ const _reviewAddressPrefixes = [
 ///
 /// Transparent Base58 prefixes remain in the first group. This is cosmetic;
 /// it neither validates an address nor infers a selected output pool.
-List<String> reviewAddressGroups(String address) {
+List<String> currentReviewAddressGroups(String address) {
   final value = address.trim();
   final lower = value.toLowerCase();
   final prefix = _reviewAddressPrefixes.where(lower.startsWith).firstOrNull;

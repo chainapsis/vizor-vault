@@ -184,11 +184,11 @@ abstract final class ScreenCopy {
   static const selectedOnPhone = 'Selected on this phone';
   static const scanResponse = 'Show to Vizor Wallet';
   static const responseSendingInstruction =
-      'Screen stays awake. Scan this with Vizor to send.';
+      'Screen stays awake. Scan this with Vizor Wallet to send.';
   static const responseDelegatingInstruction =
-      'Screen stays awake. Scan this with Vizor to finish delegating.';
+      'Screen stays awake. Scan this with Vizor Wallet to finish delegating.';
   static const responseRequestInstruction =
-      'Screen stays awake. Scan this with Vizor to finish this request.';
+      'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
   static const responseSent = 'Sent';
   static const intentTotal = 'Total', intentNone = 'None';
   static const fromPrefix = 'From ';
@@ -752,7 +752,7 @@ abstract final class ScreenCopy {
       'One minute left to review this request.';
   static const scanNextRequest = 'Sign next round';
   static const responseNextInstruction =
-      'Then scan the next request from Vizor.';
+      'Then scan the next request from Vizor Wallet.';
   static String voteResponseStep(int index, int count) =>
       'Round $index of $count · $stepTwoOfTwo';
   static const done = 'Done';

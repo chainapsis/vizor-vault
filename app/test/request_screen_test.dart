@@ -426,7 +426,9 @@ Finder get _scanRequestAppBarTitle => find.descendant(
 
 Future<void> _pumpSharedRoute(WidgetTester tester) async {
   await tester.pump();
-  await tester.pump(const Duration(milliseconds: 300));
+  // Camera admission waits for the real 450 ms visible card entry. Looking
+  // brackets continue breathing, so this route deliberately uses bounded ticks.
+  await tester.pump(const Duration(milliseconds: 450));
   for (var frame = 0; frame < 4; frame++) {
     await tester.pump(const Duration(milliseconds: 1));
   }

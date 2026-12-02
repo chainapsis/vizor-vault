@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
 import 'dashed_outline.dart';
+import 'balanced_text.dart';
 
 /// A dashed, low-key note with a symbol sitting on its top edge.
 ///
@@ -12,12 +13,14 @@ import 'dashed_outline.dart';
 class BadgeNote extends StatelessWidget {
   const BadgeNote({
     super.key,
-    required this.icon,
+    this.icon,
     required this.text,
     this.color,
-  });
+    this.mark,
+  }) : assert(icon != null || mark != null);
 
-  final IconData icon;
+  final IconData? icon;
+  final Widget? mark;
   final String text;
 
   /// The symbol's colour; the brand accent unless set.
@@ -46,7 +49,7 @@ class BadgeNote extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(22, 22, 22, 16),
               child: SizedBox(
                 width: double.infinity,
-                child: Text(
+                child: BalancedText(
                   text,
                   textAlign: TextAlign.center,
                   style: context.type.callout.copyWith(
@@ -62,7 +65,14 @@ class BadgeNote extends StatelessWidget {
             child: Container(
               color: c.canvas,
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Icon(icon, size: _badge, color: color ?? c.accent),
+              child: SizedBox.square(
+                dimension: _badge,
+                child: Center(
+                  child:
+                      mark ??
+                      Icon(icon, size: _badge, color: color ?? c.accent),
+                ),
+              ),
             ),
           ),
         ],

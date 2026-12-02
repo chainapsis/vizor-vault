@@ -16,16 +16,18 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart'
     show
-        AddressBlock,
         ChipTone,
         DetailRow,
         DetailsLink,
         KindChip,
+        KindRow,
+        PayeeCard,
         Section,
         sectionGap;
 import '../../../core/design/widgets/vault_components.dart';
 import '../../wallet/widgets/passphrase_wallet_badge.dart';
 import 'review_route.dart';
+import 'current_review_parts.dart';
 import 'sapling_payment_chip.dart';
 import 'review_presentation.dart' show memoDirectionalText;
 import '../../../core/design/widgets/task_components.dart';
@@ -221,6 +223,134 @@ class SigningIntentReview extends StatelessWidget {
       final selectedAlias = isPassphraseWallet
           ? ModelCopy.account0
           : accountName.signingLabel;
+      if (recipient.memo?.kind == ReviewMemoKind.arbitrary) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            VaultIdentifiedSemantics(
+              identifier: VaultSemanticIds.reviewSource,
+              child: Column(
+                children: [
+                  saplingPaymentChip(spends) ??
+                      (hasOneTimeInput
+                          ? const KindChip(
+                              label: ScreenCopy.oneTimeExperimentalChip,
+                              icon: VaultIcons.experimental,
+                              tone: ChipTone.warn,
+                            )
+                          : publicRecipient
+                          ? const KindChip(
+                              label: ScreenCopy.transparent,
+                              icon: VaultIcons.warnFill,
+                              tone: ChipTone.warn,
+                            )
+                          : const KindChip(
+                              label: ScreenCopy.shieldedPayment,
+                              icon: VaultIcons.shield,
+                            )),
+                  const SizedBox(height: 8),
+                  Semantics(
+                    container: true,
+                    excludeSemantics: true,
+                    label: [
+                      ScreenCopy.actionAmount(action, formatZat(amountZat)),
+                      '${ScreenCopy.fromPrefix}$selectedAlias',
+                      if (spend.network == SpendNetwork.testnet)
+                        ' · ${ScreenCopy.zcashTestnet}',
+                    ].join('\n'),
+                    child: CurrentReviewActionAmount(
+                      action: action,
+                      amountZat: amountZat,
+                      centered: true,
+                      centeredFigureSize: 56,
+                    ),
+                  ),
+                  if (spend.network == SpendNetwork.testnet)
+                    ExcludeSemantics(
+                      child: Text(
+                        ' · ${ScreenCopy.zcashTestnet}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
+            const SizedBox(height: 8),
+            if (recipientPrivacyCaution != null ||
+                publicInput ||
+                crossPool) ...[
+              VaultCautionCard(text: recipientPrivacyCaution ?? privacy),
+              sectionGap,
+            ],
+            CurrentSection(
+              children: [
+                VaultIdentifiedSemantics(
+                  identifier: VaultSemanticIds.reviewOutputSummary(0),
+                  child: CurrentDetailRow(
+                    label: ScreenCopy.to,
+                    value: recipient.public
+                        ? ScreenCopy.transparentAddress
+                        : ScreenCopy.shieldedAddress,
+                    valueColor: recipient.public
+                        ? context.colors.warnInk
+                        : null,
+                    verticalPadding: 8,
+                    below: VaultIdentifiedSemantics(
+                      key: const ValueKey('verified-value-output-address-0'),
+                      identifier: VaultSemanticIds.reviewOutputAddress(0),
+                      child: CurrentAddressBlock(recipient.address),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: IntentSummaryRow(
+                    label: 'Message',
+                    memo: true,
+                    value: recipient.memo?.kind == ReviewMemoKind.arbitrary
+                        ? ScreenCopy.memoDataDetails
+                        : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
+                  ),
+                ),
+                CurrentDetailRow(
+                  label: 'Tx fee',
+                  value: formatZat(fee!),
+                  verticalPadding: 8,
+                ),
+                if (feeAboveStandard) const NetworkFeeWarning(),
+                CurrentDetailRow(
+                  label: 'Change · yours',
+                  value: formatZat(change),
+                  verticalPadding: 8,
+                ),
+                if (noExpiry)
+                  const CurrentDetailRow(
+                    label: ScreenCopy.expiry,
+                    value: ScreenCopy.noExpiry,
+                    verticalPadding: 8,
+                  ),
+                VaultIdentifiedSemantics(
+                  identifier: VaultSemanticIds.reviewTotalDebit,
+                  child: CurrentDetailRow(
+                    label: 'Total leaving',
+                    value: formatZat(debit!),
+                    emphasis: true,
+                    verticalPadding: 8,
+                  ),
+                ),
+              ],
+            ),
+            if (changeIndexUnusual) const ChangeIndexUnusualWarning(),
+            const SizedBox(height: 12),
+            CurrentDetailsLink(
+              label: ScreenCopy.transactionDetails,
+              identifier: VaultSemanticIds.reviewTransactionDetails,
+              onPressed: () => onOpenDetails!(detailsContent),
+            ),
+          ],
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -228,24 +358,10 @@ class SigningIntentReview extends StatelessWidget {
             identifier: VaultSemanticIds.reviewSource,
             child: Column(
               children: [
-                saplingPaymentChip(spends) ??
-                    (hasOneTimeInput
-                        ? const KindChip(
-                            label: ScreenCopy.oneTimeExperimentalChip,
-                            icon: VaultIcons.experimental,
-                            tone: ChipTone.warn,
-                          )
-                        : publicRecipient
-                        ? const KindChip(
-                            label: ScreenCopy.transparent,
-                            icon: VaultIcons.warnFill,
-                            tone: ChipTone.warn,
-                          )
-                        : const KindChip(
-                            label: ScreenCopy.shieldedPayment,
-                            icon: VaultIcons.shield,
-                          )),
-                const SizedBox(height: 8),
+                if (saplingPaymentChip(spends) case final chip?) ...[
+                  chip,
+                  const SizedBox(height: 8),
+                ],
                 Semantics(
                   container: true,
                   excludeSemantics: true,
@@ -259,7 +375,6 @@ class SigningIntentReview extends StatelessWidget {
                     action: action,
                     amountZat: amountZat,
                     centered: true,
-                    centeredFigureSize: 56,
                   ),
                 ),
                 if (spend.network == SpendNetwork.testnet)
@@ -273,55 +388,43 @@ class SigningIntentReview extends StatelessWidget {
             ),
           ),
           if (isPassphraseWallet) const Align(child: PassphraseWalletBadge()),
-          const SizedBox(height: 8),
+          const SizedBox(height: 24),
           if (recipientPrivacyCaution != null || publicInput || crossPool) ...[
             VaultCautionCard(text: recipientPrivacyCaution ?? privacy),
             sectionGap,
           ],
+          VaultIdentifiedSemantics(
+            identifier: VaultSemanticIds.reviewOutputSummary(0),
+            child: PayeeCard(
+              kind: recipient.public
+                  ? ScreenCopy.transparentAddress
+                  : ScreenCopy.shieldedAddress,
+              address: recipient.address,
+              transparent: recipient.public,
+              addressKey: const ValueKey('verified-value-output-address-0'),
+              addressIdentifier: VaultSemanticIds.reviewOutputAddress(0),
+            ),
+          ),
+          sectionGap,
           Section(
             children: [
-              VaultIdentifiedSemantics(
-                identifier: VaultSemanticIds.reviewOutputSummary(0),
-                child: DetailRow(
-                  label: ScreenCopy.to,
-                  value: recipient.public
-                      ? ScreenCopy.transparentAddress
-                      : ScreenCopy.shieldedAddress,
-                  valueColor: recipient.public ? context.colors.warnInk : null,
-                  verticalPadding: 8,
-                  below: VaultIdentifiedSemantics(
-                    key: const ValueKey('verified-value-output-address-0'),
-                    identifier: VaultSemanticIds.reviewOutputAddress(0),
-                    child: AddressBlock(recipient.address),
-                  ),
+              if (hasOneTimeInput)
+                const KindRow(
+                  ScreenCopy.oneTimeAddress,
+                  caveat: 'Experimental',
                 ),
+              ReviewMessageRow(
+                value: recipient.memo?.kind == ReviewMemoKind.arbitrary
+                    ? ScreenCopy.memoDataDetails
+                    : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: IntentSummaryRow(
-                  label: 'Message',
-                  memo: true,
-                  value: recipient.memo?.kind == ReviewMemoKind.arbitrary
-                      ? ScreenCopy.memoDataDetails
-                      : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
-                ),
-              ),
-              DetailRow(
-                label: 'Tx fee',
-                value: formatZat(fee!),
-                verticalPadding: 8,
-              ),
+              DetailRow(label: 'Tx fee', value: formatZat(fee!)),
               if (feeAboveStandard) const NetworkFeeWarning(),
-              DetailRow(
-                label: 'Change · yours',
-                value: formatZat(change),
-                verticalPadding: 8,
-              ),
+              DetailRow(label: 'Change · yours', value: formatZat(change)),
               if (noExpiry)
                 const DetailRow(
                   label: ScreenCopy.expiry,
                   value: ScreenCopy.noExpiry,
-                  verticalPadding: 8,
                 ),
               VaultIdentifiedSemantics(
                 identifier: VaultSemanticIds.reviewTotalDebit,
@@ -329,13 +432,12 @@ class SigningIntentReview extends StatelessWidget {
                   label: 'Total leaving',
                   value: formatZat(debit!),
                   emphasis: true,
-                  verticalPadding: 8,
                 ),
               ),
             ],
           ),
           if (changeIndexUnusual) const ChangeIndexUnusualWarning(),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           DetailsLink(
             label: ScreenCopy.transactionDetails,
             identifier: VaultSemanticIds.reviewTransactionDetails,
@@ -406,7 +508,7 @@ class SigningIntentReview extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
               ],
-              ReviewActionAmount(
+              CurrentReviewActionAmount(
                 action: voting != null ? ScreenCopy.votingPower : action,
                 amountZat: amountZat,
                 centered: true,
@@ -528,7 +630,7 @@ class SigningIntentReview extends StatelessWidget {
                                 },
                               ),
                             ] else
-                              ReviewActionAmount(
+                              CurrentReviewActionAmount(
                                 action: voting != null
                                     ? ScreenCopy.votingPower
                                     : action,
@@ -1123,6 +1225,29 @@ class _VotingFactRow extends StatelessWidget {
 }
 
 /// A shared review/response card row with a stable right edge and exact value.
+/// The source message row with the existing full-text disclosure boundary.
+class ReviewMessageRow extends StatelessWidget {
+  const ReviewMessageRow({super.key, required this.value});
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => reviewMemoDisclosure(
+    text: value,
+    label: 'Message',
+    summaryRow: true,
+    style: context.type.body,
+    shortContent: DetailRow(
+      label: 'Message',
+      valueContent: Text(
+        memoDirectionalText(value),
+        semanticsLabel: value,
+        textDirection: TextDirection.ltr,
+        textAlign: TextAlign.end,
+      ),
+    ),
+  );
+}
+
 class IntentSummaryRow extends StatelessWidget {
   const IntentSummaryRow({
     super.key,

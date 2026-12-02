@@ -87,6 +87,12 @@
   "play": [
     "flutter"
   ],
+  "pool_shield": [
+    "flutter"
+  ],
+  "pool_transparent": [
+    "flutter"
+  ],
   "priority_high": [
     "native"
   ],

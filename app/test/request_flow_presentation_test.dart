@@ -5,6 +5,8 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -390,8 +392,15 @@ void main() {
           0,
           fullIntent.indexOf(exactAmount),
         );
-        if (scenario == 'migration-immediate-single-review' ||
-            scenario == 'voting-round-2-review') {
+        if (scenario == 'migration-immediate-single-review') {
+          expect(renderedCaption, ScreenCopy.slideToSign);
+          expect(find.byType(AmountHero), findsNothing);
+          final hero = tester.widget<CurrentAmountHero>(
+            find.byType(CurrentAmountHero),
+          );
+          expect(hero.amount, exactAmount);
+          expect(hero.unit, 'TAZ');
+        } else if (scenario == 'voting-round-2-review') {
           expect(renderedCaption, ScreenCopy.slideToSign);
           final hero = tester.widget<AmountHero>(find.byType(AmountHero));
           expect(hero.amount, exactAmount);
@@ -399,18 +408,21 @@ void main() {
         } else if (scenario == 'ordinary-response' ||
             scenario == 'multiple-recipient-review') {
           expect(renderedCaption, ScreenCopy.slideToSign);
-          final headline = find.descendant(
+          final heroFinder = find.descendant(
             of: find.byKey(const ValueKey('review-headline-number')),
-            matching: find.byType(RichText),
+            matching: find.byType(AmountHero),
           );
-          final renderedAmount = tester
-              .widgetList<RichText>(headline)
-              .map(
-                (widget) =>
-                    widget.text.toPlainText(includeSemanticsLabels: false),
-              )
-              .join();
-          expect(renderedAmount, '$exactAmount TAZ');
+          final hero = tester.widget<AmountHero>(heroFinder);
+          expect(hero.amount, exactAmount);
+          expect(hero.unit, 'TAZ');
+          expect(
+            find.descendant(of: heroFinder, matching: find.text(exactAmount)),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: heroFinder, matching: find.text('TAZ')),
+            findsOneWidget,
+          );
         } else {
           expect(renderedCaption, contains(actionPrefix));
           expect(renderedCaption, contains('TAZ'));
@@ -480,7 +492,7 @@ void main() {
             );
           }
         } else if (scenario == 'migration-immediate-single-review') {
-          expect(find.text('Move to Ironwood'), findsOneWidget);
+          expect(find.text('Move to Ironwood'), findsNothing);
           expect(find.text('Review transfer'), findsNothing);
           expect(find.text('Orchard'), findsOneWidget);
           expect(find.text('Ironwood'), findsOneWidget);
@@ -515,7 +527,8 @@ void main() {
             find.textContaining('Continues the same delegation'),
             findsNothing,
           );
-          expect(find.text('Request 2 of 2'), findsOneWidget);
+          expect(find.text('Request 2 of 2'), findsNothing);
+          expect(controller.visibleRoundIndex, 1);
           expect(find.text('No funds are sent'), findsOneWidget);
         }
         if (scenario == 'ordinary-response') {

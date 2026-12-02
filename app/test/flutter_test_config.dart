@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/core/design/widgets/liquid_metal.dart';
 import 'package:vizor_vault/core/design/widgets/ascii_field.dart';
+import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 
 import 'support/material_symbols_test_font.dart';
 
@@ -42,6 +43,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   await loadMaterialSymbolsTestFont();
   LiquidMetal.debugDisableMotion = true;
   AsciiField.debugDisableMotion = true;
+  SlideToApprove.debugDisableShimmer = true;
   LockSkeleton.debugDisableMotion = true;
   KeyLane.debugDisableMotion = true;
   // flutter_tester cannot render Flutter GPU. Runtime captures exercise the

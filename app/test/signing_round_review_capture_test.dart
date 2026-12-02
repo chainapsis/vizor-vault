@@ -14,7 +14,7 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
 import 'package:vizor_vault/features/signing/review/signing_intent_review.dart'
-    show IntentSummaryRow;
+    show ReviewMessageRow;
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
     show VaultChunkedValue;
 import 'package:vizor_vault/features/signing/state/request_phase.dart';
@@ -174,14 +174,21 @@ void main() {
         await tester.pump();
         if (scenario == 'voting') {
           expect(find.text('Signing with'), findsNothing);
-          final from = tester.widget<Text>(
-            find.byKey(const ValueKey('intent-from-alias')),
+          final account = tester.widget<DetailRow>(
+            find.byWidgetPredicate(
+              (widget) => widget is DetailRow && widget.label == 'Account',
+            ),
           );
-          expect(from.textSpan!.toPlainText(), contains('From Vault 1'));
-          expect(from.textSpan!.toPlainText(), contains(' · Zcash testnet'));
+          expect(account.value, 'Vault 1');
+          final network = tester.widget<DetailRow>(
+            find.byWidgetPredicate(
+              (widget) => widget is DetailRow && widget.label == 'Network',
+            ),
+          );
+          expect(network.value, 'Zcash testnet');
           expect(find.byType(AddressBlock), findsOneWidget);
           expect(find.text('No funds are sent'), findsOneWidget);
-          expect(find.text('Zcash testnet'), findsNothing);
+          expect(find.text('Zcash testnet'), findsOneWidget);
         }
 
         if (scenario == 'shielding') {
@@ -287,8 +294,7 @@ void main() {
             expect(find.text(ScreenCopy.shieldedAddress), findsOneWidget);
             final memo = find.byWidgetPredicate(
               (widget) =>
-                  widget is IntentSummaryRow &&
-                  widget.label == 'Message' &&
+                  widget is ReviewMessageRow &&
                   widget.value ==
                       (expected.memo?.decodedText ?? ScreenCopy.intentNone),
             );

@@ -680,6 +680,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               connectionWarningIgnored: controller.ignoredOfflineRisk,
               accountName: controller.accountDisplayName,
               walletName: controller.homeWalletName,
+              accountAvatar: controller.hasPassphraseWallet
+                  ? null
+                  : AccountAvatarImage(avatar: controller.homeAvatar, size: 24),
               isPassphraseWallet: controller.hasPassphraseWallet,
               cameraBuilder: widget.cameraBuilder,
               onExit: () => _requestRequestExit(_closeRequestReview),

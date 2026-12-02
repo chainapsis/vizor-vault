@@ -21,12 +21,14 @@ AppBar vaultAppBar(
   Widget? leading,
   Widget? trailing,
   Color? backgroundColor,
+  double leadingWidth = 58,
+  EdgeInsetsGeometry leadingPadding = const EdgeInsets.only(left: 10),
 }) {
   final width = MediaQuery.sizeOf(context).width;
   final style = context.type.headline.copyWith(
     color: Theme.of(context).colorScheme.onSurface,
   );
-  final titleWidth = (width - 136).clamp(0.0, width);
+  final titleWidth = (width - 2 * leadingWidth).clamp(0.0, width);
   final scaler = title is Text
       ? title.textScaler ?? MediaQuery.textScalerOf(context)
       : MediaQuery.textScalerOf(context);
@@ -42,7 +44,7 @@ AppBar vaultAppBar(
           locale: title.locale,
           softWrap: true,
           overflow: TextOverflow.visible,
-          textScaler: title.textScaler,
+          textScaler: scaler,
           semanticsLabel: title.semanticsLabel,
           semanticsIdentifier: title.semanticsIdentifier,
           textHeightBehavior: title.textHeightBehavior,
@@ -74,11 +76,11 @@ AppBar vaultAppBar(
       constraints: BoxConstraints(maxWidth: titleWidth),
       child: DefaultTextStyle.merge(style: style, child: headerTitle),
     ),
-    leadingWidth: 68,
+    leadingWidth: leadingWidth,
     leading: leading == null
         ? null
         : Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: leadingPadding,
             child: Center(
               child: SizedBox(
                 width: VaultSizing.iconTarget,
@@ -90,7 +92,7 @@ AppBar vaultAppBar(
     actions: trailing != null
         ? [trailing]
         : leading != null
-        ? const [SizedBox(width: 68)]
+        ? [SizedBox(width: leadingWidth)]
         : null,
     toolbarHeight: (contentHeight + 12).clamp(52.0, double.infinity),
   );
@@ -103,7 +105,7 @@ class VaultCloseButton extends StatelessWidget {
     required this.onPressed,
     required this.label,
     required this.identifier,
-    this.padding = const EdgeInsets.only(right: 16),
+    this.padding = const EdgeInsets.only(right: 10),
   });
   final VoidCallback? onPressed;
   final String label, identifier;
@@ -125,10 +127,12 @@ class VaultPage extends StatelessWidget {
   const VaultPage({
     required this.child,
     this.verticalInset = VaultSpacing.md,
+    this.horizontalInset,
     super.key,
   });
   final Widget child;
   final double verticalInset;
+  final double? horizontalInset;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -137,7 +141,8 @@ class VaultPage extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, bounds) => Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: VaultSpacing.pageInset(bounds.maxWidth),
+            horizontal:
+                horizontalInset ?? VaultSpacing.pageInset(bounds.maxWidth),
             vertical: verticalInset,
           ),
           child: VaultEntryRegion(index: 1, child: child),
@@ -691,6 +696,7 @@ class VaultChunkedValue extends StatelessWidget {
     this.alternateColor,
     this.semanticsLabel,
     this.alignedColumns = false,
+    this.groupBuilder,
     super.key,
   });
   final String value;
@@ -699,12 +705,13 @@ class VaultChunkedValue extends StatelessWidget {
   final Color? alternateColor;
   final String? semanticsLabel;
   final bool alignedColumns;
+  final List<String> Function(String)? groupBuilder;
 
-  static List<String> groups(String value) => reviewAddressGroups(value);
+  static List<String> groups(String value) => currentReviewAddressGroups(value);
 
   @override
   Widget build(BuildContext context) {
-    final parts = groups(value);
+    final parts = (groupBuilder ?? groups)(value);
     final primary = color ?? Theme.of(context).colorScheme.onSurface;
     final alternate = alternateColor ?? context.secondaryText;
     if (alignedColumns) {

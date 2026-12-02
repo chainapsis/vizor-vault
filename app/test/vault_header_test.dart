@@ -3,13 +3,60 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
-import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
-    show BackChevron;
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 
 import 'support/vault_icon_finders.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'round task actions keep full targets and source surface insets',
+    (tester) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Builder(
+            builder: (context) => Scaffold(
+              appBar: vaultAppBar(
+                context,
+                title: const Text('Transaction details'),
+                leading: BackChevron(onPressed: () {}),
+                trailing: VaultCloseButton(
+                  label: 'Close',
+                  identifier: 'header-close',
+                  onPressed: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final back = tester.getRect(find.byType(BackChevron));
+      final close = tester.getRect(find.byType(CloseButtonRound));
+      expect(back.width, 48);
+      expect(close.width, 48);
+      expect(back.left, 10);
+      expect(close.right, 383);
+      for (final action in [
+        find.byType(BackChevron),
+        find.byType(CloseButtonRound),
+      ]) {
+        final surface = find.descendant(
+          of: action,
+          matching: find.byType(Container),
+        );
+        final rect = tester.getRect(surface);
+        expect(rect.size, const Size(40, 40));
+        expect(rect.left == 14 || rect.right == 379, isTrue);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   for (final (size, scale, brightness) in [
     (const Size(390, 844), 1.0, Brightness.light),
@@ -70,7 +117,7 @@ void main() {
         final close = tester.getRect(
           find.byKey(const ValueKey('close-action')),
         );
-        const expectedInset = 16.0;
+        const expectedInset = 24.0;
 
         expect(body.left, closeTo(expectedInset, 0.1));
         expect(title.left, greaterThanOrEqualTo(expectedInset));

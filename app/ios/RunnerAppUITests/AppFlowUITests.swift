@@ -627,15 +627,18 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func spokenAddress(_ raw: String) -> String {
-    let prefixes = ["zregtestsapling1", "ztestsapling1", "texregtest1", "uregtest1", "textest1", "utest1", "tex1", "zs1", "u1"]
-    let prefix = prefixes.first { raw.lowercased().hasPrefix($0) }
-    let offset = prefix?.count ?? 0
-    let chars = Array(raw)
-    var groups = offset == 0 ? [] : [String(chars.prefix(offset))]
-    for start in stride(from: offset, to: chars.count, by: 4) {
+    // Match ScreenCopy.fullAddress without treating the network prefix separately.
+    let chars = Array(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+    var groups: [String] = []
+    for start in stride(from: 0, to: chars.count, by: 4) {
       groups.append(String(chars[start..<min(start + 4, chars.count)]))
     }
     return "Full address, " + groups.joined(separator: " ")
+  }
+
+  private func reviewBlockHeight(_ height: Int) -> String {
+    String(height).replacingOccurrences(
+      of: #"\B(?=(\d{3})+(?!\d))"#, with: ",", options: .regularExpression)
   }
 
   private func semanticAmount(_ value: Int64) -> String {
@@ -1662,7 +1665,7 @@ final class AppFlowUITests: XCTestCase {
     if ProcessInfo.processInfo.environment["VAULT_SIGNING_UI_SAPLING_CYCLE"] == "1" {
       tap(identifier: "vault.action.scan_request")
       allowCameraIfPrompted()
-      waitForScreen(identifier: "vault.screen.review", expectedText: "Move to Ironwood")
+      waitForScreen(identifier: "vault.screen.review", expectedText: "Migration")
       tap(identifier: "vault.review.transaction_details")
       reveal("2 notes · Sapling")
       reveal("Ironwood")
@@ -1893,19 +1896,27 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     waitForScreen(identifier: "vault.screen.review", expectedText: "Sign vote")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    reveal("From \(walletName) · Zcash testnet")
+    reveal("Voting power")
     reveal("Voting power \(semanticAmount(delegated))")
-    reveal("No funds are sent")
-    reveal("Voting round")
-    reveal(try XCTUnwrap(expected["roundName"] as? String))
     let hotkey = try XCTUnwrap(expected["hotkeyAddress"] as? String)
-    reveal(spokenAddress(hotkey).replacingOccurrences(of: "Full address, ", with: "Delegation recipient, "))
+    let hotkeyLabel = spokenAddress(hotkey)
+      .replacingOccurrences(of: "Full address, ", with: "Delegation recipient, ")
+    reveal(hotkeyLabel)
+    reveal("No funds are sent")
+    reveal("Account\n\(walletName)")
+    reveal("Type\nVoting")
+    reveal("Network\nZcash testnet")
+    let roundName = try XCTUnwrap(expected["roundName"] as? String)
+    let snapshotHeight = try XCTUnwrap(expected["snapshotHeight"] as? Int)
+    reveal("Voting round\n\(roundName)")
+    reveal("Snapshot height\n\(reviewBlockHeight(snapshotHeight))")
+    reveal("Round name and snapshot are from Vizor Wallet.")
     recordDesignScreen("\(profile)-review.png")
     reveal(identifier: "vault.review.delegation_details")
     tap(identifier: "vault.review.delegation_details")
     var detailFields = [
+      (label: "Voting power", value: semanticAmount(delegated)),
       (label: "Amount before rounding", value: semanticAmount(raw)),
-      (label: "Snapshot height", value: String(try XCTUnwrap(expected["snapshotHeight"] as? Int))),
     ]
     if members > 1 {
       let amounts = try XCTUnwrap(expected["memberDelegatedAmountsZat"] as? [Int64])
@@ -1914,6 +1925,8 @@ final class AppFlowUITests: XCTestCase {
         detailFields.append((label: "Part \(index + 1) of \(members)", value: semanticAmount(value)))
       }
     }
+    detailFields.append((label: "Voting round", value: roundName))
+    detailFields.append((label: "Snapshot height", value: String(snapshotHeight)))
     func visibleDetailText(_ element: XCUIElement) -> Bool {
       guard element.exists && element.isEnabled && element.isHittable else { return false }
       let frame = element.frame
@@ -1962,6 +1975,8 @@ final class AppFlowUITests: XCTestCase {
         return
       }
     }
+    reveal("Snapshot and round name are from your wallet app.")
+    reveal(hotkeyLabel)
     recordDesignScreen("\(profile)-details.png")
     let backToSummary = element("Back to summary")
     XCTAssertTrue(backToSummary.isHittable)
@@ -1969,6 +1984,8 @@ final class AppFlowUITests: XCTestCase {
     slideToApprove(identifier: "vault.review.approve", expectedLabel: "Slide to delegate")
     enterSelectedWalletPIN(expectedPrompt: 1)
     captureCanonicalSigningRoundResponse(profile: profile, suffix: "signed-response")
+    reveal("Round 1 of 1 · Step 2 of 2")
+    reveal("Screen stays awake. Scan this with Vizor Wallet to finish delegating.")
     tap(identifier: "vault.response.done")
     assertCleanUsableHomeAfterDone()
     waitForLockedHome()
@@ -2671,7 +2688,7 @@ final class AppFlowUITests: XCTestCase {
 
     let own = scenario == "sapling-own-ironwood"
     waitForScreen(identifier: "vault.screen.review",
-                  expectedText: own ? "Move to Ironwood" : "Review payment")
+                  expectedText: own ? "Migration" : "Review payment")
     let request = try XCTUnwrap(JSONSerialization.jsonObject(
       with: Data(contentsOf: root.appendingPathComponent("request.json"))) as? [String: Any])
     let expected = try XCTUnwrap(request["expectedReview"] as? [String: Any])
@@ -6232,6 +6249,18 @@ final class AppFlowUITests: XCTestCase {
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
     if identifier == "vault.screen.review" { attachFirstScanProbe(reviewVisible: false) }
+    if identifier == "vault.screen.review", name.contains("testCanonicalSigningRound") {
+      // These tests restore the fixed public signing corpus. Keep the actual
+      // stalled surface without inferring a scan, policy or accessibility fault.
+      let screenshot = XCTAttachment(screenshot: app.screenshot())
+      screenshot.name = "missing-public-signing-review.png"
+      screenshot.lifetime = .keepAlways
+      add(screenshot)
+      let hierarchy = XCTAttachment(string: app.debugDescription)
+      hierarchy.name = "missing-public-signing-review.txt"
+      hierarchy.lifetime = .keepAlways
+      add(hierarchy)
+    }
     XCTFail("Missing UI identifier: \(identifier)")
   }
   private func showSettingsTopForCapture() {
@@ -6252,7 +6281,7 @@ final class AppFlowUITests: XCTestCase {
     if identifier == "vault.screen.review" { attachFirstScanProbe(reviewVisible: true) }
     let screen = element(identifier: identifier)
     if identifier == "vault.screen.review",
-       ["Review payment", "Review one-time payment", "Sign vote", "Shield funds", "Move to Ironwood"].contains(expectedText) {
+       ["Review payment", "Review one-time payment", "Sign vote", "Shield funds", "Move to Ironwood", "Migration"].contains(expectedText) {
       // Flutter may expose this static heading as a peer of the screen body
       // and give it no native hit point. Check the copy's window and visible
       // frame, then prove that the approval action belongs to the live review.

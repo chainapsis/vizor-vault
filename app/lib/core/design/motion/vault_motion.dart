@@ -242,7 +242,7 @@ class VaultEntryRegion extends StatelessWidget {
 
 /// Keeps Home and Settings mounted like IndexedStack. Only the selected
 /// branch paints, receives input or participates in accessibility.
-class VaultSectionStack extends StatelessWidget {
+class VaultSectionStack extends StatefulWidget {
   const VaultSectionStack({
     super.key,
     required this.index,
@@ -252,18 +252,37 @@ class VaultSectionStack extends StatelessWidget {
   final List<Widget> children;
 
   @override
+  State<VaultSectionStack> createState() => _VaultSectionStackState();
+}
+
+class _VaultSectionStackState extends State<VaultSectionStack> {
+  bool _changedSection = false;
+
+  @override
+  void didUpdateWidget(VaultSectionStack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index) _changedSection = true;
+  }
+
+  @override
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
-      for (final (i, child) in children.indexed)
+      for (final (i, child) in widget.children.indexed)
         Offstage(
           key: ValueKey(i),
-          offstage: i != index,
+          offstage: i != widget.index,
           child: TickerMode(
-            enabled: i == index,
+            enabled: i == widget.index,
             child: ExcludeFocus(
-              excluding: i != index,
-              child: Reveal(enabled: i == index, offset: 0, child: child),
+              excluding: i != widget.index,
+              // A scanner return remounts the shell over the already visible
+              // Home. Only an actual section switch needs an entrance fade.
+              child: Reveal(
+                enabled: _changedSection && i == widget.index,
+                offset: 0,
+                child: child,
+              ),
             ),
           ),
         ),
