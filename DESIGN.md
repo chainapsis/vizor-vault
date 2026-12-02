@@ -667,7 +667,14 @@ small text, and reserve the accent for symbols.
 
 Young Serif Medium is used for brand moments and figures. Use lining numerals
 for monetary values. Task headings and labels use the platform system face.
-Task sheets use continuous corners and retain their existing dismiss semantics.
+Task sheets attach to the bottom edge with 28-point continuous top corners, the
+canvas fill and a 36 × 5 grip. Every sheet has a semibold title at the start
+and a 32-point circular Close at the directional end, inside a 48-point hit
+target. Headers use 32-point top and 16-point side padding, with 16 points
+between the title and body and 24 points below the body. The title reserves
+space for Close and stays visible while the body scrolls. Content keeps clear
+of the bottom safe area, and only the keyboard lifts the sheet. Existing
+dismiss semantics are retained.
 
 ### Product language
 

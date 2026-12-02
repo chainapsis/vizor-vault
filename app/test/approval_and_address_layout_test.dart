@@ -293,11 +293,12 @@ void main() {
               final scrollState = tester.state<ScrollableState>(
                 find.descendant(of: scroll, matching: find.byType(Scrollable)),
               );
+              // The sheet reaches the bottom edge and keeps its content
+              // clear of the system navigation area it still overlaps.
+              final expectedViewportBottom =
+                  size.height - keyboard - math.max(0, navigation - keyboard);
               final expectedBottom =
-                  size.height -
-                  keyboard -
-                  VaultSheetTokens.margin -
-                  VaultSheetTokens.bottom;
+                  expectedViewportBottom - VaultSheetTokens.bottom;
               var segment = 0;
               while (true) {
                 final rect = tester.getRect(scroll);
@@ -311,9 +312,10 @@ void main() {
                   'scrollOffset': scrollState.position.pixels,
                   'scrollMaxExtent': scrollState.position.maxScrollExtent,
                   'contentViewportBottom': rect.bottom,
-                  'expectedContentViewportBottom': expectedBottom,
+                  'expectedContentViewportBottom': expectedViewportBottom,
+                  'expectedContentBottom': expectedBottom,
                 });
-                expect(rect.bottom, closeTo(expectedBottom, 0.01));
+                expect(rect.bottom, closeTo(expectedViewportBottom, 0.01));
                 expect(
                   rect.bottom,
                   lessThanOrEqualTo(

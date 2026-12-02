@@ -1131,7 +1131,7 @@ class _HomeScreenState extends State<HomeScreen> {
           builder: (sheetContext, onClose) {
             routes.attention = ModalRoute.of(sheetContext);
             return VaultSheetContents(
-              title: null,
+              title: 'Vault notice',
               onClose: onClose,
               child: DefaultTextStyle.merge(
                 style: const TextStyle(fontSize: 16, height: 25 / 16),
