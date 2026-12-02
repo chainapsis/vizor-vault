@@ -62,8 +62,8 @@ void main() {
       await tester.tap(find.text('Check again'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byType(HomeStatusContent), findsOneWidget);
-      expect(find.byType(HomeContent), findsNothing);
+      expect(find.byType(HomeContent), findsOneWidget);
+      expect(find.byType(HomeStatusContent), findsNothing);
       pending.complete(service.result);
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
