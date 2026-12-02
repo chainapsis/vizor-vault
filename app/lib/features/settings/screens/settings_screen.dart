@@ -65,12 +65,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<SecurityLogEvent>? _securityEvents;
   ({int epoch, String session})? _securityBinding;
   bool _securityReading = false;
+  bool _securityFailed = false;
 
   Future<void> _loadSecurityLog() async {
     final session = controller.securityLogSession;
     if (session == null) {
       _securityBinding = null;
       _securityEvents = null;
+      _securityFailed = false;
       return;
     }
     final binding = (
@@ -81,8 +83,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (_securityBinding != binding) {
         _securityBinding = binding;
         _securityEvents = null;
+        _securityFailed = false;
       }
       return;
+    }
+    if (_securityBinding != binding) {
+      _securityEvents = null;
+      _securityFailed = false;
     }
     _securityBinding = binding;
     _securityReading = true;
@@ -92,11 +99,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _securityBinding == binding &&
           controller.securityLogSession == session &&
           controller.walletPresentationEpoch == binding.epoch) {
-        setState(() => _securityEvents = events);
+        setState(() {
+          _securityEvents = events;
+          _securityFailed = false;
+        });
       }
     } catch (_) {
-      if (mounted && _securityBinding == binding) {
-        setState(() => _securityEvents = null);
+      if (mounted &&
+          _securityBinding == binding &&
+          controller.securityLogSession == session &&
+          controller.walletPresentationEpoch == binding.epoch) {
+        setState(() {
+          _securityEvents = null;
+          _securityFailed = true;
+        });
       }
     } finally {
       _securityReading = false;
@@ -127,7 +143,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) unawaited(_loadSecurityLog());
     } catch (_) {
       if (mounted && epoch == controller.walletPresentationEpoch) {
-        setState(() => _securityEvents = null);
+        setState(() {
+          _securityEvents = null;
+          _securityFailed = true;
+        });
       }
     }
   }
@@ -420,9 +439,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           _securityBinding?.session ==
                                   controller.securityLogSession &&
                               _securityBinding?.epoch ==
-                                  controller.walletPresentationEpoch &&
-                              _securityEvents != null
-                          ? '${_securityEvents!.length} ${_securityEvents!.length == 1 ? 'event' : 'events'}'
+                                  controller.walletPresentationEpoch
+                          ? _securityFailed
+                                ? ShellCopy.couldnTLoadTapToRetry
+                                : _securityEvents != null
+                                ? '${_securityEvents!.length} ${_securityEvents!.length == 1 ? 'event' : 'events'}'
+                                : null
                           : null,
                       identifier: VaultSemanticIds.settingsSecurityLog,
                       onPressed: controller.canManageWalletSecurity
