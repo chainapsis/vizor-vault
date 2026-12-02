@@ -545,6 +545,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         phase: controller.phase,
         child: RequestRefusalPage(
           presentation: refusalPresentation,
+          designedLayout: hasDesignedRequestRefusal(controller.message),
           detail:
               refusalPresentation.detail ?? _requestStatusMessage(controller),
           close: widget.onExit,

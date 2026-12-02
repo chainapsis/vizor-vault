@@ -2,15 +2,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/screen_copy.dart';
-import '../../../core/design/theme/vault_icons.dart';
-import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/vault_logo.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../settings/screens/offline_update_screen.dart';
 import '../../../core/design/widgets/task_components.dart'
-    show VaultDetailsRow, VaultListRow;
+    show VaultDetailsRow, VaultListRow, VaultInlineDetails;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 enum RefusalAction { lock, settings, update, scanAgain }
@@ -110,10 +111,20 @@ RequestRefusalPresentation? requestRefusalPresentation(
   _ => null,
 };
 
+bool hasDesignedRequestRefusal(ControllerMessage? message) =>
+    switch (message?.code) {
+      ControllerMessageCode.requestAccountMismatch ||
+      ControllerMessageCode.unifiedScanNetworkMismatch ||
+      ControllerMessageCode.unsupportedRequestVersion ||
+      ControllerMessageCode.oneTimeAddressVerificationDisabled => true,
+      _ => false,
+    };
+
 class RequestRefusalPage extends StatelessWidget {
   const RequestRefusalPage({
     super.key,
     required this.presentation,
+    this.designedLayout = false,
     required this.detail,
     required this.close,
     required this.closeIdentifier,
@@ -126,6 +137,7 @@ class RequestRefusalPage extends StatelessWidget {
   });
 
   final RequestRefusalPresentation presentation;
+  final bool designedLayout;
   final String? detail;
   final VoidCallback close;
   final String closeIdentifier;
@@ -138,6 +150,75 @@ class RequestRefusalPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!designedLayout ||
+        context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() !=
+            null) {
+      return _currentBuild(context);
+    }
+    final action = presentation.action;
+    final primary = action == RefusalAction.update
+        ? onUpdate ?? () => _showUpdateGuide(context)
+        : onPrimary;
+    final supportRow = onOpenSupport != null
+        ? VaultListRow(
+            label: ScreenCopy.detailsForSupport,
+            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+            onTap: onOpenSupport,
+          )
+        : support == null
+        ? null
+        : VaultDetailsRow(
+            label: ScreenCopy.detailsForSupport,
+            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+            child: support!,
+          );
+    return ResultScaffold(
+      close: true,
+      closeIdentifier: closeIdentifier,
+      onClose: close,
+      handlesSystemBack: !shellHandlesBack,
+      hero: action == RefusalAction.update
+          ? const VaultLogoMetal(size: 176)
+          : ResultBadge(tone: presentation.tone),
+      wordsDrop: action == RefusalAction.update ? 50 : 0,
+      title: presentation.title,
+      detail: detail ?? '',
+      assurance: ScreenCopy.nothingWasSigned,
+      actions: [
+        ?supportRow,
+        if (action != null && primary != null)
+          VaultButton(
+            label: switch (action) {
+              RefusalAction.lock => ScreenCopy.lockVault,
+              RefusalAction.settings => ScreenCopy.refusalOpenSettings,
+              RefusalAction.update => ScreenCopy.howToUpdate,
+              RefusalAction.scanAgain => ScreenCopy.scanAgain,
+            },
+            identifier: switch (action) {
+              RefusalAction.lock => VaultSemanticIds.settingsLockWallet,
+              RefusalAction.settings => VaultSemanticIds.settingsEntry,
+              RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
+              RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
+            },
+            onPressed: primary,
+          ),
+        if (action == null || primary == null)
+          VaultButton(
+            label: ScreenCopy.backToHome,
+            identifier: homeIdentifier,
+            onPressed: close,
+          )
+        else
+          VaultButton.plain(
+            label: ScreenCopy.backToHome,
+            identifier: homeIdentifier,
+            onPressed: close,
+          ),
+      ],
+    );
+  }
+
+  Widget _currentBuild(BuildContext context) {
     final action = presentation.action;
     final primary = action == RefusalAction.update
         ? onUpdate ?? () => _showUpdateGuide(context)

@@ -2134,11 +2134,11 @@ void main() {
       ),
       (
         "orchard_inflow",
-        "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor.",
+        "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor Wallet.",
       ),
       (
         "sapling_new_funds",
-        "This request would put funds into the older Sapling pool. Start a new request on Vizor.",
+        "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.",
       ),
     ]) {
       final value = rig();

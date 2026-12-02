@@ -717,9 +717,15 @@ class StorageScreen extends StatelessWidget {
     return Scaffold(
       appBar: loading
           ? null
-          : vaultAppBar(context, title: const SizedBox.shrink()),
+          : vaultAppBar(
+              context,
+              leadingWidth: 68,
+              leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
+              title: const SizedBox.shrink(),
+            ),
       body: SafeArea(
         child: VaultPage(
+          horizontalInset: 16,
           child: Builder(
             builder: (context) {
               final content = VaultStatusPanel(
@@ -1081,6 +1087,9 @@ class _HomeScreenState extends State<HomeScreen> {
           reverseTransitionDuration: Duration.zero,
           pageBuilder: (pageContext, _, _) => RequestRefusalPage(
             presentation: refusal,
+            designedLayout: hasDesignedRequestRefusal(
+              attention.controllerMessage,
+            ),
             detail: refusal.detail ?? message,
             close: close,
             closeIdentifier: VaultSemanticIds.actionClose,

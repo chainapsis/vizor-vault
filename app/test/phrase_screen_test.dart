@@ -118,10 +118,7 @@ void main() {
           });
         }
         expect(find.byType(CheckboxListTile), findsNothing);
-        expect(
-          find.byTooltip('Close secret passphrase viewing'),
-          findsOneWidget,
-        );
+        expect(vaultControl(VaultSemanticIds.phraseClose), findsOneWidget);
         final slide = find.byType(SlideToApprove);
         expect(slide.hitTestable(), findsOneWidget);
         expect(phrase.launches, isEmpty);

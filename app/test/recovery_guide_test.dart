@@ -11,7 +11,8 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/vault_components.dart'
+    show VaultSurface;
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
@@ -125,6 +126,12 @@ void main() {
             );
             await tester.pumpAndSettle();
             expect(tester.takeException(), isNull);
+            if (surface.endsWith('guide')) {
+              expect(
+                tester.widget<AppBar>(find.byType(AppBar)).leadingWidth,
+                68,
+              );
+            }
             expect(find.text('Check again'), findsNothing);
             if (surface != 'security-guide') {
               expect(

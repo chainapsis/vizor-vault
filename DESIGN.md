@@ -691,5 +691,44 @@ The actual hidden-vault mismatch retains its 16/22 medium message and 34-point
 reserve. Other native input, composition, limit and finishing statuses retain
 their existing row metrics. The exact-space warning keeps its existing native
 label treatment; exact comparison alone does not supply a designed warning.
-Full-scaled result/removal titles and factual rows reflow and scroll; they do
-not reduce system text scale or break fitting prose words into narrow fragments.
+Designed result titles and factual rows reflow and scroll at full system scale.
+Native-only status and removal titles retain the existing VaultStatusTitle
+scale cap of 1.5; their body copy retains the system scaler.
+
+### Blocking results and recovery guidance
+
+The four designed refusals (other vault, verified network mismatch, unsupported
+version and disabled one-time address verification) use ResultScaffold: source hero24 below the bar, independent
+centered title30/36 and lead20/26 medium detail with20pt between, then plain green
+18/24 semibold assurance with26pt shield and36pt clearance above actions. Measure
+full-scaled words; scale only artwork into remaining room, or stack and scroll
+all body content. Update uses logo176 and wordsDrop50. Optional navigation context
+stays in the bar. Only a confirmed pre-approval refusal receives Nothing was signed.
+A signed/uncertain response, storage fault or phrase failure never inherits it.
+
+Support rows on the designed refusals belong to the measured Dock before the
+corrective actions. Other refusals and inline diagnostic variants retain the
+existing StepScaffold, padded hero and unsigned-note pill. An unverified network
+does not establish the designed network-mismatch state. Preserve typed causes,
+support sanitization, corrective actions and route/lifecycle ownership.
+
+Native-only storage, recovery guidance, phrase consent, capacity and confirmed
+removal keep their existing presentation, 16-point page gutter and 68-point
+navigation slots. Capacity keeps its title/body and Done callback without an
+invented result badge. Removal keeps its no-action close/reopen terminal.
+VaultStatusBlock retains its status title, 10-point body gap and 16/24 secondary
+body; VaultStatusPanel limits the status block to 310 points and uses VaultSurface
+for support. Active loading keeps its original delay and owner.
+
+Offline update retains its owned page route with icon→16→source→4→title2→6→callout
+summary→22→grouped steps and pinned Done. Number circles are30pt minimum with
+headline16 numbers, allowed to grow. Recovery guidance retains its existing
+VaultSurface groups, numbered title-only steps, details disclosure, distinct
+fault/exposure instructions, diagnostics, guarded danger, Back action and
+conditional storage return.
+
+Bind product names only when the complete name fits the text's available line.
+At enlarged title sizes, allow a break between Vizor and Vault/Wallet rather
+than inside a fitting word. Keep the actual system scaler. An individual word
+wider than the entire page still uses normal wrapping; no fitting promise or
+font reduction applies to a physically unfit word.

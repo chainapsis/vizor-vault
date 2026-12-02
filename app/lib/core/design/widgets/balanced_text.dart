@@ -180,7 +180,12 @@ class _BalancedState extends State<_Balanced> {
 
     var bound = data;
     for (final name in BalancedText._names) {
-      bound = bound.replaceAll(name, name.replaceAll(' ', '\u00A0'));
+      // Keep a fitting name together; otherwise break between its words,
+      // rather than inside a word at an enlarged system text size.
+      if (bound.contains(name) &&
+          _measure(name, double.infinity).width <= maxWidth) {
+        bound = bound.replaceAll(name, name.replaceAll(' ', '\u00A0'));
+      }
     }
     // A separating dot stays with what comes before it: it may end a line,
     // never start one.

@@ -10,6 +10,47 @@ import 'support/design_capture.dart' show loadCaptureFonts;
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets('an enlarged product name breaks between complete words', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(2)),
+            child: Scaffold(
+              body: SizedBox(
+                width: 272,
+                child: BalancedText(
+                  'Update Vizor Vault to read this request',
+                  style: context.type.title,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.byType(RichText).first,
+    );
+    final text = paragraph.text.toPlainText();
+    expect(paragraph.textScaler.scale(30), 60);
+    for (final word in ['Vizor', 'Vault']) {
+      final start = text.indexOf(word);
+      expect(
+        paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: start, extentOffset: start + word.length),
+        ),
+        hasLength(1),
+        reason: word,
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
   for (final status in [false, true]) {
     testWidgets(
       'large ${status ? 'status facts' : 'balanced title'} keep whole words',

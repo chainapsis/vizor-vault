@@ -9,8 +9,8 @@ import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     show BackChevron;
-import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/core/design/widgets/balanced_text.dart';
+import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/wallet/screens/retirement_screen.dart';
@@ -236,18 +236,15 @@ void main() {
           find.descendant(of: find.byType(AppBar), matching: find.byType(Text)),
           findsNothing,
         );
-        if (retirement) {
-          expect(
-            find.byWidgetPredicate(
-              (widget) =>
-                  widget is BalancedText &&
-                  widget.data == ScreenCopy.removeThisWallet,
-            ),
-            findsOneWidget,
-          );
-        } else {
-          expect(find.byType(VaultStatusTitle), findsOneWidget);
-        }
+        final title = retirement
+            ? ScreenCopy.removeThisWallet
+            : 'Protected storage is missing';
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is BalancedText && widget.data == title,
+          ),
+          findsOneWidget,
+        );
         if (retirement) {
           expect(vaultControl(VaultSemanticIds.retirementKeep), findsOneWidget);
           await tester.tap(vaultControl(VaultSemanticIds.retirementKeep));

@@ -810,10 +810,10 @@ abstract final class ScreenCopy {
   static const requestClosed = 'Request closed';
   static const requestUnavailable = 'Request unavailable';
   static const nothingWasSigned = 'Nothing was signed.';
-  static const otherWalletRefusal = 'This request is for another wallet';
+  static const otherWalletRefusal = 'This request is for another vault';
   static const otherWalletRefusalDetail =
-      "Lock Vault and enter that wallet’s PIN or password, then scan again.";
-  static const lockVault = 'Lock Vault';
+      "Lock Vizor Vault and unlock with that vault's PIN or password, then scan again.";
+  static const lockVault = 'Lock Vizor Vault';
   static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';
   static const updateRequestRefusal = 'Update Vizor Vault to read this request';

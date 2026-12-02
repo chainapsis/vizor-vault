@@ -22,14 +22,14 @@ void main() {
         VaultProblemKind.inconsistent,
         inspectionCode: VaultInspectionCode.iosMarkerMissing,
       );
-      expect(problem.title, 'Wallet data from a previous installation remains');
+      expect(problem.title, 'Vault data from a previous installation remains');
       expect(
         problem.description,
         contains('If you have your secret passphrase'),
       );
       expect(
         problem.description,
-        contains('remove the wallet from this phone and start again'),
+        contains('remove the vault from this phone and start again'),
       );
       expect(problem.canInspect, isTrue);
     },
@@ -40,7 +40,7 @@ void main() {
       VaultProblemKind.inconsistent,
       inspectionCode: VaultInspectionCode.iosPolicyMismatch,
     );
-    expect(problem.title, 'Wallet records do not match');
+    expect(problem.title, 'Vault records do not match');
     expect(problem.description, isNot(contains('previous installation')));
   });
 
@@ -93,7 +93,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        find.text('Wallet data from a previous installation remains'),
+        find.text('Vault data from a previous installation remains'),
         findsOneWidget,
       );
       expect(find.text('Remove vault from this phone'), findsNothing);
