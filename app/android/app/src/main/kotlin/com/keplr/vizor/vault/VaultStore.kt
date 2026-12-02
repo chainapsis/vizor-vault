@@ -184,15 +184,6 @@ internal data class VaultTemporaryAttributes(
 internal data class VaultTemporaryIdentity(val device: Long, val inode: Long)
 internal data class VaultTemporaryInspection(val bytes: ByteArray, val identity: VaultTemporaryIdentity)
 
-internal fun validateVaultTemporaryAttributes(
-    attributes: VaultTemporaryAttributes,
-    expectedSize: Int,
-    currentUid: Int,
-) {
-    validateVaultTemporaryAttributesAtMost(attributes, expectedSize, currentUid)
-    if (attributes.size != expectedSize.toLong()) throw VaultFailure(VaultFailureCode.STORAGE)
-}
-
 internal fun validateVaultTemporaryAttributesAtMost(
     attributes: VaultTemporaryAttributes,
     maximumSize: Int,

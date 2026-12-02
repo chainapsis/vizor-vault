@@ -1743,7 +1743,7 @@ class VaultStoreTest {
 
     @Test fun deterministicTemporaryRequiresPrivateSingleLinkCurrentOwnerAndExactSize() {
         val valid = VaultTemporaryAttributes(true, VaultEnvelope.BYTES.toLong(), 501, 1, 0x180)
-        validateVaultTemporaryAttributes(valid, VaultEnvelope.BYTES, 501)
+        validateVaultTemporaryAttributesAtMost(valid, VaultEnvelope.BYTES, 501)
         validateVaultTemporaryAttributesAtMost(valid.copy(size = 0), VaultEnvelope.BYTES, 501)
         fails(VaultFailureCode.STORAGE) {
             validateVaultTemporaryAttributesAtMost(
@@ -1754,7 +1754,7 @@ class VaultStoreTest {
             valid.copy(regular = false), valid.copy(size = VaultEnvelope.BYTES + 1L),
             valid.copy(uid = 502), valid.copy(links = 2), valid.copy(mode = 0x184),
         )) fails(VaultFailureCode.STORAGE) {
-            validateVaultTemporaryAttributes(unsafe, VaultEnvelope.BYTES, 501)
+            validateVaultTemporaryAttributesAtMost(unsafe, VaultEnvelope.BYTES, 501)
         }
 
         val directory = temporary.newFolder().toPath()
