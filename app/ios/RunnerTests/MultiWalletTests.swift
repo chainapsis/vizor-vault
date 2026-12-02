@@ -1220,6 +1220,95 @@ final class MultiWalletTests: XCTestCase {
                    "Public base account")
   }
 
+  func testNativeTokenAllocationErasesWhenItsLastDataAliasEnds() {
+    let storage = IOSWalletBytes(count: 32)
+    for index in 0..<storage.count { storage.pointer[index] = 0x42 }
+    autoreleasepool {
+      var first: Data? = IOSWalletReply.testOwnedTokenData(storage)
+      var second = first
+      first!.withUnsafeBytes {
+        XCTAssertEqual($0.baseAddress, UnsafeRawPointer(storage.pointer))
+        XCTAssertTrue($0.allSatisfy { $0 == 0x42 })
+      }
+      first = nil
+      XCTAssertTrue(storage.withBytes { $0.allSatisfy { $0 == 0x42 } },
+                    "A live consumer must keep the original token available")
+      second!.withUnsafeBytes {
+        XCTAssertEqual($0.baseAddress, UnsafeRawPointer(storage.pointer))
+      }
+      second = nil
+    }
+    // The test retains the native owner, so the observed allocation is live.
+    XCTAssertTrue(storage.withBytes { $0.allSatisfy { $0 == 0 } })
+  }
+
+  func testNativeTokenZeroingCopyDoesNotEraseAnotherLiveConsumer() {
+    let storage = IOSWalletBytes(count: 32)
+    for index in 0..<storage.count { storage.pointer[index] = 0x24 }
+    autoreleasepool {
+      var consumer: Data? = IOSWalletReply.testOwnedTokenData(storage)
+      var zeroingCopy = consumer!
+      zeroingCopy.resetBytes(in: zeroingCopy.startIndex..<zeroingCopy.endIndex)
+      XCTAssertTrue(zeroingCopy.allSatisfy { $0 == 0 })
+      XCTAssertTrue(consumer!.allSatisfy { $0 == 0x24 })
+      XCTAssertTrue(storage.withBytes { $0.allSatisfy { $0 == 0x24 } })
+      consumer = nil
+    }
+    XCTAssertTrue(storage.withBytes { $0.allSatisfy { $0 == 0 } })
+  }
+
+  func testSelectedGrantReleaseErasesTheOriginalBufferOnSuccessAndError() throws {
+    for fails in [false, true] {
+      let cleanup = IOSSelectedWalletAuthorizationPresenter.GrantCleanup()
+      let flowResult = cleanup.retainGrant(from: IOSWalletAttemptResult(
+        outcome: .ok, delayMilliseconds: 42,
+        continuation: Data(repeating: 0x42, count: 32),
+        biometricEnrollmentRetired: true))
+      XCTAssertTrue(flowResult.continuation.isEmpty,
+                    "The retained flow result must not alias the grant during cleanup")
+      XCTAssertEqual(flowResult.delayMilliseconds, 42)
+      XCTAssertTrue(flowResult.biometricEnrollmentRetired)
+      var releaseAddress: UInt = 0
+      var releaseCalls = 0
+      var erased = false
+      cleanup.afterEraseForTesting = { bytes in
+        XCTAssertEqual(bytes.count, 32)
+        XCTAssertTrue(bytes.allSatisfy { $0 == 0 })
+        bytes.withUnsafeBytes {
+          XCTAssertEqual(UInt(bitPattern: $0.baseAddress!), releaseAddress,
+                         "Cleanup must overwrite the original allocation, not a COW copy")
+        }
+        erased = true
+      }
+      let release = {
+        try cleanup.release { bytes in
+          releaseCalls += 1
+          XCTAssertEqual(bytes, Data(repeating: 0x42, count: 32))
+          bytes.withUnsafeBytes { releaseAddress = UInt(bitPattern: $0.baseAddress!) }
+          if fails { throw IOSVaultFailure.storage }
+        }
+      }
+      if fails { XCTAssertThrowsError(try release()) }
+      else { try release() }
+      XCTAssertTrue(erased)
+      XCTAssertEqual(releaseCalls, 1)
+      XCTAssertTrue(cleanup.transfer().isEmpty)
+      try cleanup.release { _ in XCTFail("The grant can be released only once") }
+    }
+  }
+
+  func testSelectedGrantSuccessTransfersOwnershipWithoutErasingTheConsumerCopy() throws {
+    let cleanup = IOSSelectedWalletAuthorizationPresenter.GrantCleanup()
+    let flowResult = cleanup.retainGrant(from: IOSWalletAttemptResult(
+      outcome: .ok, delayMilliseconds: 0, continuation: Data(repeating: 0x24, count: 32)))
+    XCTAssertTrue(flowResult.continuation.isEmpty)
+    var grant = cleanup.transfer()
+    defer { grant.resetBytes(in: grant.startIndex..<grant.endIndex) }
+    XCTAssertEqual(grant, Data(repeating: 0x24, count: 32))
+    XCTAssertTrue(cleanup.transfer().isEmpty)
+    try cleanup.release { _ in XCTFail("Transferred ownership must not be released again") }
+  }
+
   func testPINAttemptCancellationBeforeEntryNeverStartsWorker() {
     let delivered = expectation(description: "cancelled result")
     let drained = expectation(description: "cleanup drained")

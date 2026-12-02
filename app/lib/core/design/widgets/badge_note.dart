@@ -17,10 +17,12 @@ class BadgeNote extends StatelessWidget {
     required this.text,
     this.color,
     this.mark,
+    this.balanceText = true,
   }) : assert(icon != null || mark != null);
 
   final IconData? icon;
   final Widget? mark;
+  final bool balanceText;
   final String text;
 
   /// The symbol's colour; the brand accent unless set.
@@ -31,6 +33,10 @@ class BadgeNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final textStyle = context.type.callout.copyWith(
+      fontWeight: FontWeight.w600,
+      color: c.inkSecondary,
+    );
     return Padding(
       padding: const EdgeInsets.only(top: _badge / 2),
       child: Stack(
@@ -49,14 +55,13 @@ class BadgeNote extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(22, 22, 22, 16),
               child: SizedBox(
                 width: double.infinity,
-                child: BalancedText(
-                  text,
-                  textAlign: TextAlign.center,
-                  style: context.type.callout.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: c.inkSecondary,
-                  ),
-                ),
+                child: balanceText
+                    ? BalancedText(
+                        text,
+                        textAlign: TextAlign.center,
+                        style: textStyle,
+                      )
+                    : Text(text, textAlign: TextAlign.center, style: textStyle),
               ),
             ),
           ),

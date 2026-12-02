@@ -22,6 +22,12 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show AddressBlock;
+import 'package:vizor_vault/features/signing/review/current_review_parts.dart'
+    show CurrentAddressBlock;
+import 'package:vizor_vault/features/signing/review/review_presentation.dart'
+    show reviewAddressGroups;
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -549,6 +555,16 @@ void main() {
             tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
             ResultTone.warn,
           );
+          expect(
+            tester.widget<ResultBadge>(find.byType(ResultBadge)).size,
+            scale == 2 ? 44 : 68,
+          );
+          expect(find.byType(CurrentAddressBlock), findsOneWidget);
+          expect(find.byType(AddressBlock), findsNothing);
+          expect(
+            tester.widget<VaultPage>(find.byType(VaultPage)).horizontalInset,
+            16,
+          );
           expect(bodyParagraph.textScaler.scale(1), scale);
           expect(titleParagraph.textScaler.scale(1), scale);
           expect(titleParagraph.text.style!.fontSize, greaterThanOrEqualTo(16));
@@ -636,6 +652,8 @@ void main() {
       final badge = tester.widget<ResultBadge>(find.byType(ResultBadge));
       expect(badge.tone, ResultTone.danger);
       expect(badge.size, 72);
+      expect(find.byType(CurrentAddressBlock), findsNothing);
+      expect(find.byType(AddressBlock), findsOneWidget);
       expect(find.text(ScreenCopy.addressNotConfirmed), findsNothing);
       await controller.close();
       await tester.pumpWidget(const SizedBox.shrink());
@@ -828,10 +846,7 @@ void main() {
         ScreenCopy.fullAddress(address),
         reason: 'Spoken grouping follows the complete visible address.',
       );
-      expect(
-        spoken,
-        contains(VaultChunkedValue.groups(address).take(2).join(' ')),
-      );
+      expect(spoken, contains(reviewAddressGroups(address).take(2).join(' ')));
       final verification = controller.verification;
       await tester.scrollUntilVisible(
         find.text(ScreenCopy.addressCheckConfirms),

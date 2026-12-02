@@ -37,6 +37,7 @@ internal abstract class NativeSecretWordCell(
     private val readOnlyPhrase: Boolean = false,
     private val enteredReview: Boolean = false,
     private val restoreCard: Boolean = false,
+    private val alignsNumberToWord: Boolean = false,
 ) : View(context) {
     private val usesFoundationType = readOnlyPhrase
     private val wordPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -134,8 +135,10 @@ internal abstract class NativeSecretWordCell(
         numberPaint.color = if (enteredReview && isActivated) { if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.accentInk else VaultFoundationTokens.Light.accent } else numberInk
         numberPaint.textAlign = if (inPhraseCard) Paint.Align.RIGHT else Paint.Align.LEFT
         val numberX = if (inPhraseCard) wordX - dp(10) else sideInset.toFloat()
-        val numberBaseline = maxOf(dp(8).toFloat(), (height - numberPaint.fontSpacing) / 2) - numberPaint.fontMetrics.ascent
-        canvas.drawText((position + 1).toString(), numberX, numberBaseline, numberPaint)
+        val numberBaseline = if (alignsNumberToWord) baseline else
+            maxOf(dp(8).toFloat(), (height - numberPaint.fontSpacing) / 2) - numberPaint.fontMetrics.ascent
+        val ordinal = (position + 1).toString().let { if (alignsNumberToWord) it.padStart(2, '0') else it }
+        canvas.drawText(ordinal, numberX, numberBaseline, numberPaint)
         wordPaint.color = wordInk
         val masked = revealFraction < 0.5f
         wordPaint.alpha = (kotlin.math.abs(2 * revealFraction - 1) * (if (masked) 0.4f else 1f) * 255).toInt()
@@ -321,7 +324,7 @@ internal class NativeSeedPhraseCard(
 }
 
 internal class NativeSeedPhraseIntroduction(context: Context, setup: Boolean = false) : LinearLayout(context) {
-    val title = NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f)
+    val title = NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = false)
 
     init {
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -337,7 +340,7 @@ internal class NativeSeedPhraseIntroduction(context: Context, setup: Boolean = f
             isAccessibilityHeading = true
             isSaveEnabled = false
         }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        val detail = NativeVizorText(context, VaultFoundationTokens.body)
+        val detail = NativeVizorText(context, VaultFoundationTokens.body, trackingScalesWithText = false)
         addView(detail.apply {
             text = resources.getString(if (setup) R.string.native_recovery_setup_phrase_paper
                 else R.string.native_recovery_write_paper)

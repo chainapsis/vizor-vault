@@ -130,6 +130,14 @@ internal class AndroidRecoveryOverlay(
     private var setupRetryAction: (() -> Boolean)? = null
     private var setupRetryReason: VaultFailureCode? = null
     private var restoreError = false
+    private val usesNativeResultLayout: Boolean
+        get() {
+            if (setupRetryReason != null) return true
+            val current = recoverySession ?: return false
+            return current.phase == AndroidRecoverySession.Phase.COMMITTING ||
+                (current.phase == AndroidRecoverySession.Phase.CONFIRMING && current.quizVerified && !quizBusy) ||
+                (current.phase == AndroidRecoverySession.Phase.ENTERING && restoreError)
+        }
     private var imeVisible = false
     private var revealHeading: TextView? = null
     private var revealPage = 0
@@ -288,7 +296,7 @@ internal class AndroidRecoveryOverlay(
         }
         column.addView(NativeSeedPhraseCard(activity, null, cells,
             readOnlyPhrase = true), rowParams(8))
-        column.addView(NativeDashedNotice(context), rowParams(16))
+        column.addView(NativeDashedNotice(context, trackingScalesWithText = false), rowParams(16))
         val actionId = if (revealed) R.id.vault_native_recovery_primary else R.id.vault_native_recovery_show_words
         val label = if (revealed) R.string.native_recovery_write_done else R.string.native_recovery_setup_show_words
         pinPrimary(button(resources.getString(label), true) {
@@ -310,14 +318,14 @@ internal class AndroidRecoveryOverlay(
     private fun renderQuiz() {
         val index = session.quizIndex ?: return
         mountBackupProgressBar(NativeSetupProgress.backupFraction(index))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = usesNativeResultLayout).apply {
             text = resources.nativeFormat(R.string.native_recovery_quiz_select, index + 1)
             gravity = Gravity.CENTER
             isSaveEnabled = false
             isAccessibilityHeading = true
             setTextColor(heading)
         }, rowParams(16))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.body, trackingScalesWithText = usesNativeResultLayout).apply {
             text = resources.getString(R.string.native_recovery_quiz_instructions)
             gravity = Gravity.CENTER
             isSaveEnabled = false
@@ -359,7 +367,7 @@ internal class AndroidRecoveryOverlay(
             }
             column.addView(choice, rowParams(if (position == 0) 44 else 8))
         }
-        val tries = NativeVizorText(context, VaultFoundationTokens.headline).apply {
+        val tries = NativeVizorText(context, VaultFoundationTokens.headline, trackingScalesWithText = usesNativeResultLayout).apply {
             tag = "quiz-tries"
             text = if (session.quizTriesLeft == 1)
                 resources.getString(R.string.native_recovery_quiz_one_try)
@@ -558,12 +566,12 @@ internal class AndroidRecoveryOverlay(
         }
         gripRegion.addView(grip, LayoutParams(dp(32), dp(4), Gravity.CENTER))
         panel.addView(gripRegion, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
-        val title = NativeVizorText(context, VaultFoundationTokens.title2).apply {
+        val title = NativeVizorText(context, VaultFoundationTokens.title2, trackingScalesWithText = false).apply {
             setText(R.string.native_recovery_entered_words); setTextColor(heading); gravity = Gravity.CENTER
             isAccessibilityHeading = true; isSaveEnabled = false
         }
         panel.addView(title, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        panel.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
+        panel.addView(NativeVizorText(context, VaultFoundationTokens.callout, trackingScalesWithText = false).apply {
             text = resources.nativeFormat(R.string.native_recovery_entered_count, session.selectedCount)
             setTextColor(secondary); gravity = Gravity.CENTER; isSaveEnabled = false
         }, rowParams(4).apply { bottomMargin = dp(8) })
@@ -794,7 +802,7 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun addRestoreHeader() {
-        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = usesNativeResultLayout).apply {
             id = R.id.vault_native_recovery_title
             setText(R.string.native_recovery_restore_phrase_title)
             setTextColor(heading)
@@ -802,10 +810,11 @@ internal class AndroidRecoveryOverlay(
             isAccessibilityHeading = true
             isSaveEnabled = false
         }, rowParams(16).apply {
-            width = minOf(dp(300), resources.displayMetrics.widthPixels - dp(48))
+            width = if (usesNativeResultLayout) minOf(dp(256), resources.displayMetrics.widthPixels - dp(32))
+                else minOf(dp(300), resources.displayMetrics.widthPixels - dp(48))
             gravity = Gravity.CENTER_HORIZONTAL
         })
-        column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.body, trackingScalesWithText = usesNativeResultLayout).apply {
             setText(R.string.native_recovery_restore_phrase_instruction)
             setTextColor(body)
             gravity = Gravity.CENTER
@@ -819,9 +828,9 @@ internal class AndroidRecoveryOverlay(
         val message = resources.getString(status)
         restoreProgress?.update(1f, message)
         column.addView(WordView(23), rowParams(20))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.callout, trackingScalesWithText = usesNativeResultLayout).apply {
             text = message
-            setTextColor(if (restoreError) errorInk else body)
+            setTextColor(if (restoreError) style.error else body)
             gravity = Gravity.CENTER
             isSaveEnabled = false
             accessibilityLiveRegion = if (restoreError) ACCESSIBILITY_LIVE_REGION_ASSERTIVE
@@ -1308,7 +1317,8 @@ internal class AndroidRecoveryOverlay(
         column.removeAllViews()
         enteredAccessibilityToRestore.forEach { (view, state) -> view.importantForAccessibility = state }
         backupStatusPresentation = false
-        column.setPadding(dp(24), dp(20), dp(24), dp(24))
+        if (usesNativeResultLayout) column.setPadding(dp(16), dp(20), dp(16), dp(32))
+        else column.setPadding(dp(24), dp(20), dp(24), dp(24))
         column.gravity = Gravity.TOP
         (column.layoutParams as LayoutParams).height = LayoutParams.WRAP_CONTENT
         restoreProgress = null
@@ -1403,7 +1413,7 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun addTaskHeading(value: String, bodyTitle: Boolean = false): TextView {
-        val label = if (bodyTitle) NativeVizorTitle(context, 28f).apply {
+        val label = if (bodyTitle) NativeVizorTitle(context, 28f, trackingScalesWithText = usesNativeResultLayout).apply {
             text = value; typeface = style.title; setTextColor(heading)
             isSaveEnabled = false; isAccessibilityHeading = true; gravity = Gravity.START
             setPadding(dp(4), 0, dp(4), 0)
@@ -1453,12 +1463,13 @@ internal class AndroidRecoveryOverlay(
         return progress
     }
 
-    private fun dockBottomMargin() = if (imeVisible) dp(16) else maxOf(dp(16) - safeBottom, 0)
+    private fun dockBottomMargin() = if (usesNativeResultLayout || imeVisible) dp(16) else maxOf(dp(16) - safeBottom, 0)
 
     private fun pinPrimary(control: Button) {
         primary = control
         addView(control, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-            setMargins(dp(24), dp(16), dp(24), dockBottomMargin())
+            val side = dp(if (usesNativeResultLayout) 16 else 24)
+            setMargins(side, dp(16), side, dockBottomMargin())
         })
         control.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
     }
@@ -1467,8 +1478,9 @@ internal class AndroidRecoveryOverlay(
         title: String, message: String?, glyph: NativeVizorGlyph, ink: Int,
         backupPresentation: Boolean = false, backupProgress: Float? = null,
     ) {
-        backupStatusPresentation = backupPresentation
-        if (backupPresentation) column.setPadding(dp(24), 0, dp(24), 0)
+        val separatesBadgeFromText = backupPresentation && !usesNativeResultLayout
+        backupStatusPresentation = separatesBadgeFromText
+        if (separatesBadgeFromText) column.setPadding(dp(24), 0, dp(24), 0)
         if (backupProgress != null) mountBackupProgressBar(backupProgress) else mountHeader(null)
         column.gravity = Gravity.CENTER
         (column.layoutParams as LayoutParams).height = LayoutParams.MATCH_PARENT
@@ -1486,26 +1498,28 @@ internal class AndroidRecoveryOverlay(
         column.addView(badge,
             LinearLayout.LayoutParams(dp(badgeSize), dp(badgeSize)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         val headingView = if (backupPresentation) {
-            NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f)
+            NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = usesNativeResultLayout)
         } else {
-            NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS).apply { typeface = style.title }
+            NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS, trackingScalesWithText = usesNativeResultLayout).apply { typeface = style.title }
         }
         column.addView(headingView.apply {
             text = title; setTextColor(heading); gravity = Gravity.CENTER
-            if (backupPresentation) (this as NativeVizorText).balancePublicCopy()
+            if (separatesBadgeFromText) (this as NativeVizorText).balancePublicCopy()
             isAccessibilityHeading = true; isSaveEnabled = false
             id = R.id.vault_native_recovery_title
         }, rowParams(20))
         message?.let {
-            val detail = if (backupPresentation) NativeVizorText(context, 20f, 26f).apply {
+            val detail = if (separatesBadgeFromText) NativeVizorText(context, 20f, 26f).apply {
                 text = it; typeface = VaultFoundationTokens.word.typeface(); setLogicalTracking(-0.3f)
                 setTextColor(heading); isSaveEnabled = false; balancePublicCopy()
+            } else if (backupPresentation) NativeVizorText(context, VaultFoundationTokens.body).apply {
+                text = it; setTextColor(secondary); isSaveEnabled = false
             } else text(it, 16f, regular, body, 0)
             column.addView(detail.apply {
                 gravity = Gravity.CENTER; accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             }, rowParams(12))
         }
-        if (backupPresentation) {
+        if (separatesBadgeFromText) {
             val words = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
             column.removeView(badge)
             column.removeView(headingView)
@@ -1553,7 +1567,7 @@ internal class AndroidRecoveryOverlay(
     ) :
         NativeSecretWordCell(activity, position, if (inPhraseCard) medium else style.mono, base,
             if (inPhraseCard) style.phraseWord else heading, if (inPhraseCard) style.phraseNumber else secondary,
-            inPhraseCard, readOnlyPhrase, enteredReview, restoreCard) {
+            inPhraseCard, readOnlyPhrase, enteredReview, restoreCard, alignsNumberToWord = usesNativeResultLayout) {
         override fun word(): String? = runCatching { session.wordIndex(position) }.getOrNull()?.let { session.dictionary[it] }
         override fun wordLabel(): String = resources.nativeFormat(
             R.string.native_recovery_word_number,
@@ -1571,7 +1585,7 @@ internal class AndroidRecoveryOverlay(
         setTextIsSelectable(false)
     }
 
-    private fun heading(value: String) = NativeVizorTitle(context, 24f).apply {
+    private fun heading(value: String) = NativeVizorTitle(context, 24f, trackingScalesWithText = usesNativeResultLayout).apply {
         text = value
         typeface = style.title
         setTextColor(heading)
@@ -1582,15 +1596,16 @@ internal class AndroidRecoveryOverlay(
 
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(context).apply {
         text = label
-        textSize = 17f
-        typeface = if (filled) VaultFoundationTokens.headline.typeface() else VaultFoundationTokens.word.typeface()
-        letterSpacing = nativeLogicalTracking(context, if (filled) -0.41f else -0.2f, textSize)
+        textSize = if (usesNativeResultLayout) 16f else 17f
+        typeface = if (usesNativeResultLayout) medium
+            else if (filled) VaultFoundationTokens.headline.typeface() else VaultFoundationTokens.word.typeface()
+        if (!usesNativeResultLayout) letterSpacing = nativeLogicalTracking(context, if (filled) -0.41f else -0.2f, textSize)
         isAllCaps = false
         if (filled) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(heading)
         backgroundTintList = null
         background = if (filled) nativeVizorPrimaryBackground(context) else nativeRecoveryControl(ground, heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
         stateListAnimator = null; elevation = 0f; translationZ = 0f
-        minHeight = dp(if (filled) 54 else 48)
+        minHeight = dp(if (filled) { if (usesNativeResultLayout) 56 else 54 } else 48)
         minimumWidth = 0
         gravity = Gravity.CENTER
         setPadding(dp(12), dp(12), dp(12), dp(12))

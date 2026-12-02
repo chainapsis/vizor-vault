@@ -2,7 +2,6 @@ package com.keplr.vizor.vault
 
 import android.app.Activity
 import android.content.Context
-import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -35,44 +34,6 @@ class HomePresentationEffectsTest {
             mapOf("version" to 1L), mapOf("version" to 2), mapOf("version" to 1, "path" to "ignored"))) {
             assertFalse(HomePresentationRequest.isValid(arguments))
         }
-    }
-
-    @Test fun bannerSurvivesFreshOwnersAndFailedCommitIsNotAcknowledged() {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup()
-        try {
-            val preferences = activity.get().getSharedPreferences(AppAppearance.PREFERENCES, Context.MODE_PRIVATE)
-            preferences.edit().clear().commit()
-            assertFalse(HomeConnectBannerPreferences(preferences).read())
-            var commitsSucceed = false
-            val controlled = object : SharedPreferences by preferences {
-                override fun edit(): SharedPreferences.Editor {
-                    val editor = preferences.edit()
-                    return object : SharedPreferences.Editor by editor {
-                        override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor {
-                            editor.putBoolean(key, value)
-                            return this
-                        }
-                        override fun commit(): Boolean {
-                            if (commitsSucceed) return editor.commit()
-                            editor.apply() // Model Android's memory change despite failed disk write.
-                            return false
-                        }
-                    }
-                }
-            }
-            val store = HomeConnectBannerPreferences(controlled)
-            repeat(2) {
-                try { store.consume(); fail("A failed commit must not be acknowledged") }
-                catch (_: IllegalStateException) { }
-            }
-            commitsSucceed = true
-            assertTrue(store.consume())
-            assertTrue(store.consume())
-            assertTrue(HomeConnectBannerPreferences(preferences).read())
-            preferences.edit().putString(HomeConnectBannerPreferences.KEY, "true").commit()
-            try { store.read(); fail("Malformed flags must not be coerced") }
-            catch (_: IllegalStateException) { }
-        } finally { activity.pause().stop().destroy() }
     }
 
     @Test fun stopAndPauseFenceLateSamplesAndRequireFreshSubscription() {

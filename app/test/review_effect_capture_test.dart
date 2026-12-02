@@ -134,7 +134,9 @@ void main() {
           expect(find.text(title), findsOneWidget);
           expect(
             tester
-                .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
+                .widget<CurrentReviewActionAmount>(
+                  find.byType(CurrentReviewActionAmount),
+                )
                 .amountZat,
             amount,
           );

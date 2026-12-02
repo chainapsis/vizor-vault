@@ -73,7 +73,7 @@ void main() {
       }
       expect(
         find.byWidgetPredicate(
-          (w) => w is ReviewActionAmount && w.amountZat == 1980000,
+          (w) => w is CurrentReviewActionAmount && w.amountZat == 1980000,
         ),
         findsOneWidget,
       );

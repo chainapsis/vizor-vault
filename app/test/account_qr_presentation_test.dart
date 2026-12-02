@@ -202,6 +202,13 @@ void main() {
       await tester.pumpWidget(_host(rig));
       await _pump(tester);
 
+      expect(rig.app.hasTimedAccountDisplay, timed);
+      final heading = tester.getRect(find.text(ScreenCopy.vaultQrCode));
+      final initialPlate = tester.getRect(
+        find.byKey(const ValueKey('qr-plate-square')),
+      );
+      expect(initialPlate.top - heading.bottom, closeTo(timed ? 16 : 31, .1));
+
       final scrollable = find.byType(Scrollable);
       final start = find.byKey(const ValueKey('account-wallet-start'));
       final caution = find.text(ScreenCopy.accountQrAccessCaution);
@@ -525,8 +532,9 @@ void main() {
           expect(matrix.height, closeTo(232, .001));
           expect(matrix.left - plate.left, 20);
           final heading = tester.getRect(find.text(ScreenCopy.vaultQrCode));
-          // Navigation headline is centered in its52pt bar, followed by16pt.
-          expect(plate.top - heading.bottom, closeTo(31, .1));
+          expect(rig.app.hasTimedAccountDisplay, isTrue);
+          // Timed exports retain the centered body heading and its 16pt gap.
+          expect(plate.top - heading.bottom, closeTo(16, .1));
           final viewportRect = tester.getRect(find.byType(Scrollable).first);
           expect(viewportRect.contains(plate.topLeft), isTrue);
           expect(viewportRect.contains(plate.bottomRight), isTrue);
