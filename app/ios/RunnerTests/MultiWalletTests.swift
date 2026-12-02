@@ -1220,6 +1220,43 @@ final class MultiWalletTests: XCTestCase {
                    "Public base account")
   }
 
+  func testNativeTokenAllocationErasesWhenItsLastDataAliasEnds() {
+    let storage = IOSWalletBytes(count: 32)
+    for index in 0..<storage.count { storage.pointer[index] = 0x42 }
+    autoreleasepool {
+      var first: Data? = IOSWalletReply.testOwnedTokenData(storage)
+      var second = first
+      first!.withUnsafeBytes {
+        XCTAssertEqual($0.baseAddress, UnsafeRawPointer(storage.pointer))
+        XCTAssertTrue($0.allSatisfy { $0 == 0x42 })
+      }
+      first = nil
+      XCTAssertTrue(storage.withBytes { $0.allSatisfy { $0 == 0x42 } },
+                    "A live consumer must keep the original token available")
+      second!.withUnsafeBytes {
+        XCTAssertEqual($0.baseAddress, UnsafeRawPointer(storage.pointer))
+      }
+      second = nil
+    }
+    // The test retains the native owner, so the observed allocation is live.
+    XCTAssertTrue(storage.withBytes { $0.allSatisfy { $0 == 0 } })
+  }
+
+  func testNativeTokenZeroingCopyDoesNotEraseAnotherLiveConsumer() {
+    let storage = IOSWalletBytes(count: 32)
+    for index in 0..<storage.count { storage.pointer[index] = 0x24 }
+    autoreleasepool {
+      var consumer: Data? = IOSWalletReply.testOwnedTokenData(storage)
+      var zeroingCopy = consumer!
+      zeroingCopy.resetBytes(in: zeroingCopy.startIndex..<zeroingCopy.endIndex)
+      XCTAssertTrue(zeroingCopy.allSatisfy { $0 == 0 })
+      XCTAssertTrue(consumer!.allSatisfy { $0 == 0x24 })
+      XCTAssertTrue(storage.withBytes { $0.allSatisfy { $0 == 0x24 } })
+      consumer = nil
+    }
+    XCTAssertTrue(storage.withBytes { $0.allSatisfy { $0 == 0 } })
+  }
+
   func testSelectedGrantReleaseErasesTheOriginalBufferOnSuccessAndError() throws {
     for fails in [false, true] {
       let cleanup = IOSSelectedWalletAuthorizationPresenter.GrantCleanup()
