@@ -2177,7 +2177,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("Voting round")
         revealFlutter(expected.getString("roundName"))
         clickFlutter(FlutterControlId.REVIEW_DELEGATION_DETAILS)
-        revealFlutter("Vault 1")
+        revealFlutter(checkNotNull(currentBaseWalletName))
         revealFlutter("Zcash testnet")
         revealFlutter("Amount before rounding")
         revealFlutter("${formatZat(expected.getLong("rawAmountZat"))} ${fixtureAmountUnit()}")
@@ -2582,6 +2582,7 @@ class RecoveryInstrumentation : Instrumentation() {
         verifyAppNavigation(activity)
         enterAndRestore(activity)
         awaitLockedHome()
+        val baseWalletName = checkNotNull(currentBaseWalletName)
         val reads = E2EVaultKeys.protectedReads.get()
         val authentication = activity.testAuth.snapshot().length()
         val directory = java.io.File(activity.filesDir, "receive-issuance").apply { mkdirs() }
@@ -2629,7 +2630,7 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow { activity.unifiedAddressFixture = "rotated_external" }
         clickFlutter(FlutterControlId.HOME_CHECK_RECEIVE_ADDRESS)
         allowSigningRoundCameraIfPrompted()
-        awaitFlutter("This address belongs to Vault 1")
+        awaitFlutter("This address belongs to $baseWalletName")
         await { activity.unifiedCaptures.addressReleaseReady(0) }
         mainNow { activity.unifiedCaptures.completeAddress(0) }
         pixels("check-confirmed")
@@ -2657,6 +2658,7 @@ class RecoveryInstrumentation : Instrumentation() {
         verifyAppNavigation(activity)
         enterAndRestore(activity)
         awaitSharedSpendHome()
+        val baseWalletName = checkNotNull(currentBaseWalletName)
         val reads = E2EVaultKeys.protectedReads.get()
         val authentication = activity.testAuth.snapshot().length()
         val results = JSONArray()
@@ -2666,7 +2668,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
             allowSigningRoundCameraIfPrompted()
             val title = when (name) {
-                "rotated_external" -> "This address belongs to Vault 1"
+                "rotated_external" -> "This address belongs to $baseWalletName"
                 "internal_change" -> "This is a change address"
                 else -> "Address not confirmed"
             }
@@ -2675,7 +2677,8 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity.addressCaptures.snapshot().getJSONObject(results.length()).getString("address")
             }
             revealFlutter(fullAddressLabel(expectedAddress))
-            if (name != "rotated_external") check(flutterNode("This address belongs to Vault 1") == null)
+            if (name != "rotated_external")
+                check(flutterNode("This address belongs to $baseWalletName") == null)
             val captureIndex = results.length()
             stage = "unified address $name awaits exact capture release"
             var releaseWaitDiagnostic: JSONObject? = null
@@ -4413,12 +4416,14 @@ class RecoveryInstrumentation : Instrumentation() {
         activity: E2EMainActivity,
         network: String,
     ): CanonicalPairedVotingFacts {
+        val baseWalletName = checkNotNull(currentBaseWalletName)
         val facts = mainNowResult {
             CanonicalPairedVotingFacts.fromNative(
                 canonicalPairedProfile, activity.signingRoundReviewSnapshot(), network,
             )
         }
-        revealFlutter(if (network == "testnet") "From Vault 1 · Zcash testnet" else "From Vault 1")
+        revealFlutter(if (network == "testnet") "From $baseWalletName · Zcash testnet"
+            else "From $baseWalletName")
         val unit = if (network == "testnet") "TAZ" else "ZEC"
         revealFlutter("Voting power ${formatZat(facts.delegatedAmountZat)} $unit")
         revealFlutter("No funds are sent")
@@ -6326,6 +6331,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyAddressNavigation(activity: E2EMainActivity, report: Bundle) {
+        val baseWalletName = checkNotNull(currentBaseWalletName)
         val cases = targetContext.assets.open("native-vault/receive-addresses.json").use {
             JSONObject(it.readBytes().toString(Charsets.UTF_8)).getJSONArray("cases")
         }
@@ -6339,7 +6345,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterTestOnlyControlId.ACTION_SCAN_ADDRESS)
             stage = "Flutter keyless receive-address ownership $name"
             val title = when (name) {
-                "rotated_external" -> "This address belongs to Vault 1"
+                "rotated_external" -> "This address belongs to $baseWalletName"
                 "internal_change" -> "This is a change address"
                 else -> "Address not confirmed"
             }
@@ -6352,10 +6358,11 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
             revealFlutter(item.getString("address"))
-            if (name == "rotated_external") revealFlutter("Vault 1")
+            if (name == "rotated_external") revealFlutter(baseWalletName)
             revealFlutter("Shielded")
-            check(flutterNode("Vault 1 · Zcash testnet") == null)
-            if (name != "rotated_external") check(flutterNode("This address belongs to Vault 1") == null)
+            check(flutterNode("$baseWalletName · Zcash testnet") == null)
+            if (name != "rotated_external")
+                check(flutterNode("This address belongs to $baseWalletName") == null)
             if (index > 0) {
                 mainNow { activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
                 try {
@@ -6936,6 +6943,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native accessibility removal headings and cancel"
         val inventoryBefore = mainNowResult { activity.inspectNativeInventory() }
         check(inventoryBefore.state != VaultInventoryState.EMPTY)
+        val walletName = mainNowResult { checkNotNull(WalletPresentation.read().name) }
         var removal: Result<VaultRetirementOutcome>? = null
         mainNow { activity.presentRetirement("99".repeat(32)) { removal = it } }
         await {
@@ -6949,7 +6957,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 .filter { it.isShown && it.isAccessibilityHeading }.map { it.text.toString() }.toSet()
             check(headings == setOf("Enter this vault’s PIN"))
             check(descendants(overlay).filterIsInstance<TextView>().any {
-                it.text.toString() == activity.getString(R.string.native_wallet_remove_body, "Vault 1")
+                it.text.toString() == activity.getString(
+                    R.string.native_wallet_remove_body,
+                    walletName,
+                )
             })
             val back = descendants(overlay).filterIsInstance<android.widget.ImageButton>()
                 .single { it.contentDescription == activity.getString(R.string.native_wallet_back) }
@@ -7458,10 +7469,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // are the Home witnesses after the explicit introduction dismissal.
         stage = "shared-spend visible Home account and actions"
         scrollFlutterToTop()
-        await { flutterNode(FlutterControlId.HOME_WALLET_NAME) != null }
-        flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString()
-            ?.takeUnless { it == "Hidden vault" }
-            ?.let { currentBaseWalletName = it }
+        awaitGeneratedBaseWalletName()
         if (restoreEntryPath) revealFlutter("Connect Vizor Wallet")
         awaitReachableHomeActions()
         await {
@@ -7544,15 +7552,25 @@ class RecoveryInstrumentation : Instrumentation() {
         error("Flutter action deadline exceeded")
     }
 
+    private fun awaitGeneratedBaseWalletName() {
+        await {
+            val name = flutterNode(FlutterControlId.HOME_WALLET_NAME)
+                ?.contentDescription?.toString() ?: return@await false
+            if (name == "Hidden vault") return@await true
+            if (name.isBlank() || name in setOf("Wallet", "Account 0") ||
+                name.matches(Regex("Vault [0-9]+"))) return@await false
+            currentBaseWalletName = name
+            true
+        }
+    }
+
     private fun awaitLockedHome() {
         await {
             val activity = currentActivity ?: error("Missing owned app activity")
             activity.lastInventoryState == VaultInventoryState.LOCKED && !activity.nativeVault.isBusy
         }
         awaitFlutterScreen(FlutterScreenId.HOME)
-        flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString()
-            ?.takeUnless { it == "Hidden vault" }
-            ?.let { currentBaseWalletName = it }
+        awaitGeneratedBaseWalletName()
         revealFlutter("Scan request")
         selectFixtureNetworkAfterWalletReady()
     }
@@ -9200,13 +9218,12 @@ class RecoveryInstrumentation : Instrumentation() {
                     if (sibling !== modal) check(sibling.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
                 }
                 if (modal is WalletPasscodeOverlay) {
-                    // PIN exposes the shared screen-title bar and the current
-                    // passcode prompt as the two visible heading landmarks.
+                    // PIN exposes its current prompt as the visible heading landmark.
                     val headings = descendants(modal).filterIsInstance<TextView>().filter {
                         it.isShown && it.isAccessibilityHeading && !it.text.isNullOrEmpty()
                     }.toList()
-                    check(headings.size == 2)
-                    check(headings.map { it.text.toString() }.distinct().size == 2)
+                    check(headings.size == 1)
+                    check(headings.map { it.text.toString() }.distinct().size == headings.size)
                 } else check(!modal.accessibilityPaneTitle.isNullOrEmpty())
                 descendants(modal).filterIsInstance<Button>().forEach { button ->
                     val background = button.background
