@@ -82,6 +82,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var unlockCaptureTheme: AppAppearance.Theme? = null
     private var unlockCaptureCreating = false
     private var unlockCapturePIN = false
+    private var randomPersonaCapture = false
+    private var currentBaseWalletName: String? = null
     private var retirementAuthPath = false
     private var stage = "startup"
     private var currentActivity: E2EMainActivity? = null
@@ -139,6 +141,8 @@ class RecoveryInstrumentation : Instrumentation() {
             unlockCaptureCreating = arguments.getString("setup") == "create"
             unlockCapturePIN = arguments.getString("credential") == "pin"
             check(!unlockCapturePIN || unlockCaptureCreating)
+            randomPersonaCapture = arguments.getString("randomPersona") == "true"
+            check(!randomPersonaCapture || (!unlockCaptureCreating && !unlockCapturePIN))
         }
         nativeRemoveControls = arguments?.getString("nativeRemoveControls")?.also { check(it in setOf("light", "dark")) }
         if (lane == "walkthrough-r3") {
@@ -3817,15 +3821,16 @@ class RecoveryInstrumentation : Instrumentation() {
     ) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
         AppAppearance.write(targetContext, theme)
-        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launch = fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra("vaultMultiWalletStoreMode", true)
             .putExtra("vaultPasswordCustodyCapture", true)
             .putExtra("vaultBiometricVisualAvailable", true)
-            .putExtra("vaultPublicRecoveryFixture", creating)) as E2EMainActivity
+            .putExtra("vaultPublicRecoveryFixture", creating)
+        var activity = startActivitySync(launch) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
         val password = "PublicFixture1!"
-        val window = activity.window.decorView
+        var window = activity.window.decorView
 
         fun progress(label: String, fraction: Float) {
             stage = "setup progress $label at $fraction"
@@ -3924,6 +3929,79 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutterScreen(FlutterScreenId.HOME)
         capture("restore-first-home")
         awaitSharedSpendHome()
+
+        if (randomPersonaCapture) {
+            fun editable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                if (node.isEditable) return node
+                repeat(node.childCount) {
+                    node.getChild(it)?.let { child -> editable(child)?.let { return it } }
+                }
+                return null
+            }
+            fun semanticDescription(id: FlutterControlId): String = checkNotNull(
+                flutterNode(id)?.contentDescription?.toString(),
+            ) { "Missing semantic description for ${id.value}" }
+            fun currentPersona(): Pair<String, Int> {
+                val homeName = semanticDescription(FlutterControlId.HOME_WALLET_NAME)
+                check(homeName !in setOf("Wallet", "Vault 1", "Account 0", "Hidden vault")) {
+                    "Generated persona used a fallback name: $homeName"
+                }
+                openFlutterSettings()
+                awaitFlutterScreenText(FlutterScreenId.SETTINGS, "Settings")
+                val settings = semanticDescription(FlutterControlId.SETTINGS_NAME)
+                check(settings.startsWith("$homeName.")) {
+                    "Settings persona did not retain the Home name"
+                }
+                val picture = Regex("(?:^|[.,] )Profile (0[1-9]|1[0-5])(?:[.,]|$)")
+                    .find(settings)?.groupValues?.get(1)?.toInt()
+                    ?: error("Settings persona has no generated picture 1..15")
+                return homeName to picture
+            }
+
+            val generated = currentPersona()
+            report.putString("generatedName", generated.first)
+            report.putInt("generatedAvatar", generated.second)
+            clickFlutter(FlutterControlId.ACTION_BACK)
+            awaitFlutterScreen(FlutterScreenId.HOME)
+            capture("random-name-home")
+            openFlutterSettings()
+            awaitFlutterScreenText(FlutterScreenId.SETTINGS, "Settings")
+            clickFlutter(FlutterControlId.SETTINGS_NAME)
+            awaitFlutter("Name and picture")
+            check(checkNotNull(editable(checkNotNull(
+                flutterNode(FlutterControlId.SETTINGS_NAME_INPUT),
+            ))).text?.toString() == generated.first)
+            capture("random-name-settings-profile")
+            clickFlutter(FlutterControlId.ACTION_BACK)
+            awaitFlutterScreenText(FlutterScreenId.SETTINGS, "Settings")
+            clickFlutter(FlutterControlId.ACTION_BACK)
+            awaitFlutterScreen(FlutterScreenId.HOME)
+
+            stage = "generated persona survives activity reopen"
+            mainNow { activity.finish() }
+            await { activity.isDestroyed }
+            activity = startActivitySync(launch) as E2EMainActivity
+            currentActivity = activity
+            window = activity.window.decorView
+            waitForIdleSync()
+            await {
+                descendants(window).any { it is WalletCredentialChoiceOverlay && it.isShown } ||
+                    flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true
+            }
+            if (descendants(window).any { it is WalletCredentialChoiceOverlay && it.isShown }) {
+                selectWalletCredential(window, "Password")
+                enterPassword(password)
+            }
+            awaitSharedSpendHome()
+            check(currentPersona() == generated) {
+                "Generated persona changed after activity reopen"
+            }
+            report.putString(
+                "stream",
+                "Generated wallet persona remained stable across Home, Settings and password-authorized reopen.\n",
+            )
+            return
+        }
 
         stage = "locked wallet requires its password"
         openFlutterSettings()
@@ -5575,7 +5653,9 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             mainNow {
                 assertPublicNativeWordGrid(descendants(phrase).filterIsInstance<NativeSecretWordCell>().toList())
-                check(descendants(phrase).filterIsInstance<TextView>().any { it.text.toString() == "Vault 1" })
+                check(descendants(phrase).filterIsInstance<TextView>().any {
+                    it.text.toString() == checkNotNull(currentBaseWalletName)
+                })
             }
             captureNativeFile(activity, report, "settingsPhraseReshow")
             mainNow { descendants(phrase).filterIsInstance<android.widget.ScrollView>().single().fullScroll(View.FOCUS_DOWN) }
@@ -7326,7 +7406,10 @@ class RecoveryInstrumentation : Instrumentation() {
         // are the Home witnesses after the explicit introduction dismissal.
         stage = "shared-spend visible Home account and actions"
         scrollFlutterToTop()
-        await { flutterNode("Vault 1") != null || flutterNode("Wallet") != null }
+        await { flutterNode(FlutterControlId.HOME_WALLET_NAME) != null }
+        flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString()
+            ?.takeUnless { it == "Hidden vault" }
+            ?.let { currentBaseWalletName = it }
         if (restoreEntryPath) revealFlutter("Connect Vizor Wallet")
         awaitReachableHomeActions()
         await {
@@ -7415,6 +7498,9 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.lastInventoryState == VaultInventoryState.LOCKED && !activity.nativeVault.isBusy
         }
         awaitFlutterScreen(FlutterScreenId.HOME)
+        flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString()
+            ?.takeUnless { it == "Hidden vault" }
+            ?.let { currentBaseWalletName = it }
         revealFlutter("Scan request")
         selectFixtureNetworkAfterWalletReady()
     }

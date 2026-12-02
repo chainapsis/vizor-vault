@@ -36,6 +36,7 @@ class CreationModeInstrumentation : Instrumentation() {
     private var backupChallengePositions = emptyList<Int>()
     private var accountQrFrameCount = 0
     private var setupCaptureTheme: AppAppearance.Theme? = null
+    private var activeWalletName: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -409,12 +410,13 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun verifyRotatedAddressOwnership(owned: E2EMainActivity) {
         stage = "restore native rotated-address ownership"
+        val walletName = checkNotNull(activeWalletName)
         mainNow { owned.unifiedAddressFixture = "rotated_external" }
         val authenticationBefore = owned.testAuth.snapshot().length()
         val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
         clickFlutter(FlutterControlId.HOME_SHOW_MY_ADDRESS)
         clickFlutter(FlutterControlId.HOME_CHECK_RECEIVE_ADDRESS)
-        awaitFlutterFromTop("This address belongs to Vault 1")
+        awaitFlutterFromTop("This address belongs to $walletName")
         check(owned.testAuth.snapshot().length() == authenticationBefore)
         check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore)
         val fixture = JSONObject(
@@ -426,7 +428,7 @@ class CreationModeInstrumentation : Instrumentation() {
             .single { it.getString("name") == "rotated_external" }
         revealFlutter(fullAddressLabel(rotated.getString("address")))
         revealFlutter("Shielded")
-        check(flutterTextNode("Vault 1 · Zcash testnet") == null)
+        check(flutterTextNode("$walletName · Zcash testnet") == null)
         clickFlutter(FlutterControlId.RESPONSE_HIDE_HOME)
         awaitLockedHome(owned)
         val captures = owned.addressCaptures.snapshot()
@@ -462,8 +464,15 @@ class CreationModeInstrumentation : Instrumentation() {
         await { flutterScreenNode(FlutterScreenId.HOME) != null &&
             flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) != null }
         check(flutterNode(FlutterControlId.HOME_DISMISS_INTRODUCTION) == null)
+        await {
+            flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString()
+                ?.let { it !in setOf("Wallet", "Vault 1", "Account 0", "Hidden vault") } == true
+        }
+        activeWalletName = checkNotNull(
+            flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString(),
+        )
         if (captureSetupHome) {
-            awaitFlutter("Vault 1")
+            awaitFlutter(checkNotNull(activeWalletName))
             captureSetupSurface(owned, "$phase-home")
             if (phase == "restore" && setupCaptureTheme != null) {
                 check(NativeBridge.signerNetwork() == 1)

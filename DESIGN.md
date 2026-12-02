@@ -338,8 +338,11 @@ cleanup run independently of animation.
   or entering words. After verified backup or validated restore entry, commit
   the vault in the native flow. After word 24, **Continue** on the entry screen.
   An invalid checksum offers **Start over** in the same screen. Open Home with
-  the default vault name after native open and inventory checks succeed. Rename
-  the vault in Settings under **Name and picture**.
+  a persisted random **Adjective Archetype** name and one of the 15 profile
+  pictures after native open and inventory checks succeed. Create and restore
+  assign this pair at the setup commit; reopening keeps it. Rename the vault
+  in Settings under **Name and picture**. Hidden vaults keep their fixed label
+  and have no stored name or profile picture.
 - Home puts the selected vault's picture and name at the top and Settings at
   the trailing edge. Place **Scan request** below the flat lock and keep
   **Connect Vizor Wallet** and **My address** in a two-column row. The faint

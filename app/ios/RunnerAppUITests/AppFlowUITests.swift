@@ -63,6 +63,17 @@ private final class DarwinSignal {
 }
 
 final class AppFlowUITests: XCTestCase {
+  private static let generatedNameAdjectives = Set([
+    "Windborne", "Steadfast", "Dutiful", "Valiant", "Clever", "Radiant", "Resolute",
+    "Gentle", "Stalwart", "Vigilant", "Dawnlit", "Moonlit", "Trailwise", "Silver",
+    "Emerald", "Amber", "Ivory", "Mistbound", "Loyal", "Kindred",
+  ])
+  private static let generatedNameArchetypes = Set([
+    "Protector", "Wardbearer", "Defender", "Banneret", "Wayfinder", "Pathfinder",
+    "Steward", "Herald", "Falconer", "Castellan", "Observer", "Envoy", "Voyager",
+    "Scholar", "Artificer", "Caretaker", "Captain", "Smith", "Trailguard", "Pioneer",
+  ])
+
   private struct ExpectedOutput {
     let amount: Int64
     let address: String
@@ -316,6 +327,12 @@ final class AppFlowUITests: XCTestCase {
   private var publicCreationProgressTheme: String? {
     if name.contains("testPublicCreationProgressLight") { return "light" }
     if name.contains("testPublicCreationProgressDark") { return "dark" }
+    return nil
+  }
+
+  private var randomVaultPersonaTheme: String? {
+    if name.contains("testPublicSetupHomeThenConnectQRDark") { return "dark" }
+    if name.contains("testPublicSetupHomeThenConnectQR") { return "light" }
     return nil
   }
 
@@ -816,7 +833,8 @@ final class AppFlowUITests: XCTestCase {
       firstScanProbeFile = file
       app.launchEnvironment["VAULT_IOS_FIRST_SCAN_PROBE"] = file.path
     }
-    if let theme = foundationIconTheme ?? restoreProgressCaptureTheme ?? publicCreationProgressTheme ?? mainnetSurfaceTheme {
+    if let theme = foundationIconTheme ?? restoreProgressCaptureTheme ?? publicCreationProgressTheme
+      ?? mainnetSurfaceTheme ?? randomVaultPersonaTheme {
       app.launchArguments += ["-AppleInterfaceStyle", theme == "dark" ? "Dark" : "Light"]
     }
     if welcomeFlow { app.launchArguments += ["--vault-welcome-flow-e2e", "--vault-unified-scan-supplement"] }
@@ -1598,10 +1616,11 @@ final class AppFlowUITests: XCTestCase {
   func testPublicPhrasePINIncludesSelectedWalletName() throws {
     prepareCanonicalSigningRoundWallet()
     waitForLockedHome()
+    let walletName = selectedWalletName()
     openSettings()
     tap(identifier: "vault.phrase.entry")
     slideToApprove(identifier: "vault.phrase.approve")
-    wait("To show the secret passphrase for Vault 1.")
+    wait("To show the secret passphrase for \(walletName).")
     XCTAssertFalse(element("To show the secret passphrase for this vault.").exists)
     recordDesignScreen("phrase-pin-selected-wallet.png")
     tap(identifier: "native.wallet.pin.back")
@@ -1610,7 +1629,7 @@ final class AppFlowUITests: XCTestCase {
     slideToApprove(identifier: "vault.phrase.approve")
     enterSelectedWalletPIN(expectedPrompt: 1)
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your Secret Passphrase")
-    XCTAssertTrue(element("Vault 1").exists)
+    XCTAssertTrue(element(walletName).exists)
     let words = readNativeWordGrid(identifierNamespace: "vault.native.phrase.word", expectedPublic: true)
     XCTAssertEqual(words.count, 24)
     guard words.count == 24 else { return }
@@ -1866,12 +1885,13 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(expected["feeZat"] as? Int, 0)
     XCTAssertEqual(expected["totalLeavingZat"] as? Int, 0)
     prepareCanonicalSigningRoundWallet()
+    let walletName = selectedWalletName()
     if firstScanProbeFile != nil { firstScanStartedNs = DispatchTime.now().uptimeNanoseconds }
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
     waitForScreen(identifier: "vault.screen.review", expectedText: "Sign vote")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    reveal("From Vault 1 · Zcash testnet")
+    reveal("From \(walletName) · Zcash testnet")
     reveal("Voting power \(semanticAmount(delegated))")
     reveal("No funds are sent")
     reveal("Voting round")
@@ -4268,7 +4288,7 @@ final class AppFlowUITests: XCTestCase {
       XCTAssertFalse(element(identifier: "vault.screen.account_export").exists)
       recordDesignScreen("create-first-home")
       waitForLockedHome(selectFixtureNetwork: false)
-      XCTAssertEqual(element(identifier: "vault.home.wallet_name").label, "Vault 1")
+      XCTAssertNotEqual(selectedWalletName(), "Vault 1")
       recordDesignScreen("create-home")
       return
     }
@@ -4483,12 +4503,23 @@ final class AppFlowUITests: XCTestCase {
     assertPhraseViewClosesToHome()
   }
 
-  func testPublicSetupHomeThenConnectQR() {
+  func testPublicSetupHomeThenConnectQR() throws {
+    try captureRandomVaultPersona()
+  }
+
+  func testPublicSetupHomeThenConnectQRDark() throws {
+    try captureRandomVaultPersona()
+  }
+
+  private func captureRandomVaultPersona() throws {
+    let theme = try XCTUnwrap(randomVaultPersonaTheme)
     restoreFixture(captureDesign: true)
     XCTAssertFalse(element("Name your vault").exists)
     XCTAssertFalse(element("Your Vault is Ready").exists)
     XCTAssertFalse(element(identifier: "vault.screen.account_export").exists)
-    XCTAssertEqual(element(identifier: "vault.home.wallet_name").label, "Vault 1")
+    let generatedName = element(identifier: "vault.home.wallet_name").label
+    XCTAssertNotEqual(generatedName, "Vault 1")
+    assertGeneratedWalletName(generatedName)
     tap(identifier: "vault.home.connect_wallet")
     tapAccountExportButton()
     wait(identifier: "vault.screen.account_qr")
@@ -4501,19 +4532,41 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(element("Connect Vizor Wallet").exists)
     XCTAssertTrue(element("My address").exists)
     XCTAssertFalse(element("Zcash mainnet").exists)
-    recordDesignScreen("pilot-home")
+    XCTAssertEqual(element(identifier: "vault.home.wallet_name").label, generatedName)
+    recordDesignScreen("random-vault-home-\(theme).png")
     openSettings()
     wait(identifier: "vault.screen.settings")
     let profile = element(identifier: "vault.settings.name")
     XCTAssertTrue(profile.exists)
     XCTAssertTrue(profile.label.contains("Name and picture"))
+    XCTAssertTrue(profile.label.contains(generatedName))
+    let avatarRange = try XCTUnwrap(profile.label.range(
+      of: #"Profile (0[1-9]|1[0-5])"#, options: .regularExpression))
+    let avatar = String(profile.label[avatarRange])
     XCTAssertFalse(element("Appearance").exists)
     XCTAssertFalse(element(identifier: "vault.settings.change_passcode").exists)
-    recordDesignScreen("pilot-settings")
+    tap(identifier: "vault.settings.name")
+    let input = textField(identifier: "vault.settings.name.input")
+    XCTAssertTrue(input.waitForExistence(timeout: 10))
+    XCTAssertEqual(input.value as? String, generatedName)
+    let avatarID = String(avatar.suffix(2))
+    XCTAssertTrue(element(identifier: "vault.settings.profile_image.option.\(avatarID)").isSelected)
+    recordDesignScreen("random-vault-name-picture-\(theme).png")
+
+    input.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    input.typeKey("a", modifierFlags: .command)
+    input.typeText("Public signer")
+    tap(identifier: "vault.settings.name.save")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    tap(identifier: "vault.action.back")
+    waitForLockedHome(selectFixtureNetwork: false)
+    XCTAssertEqual(element(identifier: "vault.home.wallet_name").label, "Public signer")
   }
 
   func testReceiveAddressQRAndRotation() throws {
     restoreFixture()
+    let walletName = selectedWalletName()
     tap(identifier: "vault.home.show_my_address")
     wait(identifier: "vault.screen.receive_address")
     func receiveAddress() -> String {
@@ -4533,7 +4586,7 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("receive-rotated")
     tap(identifier: "vault.home.check_receive_address")
     allowCameraIfPrompted()
-    wait("This address belongs to Vault 1")
+    wait("This address belongs to \(walletName)")
     recordDesignScreen("receive-check-confirmed")
     tap(identifier: "vault.response.hide_home")
     waitForLockedHome()
@@ -4547,20 +4600,21 @@ final class AppFlowUITests: XCTestCase {
 
   func testUnifiedScanAddressOwnershipAndUnknownCancellation() throws {
     restoreFixture()
+    let walletName = selectedWalletName()
     let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
     let source = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
     let cases = source["cases"] as! [[String: String]]
     for name in ["rotated_external", "internal_change", "other_account"] {
       tap(identifier: "vault.action.scan_request")
       allowCameraIfPrompted()
-      let title = name == "rotated_external" ? "This address belongs to Vault 1" :
+      let title = name == "rotated_external" ? "This address belongs to \(walletName)" :
         name == "internal_change" ? "This is a change address" : "Address not confirmed"
       wait(title)
       let address = spokenAddress(cases.first { $0["name"] == name }!["address"]!)
       reveal(address)
       XCTAssertEqual(element(address).label, address)
       if name != "rotated_external" {
-        XCTAssertFalse(element("This address belongs to Vault 1").exists)
+        XCTAssertFalse(element("This address belongs to \(walletName)").exists)
       }
       tap(identifier: "vault.response.hide_home")
       waitForLockedHome()
@@ -4945,6 +4999,7 @@ final class AppFlowUITests: XCTestCase {
       waitForLockedHome()
       return
     }
+    let walletName = selectedWalletName()
     let addressesURL = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
     let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: addressesURL)) as! [String: Any]
     let cases = fixture["cases"] as! [[String: String]]
@@ -4953,15 +5008,15 @@ final class AppFlowUITests: XCTestCase {
       wait("Check a receiving address")
       tap(identifier: "vault.action.scan_address")
       allowCameraIfPrompted()
-      let title = name == "rotated_external" ? "This address belongs to Vault 1" :
+      let title = name == "rotated_external" ? "This address belongs to \(walletName)" :
         name == "internal_change" ? "This is a change address" : "Address not confirmed"
       wait(title)
       reveal(cases.first { $0["name"] == name }!["address"]!)
-      if name == "rotated_external" { reveal("Vault 1") }
+      if name == "rotated_external" { reveal(walletName) }
       reveal("Shielded")
-      XCTAssertFalse(element("Vault 1 · Zcash testnet").exists)
+      XCTAssertFalse(element("\(walletName) · Zcash testnet").exists)
       if name != "rotated_external" {
-        XCTAssertFalse(element("This address belongs to Vault 1").exists)
+        XCTAssertFalse(element("This address belongs to \(walletName)").exists)
       }
       // The public adapter intentionally repeats the external case. Capture
       // its second presentation so attachment names remain unique.
@@ -5666,11 +5721,12 @@ final class AppFlowUITests: XCTestCase {
     // through the actual recovery text field and single completion action.
     openSettings(); removeFixture()
     restoreFixture()
+    let restoredWalletName = selectedWalletName()
     let restoredQrFrames = captureCreationModeAccount("restored")
     tap(identifier: "vault.home.show_my_address")
     tap(identifier: "vault.home.check_receive_address")
     allowCameraIfPrompted()
-    wait("This address belongs to Vault 1")
+    wait("This address belongs to \(restoredWalletName)")
     let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
     let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: source)) as! [String: Any]
     let cases = fixture["cases"] as! [[String: String]]
@@ -6485,6 +6541,22 @@ final class AppFlowUITests: XCTestCase {
     reveal(identifier: "vault.action.scan_request")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     if selectFixtureNetwork { selectFixtureNetworkAfterWalletReady() }
+  }
+
+  private func selectedWalletName() -> String {
+    reveal(identifier: "vault.home.wallet_name")
+    let name = element(identifier: "vault.home.wallet_name").label
+    XCTAssertFalse(name.isEmpty)
+    XCTAssertNotEqual(name, "Account 0")
+    return name
+  }
+
+  private func assertGeneratedWalletName(_ name: String) {
+    let words = name.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+    XCTAssertEqual(words.count, 2)
+    guard words.count == 2 else { return }
+    XCTAssertTrue(Self.generatedNameAdjectives.contains(words[0]))
+    XCTAssertTrue(Self.generatedNameArchetypes.contains(words[1]))
   }
 
   private func holdApproval(capture name: String? = nil) {
