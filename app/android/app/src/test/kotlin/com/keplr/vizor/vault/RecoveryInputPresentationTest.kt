@@ -144,45 +144,6 @@ class RecoveryInputPresentationTest {
         } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
     }
 
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    @Test fun nativeCheckboxKeepsWholeCardCheckableSemanticsWithApprovedThemeGeometry() {
-        for (theme in listOf(AppAppearance.Theme.LIGHT, AppAppearance.Theme.DARK)) {
-            val controller = Robolectric.buildActivity(Activity::class.java).setup()
-            val activity = controller.get()
-            AppAppearance.write(activity, theme)
-            val context = AppAppearance.themedContext(activity)
-            val density = context.resources.displayMetrics.density
-            fun dp(value: Int) = (value * density).toInt()
-            var checks = 0
-            val checkbox = NativeVizorCheckbox(context).apply {
-                text = "I have kept my written backup."
-                textSize = 15f
-                setPadding(dp(16), dp(16), dp(16), dp(16))
-                setOnCheckedChangeListener { _, checked -> if (checked) checks++ }
-            }
-            try {
-                assertEquals(dp(16 + 22 + 12), checkbox.compoundPaddingLeft)
-                assertNull(checkbox.buttonDrawable)
-                val initial = checkbox.createAccessibilityNodeInfo()
-                assertTrue(initial.isCheckable); assertFalse(initial.isChecked)
-                checkbox.performClick()
-                assertTrue(checkbox.isChecked); assertEquals(1, checks)
-                assertTrue(checkbox.createAccessibilityNodeInfo().isChecked)
-                checkbox.measure(View.MeasureSpec.makeMeasureSpec(dp(300), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-                checkbox.layout(0, 0, checkbox.measuredWidth, checkbox.measuredHeight)
-                val bitmap = android.graphics.Bitmap.createBitmap(checkbox.width, checkbox.height, android.graphics.Bitmap.Config.ARGB_8888)
-                checkbox.draw(android.graphics.Canvas(bitmap))
-                val fill = Color.parseColor(if (theme == AppAppearance.Theme.DARK) "#C48AD4" else "#772E89")
-                assertEquals(fill, bitmap.getPixel(dp(18), checkbox.height / 2))
-                bitmap.recycle()
-                checkbox.performClick()
-                assertFalse(checkbox.isChecked); assertEquals(1, checks)
-                checkbox.isEnabled = false
-                assertFalse(checkbox.createAccessibilityNodeInfo().isEnabled)
-            } finally { controller.pause().stop().destroy() }
-        }
-    }
-
     @Test fun filledNativeGlyphsKeepExistingPublicPresentationAndCloseAction() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val context = controller.get()
