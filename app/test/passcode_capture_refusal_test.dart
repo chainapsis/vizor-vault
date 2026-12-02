@@ -19,7 +19,7 @@ import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 
 const _captureMessage =
-    "The passcode pad didn't open because screen recording or mirroring is active. Turn it off, then try again.";
+    "The PIN or password screen didn’t open because screen recording or mirroring is active. Turn it off, then try again.";
 
 const _locked = <String, Object>{
   'version': 1,
