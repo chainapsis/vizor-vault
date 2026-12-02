@@ -6,11 +6,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/setup/native/screen_lock_advice_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/custody_fakes.dart';
+import 'support/connection_state_fake.dart';
+import 'support/vault_semantic_finders.dart';
 
 class _Lock implements ScreenLockAdviceClient {
   @override
@@ -47,8 +51,8 @@ void main() {
       t.widgetList<StatusRow>(find.byType(StatusRow)).map((row) => row.state),
       everyElement(isNot(CheckState.pending)),
     );
-    expect(find.text('Vault checks'), findsOneWidget);
-    expect(find.text('You confirmed'), findsOneWidget);
+    expect(find.text('Vizor Vault checks'), findsOneWidget);
+    expect(find.text('You confirm'), findsOneWidget);
     final buttons = t.widgetList<VaultButton>(find.byType(VaultButton));
     expect(buttons.first.onPressed, isNotNull);
     expect(buttons.last.onPressed, isNull);
@@ -61,51 +65,86 @@ void main() {
   ) async {
     final probe = Completer<Map<String, dynamic>>();
     final native = CustodyObservationNative()..onProbe = () => probe.future;
-    final rig = RetirementRig(native: native)..empty();
+    final connections = ConnectionStateController(ConnectionFake())
+      ..onLifecycle(AppLifecycleState.resumed);
+    addTearDown(connections.dispose);
+    final rig = RetirementRig(native: native, connections: connections)
+      ..empty();
     addTearDown(rig.dispose);
     await rig.app.refreshInventory();
     await rig.app.begin();
     rig.app.continueSetupIntroduction();
-    final checking = rig.app.inspectProtection();
     await t.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
-        home: SetupPreparationScreen(
-          controller: rig.app,
-          connections: null,
-          checking: true,
-          screenLockAdvice: _Lock(),
+        home: ListenableBuilder(
+          listenable: rig.app,
+          builder: (_, _) => SetupPreparationScreen(
+            controller: rig.app,
+            connections: connections,
+            checking: rig.app.stage == AppStage.protection,
+            screenLockAdvice: _Lock(),
+          ),
         ),
       ),
     );
     await t.pump();
+    await confirmPreparationChecks(t);
+    final checking = rig.app.inspectProtection();
+    await t.pump();
     await t.pump(const Duration(seconds: 2));
-    expect(
-      t
-          .widgetList<StatusRow>(find.byType(StatusRow))
-          .take(3)
-          .every((row) => row.state == CheckState.pending),
-      isTrue,
-    );
+    Map<String, CheckState> states() => {
+      for (final row in t.widgetList<StatusRow>(find.byType(StatusRow)))
+        row.label: row.state,
+    };
+    expect(states(), {
+      'Phone passcode': CheckState.pending,
+      'Airplane mode': CheckState.pending,
+      'Wi-Fi': CheckState.pending,
+      'Bluetooth': CheckState.pending,
+      'Location Services': CheckState.pending,
+    });
     expect(t.widget<VaultButton>(find.byType(VaultButton)).onPressed, isNull);
     probe.complete(await CustodyObservationNative().probe());
     await checking;
     await t.pump();
-    for (var resolved = 1; resolved <= 3; resolved++) {
+    const stages = [
+      {
+        'Phone passcode': CheckState.ok,
+        'Airplane mode': CheckState.pending,
+        'Wi-Fi': CheckState.pending,
+        'Bluetooth': CheckState.pending,
+        'Location Services': CheckState.pending,
+      },
+      {
+        'Phone passcode': CheckState.ok,
+        'Airplane mode': CheckState.ok,
+        'Wi-Fi': CheckState.ok,
+        'Bluetooth': CheckState.ok,
+        'Location Services': CheckState.pending,
+      },
+      {
+        'Phone passcode': CheckState.ok,
+        'Airplane mode': CheckState.ok,
+        'Wi-Fi': CheckState.ok,
+        'Bluetooth': CheckState.ok,
+        'Location Services': CheckState.ok,
+      },
+    ];
+    for (var resolved = 0; resolved < stages.length; resolved++) {
       await t.pump(const Duration(milliseconds: 420));
-      final rows = t
-          .widgetList<StatusRow>(find.byType(StatusRow))
-          .take(3)
-          .toList();
       expect(
-        rows.take(resolved).every((row) => row.state != CheckState.pending),
-        isTrue,
-        reason: 'row $resolved, lifecycle=${t.binding.lifecycleState}',
+        states(),
+        stages[resolved],
+        reason:
+            'category ${resolved + 1}, lifecycle=${t.binding.lifecycleState}',
       );
-      expect(
-        rows.skip(resolved).every((row) => row.state == CheckState.pending),
-        isTrue,
-      );
+      if (resolved < 2) {
+        expect(
+          t.widget<VaultButton>(find.byType(VaultButton)).onPressed,
+          isNull,
+        );
+      }
     }
     await t.pump(const Duration(milliseconds: 280));
     expect(find.text('This phone is ready for Vizor Vault'), findsOneWidget);
@@ -126,12 +165,15 @@ void main() {
             probes++;
             return CustodyObservationNative().probe();
           };
-        final rig = RetirementRig(native: native)..empty();
+        final connections = ConnectionStateController(ConnectionFake())
+          ..onLifecycle(AppLifecycleState.resumed);
+        addTearDown(connections.dispose);
+        final rig = RetirementRig(native: native, connections: connections)
+          ..empty();
         addTearDown(rig.dispose);
         await rig.app.refreshInventory();
         await rig.app.begin();
         rig.app.continueSetupIntroduction();
-        await rig.app.inspectProtection();
         final visible = ValueNotifier(true);
         addTearDown(visible.dispose);
         await t.pumpWidget(
@@ -141,26 +183,36 @@ void main() {
               valueListenable: visible,
               builder: (_, onStage, _) => TickerMode(
                 enabled: onStage,
-                child: SetupPreparationScreen(
-                  controller: rig.app,
-                  connections: null,
-                  checking: true,
-                  screenLockAdvice: _Lock(),
+                child: ListenableBuilder(
+                  listenable: rig.app,
+                  builder: (_, _) => SetupPreparationScreen(
+                    controller: rig.app,
+                    connections: connections,
+                    checking: rig.app.stage == AppStage.protection,
+                    screenLockAdvice: _Lock(),
+                  ),
                 ),
               ),
             ),
           ),
         );
         await t.pump();
+        await confirmPreparationChecks(t);
+        await rig.app.inspectProtection();
+        await t.pump();
         await t.pump(const Duration(milliseconds: 420));
-        List<CheckState> states() => t
-            .widgetList<StatusRow>(find.byType(StatusRow))
-            .take(3)
-            .map((r) => r.state)
-            .toList();
+        Map<String, CheckState> states() => {
+          for (final row in t.widgetList<StatusRow>(find.byType(StatusRow)))
+            row.label: row.state,
+        };
         final first = states();
-        expect(first.first, isNot(CheckState.pending));
-        expect(first.skip(1), everyElement(CheckState.pending));
+        expect(first, {
+          'Phone passcode': CheckState.ok,
+          'Airplane mode': CheckState.pending,
+          'Wi-Fi': CheckState.pending,
+          'Bluetooth': CheckState.pending,
+          'Location Services': CheckState.pending,
+        });
         if (background) {
           t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
         } else {
@@ -176,9 +228,21 @@ void main() {
         }
         await t.pump();
         await t.pump(const Duration(milliseconds: 420));
-        expect(states().take(2), everyElement(isNot(CheckState.pending)));
-        expect(states().last, CheckState.pending);
+        expect(states(), {
+          'Phone passcode': CheckState.ok,
+          'Airplane mode': CheckState.ok,
+          'Wi-Fi': CheckState.ok,
+          'Bluetooth': CheckState.ok,
+          'Location Services': CheckState.pending,
+        });
         await t.pump(const Duration(milliseconds: 420));
+        expect(states(), {
+          'Phone passcode': CheckState.ok,
+          'Airplane mode': CheckState.ok,
+          'Wi-Fi': CheckState.ok,
+          'Bluetooth': CheckState.ok,
+          'Location Services': CheckState.ok,
+        });
         await t.pump(const Duration(milliseconds: 280));
         expect(
           find.text('This phone is ready for Vizor Vault'),

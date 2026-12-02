@@ -17,6 +17,7 @@ import '../features/wallet/state/account_avatar_controller.dart';
 import '../features/address_check/native/address_check_client.dart';
 import '../features/scanning/native/camera_permission_client.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
+import '../features/connectivity/presentation/device_check_projection.dart';
 import '../core/native/native_client.dart';
 import '../core/native/native_outcome.dart';
 import '../core/native/native_support_diagnostic.dart';
@@ -512,19 +513,25 @@ class AppController extends ChangeNotifier {
       _additionTransferInFlight ||
       _walletEntryState == WalletEntryState.adding;
   RecoveryMode setupMode = RecoveryMode.create;
-  final _setupConfirmations = <int>{};
-  bool setupConfirmed(int index) => _setupConfirmations.contains(index);
-  bool get setupConfirmationsComplete => _setupConfirmations.length == 3;
+  final _setupConfirmations = <DeviceCheckId>{};
+  bool setupConfirmed(DeviceCheckId id) => _setupConfirmations.contains(id);
+  bool setupConfirmationsComplete(Iterable<DeviceCheckId> required) =>
+      required.every(setupConfirmed);
 
-  void toggleSetupConfirmation(int index) {
-    if (stage != AppStage.checklist ||
+  void reconcileSetupConfirmations(Iterable<DeviceCheckId> required) {
+    if (stage != AppStage.checklist && stage != AppStage.protection) return;
+    final previous = _setupConfirmations.length;
+    _setupConfirmations.retainAll(required);
+    if (_setupConfirmations.length != previous) notifyListeners();
+  }
+
+  void toggleSetupConfirmation(DeviceCheckId id) {
+    if ((stage != AppStage.checklist && stage != AppStage.protection) ||
         _setupIntroductionPending ||
-        busy ||
-        index < 0 ||
-        index > 2) {
+        busy) {
       return;
     }
-    if (!_setupConfirmations.add(index)) _setupConfirmations.remove(index);
+    if (!_setupConfirmations.add(id)) _setupConfirmations.remove(id);
     notifyListeners();
   }
 

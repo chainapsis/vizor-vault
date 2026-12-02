@@ -134,18 +134,7 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
           .hasAction(SemanticsAction.tap),
       isFalse,
     );
-    for (final id in [
-      VaultSemanticIds.setupConfirmAirplane,
-      VaultSemanticIds.setupConfirmUpdate,
-      VaultSemanticIds.setupConfirmPaper,
-    ]) {
-      final confirmation = vaultControl(id);
-      await tester.ensureVisible(confirmation);
-      await tester.pumpAndSettle();
-      expect(confirmation.hitTestable(), findsOneWidget);
-      await tester.tap(confirmation);
-      await tester.pumpAndSettle();
-    }
+    await confirmPreparationChecks(tester);
     expect(action.hitTestable(), findsOneWidget);
     expect(
       tester
@@ -170,7 +159,7 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
         await tester.pump(const Duration(milliseconds: 420));
       }
       await tester.pumpAndSettle();
-      expect(find.text('You confirmed'), findsOneWidget);
+      expect(find.text('You confirm'), findsOneWidget);
     }
   } finally {
     handle.dispose();
@@ -853,7 +842,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Vault records do not match'), findsOneWidget);
+    expect(find.text('Wallet records do not match'), findsOneWidget);
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     expect(find.text('Create Wallet'), findsNothing);
@@ -871,7 +860,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Protected storage is missing'), findsOneWidget);
     expect(
-      find.textContaining('Your vault data could not be found'),
+      find.textContaining('Your wallet data could not be found'),
       findsOneWidget,
     );
     expect(find.text('Create Wallet'), findsNothing);
@@ -1119,7 +1108,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         final advice = find.text(
-          'Close this app completely, then reopen it to check your vault.',
+          'Close this app completely, then reopen it to check your wallet.',
         );
         expect(find.text('Storage could not be checked'), findsOneWidget);
         expect(advice, findsOneWidget);
@@ -2130,13 +2119,12 @@ void main() {
         );
 
     void expectCompleteRadioLabels(WidgetTester tester) {
-      for (final label in [
-        'Set a phone passcode',
-        'Disconnect from all networks',
-        'Turn off Location Services & Bluetooth',
+      for (final row in [
+        ...tester.widgetList<StatusRow>(find.byType(StatusRow)),
+        ...tester.widgetList<ConfirmRow>(find.byType(ConfirmRow)),
       ]) {
         expect(
-          tester.getSize(find.byWidget(checkRow(tester, label))).height,
+          tester.getSize(find.byWidget(row)).height,
           greaterThanOrEqualTo(50),
         );
       }
@@ -2208,10 +2196,14 @@ void main() {
         await mount(tester, service, locked: false, scale: 2);
         await _reachPreparation(tester);
         expectCompleteRadioLabels(tester);
-        expect(checkRow(tester, 'Disconnect from all networks').value, 'Wi-Fi');
+        expect(checkRow(tester, 'Turn off Wi-Fi').value, 'On');
         expect(
-          checkRow(tester, 'Turn off Location Services & Bluetooth').value,
-          'Check manually',
+          vaultControl(VaultSemanticIds.setupConfirmBluetooth),
+          findsOneWidget,
+        );
+        expect(
+          vaultControl(VaultSemanticIds.setupConfirmLocation),
+          findsOneWidget,
         );
         final settings = vaultControl(VaultSemanticIds.actionOpenSettings);
         await tester.ensureVisible(settings);
@@ -2251,25 +2243,45 @@ void main() {
               );
               await _reachPreparation(tester);
               expectCompleteRadioLabels(tester);
-              final network = checkRow(tester, 'Disconnect from all networks');
-              final sensors = checkRow(
-                tester,
-                'Turn off Location Services & Bluetooth',
-              );
-              expect(network.value, switch (observation.wifi) {
-                ConnectionSetting.on => 'Wi-Fi',
-                ConnectionSetting.off => 'Off',
-                ConnectionSetting.unknown => 'Check manually',
-              });
-              expect(
-                sensors.value,
-                observation.bluetooth == ConnectionSetting.on
-                    ? 'On'
-                    : observation.bluetooth == ConnectionSetting.off &&
-                          observation.locationServices == ConnectionSetting.off
-                    ? 'Off'
-                    : 'Check manually',
-              );
+              for (final (label, value, id) in [
+                (
+                  'Turn on Airplane mode',
+                  observation.airplaneMode,
+                  VaultSemanticIds.setupConfirmAirplane,
+                ),
+                (
+                  'Turn off Wi-Fi',
+                  observation.wifi,
+                  VaultSemanticIds.setupConfirmWifi,
+                ),
+                (
+                  'Turn off Bluetooth',
+                  observation.bluetooth,
+                  VaultSemanticIds.setupConfirmBluetooth,
+                ),
+                (
+                  'Turn off Location Services',
+                  observation.locationServices,
+                  VaultSemanticIds.setupConfirmLocation,
+                ),
+              ]) {
+                if (value == ConnectionSetting.unknown) {
+                  expect(vaultControl(id), findsOneWidget);
+                  expect(
+                    find.byWidgetPredicate(
+                      (w) => w is StatusRow && w.label == label,
+                    ),
+                    findsNothing,
+                  );
+                } else {
+                  expect(vaultControl(id), findsNothing);
+                  expect(
+                    checkRow(tester, label).value,
+                    value == ConnectionSetting.on ? 'On' : 'Off',
+                  );
+                }
+              }
+              expect(find.text('Check manually'), findsNothing);
               expect(
                 find.text('Turn off USB debugging before signing.'),
                 findsNothing,
@@ -2292,14 +2304,18 @@ void main() {
         expectCompleteRadioLabels(tester);
         expect(find.text('On'), findsNothing);
         expect(find.text('Off'), findsNothing);
-        expect(
-          checkRow(tester, 'Disconnect from all networks').value,
-          'Check manually',
-        );
-        expect(
-          checkRow(tester, 'Turn off Location Services & Bluetooth').value,
-          'Check manually',
-        );
+        expect(find.byType(StatusRow), findsNothing);
+        for (final id in [
+          VaultSemanticIds.setupConfirmPhonePasscode,
+          VaultSemanticIds.setupConfirmAirplane,
+          VaultSemanticIds.setupConfirmWifi,
+          VaultSemanticIds.setupConfirmBluetooth,
+          VaultSemanticIds.setupConfirmLocation,
+          VaultSemanticIds.setupConfirmUpdate,
+          VaultSemanticIds.setupConfirmPaper,
+        ]) {
+          expect(vaultControl(id), findsOneWidget);
+        }
         expect(vaultControl(VaultSemanticIds.actionOpenSettings), findsNothing);
         expect(service.opens, 0);
         expect(service.reads, 0);

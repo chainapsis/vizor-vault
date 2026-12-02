@@ -106,7 +106,7 @@ void main() {
             app.continueSetupIntroduction();
           case 'protection':
             await app.begin();
-            await app.inspectProtection();
+            app.continueSetupIntroduction();
           case 'removal':
             app.openRetirement();
         }
@@ -119,6 +119,11 @@ void main() {
         if (scenario == 'request') {
           await tester.pump();
         } else {
+          await tester.pumpAndSettle();
+        }
+        if (scenario == 'protection') {
+          await confirmPreparationChecks(tester);
+          await app.inspectProtection();
           await tester.pumpAndSettle();
         }
         final primary = scenario == 'account'

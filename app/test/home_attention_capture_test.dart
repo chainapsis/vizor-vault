@@ -205,7 +205,7 @@ void main() {
             },
           );
           if (scene == 'protection') {
-            expect(find.text('This phone now'), findsOneWidget);
+            expect(find.text('Connection settings checked'), findsOneWidget);
             final done = find.text('Done');
             expect(done.hitTestable(), findsOneWidget);
             await tester.tap(done);

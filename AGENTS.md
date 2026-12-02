@@ -8,7 +8,7 @@
 - Flutter is the shared app framework. Android, iOS and iPadOS are product targets.
 - Optimize security and privacy for each platform. Keystone is a reference for interoperability, transaction review, and QR reliability, not a blueprint for smartphone custody, authentication, privacy controls, or distribution.
 - Technical defaults are proposals, distinct from confirmed product requirements. Refine them using implementation evidence. Explain any reduction in assurance or expansion of supported scope before changing that contract.
-- Read `README.md`, `docs/ARCHITECTURE.md`, `docs/QR_TRANSPORT.md` and the relevant section of `docs/SECURITY.md` before changing code. Product decisions, proposed defaults, and verified capabilities are different states. Software results do not establish hardware-backed custody, physical device support, reproducible release builds, or a completed audit.
+- Before changing code, read the contract for the boundary you change: `docs/ARCHITECTURE.md` for structure, `docs/QR_TRANSPORT.md` for QR transport, the relevant section of `docs/SECURITY.md` for custody, authentication or private wallet data, and `DESIGN.md` for UI. Read all three `docs/` contracts before changing signing, custody, authentication or QR transport. Product decisions, proposed defaults, and verified capabilities are different states. Software results do not establish hardware-backed custody, physical device support, reproducible release builds, or a completed audit.
 - A discussion, review, or agreed concept does not authorize implementation.
 - All repository documentation, code, symbols, and commit messages use English.
 - Commit messages and code comments, including doc comments, must describe the concrete change, behavior, or rationale. Do not include internal goal or milestone labels.
@@ -17,7 +17,7 @@
 
 ## Ownership and delivery
 
-- A change that adds a reusable UI component or settles a visual rule updates `DESIGN.md` in the same change.
+- A change that adds or changes a design token or a shared UI component updates `DESIGN.md` in the same change. Screen-specific layout, spacing, copy and state rules stay in code and tests; do not add them to `DESIGN.md`.
 - `develop` is the integration branch. Do in-progress work on a feature branch. Commit, push, publishing, installation, deployment, or actual funds are performed only when the agreed delivery includes them.
 - After publishing a branch for review, do not rebase, amend or force-push it without the owner's explicit request. Catch up by merging `develop` into the feature branch.
 - PR titles use `type(scope): subject` with the work-lane scope. UI PRs include design-reference, before and after captures of each changed screen.
@@ -65,6 +65,25 @@ receipts by default. Changes to signing, custody, authentication or QR transport
 run the native compile preflight and then the full host, iOS native and signing
 UI gates once on the integrated source before they reach `develop`.
 
+Everyday checks, taken from the `host` lane of `scripts/verify.sh`:
+
+```sh
+# Flutter, from app/
+fvm flutter pub get --enforce-lockfile
+fvm dart format --output=none --set-exit-if-changed lib test
+fvm flutter analyze --no-pub
+fvm flutter test --no-pub test/<affected>_test.dart
+# Rust, from the repository root
+cargo fmt --all -- --check
+cargo test --locked -p vault-core --features native-vault
+cargo test --locked -p vault-mobile
+cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
+```
+
+`bash scripts/verify.sh <lane>` runs a full lane: `host` (includes the checks
+above), `android`, `ios`, `ios-tests` (needs `VAULT_IOS_TEST_DESTINATION`) or
+`signing-ui` (below).
+
 Before a cross-platform native UI runtime gate, collect the iOS `RunnerTests`
 and `RunnerAppUITests` build results and the Android E2E app and AndroidTest
 build results. Every required target must compile; a missing, skipped or
@@ -86,8 +105,9 @@ fresh receipts. A documented command is not evidence of a successful run.
   Moderate findings as P1.
 - Also report as P1, even when no exploit is shown, a change that:
   - weakens a vault credential, biometric enrollment, attempt-budget, read-grant or at-rest protection check;
-  - weakens an ownership check or a pool-policy refusal (statuses 27, 28
-    and 29);
+  - weakens an ownership check or a
+    [pool-policy refusal](crates/vault-protocol/PROTOCOL.md#pool-policy)
+    (statuses 27, 28 and 29);
   - removes a QR or resource bound, or raises one without measured evidence;
   - leaves a secret buffer without zeroizing ownership on an exit path;
   - adds a migration, legacy-state or fallback path;
