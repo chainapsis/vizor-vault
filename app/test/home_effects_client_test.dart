@@ -15,6 +15,30 @@ void main() {
     ),
   );
 
+  test('motion reset is a strict event and portrait samples can resume', () {
+    final reset = HomeRotation.parse({'version': 1, 'reset': true});
+    expect(reset.isReset, isTrue);
+    for (final malformed in [
+      {'version': 1.0, 'reset': true},
+      {'version': 1, 'reset': false},
+      {'version': 1, 'reset': 1},
+      {'version': 1, 'reset': true, 'timestamp': 12},
+      {'version': 1, 'reset': true, 'x': 0, 'y': 0, 'z': 0},
+    ]) {
+      expect(() => HomeRotation.parse(malformed), throwsFormatException);
+    }
+    final resumed = HomeRotation.parse({
+      'version': 1,
+      'x': .2,
+      'y': -.3,
+      'z': 0,
+      'timestamp': 42,
+    });
+    expect(resumed.isReset, isFalse);
+    expect(resumed.x, .2);
+    expect(resumed.timestamp, 42);
+  });
+
   test(
     'seen banner retries failed persistence without showing it again',
     () async {

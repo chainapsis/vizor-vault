@@ -18,8 +18,8 @@ pub(super) struct UnifiedSelection {
 impl UnifiedSelection {
     pub(super) fn is_current(&self, viewing: &viewing_api::ViewingOwner) -> bool {
         !viewing_api::selection_mutation_pending(viewing)
-            && viewing.accepted_round.is_none()
-            && viewing.closing_round.is_none()
+            && viewing.round.accepted.is_none()
+            && viewing.round.closing.is_none()
             && selected_network() == self.network
             && network_api::activation_epoch() == self.activation_epoch
             && viewing.generation == self.generation
@@ -140,12 +140,12 @@ fn begin() -> Result<(VaultNativeToken, qr_lifetime::QrLifetime), VaultNativeSta
     let token = fresh_handle_distinct_from(&[])?;
     let viewing = viewing_api::healthy_lock()?;
     if viewing_api::selection_mutation_pending(&viewing)
-        || viewing.accepted_round.is_some()
-        || viewing.closing_round.is_some()
+        || viewing.round.accepted.is_some()
+        || viewing.round.closing.is_some()
     {
         return Err(VaultNativeStatus::Pending);
     }
-    if viewing.round_worker_fault {
+    if viewing.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
     let identity =

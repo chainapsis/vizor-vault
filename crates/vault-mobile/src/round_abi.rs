@@ -1269,9 +1269,9 @@ mod tests {
             VaultNativeStatus::Ok
         );
         let viewing = viewing_api::owner().lock().unwrap();
-        assert!(viewing.closing_round.is_none());
-        assert_eq!(viewing.round_worker_claims, 0);
-        assert!(!viewing.round_worker_fault);
+        assert!(viewing.round.closing.is_none());
+        assert_eq!(viewing.round.worker_count(), 0);
+        assert!(!viewing.round.worker_faulted());
     }
 
     #[test]
