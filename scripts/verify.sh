@@ -7,6 +7,27 @@ task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
 lane="${1:-host}"
 case "$lane" in host|android|ios|ios-tests|signing-ui|all) ;; *) echo "Usage: verify.sh host|android|ios|ios-tests|signing-ui|all" >&2; exit 1 ;; esac
+if [[ "$lane" == android || "$lane" == all ]]; then
+  task_java=java
+  if [[ -n "${JAVA_HOME:-}" ]]; then
+    task_java="$JAVA_HOME/bin/java"
+  fi
+  if ! task_java_settings="$("$task_java" -XshowSettings:properties -version 2>&1)"; then
+    echo "Android JVM tests require a working JDK 21 or newer. Set JAVA_HOME to that JDK." >&2
+    exit 1
+  fi
+  task_java_major="$(printf '%s\n' "$task_java_settings" | awk '$1 == "java.specification.version" && $2 == "=" { print $3; exit }')"
+  if [[ ! "$task_java_major" =~ ^[0-9]+$ ]] || (( task_java_major < 21 )); then
+    printf 'Android JVM tests require JDK 21 or newer (found %s). Set JAVA_HOME to that JDK.\n' "${task_java_major:-unknown}" >&2
+    exit 1
+  fi
+  task_jdk_home="$(printf '%s\n' "$task_java_settings" | awk '$1 == "java.home" && $2 == "=" { sub(/^[[:space:]]*java\.home[[:space:]]*=[[:space:]]*/, ""); print; exit }')"
+  if [[ -z "$task_jdk_home" || ! -x "$task_jdk_home/bin/javac" ]] ||
+      ! "$task_jdk_home/bin/javac" -version >/dev/null 2>&1; then
+    echo "Android verification requires JDK 21 or newer including working javac tools. Set JAVA_HOME to that JDK." >&2
+    exit 1
+  fi
+fi
 if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   : "${VAULT_IOS_TEST_DESTINATION:?Set an explicit platform=iOS Simulator,id=<simulator UDID> destination.}"
   [[ "$VAULT_IOS_TEST_DESTINATION" == "platform=iOS Simulator,id="* ]] || {
@@ -20,6 +41,7 @@ if [[ "$lane" == signing-ui || "$lane" == all ]]; then
 fi
 
 if [[ "$lane" == host || "$lane" == all ]]; then
+  python3 scripts/test-verify-java-prerequisite.py
   python3 -I -B scripts/generate-vault-icons.py --check
   python3 -I -B scripts/generate-setup-progress.py --check
   python3 scripts/test-check-clean-source.py

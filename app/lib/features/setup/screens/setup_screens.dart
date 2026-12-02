@@ -167,6 +167,7 @@ class _PreparationState extends State<_Preparation>
         !_foreground ||
         !_onStage ||
         !_done ||
+        controller.recoveryProfiles.isEmpty ||
         _announced) {
       return;
     }
@@ -353,6 +354,16 @@ class _PreparationState extends State<_Preparation>
         );
       }
 
+      if (!ready && !pending) {
+        return _unconfirmedResult(
+          phone: phone,
+          network: networkSetting,
+          networkActive: networkActive,
+          bluetooth: bluetooth,
+          location: location,
+        );
+      }
+
       final done = _done;
       final result = !done
           ? 'Checking this phone…'
@@ -513,6 +524,91 @@ class _PreparationState extends State<_Preparation>
         ],
       );
     },
+  );
+
+  Widget _unconfirmedResult({
+    required ConnectionSetting phone,
+    required ConnectionSetting? network,
+    required bool networkActive,
+    required ConnectionSetting? bluetooth,
+    required ConnectionSetting? location,
+  }) => StepScaffold(
+    progress: SetupStage.prepare.at(1),
+    centered: true,
+    onBack: () => unawaited(controller.goBack()),
+    handlesSystemBack: false,
+    hero: Column(
+      children: [
+        const ResultBadge(tone: ResultTone.warn),
+        const SizedBox(height: 20),
+        Semantics(
+          header: true,
+          liveRegion: true,
+          child: BalancedText(
+            'Protection could not be confirmed',
+            textAlign: TextAlign.center,
+            style: context.type.display,
+          ),
+        ),
+      ],
+    ),
+    content: [
+      if (controller.recoveryMessage case final message?) ...[
+        Note(AppCopy.message(message), tone: NoteTone.warn),
+        if (message == AppMessage.recoveryScreenshotExposure)
+          TextButton(
+            onPressed: controller.canOpenRecoveryGuide
+                ? controller.reviewRecoveryWordExposure
+                : null,
+            child: const Text(ScreenCopy.recoveryWordsMayBeExposed),
+          ),
+        const SizedBox(height: 24),
+      ],
+      const SectionLabel('Vault checks'),
+      GroupCard(
+        children: [
+          _checkRow('Phone passcode', phone, warnWhenOn: false),
+          _checkRow(
+            'Network & Bluetooth',
+            _radios(network, bluetooth),
+            value: networkActive || bluetooth == ConnectionSetting.on
+                ? 'Active'
+                : null,
+          ),
+          _checkRow('Location Services', location),
+        ],
+      ),
+      const SizedBox(height: 24),
+      const SectionLabel('You confirmed'),
+      GroupCard(
+        children: [
+          for (final (i, (_, done, _)) in _checks.indexed)
+            StatusRow(
+              label: done,
+              state: controller.setupConfirmed(i)
+                  ? CheckState.ok
+                  : CheckState.idle,
+            ),
+        ],
+      ),
+      const SizedBox(height: 24),
+      const Note('Protection could not be confirmed', tone: NoteTone.warn),
+    ],
+    actions: [
+      VaultButton(
+        label: 'Check again',
+        identifier: VaultSemanticIds.actionRetry,
+        onPressed: controller.busy ? null : _rerun,
+      ),
+      VaultButton(
+        label: 'Continue anyway',
+        kind: VaultButtonKind.plain,
+        identifier: controller.setupMode == RecoveryMode.restore
+            ? VaultSemanticIds.setupRestore
+            : VaultSemanticIds.setupCreate,
+        onPressed: null,
+      ),
+    ],
   );
 }
 

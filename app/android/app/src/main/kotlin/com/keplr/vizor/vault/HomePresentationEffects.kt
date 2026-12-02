@@ -2,7 +2,6 @@ package com.keplr.vizor.vault
 
 import android.app.Activity
 import android.content.Context
-import android.content.SharedPreferences
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -27,24 +26,6 @@ internal object HomePresentationRequest {
     }
 }
 
-/** Install-wide public UI state; never stored in or removed with a vault. */
-internal class HomeConnectBannerPreferences(private val preferences: SharedPreferences) {
-    companion object { const val KEY = "vault_ui_connect_banner_seen" }
-
-    fun read(): Boolean {
-        val value = preferences.all[KEY] ?: return false
-        check(value is Boolean)
-        return value
-    }
-
-    fun consume(): Boolean {
-        // Commit even on retry: a failed commit may already have updated memory.
-        check(preferences.edit().putBoolean(KEY, true).commit())
-        check(read())
-        return true
-    }
-}
-
 /** Fixed Home effects only. This object has no wallet or custody dependency. */
 internal class HomePresentationEffects(activity: Activity, messenger: BinaryMessenger) :
     MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
@@ -63,9 +44,6 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
     private val events = EventChannel(messenger, MOTION_CHANNEL)
     private val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val banner = HomeConnectBannerPreferences(
-        context.getSharedPreferences(AppAppearance.PREFERENCES, Context.MODE_PRIVATE),
-    )
     private var active = false
     private var disposed = false
     private var generation = 0L
@@ -101,7 +79,7 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method !in setOf("prepare", "sound", "stop", "bannerRead", "bannerConsume")) {
+        if (call.method !in setOf("prepare", "sound", "stop")) {
             result.notImplemented()
             return
         }
@@ -112,10 +90,6 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
         if (disposed) { unavailable(result); return }
         try {
             when (call.method) {
-                "bannerRead", "bannerConsume" -> result.success(mapOf(
-                    "version" to 1,
-                    "consumed" to if (call.method == "bannerConsume") banner.consume() else banner.read(),
-                ))
                 "stop" -> { stop(); result.success(mapOf("version" to 1)) }
                 "prepare" -> {
                     if (!active) { unavailable(result); return }

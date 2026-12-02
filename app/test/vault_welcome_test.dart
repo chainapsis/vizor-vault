@@ -62,10 +62,9 @@ void main() {
             );
             expect(mark, findsOneWidget);
             expect(subtitle, findsOneWidget);
-            final artworkFrame = find.ancestor(
-              of: mark,
-              matching: find.byType(FittedBox),
-            );
+            final artworkFrame = notice == null
+                ? find.ancestor(of: mark, matching: find.byType(FittedBox))
+                : mark;
             if (t.getSize(artworkFrame).height > 0) {
               expect(
                 t.getRect(mark).bottom,

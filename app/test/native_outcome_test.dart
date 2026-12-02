@@ -21,19 +21,34 @@ void main() {
           operation: NativeOperation.inventory,
         );
         expect(result, isA<NativeDeferred<void>>());
-        expect(
-          NativeFailureInfo(NativeFailure(code)).protectedReadMayHaveOccurred,
-          isFalse,
-        );
+        expect(result.protectedReadReturn, ProtectedReadReturn.notAdmitted);
       }
       final result = await NativeOutcome.capture<void>(
         () => Future.error(const NativeFailure('vault_denied')),
         operation: NativeOperation.phrase,
       );
       expect(result, isA<NativeFailed<void>>());
-      expect((result as NativeFailed).scope, NativeFaultScope.operation);
+      expect(result.protectedReadReturn, ProtectedReadReturn.returned);
+      expect(
+        NativeFailureInfo((result as NativeFailed).failure).scope,
+        NativeFaultScope.operation,
+      );
     },
   );
+
+  test('unsupported protected reads are not admitted', () async {
+    for (final (code, operation) in [
+      ('phrase_not_supported', NativeOperation.phrase),
+      ('passphrase_not_supported', NativeOperation.passphrase),
+    ]) {
+      final result = await NativeOutcome.capture<void>(
+        () => Future.error(NativeFailure(code)),
+        operation: operation,
+      );
+      expect(result, isA<NativeFailed<void>>());
+      expect(result.protectedReadReturn, ProtectedReadReturn.notAdmitted);
+    }
+  });
 
   test('removed OS-auth replies are unknown and cannot prove cleanup', () {
     for (final code in [
