@@ -954,8 +954,10 @@ impl VaultMaterial {
         Ok(material)
     }
 
-    /// Completes one approved round after the caller's fresh protected
-    /// retrieval. This method does not perform or attest OS authentication.
+    /// Synthetic fixtures only: completes an approved round without a current
+    /// native authorization claim. Product callers use
+    /// [`Self::finish_signing_round_authorized`] after fresh protected retrieval.
+    #[cfg(any(test, feature = "test-authorization"))]
     pub fn finish_signing_round(
         self,
         operation: NativeSigningRoundOperation,
@@ -999,6 +1001,8 @@ impl VaultMaterial {
             .map_err(VaultSigningRoundFinishError::Round)
     }
 
+    /// Synthetic fixture passphrase variant of [`Self::finish_signing_round`].
+    #[cfg(any(test, feature = "test-authorization"))]
     pub fn finish_signing_round_with_passphrase(
         self,
         operation: NativeSigningRoundOperation,

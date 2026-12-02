@@ -211,16 +211,16 @@ pub unsafe extern "C" fn vault_network_bind_current(
 }
 
 fn quiescent(owner: &ViewingOwner, session: &SessionOwner) -> Result<(), VaultNativeStatus> {
-    if owner.round_worker_fault {
+    if owner.round.worker_faulted() {
         return Err(VaultNativeStatus::Internal);
     }
     if vault_api::has_draft(Instant::now())
         || owner.pending.is_some()
         || owner.pending_hidden.is_some()
         || owner.closing_hidden.is_some()
-        || owner.closing_round.is_some()
+        || owner.round.closing.is_some()
         || owner.export_worker_claims != 0
-        || owner.round_worker_claims != 0
+        || owner.round.worker_count() != 0
     {
         return Err(VaultNativeStatus::Pending);
     }
@@ -568,13 +568,12 @@ pub extern "C" fn vault_network_switch_commit(token: VaultNativeToken) -> VaultN
             .checked_add(1)
             .ok_or(VaultNativeStatus::ResourceLimit)?;
         round_api::preflight_lifecycle_retirement(&owner, &session)?;
-        let retirement = round_api::retire_for_lifecycle(&mut owner, &mut session)?;
-        let expected = round_api::closing_identity(&owner);
+        let retirement = round_api::begin_lifecycle_retirement(&mut owner, &mut session)?;
         drop(session);
         drop(owner);
-        drop(retirement);
+        let retirement = retirement.release();
         let mut owner = healthy_lock()?;
-        if !round_api::finish_lifecycle_retirement(&mut owner, expected) {
+        if !retirement.finish_lifecycle(&mut owner) {
             return Err(VaultNativeStatus::Internal);
         }
         let pending = owner
@@ -624,8 +623,8 @@ pub extern "C" fn vault_network_wallet_removed() -> VaultNativeStatus {
             || owner.network.caches.iter().any(Option::is_some)
             || owner.network.active_custody_generation.is_some()
             || !session.is_idle()
-            || owner.accepted_round.is_some()
-            || owner.closing_round.is_some()
+            || owner.round.accepted.is_some()
+            || owner.round.closing.is_some()
         {
             return Err(VaultNativeStatus::Pending);
         }

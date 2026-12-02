@@ -724,6 +724,11 @@ class _HomeContentState extends State<HomeContent>
     }
     _gyroscope = _effects.rotations.listen(
       (event) {
+        if (event.isReset) {
+          _lastGyroSample = null;
+          _tilt.reset();
+          return;
+        }
         final last = _lastGyroSample;
         _lastGyroSample = event.timestamp;
         _tilt.addRotationRate(
