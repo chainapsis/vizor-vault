@@ -183,7 +183,7 @@ internal class AndroidRecoveryOverlay(
         if (closed) return false
         passcodeOverlay?.let { return it.handleBack() }
         credentialChoice?.let { it.close(); return true }
-        biometricChoice?.let { it.close(); return true }
+        biometricChoice?.let { return true }
         if (imeVisible) {
             prefixInput?.windowToken?.let {
                 activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it, 0)
