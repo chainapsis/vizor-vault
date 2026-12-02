@@ -436,8 +436,6 @@ design and keep their recovery presentation.
   Settings keeps its native-only static hero and existing status rows for unavailable
   observations while applying the same observed/manual separation. Route-local
   checkboxes never dismiss a Home connection warning or grant native authority.
-  Both observed and manual groups preserve the established light-mode card
-  shadow; the current row renderer does not flatten its containing card.
   A missing protection profile keeps the existing immediate unconfirmed
   result, checks and disabled continuation, without the staged readiness
   animation used for the designed results.
