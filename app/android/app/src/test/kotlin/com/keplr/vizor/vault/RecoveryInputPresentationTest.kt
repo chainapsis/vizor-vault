@@ -456,6 +456,8 @@ class RecoveryInputPresentationTest {
             assertEquals(listOf("Extra word", "Enter it again"), fields.map { it.hint.toString() })
             fields.forEach { field ->
                 assertTrue(field.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD != 0)
+                assertTrue(field.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+                assertTrue(field.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
                 assertTrue(field.transformationMethod is PasswordTransformationMethod)
                 assertEquals(1, field.maxLines)
                 assertFalse(field.isSaveEnabled)
@@ -1681,6 +1683,11 @@ class RecoveryInputPresentationTest {
         assertFalse(input.isLongClickable)
         assertFalse(input.isTextSelectable)
         assertFalse(input.performLongClick())
+        assertTrue(input.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
+            input.importantForAutofill)
+        assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS,
+            input.importantForContentCapture)
         val drag = org.robolectric.util.ReflectionHelpers.callConstructor(android.view.DragEvent::class.java)
         for (action in listOf(android.view.DragEvent.ACTION_DRAG_STARTED, android.view.DragEvent.ACTION_DROP)) {
             org.robolectric.util.ReflectionHelpers.setField(drag, "mAction", action)
