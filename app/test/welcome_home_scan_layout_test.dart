@@ -178,8 +178,13 @@ void main() {
         MaterialApp(theme: buildAppTheme(Brightness.light), home: screen),
       );
       await t.pumpAndSettle();
-      final paragraph = t.renderObject<RenderParagraph>(find.text(title));
-      for (final match in RegExp(r'\S+').allMatches(title)) {
+      final paragraph = t.renderObject<RenderParagraph>(
+        find
+            .descendant(of: find.text(title), matching: find.byType(RichText))
+            .first,
+      );
+      final renderedTitle = paragraph.text.toPlainText();
+      for (final match in RegExp(r'\S+').allMatches(renderedTitle)) {
         final boxes = paragraph.getBoxesForSelection(
           TextSelection(baseOffset: match.start, extentOffset: match.end),
         );

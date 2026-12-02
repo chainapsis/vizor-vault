@@ -248,6 +248,13 @@ void main() {
         // ProductShell starts a bounded 900 ms padlock preload on entry.
         await tester.pump(const Duration(milliseconds: 900));
         await _renderStableFrame(tester);
+        if (const {'protection', 'create', 'restore'}.contains(entry.key)) {
+          // Three presentation rows resolve sequentially at 420 ms each.
+          for (var row = 0; row < 3; row++) {
+            await tester.pump(const Duration(milliseconds: 420));
+          }
+          await _renderStableFrame(tester);
+        }
         if (primaryControls.isNotEmpty) {
           await _makeVisible(tester, primaryControls.first);
         } else if (entry.key == 'settings' && viewport.textScale == 2) {

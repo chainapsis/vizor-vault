@@ -1,4 +1,6 @@
 // Layout adapted from Nikita's Vault UI: lib/features/setup/screens/how_it_works_screen.dart.
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
@@ -54,7 +56,6 @@ class HowItWorksScreen extends StatelessWidget {
             ),
           ]
         : const [
-            SizedBox(height: 16),
             ExcludeSemantics(
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -106,23 +107,33 @@ class _HowHeading extends StatelessWidget {
   );
 }
 
-class _AddedVaultsArtwork extends StatelessWidget {
+class _AddedVaultsArtwork extends StatefulWidget {
   const _AddedVaultsArtwork();
 
   @override
-  Widget build(BuildContext context) => const ExcludeSemantics(
+  State<_AddedVaultsArtwork> createState() => _AddedVaultsArtworkState();
+}
+
+class _AddedVaultsArtworkState extends State<_AddedVaultsArtwork> {
+  // Four different public pictures, picked once for this visit.
+  late final _pictures = (AccountAvatar.values.toList()..shuffle(math.Random()))
+      .take(4)
+      .toList(growable: false);
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
     child: Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        AccountAvatarImage(avatar: AccountAvatar.profile03, size: 34),
-        SizedBox(width: 12),
-        AccountAvatarImage(avatar: AccountAvatar.profile02, size: 44),
-        SizedBox(width: 12),
-        VaultAppIcon(),
-        SizedBox(width: 12),
-        AccountAvatarImage(avatar: AccountAvatar.profile04, size: 44),
-        SizedBox(width: 12),
-        AccountAvatarImage(avatar: AccountAvatar.profile05, size: 34),
+        AccountAvatarImage(avatar: _pictures[0], size: 34),
+        const SizedBox(width: 12),
+        AccountAvatarImage(avatar: _pictures[1], size: 44),
+        const SizedBox(width: 12),
+        const VaultAppIcon(),
+        const SizedBox(width: 12),
+        AccountAvatarImage(avatar: _pictures[2], size: 44),
+        const SizedBox(width: 12),
+        AccountAvatarImage(avatar: _pictures[3], size: 34),
       ],
     ),
   );
@@ -179,9 +190,9 @@ class _Feature extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 3),
-              Text(
+              BalancedText(
                 body,
-                style: context.type.body.copyWith(
+                style: context.type.callout.copyWith(
                   color: context.colors.inkSecondary,
                 ),
               ),

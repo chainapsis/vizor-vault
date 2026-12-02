@@ -15,12 +15,9 @@ import android.os.Looper
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
-import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextWatcher
 import android.text.method.DigitsKeyListener
-import android.text.style.AbsoluteSizeSpan
-import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ActionMode
@@ -81,7 +78,7 @@ internal class AndroidRecoveryOverlay(
     private val heading = style.heading
     private val body = style.body
     private val secondary = style.secondary
-    private val errorInk = style.error
+    private val errorInk = if (dark) VaultFoundationTokens.Dark.danger else VaultFoundationTokens.Light.danger
     private val buttonFill = style.control
     private val buttonInk = style.onControl
     private val disabledFill = style.raised
@@ -105,6 +102,23 @@ internal class AndroidRecoveryOverlay(
     private var restoreProgress: NativeSetupProgress? = null
     private var wordInputNumber: TextView? = null
     private var wordInputCard: LinearLayout? = null
+    private var wordInputRing: View? = null
+    private var departingWord: View? = null
+    private var departingPosition: Int? = null
+    private var stackPosition = 0.0
+    private var stackVelocity = 0.0
+    private var backupStatusPresentation = false
+    private var wordStack: FrameLayout? = null
+    private var previousWord: View? = null
+    private var viewEntered: View? = null
+    private var enteredWords: ViewGroup? = null
+    private val enteredAccessibility = mutableListOf<Pair<View, Int>>()
+    private var presentationGeneration = 0L
+    private var quizFeedback: Runnable? = null
+    private var quizBusy = false
+    private var quizShake: android.animation.ValueAnimator? = null
+    private var restoreMotion: android.animation.ValueAnimator? = null
+    private var safeBottom = 0
     private var inputError: View? = null
     private var prefixView: View? = null
     private var prefixInput: EditText? = null
@@ -116,6 +130,14 @@ internal class AndroidRecoveryOverlay(
     private var setupRetryAction: (() -> Boolean)? = null
     private var setupRetryReason: VaultFailureCode? = null
     private var restoreError = false
+    private val usesNativeResultLayout: Boolean
+        get() {
+            if (setupRetryReason != null) return true
+            val current = recoverySession ?: return false
+            return current.phase == AndroidRecoverySession.Phase.COMMITTING ||
+                (current.phase == AndroidRecoverySession.Phase.CONFIRMING && current.quizVerified && !quizBusy) ||
+                (current.phase == AndroidRecoverySession.Phase.ENTERING && restoreError)
+        }
     private var imeVisible = false
     private var revealHeading: TextView? = null
     private var revealPage = 0
@@ -140,11 +162,21 @@ internal class AndroidRecoveryOverlay(
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
             val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
             imeVisible = insets.isVisible(android.view.WindowInsets.Type.ime())
+            safeBottom = bars.bottom
             setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            updateEnteredCoverInsets()
+            primary?.takeIf { it.parent === this }?.let { dock ->
+                (dock.layoutParams as LayoutParams).bottomMargin = dockBottomMargin()
+                dock.requestLayout()
+            }
+            for (control in listOfNotNull(previousWord, suggestionBar)) {
+                (control.layoutParams as? LayoutParams)?.let { it.bottomMargin = dockBottomMargin(); control.requestLayout() }
+            }
             post { keepRecoveryControlVisible() }
             insets
         }
-        column.setPadding(dp(16), dp(20), dp(16), dp(32))
+        backupStatusPresentation = false
+        column.setPadding(dp(24), dp(20), dp(24), dp(24))
         column.id = View.generateViewId()
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
@@ -184,6 +216,7 @@ internal class AndroidRecoveryOverlay(
         passcodeOverlay?.let { return it.handleBack() }
         credentialChoice?.let { it.close(); return true }
         biometricChoice?.let { return true }
+        if (enteredWords != null) { hideEnteredWords(); return true }
         if (imeVisible) {
             prefixInput?.windowToken?.let {
                 activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it, 0)
@@ -245,7 +278,7 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderReveal() {
-        column.setPadding(dp(16), dp(20), dp(16), dp(16))
+        column.setPadding(dp(24), dp(20), dp(24), dp(16))
         mountBackupProgressBar(0.08f)
         val intro = NativeSeedPhraseIntroduction(context, setup = true)
         revealHeading = intro.title
@@ -253,17 +286,17 @@ internal class AndroidRecoveryOverlay(
         column.addView(intro, rowParams(24))
         val revealed = setupWordsRevealed
         val cells = List(24) { position ->
-            if (revealed) WordView(position, inPhraseCard = true, readOnlyPhrase = true)
-            else NativeVizorText(context, VaultFoundationTokens.callout).apply {
-                text = "••••"
-                gravity = Gravity.CENTER
-                setTextColor(style.phraseWord)
-                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            WordView(position, inPhraseCard = true, readOnlyPhrase = true).apply {
+                if (!revealed) cover()
+                else {
+                    cover()
+                    post { if (!closed && isAttachedToWindow) reveal() }
+                }
             }
         }
         column.addView(NativeSeedPhraseCard(activity, null, cells,
             readOnlyPhrase = true), rowParams(8))
-        column.addView(NativeDashedNotice(context), rowParams(16))
+        column.addView(NativeDashedNotice(context, trackingScalesWithText = false), rowParams(16))
         val actionId = if (revealed) R.id.vault_native_recovery_primary else R.id.vault_native_recovery_show_words
         val label = if (revealed) R.string.native_recovery_write_done else R.string.native_recovery_setup_show_words
         pinPrimary(button(resources.getString(label), true) {
@@ -285,14 +318,14 @@ internal class AndroidRecoveryOverlay(
     private fun renderQuiz() {
         val index = session.quizIndex ?: return
         mountBackupProgressBar(NativeSetupProgress.backupFraction(index))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = usesNativeResultLayout).apply {
             text = resources.nativeFormat(R.string.native_recovery_quiz_select, index + 1)
             gravity = Gravity.CENTER
             isSaveEnabled = false
             isAccessibilityHeading = true
             setTextColor(heading)
         }, rowParams(16))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.body, trackingScalesWithText = usesNativeResultLayout).apply {
             text = resources.getString(R.string.native_recovery_quiz_instructions)
             gravity = Gravity.CENTER
             isSaveEnabled = false
@@ -303,19 +336,22 @@ internal class AndroidRecoveryOverlay(
             val word = checkNotNull(session.quizOption(position))
             val choice = button(word, false) {
                 if (session.quizGeneration != generation) return@button
+                if (quizBusy) return@button
                 mutate {
+                    // Verification and attempt accounting happen before cosmetic feedback.
                     session.chooseQuiz(generation, position)
-                    render()
-                    scroll.scrollTo(0, 0)
+                    showQuizFeedback(position, generation)
                 }
             }.apply {
                 tag = "backup-option-" + (position + 1)
                 minHeight = dp(58)
                 textSize = 19f
+                letterSpacing = nativeLogicalTracking(context, -0.2f, textSize)
                 typeface = VaultFoundationTokens.headline.typeface()
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(12), dp(16), dp(12))
+                setPadding(dp(18), dp(12), dp(18), dp(12))
                 background = nativeRecoveryControl(base, heading, dp(18).toFloat(), dp(2))
+                elevation = if (dark) 0f else dp(2).toFloat(); translationZ = 0f
                 val chevron = context.getDrawable(R.drawable.vault_icon_chevron_right)?.mutate()?.apply {
                     setBounds(0, 0, dp(22), dp(22))
                     setTint(secondary)
@@ -331,16 +367,281 @@ internal class AndroidRecoveryOverlay(
             }
             column.addView(choice, rowParams(if (position == 0) 44 else 8))
         }
-        val tries = NativeVizorText(context, VaultFoundationTokens.headline).apply {
+        val tries = NativeVizorText(context, VaultFoundationTokens.headline, trackingScalesWithText = usesNativeResultLayout).apply {
+            tag = "quiz-tries"
             text = if (session.quizTriesLeft == 1)
                 resources.getString(R.string.native_recovery_quiz_one_try)
             else resources.nativeFormat(R.string.native_recovery_quiz_tries, session.quizTriesLeft)
             gravity = Gravity.CENTER
             isSaveEnabled = false
-            setTextColor(if (session.quizWrong) style.warning else secondary)
+            setTextColor(secondary)
         }
         column.addView(tries, rowParams(16))
         if (session.quizWrong) tries.announceForAccessibility(tries.text)
+    }
+
+    private fun showQuizFeedback(position: Int, sourceGeneration: Long) {
+        quizBusy = true
+        val correct = !session.quizWrong && session.phase != AndroidRecoverySession.Phase.EXHAUSTED
+        val choices = (0 until column.childCount).map { column.getChildAt(it) }
+            .filterIsInstance<Button>().filter { it.tag?.toString()?.startsWith("backup-option-") == true }
+        choices.forEach { it.isClickable = false }
+        choices.getOrNull(position)?.let { selected ->
+            val ink = if (correct) {
+                if (dark) VaultFoundationTokens.Dark.ok else VaultFoundationTokens.Light.ok
+            } else errorInk
+            val fill = if (correct) {
+                if (dark) VaultFoundationTokens.Dark.okSoft else VaultFoundationTokens.Light.okSoft
+            } else if (dark) VaultFoundationTokens.Dark.dangerSoft else VaultFoundationTokens.Light.dangerSoft
+            selected.setTextColor(ink)
+            selected.background = nativeRecoveryControl(fill, ink, dp(18).toFloat(), dp(2))
+            val symbol = context.getDrawable(if (correct) R.drawable.vault_icon_check else R.drawable.vault_icon_close)?.mutate()
+            symbol?.setBounds(0, 0, dp(22), dp(22)); symbol?.setTint(ink)
+            selected.setCompoundDrawablesRelative(null, null, symbol, null)
+            selected.performHapticFeedback(if (correct) android.view.HapticFeedbackConstants.KEYBOARD_TAP
+                else android.view.HapticFeedbackConstants.REJECT)
+            if (!correct && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                quizShake = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 420; interpolator = android.view.animation.LinearInterpolator()
+                    addUpdateListener {
+                        val t = it.animatedValue as Float
+                        val x = (kotlin.math.sin(t * Math.PI * 6) * dp(10) * (1 - t)).toFloat()
+                        choices.forEach { row -> row.translationX = x }
+                    }
+                    start()
+                }
+            }
+        }
+        (column.findViewWithTag<View>("quiz-tries") as? TextView)?.apply {
+            text = if (session.quizTriesLeft == 1) resources.getString(R.string.native_recovery_quiz_one_try)
+                else resources.nativeFormat(R.string.native_recovery_quiz_tries, session.quizTriesLeft)
+            if (!correct) setTextColor(errorInk)
+        }
+        val fence = presentationGeneration
+        val nextGeneration = session.quizGeneration
+        val nextPhase = session.phase
+        quizFeedback = Runnable {
+            if (closed || presentationGeneration != fence || session.quizGeneration != nextGeneration ||
+                session.phase != nextPhase || sourceGeneration >= nextGeneration) return@Runnable
+            quizFeedback = null
+            mutate {
+                render(); scroll.scrollTo(0, 0)
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    column.alpha = 0f; column.translationY = dp(8).toFloat()
+                    column.animate().alpha(1f).translationY(0f).setDuration(280)
+                        .setInterpolator(android.view.animation.PathInterpolator(0.23f, 1f, 0.32f, 1f)).start()
+                }
+            }
+        }.also { postDelayed(it, if (correct) 260 else 520) }
+    }
+
+    private fun addRestoreNavigation() {
+        previousWord = nativeSecretWordClose(context, resources.getString(R.string.native_recovery_previous_word), ground, heading,
+            R.drawable.vault_icon_back) { previousRestoreWord() }.apply {
+            background = nativeRecoveryControl(base, heading, dp(27).toFloat(), dp(2)); elevation = if (dark) 0f else dp(2).toFloat()
+            visibility = if (session.selectedCount > 0) View.VISIBLE else View.INVISIBLE
+        }.also { addView(it, LayoutParams(dp(54), dp(54), Gravity.BOTTOM or Gravity.START).apply {
+            leftMargin = dp(24); bottomMargin = dockBottomMargin()
+        }) }
+        viewEntered = button(resources.getString(R.string.native_recovery_view_entered), false) { showEnteredWords() }.apply {
+            typeface = VaultFoundationTokens.headline.typeface(); letterSpacing = nativeLogicalTracking(context, -0.41f, textSize)
+            setLineSpacing(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 24f, resources.displayMetrics) - paint.fontSpacing, 1f)
+            visibility = if (session.selectedCount > 0) View.VISIBLE else View.INVISIBLE
+        }.also { column.addView(it, rowParams(12).apply { height = dp(44) }) }
+        suggestionBar?.let { bar ->
+            (bar.parent as? ViewGroup)?.removeView(bar)
+            addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, dp(54), Gravity.BOTTOM).apply {
+                setMargins(dp(24), 0, dp(24), dockBottomMargin())
+            })
+        }
+    }
+
+    private fun cancelRestoreMotion() {
+        restoreMotion?.removeAllListeners(); restoreMotion?.removeAllUpdateListeners(); restoreMotion?.cancel(); restoreMotion = null
+        departingWord?.let { (it.parent as? ViewGroup)?.removeView(it) }; departingWord = null; departingPosition = null
+        stackPosition = session.selectedCount.toDouble(); stackVelocity = 0.0
+        wordInputCard?.let { it.alpha = 1f; it.translationY = 0f; it.scaleX = 1f; it.scaleY = 1f; for (i in 0 until it.childCount) it.getChildAt(i).alpha = 1f }
+        updateRestorePlates()
+    }
+    private fun updateRestorePlates() {
+        val pressed = if (dark) VaultFoundationTokens.Dark.surfacePressed else VaultFoundationTokens.Light.surfacePressed
+        wordStack?.let { stack ->
+            for (i in 0 until stack.childCount) {
+                val plate = stack.getChildAt(i)
+                val slot = (plate.tag as? Int)?.minus(100) ?: continue
+                if (slot !in 0..3) continue
+                val place = (kotlin.math.floor(stackPosition) + slot - stackPosition).toFloat()
+                plate.translationY = dp(if (place < 0) 28 else 15) * place
+                val scale = if (place < 0) 1 + .04f * place else 1 - .05f * place
+                plate.scaleX = scale; plate.scaleY = scale
+                plate.alpha = (if (place < 0) 1 + place / .45f else 3 - place).coerceIn(0f, 1f)
+                (plate.background as? GradientDrawable)?.setColor(android.animation.ArgbEvaluator().evaluate((place / 2).coerceIn(0f, 1f), base, pressed) as Int)
+            }
+        }
+    }
+    private fun animateWordAdvance() {
+        // Public animation position/velocity continue across rapid appends, as in _springTo.
+        restoreMotion?.removeAllListeners(); restoreMotion?.removeAllUpdateListeners(); restoreMotion?.cancel()
+        val card = wordInputCard ?: return
+        if (closed || session.readyForConfirmation || !android.animation.ValueAnimator.areAnimatorsEnabled()) { cancelRestoreMotion(); return }
+        val stack = wordStack ?: return
+        val generation = presentationGeneration
+        val target = session.selectedCount.toDouble()
+        val start = stackPosition - target
+        val velocity = stackVelocity
+        val omega = 2 * Math.PI / 0.5
+        val coefficient = velocity + omega * start
+        restoreMotion = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 800; interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener {
+                if (closed || generation != presentationGeneration || wordInputCard !== card) return@addUpdateListener
+                val seconds = it.currentPlayTime / 1000.0
+                val decay = kotlin.math.exp(-omega * seconds)
+                stackPosition = target + (start + coefficient * seconds) * decay
+                stackVelocity = (velocity - omega * coefficient * seconds) * decay
+                val d = (target - stackPosition).toFloat()
+                card.translationY = dp(if (d < 0) 28 else 15) * d
+                val scale = if (d < 0) 1 + .04f * d else 1 - .05f * d
+                card.scaleX = scale; card.scaleY = scale; card.alpha = 1f
+                for (i in 0 until card.childCount) card.getChildAt(i).alpha = ((.45f - kotlin.math.abs(d)) / .45f).coerceIn(0f, 1f)
+                updateRestorePlates()
+                val index = kotlin.math.round(stackPosition).toInt()
+                val delta = index - stackPosition
+                val visible = index in 0 until session.selectedCount && kotlin.math.abs(delta) < .45
+                if (!visible || departingPosition != index) {
+                    departingWord?.let(stack::removeView); departingWord = null; departingPosition = null
+                }
+                if (visible) {
+                    val old = departingWord ?: WordView(index, enteredReview = true, restoreCard = true).apply {
+                        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS; isFocusable = false
+                        stack.addView(this, stack.indexOfChild(wordInputRing), LayoutParams(LayoutParams.MATCH_PARENT, card.height.coerceAtLeast(dp(68))))
+                        departingWord = this; departingPosition = index
+                    }
+                    old.translationY = (dp(if (delta < 0) 28 else 15) * delta).toFloat()
+                    val oldScale = (if (delta < 0) 1 + .04 * delta else 1 - .05 * delta).toFloat()
+                    old.scaleX = oldScale; old.scaleY = oldScale
+                    val content = ((.45 - kotlin.math.abs(delta)) / .45).coerceIn(0.0, 1.0)
+                    val opacity = (if (delta < 0) 1 + delta / .45 else 3 - delta).coerceIn(0.0, 1.0)
+                    old.alpha = (content * opacity).toFloat()
+                }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (!closed && generation == presentationGeneration) cancelRestoreMotion()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun previousRestoreWord() {
+        if (closed || session.phase != AndroidRecoverySession.Phase.ENTERING || session.selectedCount == 0) return
+        mutate {
+            updatingPrefixInput = true; prefixInput?.setText(""); updatingPrefixInput = false
+            session.replacePrefix(""); session.eraseLast(); restoreError = false
+            performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            cancelRestoreMotion()
+            refreshInput(); prefixInput?.requestFocus()
+        }
+    }
+
+    private fun showEnteredWords() {
+        if (closed || enteredWords != null || session.phase != AndroidRecoverySession.Phase.ENTERING) return
+        prefixInput?.windowToken?.let { activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it, 0) }
+        cancelRestoreMotion()
+        val panel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL; isSaveEnabled = false; isClickable = true
+            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            setPadding(dp(24), 0, dp(24), safeBottom)
+            background = GradientDrawable().apply {
+                setColor(ground); val radius = dp(28).toFloat()
+                cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+            }
+        }
+        val gripRegion = FrameLayout(context)
+        val grip = View(context).apply {
+            background = GradientDrawable().apply { setColor((heading and 0x00ffffff) or (102 shl 24)); cornerRadius = dp(2).toFloat() }
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        gripRegion.addView(grip, LayoutParams(dp(32), dp(4), Gravity.CENTER))
+        panel.addView(gripRegion, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+        val title = NativeVizorText(context, VaultFoundationTokens.title2, trackingScalesWithText = false).apply {
+            setText(R.string.native_recovery_entered_words); setTextColor(heading); gravity = Gravity.CENTER
+            isAccessibilityHeading = true; isSaveEnabled = false
+        }
+        panel.addView(title, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        panel.addView(NativeVizorText(context, VaultFoundationTokens.callout, trackingScalesWithText = false).apply {
+            text = resources.nativeFormat(R.string.native_recovery_entered_count, session.selectedCount)
+            setTextColor(secondary); gravity = Gravity.CENTER; isSaveEnabled = false
+        }, rowParams(4).apply { bottomMargin = dp(8) })
+        val list = android.widget.ScrollView(context).apply { isSaveEnabled = false; setPadding(0, dp(16), 0, dp(32)); clipToPadding = true }
+        val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
+        // Views resolve one existing index on draw. No phrase/string/word list is assembled.
+        repeat(12) { rowIndex ->
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; isSaveEnabled = false }
+            for (position in intArrayOf(rowIndex, rowIndex + 12)) {
+                row.addView(WordView(position, enteredReview = true).apply { isActivated = position == session.selectedCount }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { if (position >= 12) marginStart = dp(20) })
+            }
+            rows.addView(row)
+        }
+        list.addView(rows); panel.addView(list, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        for (underlying in listOfNotNull(scroll, entryHeader, primary, previousWord, suggestionBar)) {
+            enteredAccessibility.add(underlying to underlying.importantForAccessibility)
+            underlying.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        val cover = FrameLayout(context).apply {
+            isSaveEnabled = false; isClickable = true; filterTouchesWhenObscured = true
+            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+            contentDescription = resources.getString(R.string.native_cancel)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES; isFocusable = true
+            elevation = dp(8).toFloat()
+            setBackgroundColor(0x33000000); setOnClickListener { hideEnteredWords() }
+        }
+        cover.addView(panel, LayoutParams(LayoutParams.MATCH_PARENT, (height * 0.5f).toInt(), Gravity.BOTTOM))
+        var dragY = 0f
+        var dragHeight = 0
+        val drag = View.OnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { dragY = event.rawY; dragHeight = panel.height; true }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    panel.layoutParams = (panel.layoutParams as LayoutParams).apply {
+                        height = (dragHeight + dragY - event.rawY).toInt().coerceIn((this@AndroidRecoveryOverlay.height * 0.25f).toInt(), (this@AndroidRecoveryOverlay.height * 0.92f).toInt())
+                    }; true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (panel.height < this@AndroidRecoveryOverlay.height * 0.375f) hideEnteredWords()
+                    else panel.layoutParams = (panel.layoutParams as LayoutParams).apply {
+                        height = (this@AndroidRecoveryOverlay.height * if (panel.height > this@AndroidRecoveryOverlay.height * 0.71f) 0.92f else 0.5f).toInt()
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+        gripRegion.setOnTouchListener(drag); title.setOnTouchListener(drag)
+        enteredWords = cover
+        addView(cover, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        updateEnteredCoverInsets()
+        panel.requestFocus()
+    }
+
+    private fun updateEnteredCoverInsets() {
+        val cover = enteredWords ?: return
+        (cover.layoutParams as? LayoutParams)?.let {
+            it.setMargins(-paddingLeft, -paddingTop, -paddingRight, -paddingBottom)
+            cover.layoutParams = it
+        }
+        (cover.getChildAt(0) as? ViewGroup)?.setPadding(dp(24), 0, dp(24), safeBottom)
+    }
+
+    private fun hideEnteredWords() {
+        enteredWords?.let { it.removeAllViews(); removeView(it) }; enteredWords = null
+        enteredAccessibility.forEach { (view, state) -> view.importantForAccessibility = state }
+        enteredAccessibility.clear()
+        prefixInput?.requestFocus()
+        prefixInput?.post { if (!closed) activity.getSystemService(InputMethodManager::class.java)?.showSoftInput(prefixInput, InputMethodManager.SHOW_IMPLICIT) }
     }
 
     private fun renderInput() {
@@ -363,23 +664,18 @@ internal class AndroidRecoveryOverlay(
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             isSaveEnabled = false
             filters = arrayOf(RecoveryWordInputFilter(), InputFilter.LengthFilter(9))
-            hint = SpannableString(resources.getString(R.string.native_recovery_type_word)).apply {
-                val readingPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, resources.displayMetrics)
-                setSpan(AbsoluteSizeSpan(kotlin.math.round(readingPx).toInt()), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(TypefaceSpan(regular), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
+            hint = resources.nativeFormat(R.string.native_recovery_word_placeholder, 1)
             textSize = 24f
             gravity = Gravity.CENTER
             typeface = style.mono
             setTextColor(heading)
             setHintTextColor(secondary)
-            minimumHeight = dp(60)
+            minimumHeight = dp(44)
             background = GradientDrawable().apply {
                 setColor(base); cornerRadius = dp(14).toFloat(); setStroke(dp(2), heading)
             }
             setPadding(dp(16), dp(8), dp(16), dp(8))
             textCursorDrawable = GradientDrawable().apply { setColor(heading); setSize(dp(2), dp(32)) }
-            completionWord = { runCatching { session.candidates().singleOrNull()?.let { session.dictionary[it] } }.getOrNull() }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -399,12 +695,15 @@ internal class AndroidRecoveryOverlay(
             val restoreRole = VaultFoundationTokens.title2
             typeface = restoreRole.typeface()
             fontFeatureSettings = "lnum"
+            setHintTextColor(if (dark) VaultFoundationTokens.Dark.inkTertiary else VaultFoundationTokens.Light.inkTertiary)
             textSize = restoreRole.sizeSp
+            letterSpacing = nativeLogicalTracking(context, -0.3f, textSize)
             background = null
             setPadding(0, dp(10), 0, dp(10))
             SensitiveAccessibility.protect(this) {
                 resources.getString(R.string.native_recovery_word_input)
             }
+            emptyDelete = { previousRestoreWord() }
             blockTextActions()
         }.also {
             prefixView = it
@@ -433,10 +732,11 @@ internal class AndroidRecoveryOverlay(
             acceptTypedWord(prefixInput?.text?.toString().orEmpty())
         }.apply {
             id = R.id.vault_native_recovery_primary
-            minHeight = dp(50)
+            minHeight = dp(54)
         }
         primary = next
-        column.addView(next, rowParams(16))
+        pinPrimary(next)
+        addRestoreNavigation()
         refreshInput()
         prefixInput?.post {
             if (!closed && prefixInput?.isAttachedToWindow == true && prefixInput?.isEnabled == true) {
@@ -449,25 +749,60 @@ internal class AndroidRecoveryOverlay(
         wordInputCard = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(72)
+            minimumHeight = dp(68)
             isSaveEnabled = false
-            setPadding(dp(24), dp(6), dp(24), dp(6))
+            setPadding(dp(20), dp(6), dp(18), dp(6))
             background = GradientDrawable().apply {
-                setColor(if (AppAppearance.isDark(context))
-                    VaultFoundationTokens.Dark.surface else VaultFoundationTokens.Light.canvas)
-                cornerRadius = VaultFoundationTokens.cardRadius * resources.displayMetrics.density
-                setStroke(dp(1), style.controlOutline)
+                setColor(android.graphics.Color.TRANSPARENT)
+                cornerRadius = dp(20).toFloat()
             }
-            wordInputNumber = NativeVizorText(context, VaultFoundationTokens.headline).apply {
-                setTextColor(secondary)
+            wordInputNumber = NativeVizorText(context, 18f, 22f).apply {
+                typeface = Typeface.create("sans-serif", Typeface.BOLD); fontFeatureSettings = "tnum"; setLogicalTracking(-0.41f)
+                minWidth = dp(30); setTextColor(if (dark) VaultFoundationTokens.Dark.inkTertiary else VaultFoundationTokens.Light.inkTertiary)
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            }.also { addView(it, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(16) }) }
+            }.also { addView(it, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }) }
             addView(input, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        }.also { column.addView(it, rowParams(20)) }
+        }.also { row ->
+            wordStack = FrameLayout(context).apply {
+                isSaveEnabled = false
+                for (depth in 3 downTo 0) addView(View(context).apply {
+                    tag = 100 + depth
+                    background = GradientDrawable().apply {
+                        setColor(android.animation.ArgbEvaluator().evaluate((depth / 2f).coerceIn(0f, 1f), base,
+                            if (dark) VaultFoundationTokens.Dark.surfacePressed else VaultFoundationTokens.Light.surfacePressed) as Int)
+                        cornerRadius = dp(20).toFloat()
+                    }
+                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                    scaleX = 1 - depth * 0.05f
+                    scaleY = scaleX
+                    alpha = (3 - depth).coerceIn(0, 1).toFloat()
+                }, LayoutParams(LayoutParams.MATCH_PARENT, dp(68)).apply {
+                    topMargin = 0
+                }).also { getChildAt(childCount - 1).translationY = dp(depth * 15).toFloat() }
+
+                addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                wordInputRing = View(context).apply {
+                    background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setStroke(dp(3), heading) }
+                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                    isClickable = false
+                }.also { ring ->
+                    addView(ring, LayoutParams(LayoutParams.MATCH_PARENT, dp(68)))
+                    row.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                        if (ring.layoutParams.height != bottom - top) {
+                            ring.layoutParams.height = bottom - top; ring.requestLayout()
+                            for (i in 0 until childCount) if ((getChildAt(i).tag as? Int) in 100..103) {
+                                getChildAt(i).layoutParams.height = bottom - top; getChildAt(i).requestLayout()
+                            }
+                        }
+                    }
+                }
+                minimumHeight = dp(98)
+            }.also { stackPosition = session.selectedCount.toDouble(); stackVelocity = 0.0; column.addView(it, rowParams(44)) }
+        }
     }
 
     private fun addRestoreHeader() {
-        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = usesNativeResultLayout).apply {
             id = R.id.vault_native_recovery_title
             setText(R.string.native_recovery_restore_phrase_title)
             setTextColor(heading)
@@ -475,10 +810,11 @@ internal class AndroidRecoveryOverlay(
             isAccessibilityHeading = true
             isSaveEnabled = false
         }, rowParams(16).apply {
-            width = minOf(dp(256), resources.displayMetrics.widthPixels - dp(32))
+            width = if (usesNativeResultLayout) minOf(dp(256), resources.displayMetrics.widthPixels - dp(32))
+                else minOf(dp(300), resources.displayMetrics.widthPixels - dp(48))
             gravity = Gravity.CENTER_HORIZONTAL
         })
-        column.addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.body, trackingScalesWithText = usesNativeResultLayout).apply {
             setText(R.string.native_recovery_restore_phrase_instruction)
             setTextColor(body)
             gravity = Gravity.CENTER
@@ -492,9 +828,9 @@ internal class AndroidRecoveryOverlay(
         val message = resources.getString(status)
         restoreProgress?.update(1f, message)
         column.addView(WordView(23), rowParams(20))
-        column.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
+        column.addView(NativeVizorText(context, VaultFoundationTokens.callout, trackingScalesWithText = usesNativeResultLayout).apply {
             text = message
-            setTextColor(if (restoreError) errorInk else body)
+            setTextColor(if (restoreError) style.error else body)
             gravity = Gravity.CENTER
             isSaveEnabled = false
             accessibilityLiveRegion = if (restoreError) ACCESSIBILITY_LIVE_REGION_ASSERTIVE
@@ -548,7 +884,7 @@ internal class AndroidRecoveryOverlay(
         val params = scroll.layoutParams as LayoutParams
         val top = entryHeader?.height ?: 0
         val pinned = (0 until childCount).map { getChildAt(it) }.filterIsInstance<Button>().firstOrNull()
-        val dockHeight = pinned?.let { it.height + dp(32) } ?: 0
+        val dockHeight = pinned?.let { it.height + dp(if (backupStatusPresentation) 4 else 16) + dockBottomMargin() } ?: 0
         val bottom = dockHeight
         if (params.topMargin != top || params.bottomMargin != bottom) {
             params.topMargin = top
@@ -571,6 +907,7 @@ internal class AndroidRecoveryOverlay(
             val index = exact ?: candidates.singleOrNull()
             if (index == null) {
                 inputError?.visibility = View.VISIBLE
+                (wordInputRing?.background as? GradientDrawable)?.setStroke(dp(3), errorInk)
                 if (session.phase == AndroidRecoverySession.Phase.ENTERING) {
                     suggestionBar?.visibility = View.GONE
                     primary?.let { updateProtectVaultEnabled(it, false) }
@@ -581,11 +918,13 @@ internal class AndroidRecoveryOverlay(
                 return@mutate
             }
             session.select(index)
+            performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
             restoreError = false
             updatingPrefixInput = true
             prefixInput?.setText("")
             updatingPrefixInput = false
             refreshInput()
+            animateWordAdvance()
         }
     }
 
@@ -598,30 +937,43 @@ internal class AndroidRecoveryOverlay(
     private fun refreshInput() {
         if (closed) return
         inputError?.visibility = View.GONE
+        (wordInputRing?.background as? GradientDrawable)?.setStroke(dp(3), heading)
         if (session.readyForConfirmation) {
             render()
             scroll.scrollTo(0, 0)
             return
         }
         updateEntryLayout()
+        previousWord?.visibility = if (session.selectedCount > 0) View.VISIBLE else View.INVISIBLE
+        viewEntered?.visibility = if (session.selectedCount > 0) View.VISIBLE else View.INVISIBLE
         val position = checkNotNull(session.inputPosition())
-        wordInputNumber?.text = (position + 1).toString().padStart(2, '0')
+        wordInputNumber?.text = (position + 1).toString()
+        prefixInput?.hint = resources.nativeFormat(R.string.native_recovery_word_placeholder, position + 1)
+        prefixInput?.stateDescription = resources.nativeFormat(R.string.native_recovery_word_position, position + 1)
         restoreProgress?.update(NativeSetupProgress.backupFraction(session.selectedCount),
             resources.nativeFormat(R.string.native_recovery_entry_progress, session.selectedCount, position + 1))
         prefixView?.requestLayout()
         prefixView?.invalidate()
         matches?.removeAllViews()
         val candidates = session.candidates().take(5)
-        if (candidates.isNotEmpty()) suggestionBar?.visibility = View.VISIBLE
+        suggestionBar?.visibility = if (candidates.isNotEmpty()) View.VISIBLE else View.GONE
+        primary?.visibility = if (candidates.isEmpty()) View.VISIBLE else View.INVISIBLE
+        previousWord?.visibility = if (candidates.isEmpty() && session.selectedCount > 0) View.VISIBLE else View.INVISIBLE
+        primary?.takeIf { it.parent === this }?.let { dock ->
+            (dock.layoutParams as LayoutParams).leftMargin = dp(if (session.selectedCount > 0) 86 else 24)
+            dock.requestLayout()
+        }
         candidates.forEachIndexed { ordinal, index ->
             val suggestion = button(session.dictionary[index], false) {
                 mutate {
                     session.select(index)
+                    performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     restoreError = false
                     updatingPrefixInput = true
                     prefixInput?.setText("")
                     updatingPrefixInput = false
                     refreshInput()
+                    animateWordAdvance()
 
                 }
             }.apply {
@@ -846,6 +1198,7 @@ internal class AndroidRecoveryOverlay(
         renderStatus(resources.getString(R.string.native_recovery_quiz_check_paper),
             resources.getString(R.string.native_recovery_quiz_check_paper_body), NativeVizorGlyph.PRIORITY_HIGH,
             style.warning, backupPresentation = true, backupProgress = 0.08f)
+        closeControl?.visibility = View.INVISIBLE
         pinPrimary(button(resources.getString(R.string.native_recovery_quiz_show_words), true) {
             if (session.phase == AndroidRecoverySession.Phase.EXHAUSTED) mutate {
                 session.returnToQuizWords()
@@ -933,7 +1286,16 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun clearColumn() {
+        val enteredAccessibilityToRestore = enteredAccessibility.toList()
+        enteredAccessibility.clear()
+        presentationGeneration++
+        quizFeedback?.let(::removeCallbacks); quizFeedback = null; quizBusy = false
+        quizShake?.cancel(); quizShake?.removeAllUpdateListeners(); quizShake = null
+        restoreMotion?.removeAllListeners(); restoreMotion?.removeAllUpdateListeners(); restoreMotion?.cancel(); restoreMotion = null
+        enteredWords?.let { it.removeAllViews(); removeView(it) }; enteredWords = null
+        previousWord?.let(::removeView); previousWord = null; viewEntered = null; wordStack = null
         NativeEntryMotion.cancel(this)
+        column.animate().cancel(); column.alpha = 1f; column.translationY = 0f
         imeVisible = false
         updatingPrefixInput = true
         prefixInput?.let { input ->
@@ -953,13 +1315,17 @@ internal class AndroidRecoveryOverlay(
         (scroll.layoutParams as LayoutParams).apply { topMargin = 0; bottomMargin = 0 }
         scroll.requestLayout()
         column.removeAllViews()
-        column.setPadding(dp(16), dp(20), dp(16), dp(32))
+        enteredAccessibilityToRestore.forEach { (view, state) -> view.importantForAccessibility = state }
+        backupStatusPresentation = false
+        if (usesNativeResultLayout) column.setPadding(dp(16), dp(20), dp(16), dp(32))
+        else column.setPadding(dp(24), dp(20), dp(24), dp(24))
         column.gravity = Gravity.TOP
         (column.layoutParams as LayoutParams).height = LayoutParams.WRAP_CONTENT
         restoreProgress = null
         inputError = null
         prefixView = null
-        wordInputCard = null; wordInputNumber = null
+        departingWord?.let { (it.parent as? ViewGroup)?.removeView(it) }; departingWord = null
+        wordInputRing = null; wordInputCard = null; wordInputNumber = null
         matches = null
         primary = null
         revealHeading = null
@@ -967,8 +1333,24 @@ internal class AndroidRecoveryOverlay(
     }
 
     private class SecureRecoveryEditText(context: Context) : EditText(context) {
-        var completionWord: (() -> String?)? = null
         var usesWordCard = false
+        var emptyDelete: (() -> Unit)? = null
+        override fun onCreateInputConnection(info: EditorInfo): android.view.inputmethod.InputConnection? {
+            val connection = super.onCreateInputConnection(info) ?: return null
+            return object : android.view.inputmethod.InputConnectionWrapper(connection, false) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    if (beforeLength > 0 && text.isNullOrEmpty()) { emptyDelete?.invoke(); return true }
+                    return super.deleteSurroundingText(beforeLength, afterLength)
+                }
+                override fun sendKeyEvent(event: android.view.KeyEvent): Boolean {
+                    if (event.keyCode == android.view.KeyEvent.KEYCODE_DEL && text.isNullOrEmpty()) {
+                        if (event.action == android.view.KeyEvent.ACTION_DOWN) emptyDelete?.invoke()
+                        return true
+                    }
+                    return super.sendKeyEvent(event)
+                }
+            }
+        }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             if (usesWordCard) return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             val nominal = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 24f, resources.displayMetrics)
@@ -978,16 +1360,6 @@ internal class AndroidRecoveryOverlay(
                 nominal * available / hintWidth else nominal
             if (kotlin.math.abs(textSize - fitted) > 0.1f) setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        }
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val prefix = text?.toString().orEmpty()
-            if (prefix.isEmpty()) return
-            val complete = completionWord?.invoke() ?: return
-            if (!complete.startsWith(prefix) || complete.length <= prefix.length) return
-            val ghost = Paint(paint).apply { color = currentHintTextColor; if (!usesWordCard) alpha = 160 }
-            val x = compoundPaddingLeft - scrollX + (layout?.getPrimaryHorizontal(prefix.length) ?: paint.measureText(prefix))
-            canvas.drawText(complete, prefix.length, complete.length, x, baseline.toFloat(), ghost)
         }
         init {
             blockTextActions()
@@ -1041,7 +1413,7 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun addTaskHeading(value: String, bodyTitle: Boolean = false): TextView {
-        val label = if (bodyTitle) NativeVizorTitle(context, 28f).apply {
+        val label = if (bodyTitle) NativeVizorTitle(context, 28f, trackingScalesWithText = usesNativeResultLayout).apply {
             text = value; typeface = style.title; setTextColor(heading)
             isSaveEnabled = false; isAccessibilityHeading = true; gravity = Gravity.START
             setPadding(dp(4), 0, dp(4), 0)
@@ -1077,6 +1449,9 @@ internal class AndroidRecoveryOverlay(
         }.apply {
             id = R.id.vault_native_recovery_close
             setImageResource(R.drawable.vault_icon_back)
+            background = android.graphics.drawable.InsetDrawable(nativeRecoveryControl(base, heading, dp(20).toFloat(), dp(2)), dp(4), dp(5), dp(4), dp(5))
+            elevation = if (dark) 0f else dp(2).toFloat()
+            translationX = -dp(2).toFloat()
         }
         closeControl = control
         val bar = NativeRecoveryTitleBar(context, "", control, leading = true, progress = progress)
@@ -1088,10 +1463,13 @@ internal class AndroidRecoveryOverlay(
         return progress
     }
 
+    private fun dockBottomMargin() = if (usesNativeResultLayout || imeVisible) dp(16) else maxOf(dp(16) - safeBottom, 0)
+
     private fun pinPrimary(control: Button) {
         primary = control
         addView(control, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-            setMargins(dp(16), dp(16), dp(16), dp(16))
+            val side = dp(if (usesNativeResultLayout) 16 else 24)
+            setMargins(side, dp(16), side, dockBottomMargin())
         })
         control.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
     }
@@ -1100,6 +1478,9 @@ internal class AndroidRecoveryOverlay(
         title: String, message: String?, glyph: NativeVizorGlyph, ink: Int,
         backupPresentation: Boolean = false, backupProgress: Float? = null,
     ) {
+        val separatesBadgeFromText = backupPresentation && !usesNativeResultLayout
+        backupStatusPresentation = separatesBadgeFromText
+        if (separatesBadgeFromText) column.setPadding(dp(24), 0, dp(24), 0)
         if (backupProgress != null) mountBackupProgressBar(backupProgress) else mountHeader(null)
         column.gravity = Gravity.CENTER
         (column.layoutParams as LayoutParams).height = LayoutParams.MATCH_PARENT
@@ -1108,29 +1489,63 @@ internal class AndroidRecoveryOverlay(
         if (backupPresentation) {
             val tone = if (glyph == NativeVizorGlyph.CHECK) {
                 if (dark) VaultFoundationTokens.Dark.okSoft else VaultFoundationTokens.Light.okSoft
-            } else if (dark) VaultFoundationTokens.Dark.warnSoft else VaultFoundationTokens.Light.warnSoft
+            } else if (dark) VaultFoundationTokens.Dark.warn else VaultFoundationTokens.Light.warn
+            if (glyph != NativeVizorGlyph.CHECK) badge.imageTintList = ColorStateList.valueOf(
+                if (dark) VaultFoundationTokens.Dark.onWarn else VaultFoundationTokens.Light.onWarn)
             badge.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(tone) }
             badge.setPadding(dp(18), dp(18), dp(18), dp(18))
         }
         column.addView(badge,
             LinearLayout.LayoutParams(dp(badgeSize), dp(badgeSize)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         val headingView = if (backupPresentation) {
-            NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f)
+            NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = usesNativeResultLayout)
         } else {
-            NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS).apply { typeface = style.title }
+            NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS, trackingScalesWithText = usesNativeResultLayout).apply { typeface = style.title }
         }
         column.addView(headingView.apply {
             text = title; setTextColor(heading); gravity = Gravity.CENTER
+            if (separatesBadgeFromText) (this as NativeVizorText).balancePublicCopy()
             isAccessibilityHeading = true; isSaveEnabled = false
             id = R.id.vault_native_recovery_title
         }, rowParams(20))
         message?.let {
-            val detail = if (backupPresentation) NativeVizorText(context, VaultFoundationTokens.body).apply {
+            val detail = if (separatesBadgeFromText) NativeVizorText(context, 20f, 26f).apply {
+                text = it; typeface = VaultFoundationTokens.word.typeface(); setLogicalTracking(-0.3f)
+                setTextColor(heading); isSaveEnabled = false; balancePublicCopy()
+            } else if (backupPresentation) NativeVizorText(context, VaultFoundationTokens.body).apply {
                 text = it; setTextColor(secondary); isSaveEnabled = false
             } else text(it, 16f, regular, body, 0)
             column.addView(detail.apply {
                 gravity = Gravity.CENTER; accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             }, rowParams(12))
+        }
+        if (separatesBadgeFromText) {
+            val words = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
+            column.removeView(badge)
+            column.removeView(headingView)
+            words.addView(headingView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            if (column.childCount > 0) {
+                val detail = column.getChildAt(0); column.removeView(detail)
+                words.addView(detail, rowParams(20))
+            }
+            val stage = object : FrameLayout(context) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val width = MeasureSpec.getSize(widthMeasureSpec)
+                    words.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                    badge.measure(MeasureSpec.makeMeasureSpec(dp(72), MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(dp(72), MeasureSpec.EXACTLY))
+                    setMeasuredDimension(width, maxOf(MeasureSpec.getSize(heightMeasureSpec), words.measuredHeight + dp(240)))
+                }
+                override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+                    val x = (width - dp(72)) / 2
+                    badge.layout(x, dp(24), x + dp(72), dp(96))
+                    val y = (height - words.measuredHeight) / 2
+                    words.layout(0, y, width, y + words.measuredHeight)
+                }
+            }
+            stage.addView(badge); stage.addView(words)
+            column.addView(stage, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
     }
 
@@ -1147,10 +1562,12 @@ internal class AndroidRecoveryOverlay(
         private val position: Int,
         inPhraseCard: Boolean = false,
         readOnlyPhrase: Boolean = false,
+        enteredReview: Boolean = false,
+        restoreCard: Boolean = false,
     ) :
         NativeSecretWordCell(activity, position, if (inPhraseCard) medium else style.mono, base,
             if (inPhraseCard) style.phraseWord else heading, if (inPhraseCard) style.phraseNumber else secondary,
-            inPhraseCard, readOnlyPhrase) {
+            inPhraseCard, readOnlyPhrase, enteredReview, restoreCard, alignsNumberToWord = usesNativeResultLayout) {
         override fun word(): String? = runCatching { session.wordIndex(position) }.getOrNull()?.let { session.dictionary[it] }
         override fun wordLabel(): String = resources.nativeFormat(
             R.string.native_recovery_word_number,
@@ -1168,7 +1585,7 @@ internal class AndroidRecoveryOverlay(
         setTextIsSelectable(false)
     }
 
-    private fun heading(value: String) = NativeVizorTitle(context, 24f).apply {
+    private fun heading(value: String) = NativeVizorTitle(context, 24f, trackingScalesWithText = usesNativeResultLayout).apply {
         text = value
         typeface = style.title
         setTextColor(heading)
@@ -1179,14 +1596,16 @@ internal class AndroidRecoveryOverlay(
 
     private fun button(label: String, filled: Boolean, action: () -> Unit) = Button(context).apply {
         text = label
-        textSize = 16f
-        typeface = medium
+        textSize = if (usesNativeResultLayout) 16f else 17f
+        typeface = if (usesNativeResultLayout) medium
+            else if (filled) VaultFoundationTokens.headline.typeface() else VaultFoundationTokens.word.typeface()
+        if (!usesNativeResultLayout) letterSpacing = nativeLogicalTracking(context, if (filled) -0.41f else -0.2f, textSize)
         isAllCaps = false
         if (filled) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(heading)
         backgroundTintList = null
         background = if (filled) nativeVizorPrimaryBackground(context) else nativeRecoveryControl(ground, heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
         stateListAnimator = null; elevation = 0f; translationZ = 0f
-        minHeight = dp(if (filled) 56 else 48)
+        minHeight = dp(if (filled) { if (usesNativeResultLayout) 56 else 54 } else 48)
         minimumWidth = 0
         gravity = Gravity.CENTER
         setPadding(dp(12), dp(12), dp(12), dp(12))

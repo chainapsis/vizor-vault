@@ -8595,7 +8595,30 @@ final class VaultTests: XCTestCase {
             case .quiz, .quizComplete:
               try ui.startBackupQuiz()
               if stage == .quizComplete {
-                for index in 0..<24 { try ui.click(index == 23 ? "art" : "abandon") }
+                for index in 0..<24 {
+                  let views = NativeRecoveryTestUI.descendants(recovery.view)
+                  XCTAssertTrue(views.compactMap { ($0 as? UILabel)?.text }
+                    .contains(IOSNativeCopy.backupQuizSelectWord(index + 1)))
+                  let choice = try XCTUnwrap(views.compactMap { $0 as? UIButton }.first {
+                    $0.accessibilityIdentifier == "vault.native.recovery.quiz_option_1"
+                  })
+                  let expectedWord = index == 23 ? "art" : "abandon"
+                  XCTAssertTrue(choice.configuration?.title == expectedWord || choice.currentTitle == expectedWord)
+                  try ui.click(expectedWord)
+                  XCTAssertEqual(native.confirmationChecks, index + 1)
+                  XCTAssertFalse(choice.isUserInteractionEnabled)
+                  // Match the existing bounded wait for the source feedback swap.
+                  let deadline = Date().addingTimeInterval(1.5)
+                  while choice.isDescendant(of: recovery.view), Date() < deadline {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                  }
+                  XCTAssertFalse(choice.isDescendant(of: recovery.view))
+                  let labels = NativeRecoveryTestUI.descendants(recovery.view)
+                    .compactMap { ($0 as? UILabel)?.text }
+                  XCTAssertTrue(labels.contains(index == 23
+                    ? IOSNativeCopy.backupConfirmed : IOSNativeCopy.backupQuizSelectWord(index + 2)))
+                }
+                XCTAssertEqual(native.confirmationChecks, 24)
               }
             case .restoreComplete:
               for _ in 0..<23 { try ui.typeAndSubmit("abandon") }

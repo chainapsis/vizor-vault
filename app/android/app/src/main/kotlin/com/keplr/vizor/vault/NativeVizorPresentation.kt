@@ -223,6 +223,7 @@ internal class NativeDashedNotice(
     icon: NativeVizorGlyph = NativeVizorGlyph.SHIELD,
     ink: Int? = null,
     identifier: Int = R.id.vault_native_setup_phrase_notice,
+    trackingScalesWithText: Boolean = true,
 ) : FrameLayout(context) {
     init {
         val density = resources.displayMetrics.density
@@ -233,7 +234,7 @@ internal class NativeDashedNotice(
         val accent = if (dark) VaultFoundationTokens.Dark.accent else VaultFoundationTokens.Light.accent
         id = identifier
         isSaveEnabled = false
-        addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
+        addView(NativeVizorText(context, VaultFoundationTokens.callout, trackingScalesWithText = trackingScalesWithText).apply {
             setText(text)
             setTextColor(style.secondary)
             typeface = Typeface.create(Typeface.DEFAULT, 600, false)
@@ -319,11 +320,13 @@ internal class NativeVizorTitle(
     context: Context,
     private val nominalSp: Float,
     private val role: NativeVizorTitleRole = NativeVizorTitleRole.STANDARD,
+    private val trackingScalesWithText: Boolean = true,
 ) : TextView(context) {
     init {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, nominalSp)
         fontFeatureSettings = "lnum"
-        letterSpacing = -0.4f / nominalSp
+        letterSpacing = if (trackingScalesWithText) -0.4f / nominalSp
+            else nativeLogicalTracking(context, -0.4f, textSize)
         includeFontPadding = false
         hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
         breakStrategy = android.text.Layout.BREAK_STRATEGY_BALANCED
@@ -335,9 +338,12 @@ internal class NativeVizorTitle(
         // Standard content/header titles retain the platform conversion in full.
         val nominal = if (role == NativeVizorTitleRole.STATUS)
             minOf(systemNominal, nominalSp * resources.displayMetrics.density * 1.5f) else systemNominal
+        val trackingPx = -0.4f * resources.displayMetrics.density
         val fitted = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
-            nominal else fitWholeWordTitle(text, paint, nominal, width, floor = 1f)
+            nominal else if (trackingScalesWithText) fitWholeWordTitle(text, paint, nominal, width, floor = 1f)
+            else fitWholeWordTitle(text, paint, nominal, width, floor = 1f, trackingPx = trackingPx)
         if (kotlin.math.abs(textSize - fitted) > 0.1f || (role == NativeVizorTitleRole.STATUS && textSize > nominal)) setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
+        if (!trackingScalesWithText) letterSpacing = trackingPx / textSize
         val leading = kotlin.math.round(fitted * (nominalSp + 4f) / nominalSp).toInt().coerceAtLeast(1)
         // Use one line-box authority: TextView spacing plus a height span would
         // apply the natural-font correction twice on real native font metrics.
@@ -564,34 +570,142 @@ private fun fitWholeWordTitle(text: CharSequence, paint: Paint, nominal: Float, 
     else nominal
 }
 
+private fun fitWholeWordTitle(text: CharSequence, paint: Paint, nominal: Float, width: Int, floor: Float,
+                              trackingPx: Float): Float {
+    if (width <= 0) return nominal
+    val measuring = Paint(paint).apply { textSize = nominal }
+    val words = text.split(Regex("\\s+"))
+    fun longestAt(size: Float): Float {
+        measuring.textSize = size
+        measuring.letterSpacing = trackingPx / size
+        return words.maxOfOrNull(measuring::measureText) ?: 0f
+    }
+    val available = (width - 1).coerceAtLeast(1).toFloat()
+    if (longestAt(nominal) <= available) return nominal
+    var low = floor.coerceAtMost(nominal)
+    if (longestAt(low) > available) return low
+    var high = nominal
+    // Font hinting quantizes advances: a proportional estimate can still
+    // exceed the line by a pixel. Fit against the final Paint measurements.
+    repeat(18) {
+        val middle = (low + high) / 2
+        if (longestAt(middle) <= available) low = middle else high = middle
+    }
+    return low
+}
+
+/** Flutter scales the font, while its tracking remains in logical points. */
+internal fun nativeLogicalTracking(context: Context, points: Float, textSizePx: Float): Float =
+    points * context.resources.displayMetrics.density / textSizePx
+
+/** Source BalancedText shaping for fixed public product copy, never private word/prefix views. */
+private object NativePublicTextBalance {
+    data class Shape(val text: String, val width: Int?)
+    data class Metrics(val lines: Int, val widest: Float, val total: Float)
+    fun shape(text: String, paint: android.text.TextPaint, width: Int, unit: Float,
+              breaks: Int, hyphens: Int): Shape {
+        fun measure(value: String, available: Int): Metrics {
+            val layout = android.text.StaticLayout.Builder.obtain(value, 0, value.length, paint, maxOf(1, available))
+                .setIncludePad(false).setBreakStrategy(breaks).setHyphenationFrequency(hyphens).build()
+            val widths = (0 until layout.lineCount).map(layout::getLineWidth)
+            return Metrics(layout.lineCount, widths.maxOrNull() ?: 0f, widths.sum())
+        }
+        if (width <= 0 || text.contains('\n') || measure(text, width).lines <= 1) return Shape(text, null)
+        var bound = text
+        for (name in listOf("Vizor Wallet", "Vizor Vault")) bound = bound.replace(name, name.replace(' ', '\u00a0'))
+        bound = bound.replace(" · ", "\u00a0· ")
+        val natural = measure(bound, width)
+        if (natural.lines <= 1 || natural.lines > 4) return Shape(bound, null)
+        val sentences = bound.split(Regex("(?<=[.!?…])\\s+")).filter(String::isNotEmpty)
+        var best: String? = null
+        var bestWidth = Float.POSITIVE_INFINITY
+        fun deal(starts: List<Int>) {
+            if (starts.size == natural.lines - 1) {
+                val cuts = listOf(0) + starts + sentences.size
+                val out = mutableListOf<String>(); var widest = 0f
+                for (i in 0 until natural.lines) {
+                    val line = sentences.subList(cuts[i], cuts[i + 1]).joinToString(" ")
+                    val measured = measure(line, 1_000_000).widest
+                    if (measured > width) return
+                    widest = maxOf(widest, measured); out.add(line)
+                }
+                if (widest < bestWidth) { bestWidth = widest; best = out.joinToString("\n") }
+                return
+            }
+            for (next in (starts.lastOrNull() ?: 0) + 1 until sentences.size) deal(starts + next)
+        }
+        if (sentences.size >= natural.lines) deal(emptyList())
+        best?.let { return Shape(it, null) }
+        // Android can keep the same line count by splitting a word. A
+        // balanced box must still honor the design's whole-word boundary.
+        val wordFloor = minOf(width.toFloat(),
+            bound.split(Regex("\\s+")).maxOfOrNull { measure(it, 1_000_000).widest }?.let {
+                kotlin.math.ceil(it / unit) * unit + unit
+            } ?: 0f)
+        var low = maxOf(wordFloor, natural.total / natural.lines - unit)
+        var high = maxOf(low, minOf(width.toFloat(), kotlin.math.ceil(natural.widest / unit) * unit + unit))
+        repeat(12) {
+            if (high - low > unit) {
+                val middle = (low + high) / 2
+                if (measure(bound, kotlin.math.ceil(middle).toInt()).lines <= natural.lines) high = middle else low = middle
+            }
+        }
+        return Shape(bound, (kotlin.math.ceil(high / unit) * unit).toInt())
+    }
+}
+
 /** Public text only. The private word canvases and native EditText stay separate. */
 internal class NativeVizorText(
     context: Context,
     private val sizeSp: Float,
     var lineBoxSp: Float,
     private val wholeWordFloorSp: Float? = null,
+    private var trackingScalesWithText: Boolean = true,
 ) : TextView(context) {
+    private var logicalTracking: Float? = null
+    fun setLogicalTracking(points: Float) {
+        trackingScalesWithText = false
+        logicalTracking = points
+        letterSpacing = nativeLogicalTracking(context, points, textSize)
+    }
+    private var balancedPublicCopy: String? = null
+    private var balancedLayout: android.text.StaticLayout? = null
+    fun balancePublicCopy() { balancedPublicCopy = text.toString(); requestLayout() }
+    fun balancedPublicLines(): List<String> {
+        val layout = balancedLayout ?: return emptyList()
+        check(balancedPublicCopy != null)
+        return (0 until layout.lineCount).map { line ->
+            layout.text.subSequence(layout.getLineStart(line), layout.getLineEnd(line)).toString().trim()
+        }
+    }
     init { setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp); includeFontPadding = false }
 
-    constructor(context: Context, role: VaultFoundationTokens.TypeRole, wholeWordFloorSp: Float? = null) :
-        this(context, role.sizeSp, role.lineHeightSp, wholeWordFloorSp) {
+    constructor(context: Context, role: VaultFoundationTokens.TypeRole, wholeWordFloorSp: Float? = null,
+                trackingScalesWithText: Boolean = true) :
+        this(context, role.sizeSp, role.lineHeightSp, wholeWordFloorSp, trackingScalesWithText) {
         typeface = role.typeface()
-        letterSpacing = role.trackingSp / role.sizeSp
+        if (trackingScalesWithText) letterSpacing = role.trackingSp / role.sizeSp
+        else setLogicalTracking(role.trackingSp)
         if (role.tabular) fontFeatureSettings = "tnum"
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
+        val trackingPx = logicalTracking?.let { it * resources.displayMetrics.density }
+            ?: (letterSpacing * textSize)
         val leading = if (wholeWordFloorSp == null) sp(lineBoxSp) else {
             val nominal = sp(sizeSp)
             val width = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
             val fitted = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED)
-                nominal else fitWholeWordTitle(text, paint, nominal, width, sp(wholeWordFloorSp))
-            if (kotlin.math.abs(textSize - fitted) > 0.1f) {
+                nominal else if (trackingScalesWithText) fitWholeWordTitle(text, paint, nominal, width, sp(wholeWordFloorSp))
+                else fitWholeWordTitle(text, paint, nominal, width, sp(wholeWordFloorSp), trackingPx)
+            if (kotlin.math.abs(textSize - fitted) > (if (trackingScalesWithText) 0.1f else 0.0001f)) {
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, fitted)
             }
             fitted * lineBoxSp / sizeSp
         }.let { kotlin.math.round(it).toInt().coerceAtLeast(1) }
+        val trackingEm = trackingPx / textSize
+        if (!trackingScalesWithText && kotlin.math.abs(letterSpacing - trackingEm) > 0.000001f) letterSpacing = trackingEm
         if (lineSpacingExtra != 0f || lineSpacingMultiplier != 1f) setLineSpacing(0f, 1f)
         val paragraph = text as? android.text.Spanned
         val span = paragraph?.getSpans(0, paragraph.length, android.text.style.LineHeightSpan.Standard::class.java)?.singleOrNull()
@@ -599,6 +713,30 @@ internal class NativeVizorText(
             setSpan(android.text.style.LineHeightSpan.Standard(leading), 0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val copy = balancedPublicCopy
+        val available = measuredWidth - compoundPaddingLeft - compoundPaddingRight
+        if (copy != null && available > 0) {
+            val shape = NativePublicTextBalance.shape(copy, paint, available, resources.displayMetrics.density,
+                breakStrategy, hyphenationFrequency)
+            val laidOut = android.text.SpannableString(shape.text).apply {
+                setSpan(android.text.style.LineHeightSpan.Standard(leading), 0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            balancedLayout = android.text.StaticLayout.Builder.obtain(laidOut, 0, laidOut.length,
+                android.text.TextPaint(paint), minOf(available, shape.width ?: available))
+                .setIncludePad(false).setAlignment(android.text.Layout.Alignment.ALIGN_CENTER)
+                .setBreakStrategy(breakStrategy).setHyphenationFrequency(hyphenationFrequency).build()
+            val desired = checkNotNull(balancedLayout).height + compoundPaddingTop + compoundPaddingBottom
+            setMeasuredDimension(measuredWidth, View.resolveSizeAndState(maxOf(suggestedMinimumHeight, desired), heightMeasureSpec, 0))
+        }
+    }
+    override fun onDraw(canvas: Canvas) {
+        val layout = balancedLayout
+        if (balancedPublicCopy == null || layout == null) { super.onDraw(canvas); return }
+        layout.paint.color = currentTextColor
+        val saved = canvas.save()
+        canvas.translate(compoundPaddingLeft + (width - compoundPaddingLeft - compoundPaddingRight - layout.width) / 2f,
+            compoundPaddingTop.toFloat())
+        layout.draw(canvas); canvas.restoreToCount(saved)
     }
 }
 

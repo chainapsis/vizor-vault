@@ -21,6 +21,12 @@ enum IOSNativeCopy {
 
   static var cancel: String { text("native_cancel") }
   static var openWallet: String { text("native_passphrase_open") }
+  static var recoveryCardRange: String { text("native_recovery_card_range") }
+  static var recoveryCardTotal: String { text("native_recovery_card_total") }
+  static var previousRecoveryWord: String { text("native_recovery_previous_word") }
+  static var viewEnteredRecoveryWords: String { text("native_recovery_view_entered") }
+  static func enteredRecoveryCount(_ count: Int) -> String { format("native_recovery_entered_count", count) }
+  static var enteredRecoveryWords: String { text("native_recovery_entered_words") }
   static var recoveryWordInput: String { text("native_recovery_word_input") }
   static var recoveryContinue: String { text("native_recovery_continue") }
 
@@ -152,6 +158,8 @@ enum IOSNativeCopy {
   static func nextWord(_ position: Int) -> String {
     format("native_recovery_next_word", String(format: "%02d", position))
   }
+  static func restoreWordPlaceholder(_ position: Int) -> String { format("native_recovery_word_placeholder", position) }
+  static func restoreWordPosition(_ position: Int) -> String { format("native_recovery_word_position", position) }
   static var typeAWord: String { text("native_recovery_type_word") }
   static var confirmBackupAction: String { text("native_recovery_confirm_backup") }
   static var restartRestore: String { text("native_recovery_start_over") }

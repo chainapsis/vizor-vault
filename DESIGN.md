@@ -159,6 +159,9 @@ fixed-width treatment. Shorten an address only in a summary with the full
 verified address available in the flow. Preserve verified amount precision.
 Allow display titles to wrap at word boundaries and leave room for the full
 glyph height. Keep words, controls and explanations readable at large text.
+Balanced public copy must not narrow a line below its widest word. Native
+tracking uses logical points, including at enlarged system text sizes; convert
+to Android em units using the final rendered font size.
 
 ## Layout
 
@@ -319,7 +322,13 @@ Keep the Back up progress during the setup quiz. Each **Select word N**
 prompt offers five rows with chevrons and shows the remaining wrong picks.
 **Check your paper** keeps the same progress and offers to view the words
 again. Restore uses one numbered field with suggestions and a pinned
-continuation. After word 24 the keyboard closes. Show **All 24 words entered.**
+continuation. Frame it as a 68-point front card over two 15-point peeks, with
+20-point corners and a fixed 3-point focus ring. Animate the public stack
+position with a critically damped 0.5-second spring; keep the native word owner
+and mandatory concealment independent of that motion. Display only the typed
+prefix in the field. Previous uses the existing native previous-selection
+operation, and **View entered** opens the native indexed review sheet.
+After word 24 the keyboard closes. Show **All 24 words entered.**
 on the same screen, with **Continue** to check the checksum and commit. If
 the checksum fails, show the invalid-phrase message in that status line and
 replace Continue with **Start over**, which clears the native word buffer and
@@ -334,6 +343,13 @@ Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
 
+Keep the existing presentation for backup-confirmation, invalid-checksum,
+commit and return-to-draft states. Recovery views with design evidence use
+fixed logical tracking; native text defaults retain tracking that scales with
+the text, including credential and extra-word views outside this recovery
+composition. Quiz feedback and the entered-word review sheet have their own
+design and keep their recovery presentation.
+
 ## Do's and Don'ts
 
 ### Setup and Home
@@ -344,6 +360,8 @@ cleanup run independently of animation.
   viewing and sending on the second phone, keeping keys and signing on this
   phone, and the QR-only exchange. The additional-vault introduction instead
   shows the avatar strip, capacity of five and unique-credential guidance.
+  Welcome with an interruption notice or an explicit Back action keeps its
+  existing responsive artwork, text and action layout.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading
@@ -351,6 +369,9 @@ cleanup run independently of animation.
   after a result that needs attention. Observed connections and the phone
   passcode check are advisory here. Confirmed key protection enables
   native setup.
+  A missing protection profile keeps the existing immediate unconfirmed
+  result, checks and disabled continuation, without the staged readiness
+  animation used for the designed results.
 - Confirm the PIN or password and make the biometric choice before creating
   or entering words. After verified backup or validated restore entry, commit
   the vault in the native flow. After word 24, **Continue** on the entry screen.

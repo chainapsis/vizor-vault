@@ -260,11 +260,13 @@ class StepScaffold extends StatelessWidget {
 
 /// Bottom action area, padded for the home indicator.
 class Dock extends StatelessWidget {
-  const Dock({super.key, required this.children});
+  const Dock({super.key, required this.children, this.below});
 
   final List<Widget> children;
+  final Widget? below;
 
   static const gap = VaultSpace.sm;
+  static const belowGap = VaultSpace.xl;
 
   @override
   Widget build(BuildContext context) {
@@ -284,6 +286,7 @@ class Dock extends StatelessWidget {
             if (i > 0) const SizedBox(height: gap),
             children[i],
           ],
+          if (below != null) ...[const SizedBox(height: belowGap), below!],
         ],
       ),
     );

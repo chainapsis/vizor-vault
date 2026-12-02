@@ -7,6 +7,8 @@ import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
+import 'warn_mark.dart';
+import 'balanced_text.dart';
 import '../motion/swap.dart';
 import '../theme/vault_icons.dart';
 
@@ -55,6 +57,7 @@ class GroupCard extends StatelessWidget {
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: c.surface,
+        shadows: VaultShadows.raised(c),
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(VaultRadius.card),
         ),
@@ -85,11 +88,7 @@ class StatusGlyph extends StatelessWidget {
         icon: VaultIcons.okFill,
         color: c.ok,
       ),
-      CheckState.warn => _mark(
-        key: const ValueKey('warn'),
-        icon: VaultIcons.warnFill,
-        color: c.warn,
-      ),
+      CheckState.warn => WarnMark(key: const ValueKey('warn'), size: size),
       CheckState.pending => SizedBox(
         key: const ValueKey('pending'),
         width: size,
@@ -154,7 +153,7 @@ class StatusRow extends StatelessWidget {
     final t = context.type;
     final valueColor = switch (state) {
       CheckState.ok => c.ok,
-      CheckState.warn => c.warn,
+      CheckState.warn => c.warnInk,
       _ => c.inkTertiary,
     };
     return Padding(
@@ -165,7 +164,7 @@ class StatusRow extends StatelessWidget {
             StatusGlyph(state),
             const SizedBox(width: 14),
             Expanded(
-              child: Text(label, style: t.body.copyWith(color: c.ink)),
+              child: BalancedText(label, style: t.body.copyWith(color: c.ink)),
             ),
             if (value != null) ...[
               const SizedBox(width: 12),
@@ -218,7 +217,7 @@ class ConfirmRow extends StatelessWidget {
       onPressed: onChanged == null
           ? null
           : () {
-              Haptics.select();
+              Haptics.toggle(!checked);
               onChanged!(!checked);
             },
       builder: (context, pressed) => AnimatedContainer(
@@ -230,7 +229,7 @@ class ConfirmRow extends StatelessWidget {
             VaultCheckbox(checked: checked),
             const SizedBox(width: 14),
             Expanded(
-              child: Text(label, style: t.body.copyWith(color: c.ink)),
+              child: BalancedText(label, style: t.body.copyWith(color: c.ink)),
             ),
           ],
         ),

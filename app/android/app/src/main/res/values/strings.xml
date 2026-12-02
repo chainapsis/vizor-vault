@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="native_recovery_word_placeholder">word %1$d</string>
+    <string name="native_recovery_word_position">Word %1$d of 24</string>
+    <string name="native_recovery_entered_count">%1$d of 24</string>
+    <string name="native_recovery_card_range">Words 1–24</string>
+    <string name="native_recovery_card_total">of 24</string>
+    <string name="native_recovery_previous_word">Previous word</string>
+    <string name="native_recovery_view_entered">View entered</string>
+    <string name="native_recovery_entered_words">Entered words</string>
     <string name="native_recovery_quiz_select">Select word %1$d</string>
     <string name="native_recovery_quiz_instructions">Find it on your paper.\nAfter 3 wrong picks, the check restarts.</string>
     <string name="native_recovery_quiz_option">Option %1$d</string>

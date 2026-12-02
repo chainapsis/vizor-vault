@@ -89,17 +89,22 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         summary, tree = self.inventory()
         counts = MODULE.verify_test_inventory(summary, tree)
         self.assertEqual(counts, MODULE.MINIMUM_SUITE_PASSES)
+        self.assertEqual(counts["RecoveryTests"], len(MODULE.RECOVERY_TESTS))
 
-    def test_partial_recovery_suite_cannot_pass_after_removing_the_start_picker(self):
-        summary, tree = self.inventory()
-        omitted = next(
-            row for row in tree["testNodes"]
-            if row["nodeIdentifier"].startswith("RecoveryTests/testPublicInventoryFiller")
-        )
-        tree["testNodes"].remove(omitted)
-        summary["passedTests"] -= 1
-        with self.assertRaisesRegex(AssertionError, "partial native suite: RecoveryTests"):
-            MODULE.verify_test_inventory(summary, tree)
+    def test_every_required_recovery_case_resists_unrelated_pass_substitution(self):
+        for omitted in MODULE.RECOVERY_TESTS:
+            summary, tree = self.inventory()
+            tree["testNodes"] = [row for row in tree["testNodes"]
+                                 if row["nodeIdentifier"] != omitted]
+            tree["testNodes"].append({
+                "nodeType": "Test Case",
+                "nodeIdentifier": "RecoveryTests/testUnrelatedPublicRecoveryPass()",
+                "result": "Passed",
+            })
+            # The pass count and suite floor still match; the exact case is mandatory.
+            with self.subTest(omitted=omitted), self.assertRaisesRegex(
+                    AssertionError, "missing or unpassed required native test"):
+                MODULE.verify_test_inventory(summary, tree)
 
     def test_partial_suite_cannot_pass_even_when_every_critical_selector_passes(self):
         summary, tree = self.inventory()
