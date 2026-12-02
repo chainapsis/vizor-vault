@@ -594,6 +594,9 @@ even when every personal checkbox is checked.
   network outcomes retain their 16-point gutter, existing result sizes,
   prefix-aware address groups and action dock. Preserve every typed verdict
   and the native rendered-result acknowledgement before enabling exit.
+  The native AddressScreen verification card is distinct from the full-screen
+  scanner checking state. Keep its 16-point gutter, 68-point header slots and
+  reserved action-dock height, with cancellation in the header.
 - Address scanner brackets settle1.08→1 in360ms,breathe by2percent over1800ms
   each way,and close to.94 over260ms on actual reading. Geometry and native
   admission stay fixed. Designed address verdict badges are72pt; only a fully-proven

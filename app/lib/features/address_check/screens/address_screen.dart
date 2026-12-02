@@ -53,9 +53,8 @@ class AddressScreen extends StatelessWidget {
       final result = controller.verification;
       final verifying = controller.phase == AddressPhase.verifying;
       final unavailable = result == null && !verifying;
-      final currentPresentation = result == null
-          ? unavailable
-          : !_designedAddressResult(result);
+      final currentPresentation =
+          result == null || !_designedAddressResult(result);
       return ScanPresentationCommit(
         binding: controller.presentationPending ? result : null,
         onRendered: () => controller.acknowledgeRenderedResult(result!),
@@ -99,7 +98,7 @@ class AddressScreen extends StatelessWidget {
               absorbing: controller.presentationPending,
               child: SafeArea(
                 child: VaultPage(
-                  maxWidth: currentPresentation || result == null
+                  maxWidth: currentPresentation
                       ? VaultSizing.contentWidth
                       : double.infinity,
                   horizontalInset: currentPresentation ? 16 : null,
@@ -240,6 +239,8 @@ class AddressScreen extends StatelessWidget {
                             semanticsIdentifier:
                                 VaultSemanticIds.responseHideHome,
                           )
+                        : verifying
+                        ? const SizedBox(height: VaultSizing.primaryAction)
                         : controller.busy
                         ? VaultButton(
                             label: ScreenCopy.cancel,
@@ -255,34 +256,15 @@ class AddressScreen extends StatelessWidget {
                           ),
                   )
                 : Dock(
-                    key: ValueKey(
-                      result != null
-                          ? 'address-result-decision-dock'
-                          : 'address-check-action-dock',
-                    ),
+                    key: const ValueKey('address-result-decision-dock'),
                     children: [
-                      if (result != null)
-                        foundation.VaultButton(
-                          label: ScreenCopy.done,
-                          onPressed: controller.presentationPending
-                              ? null
-                              : onExit,
-                          identifier: VaultSemanticIds.responseHideHome,
-                        )
-                      else if (verifying)
-                        const SizedBox(height: VaultSizing.primaryAction)
-                      else if (controller.busy)
-                        foundation.VaultButton.secondary(
-                          label: ScreenCopy.cancel,
-                          onPressed: onExit,
-                          identifier: VaultSemanticIds.actionCancel,
-                        )
-                      else
-                        foundation.VaultButton(
-                          label: ScreenCopy.close,
-                          onPressed: onExit,
-                          identifier: VaultSemanticIds.actionPageClose,
-                        ),
+                      foundation.VaultButton(
+                        label: ScreenCopy.done,
+                        onPressed: controller.presentationPending
+                            ? null
+                            : onExit,
+                        identifier: VaultSemanticIds.responseHideHome,
+                      ),
                     ],
                   ),
           ),
