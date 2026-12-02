@@ -11,6 +11,66 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'support/vault_semantic_finders.dart';
 
 void main() {
+  testWidgets(
+    'keyboard scroll-mode changes preserve a public draft and focus',
+    (t) async {
+      t.view.physicalSize = const Size(320, 568);
+      t.view.devicePixelRatio = 1;
+      t.view.viewPadding = const FakeViewPadding(top: 24, bottom: 34);
+      t.view.padding = const FakeViewPadding(top: 24, bottom: 34);
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.view.reset);
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showVaultDetailsSheet<void>(
+                  context,
+                  title: 'What this check confirms',
+                  child: Column(
+                    children: [
+                      TextFormField(initialValue: 'Committed name'),
+                      for (var i = 0; i < 8; i++) Text('Public detail $i'),
+                    ],
+                  ),
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('Open'));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextFormField), 'Unsaved public draft');
+      final input = t.widget<EditableText>(find.byType(EditableText));
+      final controller = input.controller;
+      final focus = input.focusNode;
+      expect(focus.hasFocus, isTrue);
+      for (final keyboard in [280.0, 0.0, 280.0, 0.0]) {
+        t.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        t.view.padding = FakeViewPadding(
+          top: 24,
+          bottom: keyboard == 0 ? 34 : 0,
+        );
+        await t.pumpAndSettle();
+        final current = t.widget<EditableText>(find.byType(EditableText));
+        expect(current.controller, same(controller));
+        expect(current.controller.text, 'Unsaved public draft');
+        expect(current.focusNode, same(focus));
+        expect(focus.hasFocus, isTrue);
+        expect(
+          vaultControl(VaultSemanticIds.actionClose).hitTestable(),
+          findsOneWidget,
+        );
+        expect(t.takeException(), isNull);
+      }
+    },
+  );
+
   for (final direction in TextDirection.values) {
     testWidgets('sheet title and Close respect $direction', (t) async {
       t.view.physicalSize = const Size(390, 844);

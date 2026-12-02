@@ -269,7 +269,7 @@ class _SheetExitRetirementState extends State<_SheetExitRetirement> {
 }
 
 /// The close action stays fixed while content scrolls above the keyboard.
-class VaultSheetContents extends StatelessWidget {
+class VaultSheetContents extends StatefulWidget {
   const VaultSheetContents({
     super.key,
     required this.title,
@@ -292,8 +292,16 @@ class VaultSheetContents extends StatelessWidget {
   final bool constrainBody;
 
   @override
+  State<VaultSheetContents> createState() => _VaultSheetContentsState();
+}
+
+class _VaultSheetContentsState extends State<VaultSheetContents> {
+  final _bodyKey = GlobalKey(debugLabel: 'vault-sheet-body');
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final contents = KeyedSubtree(key: _bodyKey, child: widget.child);
     final header = Padding(
       padding: const EdgeInsetsDirectional.only(
         start: VaultSheetTokens.side,
@@ -303,7 +311,7 @@ class VaultSheetContents extends StatelessWidget {
       child: Semantics(
         header: true,
         child: Text(
-          title,
+          widget.title,
           textAlign: TextAlign.start,
           style: VaultSheetTokens.title,
         ),
@@ -311,7 +319,7 @@ class VaultSheetContents extends StatelessWidget {
     );
     final body = DefaultTextStyle.merge(
       style: const TextStyle(fontSize: 16, height: 22 / 16),
-      child: child,
+      child: contents,
     );
     Widget scrolling({required bool includeHeader}) => ScrollAffordance(
       expand: false,
@@ -362,7 +370,7 @@ class VaultSheetContents extends StatelessWidget {
           final titlePainter =
               TextPainter(
                 text: TextSpan(
-                  text: title,
+                  text: widget.title,
                   style: DefaultTextStyle.of(context).style
                       .merge(VaultSheetTokens.title),
                 ),
@@ -381,7 +389,7 @@ class VaultSheetContents extends StatelessWidget {
           // A keyboard can leave less room than the full-scaled title itself.
           // Share the scroll in that viewport so every word remains reachable.
           final scrollHeader =
-              !constrainBody &&
+              !widget.constrainBody &&
               bounds.maxHeight <
                   headerHeight +
                       VaultSheetTokens.titleGap +
@@ -397,12 +405,12 @@ class VaultSheetContents extends StatelessWidget {
                   children: [
                     header,
                     Flexible(
-                      child: constrainBody
+                      child: widget.constrainBody
                           ? Padding(
                               padding: const EdgeInsets.only(
                                 top: VaultSheetTokens.titleGap,
                               ),
-                              child: child,
+                              child: contents,
                             )
                           : scrolling(includeHeader: false),
                     ),
@@ -412,11 +420,11 @@ class VaultSheetContents extends StatelessWidget {
                 top: VaultSheetTokens.closeTop,
                 end: VaultSheetTokens.closeEnd,
                 child: VaultIdentifiedSemantics(
-                  identifier: closeIdentifier,
+                  identifier: widget.closeIdentifier,
                   child: IconButton(
-                    key: closeKey,
-                    tooltip: closeLabel,
-                    onPressed: onClose,
+                    key: widget.closeKey,
+                    tooltip: widget.closeLabel,
+                    onPressed: widget.onClose,
                     style: IconButton.styleFrom(
                       backgroundColor: Colors.transparent,
                       shape: const StadiumBorder(),
