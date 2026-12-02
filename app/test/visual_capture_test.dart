@@ -24,12 +24,14 @@ import 'support/vault_semantic_finders.dart';
 typedef _ProductRig = ({
   AppController app,
   VaultController signer,
+  CustodyObservationNative native,
   RecordingAccountService accounts,
   RecordingAddressService addresses,
 });
 
 Future<_ProductRig> _productRig(String scenario) async {
-  final signer = VaultController(CustodyObservationNative());
+  final native = CustodyObservationNative();
+  final signer = VaultController(native);
   final accounts = RecordingAccountService();
   final addresses = RecordingAddressService();
   accounts.onReveal = () async => AccountDisplay.fromNative(
@@ -64,7 +66,7 @@ Future<_ProductRig> _productRig(String scenario) async {
         : AppStage.shell,
   );
   await app.refreshInventory();
-  if (scenario != 'protection' && scenario != 'storage-fault') {
+  if (!empty && scenario != 'storage-fault') {
     await app.runCapabilityProbe();
   }
   if (empty) {
@@ -101,7 +103,13 @@ Future<_ProductRig> _productRig(String scenario) async {
     case 'removal':
       app.openRetirement();
   }
-  return (app: app, signer: signer, accounts: accounts, addresses: addresses);
+  return (
+    app: app,
+    signer: signer,
+    native: native,
+    accounts: accounts,
+    addresses: addresses,
+  );
 }
 
 void _disposeProductRig(_ProductRig rig) {
@@ -262,8 +270,10 @@ void main() {
           await tester.ensureVisible(check);
           await tester.pumpAndSettle();
           expect(check.hitTestable(), findsOneWidget);
+          expect(rig.native.probeCalls, 0);
           await tester.tap(check);
           await tester.pump();
+          expect(rig.native.probeCalls, 1);
           expect(rig.app.stage, AppStage.protection);
         }
         if (const {'protection', 'create', 'restore'}.contains(entry.key)) {
