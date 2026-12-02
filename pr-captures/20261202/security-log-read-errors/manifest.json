@@ -1,0 +1,35 @@
+{
+  "schema": "vault.pr-capture.v1",
+  "syntheticOnly": true,
+  "beforeSource": "ac4bfc4c4e6aaa04cb4683c49a9b60335aa98973",
+  "afterSource": "013e7a41a2e10c5fe1475b28ef86ca1d3a75e4c7",
+  "surface": "Settings Security log summary after an unavailable native read",
+  "designReference": "Retained Settings row with existing retry copy; Vault-only failure state",
+  "method": "Flutter public-fixture render, 390x844 light, 1x; not native-device capture",
+  "images": [
+    {
+      "path": "android-before.png",
+      "sha256": "1c2b28857593c62a5d17139bd2d2a1850acbe1fc79a463251c36c7465b6cf523",
+      "phase": "before",
+      "platformProjection": "android"
+    },
+    {
+      "path": "iOS-before.png",
+      "sha256": "055405cde99b0817065353c614d19c66568e38fd9bfc5e042bf497bc04b470cf",
+      "phase": "before",
+      "platformProjection": "iOS"
+    },
+    {
+      "path": "android-after.png",
+      "sha256": "63d0d5978bf7345c50c765c084d982fb5c57c9d474cdfc51de81d4f02588db80",
+      "phase": "after",
+      "platformProjection": "android"
+    },
+    {
+      "path": "iOS-after.png",
+      "sha256": "211f649c644d4eea0c614246a7be8273a7d4db7ca9c32c0f2ef621c21024b68a",
+      "phase": "after",
+      "platformProjection": "iOS"
+    }
+  ]
+}
