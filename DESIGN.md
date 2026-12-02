@@ -421,11 +421,16 @@ design and keep their recovery presentation.
   Setup always also asks for the system update and pen and paper. Platform
   sets intentionally differ. Enable the public Check/Continue control after
   its current personal checklist is complete; preserve native capability and
-  recovery admission independently. Keep the checklist editable on readiness
-  when a refresh introduces a new unknown. Use stable item identities, retain
+  recovery admission independently. When a completed safe check gains an
+  unconfirmed manual item, return to the existing Prepare form without a new
+  result page or Ready announcement. Keep the actual native protection-failure
+  result. Use stable item identities, retain
   unrelated acknowledgments across refresh, and clear an item's acknowledgment
   when it becomes observed so a later unknown requires a new check. Keep the
   three timed presentation categories without timing an unknown into success.
+  Settings keeps its native-only static hero and flat rows for unavailable
+  observations while applying the same observed/manual separation. Route-local
+  checkboxes never dismiss a Home connection warning or grant native authority.
   A missing protection profile keeps the existing immediate unconfirmed
   result, checks and disabled continuation, without the staged readiness
   animation used for the designed results.

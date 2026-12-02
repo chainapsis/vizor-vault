@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -334,9 +336,13 @@ void main() {
     },
   );
 
-  for (final scale in [1.0, 2.0]) {
+  for (final (scale, backFirst, restore) in [
+    (1.0, false, false),
+    (2.0, false, true),
+    (1.0, true, false),
+  ]) {
     testWidgets(
-      'readiness can edit a newly unknown check without losing other IDs at text scale $scale',
+      'newly unknown checks return to Prepare: scale=$scale, backFirst=$backFirst, restore=$restore',
       (tester) async {
         tester.view.physicalSize = const Size(393, 852);
         tester.view.devicePixelRatio = 1;
@@ -358,7 +364,12 @@ void main() {
         final rig = RetirementRig(connections: connections)..empty();
         addTearDown(rig.dispose);
         await rig.app.refreshInventory();
-        await rig.app.begin();
+        if (restore) {
+          await rig.app.beginRestore();
+        } else {
+          await rig.app.begin();
+        }
+        final setupMode = rig.app.setupMode;
         rig.app.continueSetupIntroduction();
         final lock = LockAdviceFake(ScreenLockAdvice.set);
         await tester.pumpWidget(
@@ -454,7 +465,20 @@ void main() {
           usbDebugging: UsbDebuggingSetting.unknown,
         );
         await connections.refresh();
+        if (backFirst) {
+          tester.binding.addPostFrameCallback((_) {
+            unawaited(rig.app.goBack());
+          });
+        }
         await tester.pump(const Duration(milliseconds: 450));
+        await tester.pump();
+        expect(rig.app.stage, AppStage.checklist);
+        expect(rig.app.setupMode, setupMode);
+        expect(rig.app.setupIntroductionPending, isFalse);
+        expect(rig.app.canAttemptRecovery, isFalse);
+        expect(find.text('Prepare this phone'), findsOneWidget);
+        expect(find.text('Confirm the checks below'), findsNothing);
+        expect(find.text('This phone is ready for Vizor Vault'), findsNothing);
         final returned = vaultControlDescendant<ConfirmRow>(
           VaultSemanticIds.setupConfirmWifi,
         );
@@ -472,7 +496,9 @@ void main() {
         );
         expect(
           tester
-              .widget<VaultButton>(find.widgetWithText(VaultButton, 'Continue'))
+              .widget<VaultButton>(
+                find.widgetWithText(VaultButton, 'Check this phone'),
+              )
               .onPressed,
           isNull,
         );
@@ -486,11 +512,30 @@ void main() {
         expect(tester.widget<ConfirmRow>(returned).checked, isTrue);
         expect(
           tester
-              .widget<VaultButton>(find.widgetWithText(VaultButton, 'Continue'))
+              .widget<VaultButton>(
+                find.widgetWithText(VaultButton, 'Check this phone'),
+              )
               .onPressed,
           isNotNull,
         );
         expect(rig.vault.authenticatedInspections, nativeEntries);
+        expect(rig.recovery.calls, isEmpty);
+        await rig.app.launchRecovery(rig.app.setupMode);
+        expect(rig.recovery.calls, isEmpty);
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.setupCheckProtection),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(vaultControl(VaultSemanticIds.setupCheckProtection));
+        await tester.pump();
+        for (var frame = 0; frame < 4; frame++) {
+          await tester.pump(const Duration(milliseconds: 420));
+        }
+        expect(rig.app.stage, AppStage.protection);
+        expect(
+          find.text('This phone is ready for Vizor Vault'),
+          findsOneWidget,
+        );
         expect(rig.recovery.calls, isEmpty);
         expect(service.opens, 0);
         expect(tester.takeException(), isNull);

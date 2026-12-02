@@ -51,8 +51,8 @@ void main() {
       t.widgetList<StatusRow>(find.byType(StatusRow)).map((row) => row.state),
       everyElement(isNot(CheckState.pending)),
     );
-    expect(find.text('Vault checks'), findsOneWidget);
-    expect(find.text('You confirmed'), findsOneWidget);
+    expect(find.text('Vizor Vault checks'), findsOneWidget);
+    expect(find.text('You confirm'), findsOneWidget);
     final buttons = t.widgetList<VaultButton>(find.byType(VaultButton));
     expect(buttons.first.onPressed, isNotNull);
     expect(buttons.last.onPressed, isNull);

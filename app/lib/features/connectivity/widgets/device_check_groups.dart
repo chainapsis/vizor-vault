@@ -53,6 +53,7 @@ class DeviceCheckGroups extends StatelessWidget {
     this.pending = false,
     this.resolved = 3,
     this.groupGap = 24,
+    this.currentUi = false,
     this.onOpenConnectionSettings,
   });
 
@@ -62,6 +63,7 @@ class DeviceCheckGroups extends StatelessWidget {
   final bool setup, preparing, pending;
   final int resolved;
   final double groupGap;
+  final bool currentUi;
   final VoidCallback? onOpenConnectionSettings;
 
   @override
@@ -74,7 +76,10 @@ class DeviceCheckGroups extends StatelessWidget {
         alignment: AlignmentDirectional.centerStart,
         child: SectionLabel(setup ? 'Vizor Vault checks' : 'Vault checked'),
       ),
-      GroupCard(children: [for (final fact in checks.observed) _fact(fact)]),
+      GroupCard(
+        elevated: !currentUi,
+        children: [for (final fact in checks.observed) _fact(fact)],
+      ),
     ],
     if (checks.manual.isNotEmpty) ...[
       if (checks.observed.isNotEmpty) SizedBox(height: groupGap),
@@ -83,6 +88,7 @@ class DeviceCheckGroups extends StatelessWidget {
         child: SectionLabel('You confirm'),
       ),
       GroupCard(
+        elevated: !currentUi,
         children: [
           for (final id in checks.manual)
             VaultIdentifiedSemantics(
@@ -107,6 +113,7 @@ class DeviceCheckGroups extends StatelessWidget {
       _ => 2,
     };
     final row = StatusRow(
+      currentUi: currentUi,
       label: deviceCheckLabel(fact.id, preparing: preparing),
       value: pending || resolved < stage
           ? null

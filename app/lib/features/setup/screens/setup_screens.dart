@@ -85,6 +85,7 @@ class _PreparationState extends State<_Preparation>
   bool _foreground = true;
   bool _onStage = true;
   bool _announced = false;
+  bool _manualReturnScheduled = false;
   AppController get controller => widget.controller;
   bool get ios => Theme.of(context).platform == TargetPlatform.iOS;
 
@@ -161,6 +162,36 @@ class _PreparationState extends State<_Preparation>
   }
 
   bool get _done => _resolved >= 3 && !controller.signer.busy;
+
+  bool get _needsManualConfirmation {
+    final checks = _projection;
+    return _done &&
+        controller.recoveryProfiles.isNotEmpty &&
+        !(widget.connections?.observation.homeBlockingCauses.isNotEmpty ??
+            false) &&
+        checks.observed.every(deviceCheckIsSafe) &&
+        !controller.setupConfirmationsComplete(checks.manual);
+  }
+
+  void _returnToPreparation() {
+    if (_manualReturnScheduled || !_foreground || !_onStage) return;
+    _manualReturnScheduled = true;
+    final owner = controller;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _manualReturnScheduled = false;
+      if (!mounted ||
+          !identical(owner, controller) ||
+          !widget.checking ||
+          !_foreground ||
+          !_onStage ||
+          controller.busy ||
+          controller.stage != AppStage.protection ||
+          !_needsManualConfirmation) {
+        return;
+      }
+      unawaited(controller.goBack());
+    });
+  }
 
   void _scheduleCheck() {
     if (!widget.checking || !_foreground || !_onStage || _resolved >= 3) {
@@ -252,7 +283,8 @@ class _PreparationState extends State<_Preparation>
       final launch = !ready || controller.busy
           ? null
           : () => unawaited(controller.launchRecovery(controller.setupMode));
-      if (!checking) {
+      if (!checking || _needsManualConfirmation) {
+        if (checking) _returnToPreparation();
         return StepScaffold(
           progress: SetupStage.prepare.at(.5),
           title: 'Prepare this phone',
@@ -313,8 +345,6 @@ class _PreparationState extends State<_Preparation>
           ? 'Protection could not be confirmed'
           : attention
           ? 'Turn off active connections first'
-          : !confirmed
-          ? 'Confirm the checks below'
           : 'This phone is ready for Vizor Vault';
       final (check, recheck) = (
         ready && !attention && confirmed,

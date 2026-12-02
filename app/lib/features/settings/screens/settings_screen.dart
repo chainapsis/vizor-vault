@@ -1319,6 +1319,34 @@ class _OfflineCheckState extends State<_OfflineCheck> {
         : complete
         ? 'Connection settings checked'
         : 'Check this phone';
+    final ios = Theme.of(context).platform == TargetPlatform.iOS;
+    final currentLayout =
+        data == null ||
+        (ios
+            ? data.networkStatus == NetworkConnectionStatus.unknown ||
+                  data.locationServices == ConnectionSetting.unknown
+            : [
+                data.airplaneMode,
+                data.wifi,
+                data.bluetooth,
+                data.locationServices,
+              ].contains(ConnectionSetting.unknown));
+    final sections = DeviceCheckGroups(
+      checks: checks,
+      groupGap: 16,
+      currentUi: currentLayout,
+      confirmed: _confirmed.contains,
+      onToggle: (id) => setState(() {
+        if (!_confirmed.add(id)) _confirmed.remove(id);
+      }),
+    ).sections;
+    if (currentLayout) {
+      return _CurrentOfflineCheck(
+        heading: heading,
+        signal: blocking ? ConnectionSignal.active : ConnectionSignal.manual,
+        sections: sections,
+      );
+    }
     void done() => Navigator.of(context).pop();
     return StepScaffold(
       centered: true,
@@ -1353,16 +1381,7 @@ class _OfflineCheckState extends State<_OfflineCheck> {
           ),
         ],
       ),
-      content: [
-        ...DeviceCheckGroups(
-          checks: checks,
-          groupGap: 16,
-          confirmed: _confirmed.contains,
-          onToggle: (id) => setState(() {
-            if (!_confirmed.add(id)) _confirmed.remove(id);
-          }),
-        ).sections,
-      ],
+      content: sections,
       actions: [VaultButton(label: 'Done', onPressed: done)],
     );
   }
@@ -1649,158 +1668,43 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
 }
 
 class _CurrentOfflineCheck extends StatelessWidget {
-  const _CurrentOfflineCheck({required this.connections});
-  final ConnectionStateController? connections;
+  const _CurrentOfflineCheck({
+    required this.heading,
+    required this.signal,
+    required this.sections,
+  });
+  final String heading;
+  final ConnectionSignal signal;
+  final List<Widget> sections;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: connections ?? const AlwaysStoppedAnimation(0.0),
-    builder: (context, _) {
-      final data = connections?.observation;
-      final blocking = data?.homeBlockingCauses.isNotEmpty ?? false;
-      final ios = Theme.of(context).platform == TargetPlatform.iOS;
-      final c = context.colors;
-      final clean =
-          !ios &&
-          data?.wifi == ConnectionSetting.off &&
-          data?.bluetooth == ConnectionSetting.off &&
-          data?.locationServices == ConnectionSetting.off;
-      final noIosConnectionDetected =
-          ios &&
-          data?.networkStatus == NetworkConnectionStatus.notDetected &&
-          data?.locationServices == ConnectionSetting.off;
-      final heading = blocking
-          ? 'This phone is not offline'
-          : clean
-          ? 'This phone is offline'
-          : noIosConnectionDetected
-          ? 'No connection detected'
-          : 'Check this phone';
-      StatusRow radio(
-        String label,
-        ConnectionSetting? state, {
-        String? active,
-      }) => switch (state) {
-        ConnectionSetting.on => StatusRow(
-          currentUi: true,
-          label: label,
-          state: CheckState.warn,
-          value: active ?? 'On',
-        ),
-        ConnectionSetting.off => StatusRow(
-          currentUi: true,
-          label: label,
-          state: CheckState.ok,
-          value: 'Off',
-        ),
-        _ => StatusRow(
-          currentUi: true,
-          label: label,
-          state: CheckState.idle,
-          value: 'Check manually',
-        ),
-      };
-      final network = switch (data?.networkStatus) {
-        NetworkConnectionStatus.detected => ConnectionSetting.on,
-        NetworkConnectionStatus.notDetected => null,
-        _ => data?.wifi,
-      };
-      final networkRow =
-          data?.networkStatus == NetworkConnectionStatus.notDetected
-          ? const StatusRow(
-              currentUi: true,
-              label: 'Network connection',
-              state: CheckState.ok,
-              value: 'Not detected',
-            )
-          : radio(
-              'Network connection',
-              network,
-              active:
-                  data?.interfaces.contains(ConnectionInterface.wifi) == true ||
-                      (!ios && data?.wifi == ConnectionSetting.on)
-                  ? 'Wi-Fi'
-                  : data?.interfaces.contains(ConnectionInterface.cellular) ==
-                        true
-                  ? 'Cellular'
-                  : data?.interfaces.contains(ConnectionInterface.wired) == true
-                  ? 'Wired'
-                  : 'Active',
-            );
-      final locationRow = radio('Location Services', data?.locationServices);
-      void done() => Navigator.of(context).pop();
-      return StepScaffold(
-        centered: true,
-        onBack: done,
-        hero: Column(
-          children: [
-            ConnectionSignalPanel(
-              currentUi: true,
-              signal: clean
-                  ? ConnectionSignal.observedOff
-                  : blocking
-                  ? ConnectionSignal.active
-                  : ConnectionSignal.manual,
-            ),
-            const SizedBox(height: 20),
-            Text(
-              heading,
-              textAlign: TextAlign.center,
-              style: ios ? context.type.title : context.type.title2,
-            ),
-            const SizedBox(height: 10),
-            Text(
-              ios
-                  ? 'iPhone lets Vault see two of these. Check the other three in Control Center.'
-                  : clean
-                  ? 'No network, Location Services or Bluetooth found.'
-                  : 'Turn on Airplane mode. Turn off Location Services and Bluetooth.',
-              textAlign: TextAlign.center,
-              style: context.type.body.copyWith(color: c.inkSecondary),
-            ),
-          ],
-        ),
-        content: [
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: SectionLabel(ios ? 'Vault checked' : 'This phone now'),
+  Widget build(BuildContext context) {
+    final ios = Theme.of(context).platform == TargetPlatform.iOS;
+    void done() => Navigator.of(context).pop();
+    return StepScaffold(
+      centered: true,
+      onBack: done,
+      hero: Column(
+        children: [
+          ConnectionSignalPanel(currentUi: true, signal: signal),
+          const SizedBox(height: 20),
+          Text(
+            heading,
+            textAlign: TextAlign.center,
+            style: ios ? context.type.title : context.type.title2,
           ),
-          GroupCard(
-            elevated: false,
-            children: [
-              networkRow,
-              locationRow,
-              if (!ios) ...[
-                radio('Bluetooth', data?.bluetooth),
-                radio('Airplane mode', data?.airplaneMode),
-              ],
-            ],
+          const SizedBox(height: 10),
+          Text(
+            'Check the items below on this phone.',
+            textAlign: TextAlign.center,
+            style: context.type.body.copyWith(
+              color: context.colors.inkSecondary,
+            ),
           ),
-          if (ios) ...[
-            const SizedBox(height: 16),
-            const Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: SectionLabel('You check'),
-            ),
-            GroupCard(
-              elevated: false,
-              children: [
-                radio('Airplane mode', null),
-                radio('Wi-Fi', null),
-                radio('Bluetooth', null),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-              child: Text(
-                'Swipe down from the top-right corner to see them.',
-                style: context.type.callout.copyWith(color: c.inkSecondary),
-              ),
-            ),
-          ],
         ],
-        actions: [VaultButton(label: 'Done', onPressed: done)],
-      );
-    },
-  );
+      ),
+      content: sections,
+      actions: [VaultButton(label: 'Done', onPressed: done)],
+    );
+  }
 }
