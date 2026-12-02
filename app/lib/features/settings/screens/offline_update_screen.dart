@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
+import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
@@ -25,17 +26,48 @@ class OfflineUpdateScreen extends StatelessWidget {
     return VaultIdentifiedSemantics(
       identifier: VaultSemanticIds.screenOfflineUpdate,
       child: StepScaffold(
-        hero: const VaultAppIcon(size: LogoSize.lm),
-        eyebrow: ios
-            ? ScreenCopy.iosOfflineUpdateSource
-            : ScreenCopy.androidOfflineUpdateSource,
-        title: ScreenCopy.offlineUpdate,
-        subtitle: ios
-            ? ScreenCopy.iosOfflineUpdateSummary
-            : ScreenCopy.androidOfflineUpdateSummary,
         onBack: onDone,
         handlesSystemBack: false,
         content: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Center(child: VaultAppIcon(size: LogoSize.lm)),
+              const SizedBox(height: 16),
+              Text(
+                ios
+                    ? ScreenCopy.iosOfflineUpdateSource
+                    : ScreenCopy.androidOfflineUpdateSource,
+                textAlign: TextAlign.center,
+                style: context.type.footnote.copyWith(
+                  color: context.colors.inkSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Semantics(
+                header: true,
+                child: BalancedText(
+                  ScreenCopy.offlineUpdate,
+                  textAlign: TextAlign.center,
+                  style: context.type.title2.copyWith(
+                    color: context.colors.ink,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              BalancedText(
+                ios
+                    ? ScreenCopy.iosOfflineUpdateSummary
+                    : ScreenCopy.androidOfflineUpdateSummary,
+                textAlign: TextAlign.center,
+                style: context.type.callout.copyWith(
+                  color: context.colors.inkSecondary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
           GroupCard(
             dividerIndent: 60,
             children: [
@@ -92,7 +124,13 @@ class _UpdateStep extends StatelessWidget {
                 shape: BoxShape.circle,
               ),
               child: ExcludeSemantics(
-                child: Text('$number', style: type.headline),
+                child: Text(
+                  '$number',
+                  style: type.headline.copyWith(
+                    color: colors.ink,
+                    fontSize: 16,
+                  ),
+                ),
               ),
             ),
             const SizedBox(width: 14),
@@ -105,7 +143,7 @@ class _UpdateStep extends StatelessWidget {
                     child: Text(title, style: type.headline),
                   ),
                   const SizedBox(height: 3),
-                  Text(
+                  BalancedText(
                     detail,
                     style: type.callout.copyWith(color: colors.inkSecondary),
                   ),

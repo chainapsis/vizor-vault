@@ -1,16 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/shell_copy.dart';
-import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/result_badge.dart';
-import '../../../core/design/widgets/task_components.dart';
-import '../../../core/design/widgets/vault_components.dart';
-import '../../../core/design/widgets/vault_icon.dart';
-import '../../../core/design/widgets/vault_status_title.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/vault_button.dart';
 
-/// A confirmed removal never queries or reveals the remaining wallet slots.
+/// A confirmed removal never queries or reveals the remaining vault slots.
 class WalletRemovedScreen extends StatelessWidget {
   const WalletRemovedScreen({super.key});
 
@@ -18,46 +14,13 @@ class WalletRemovedScreen extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     identifier: 'vault.screen.wallet_removed',
     container: true,
-    child: Scaffold(
-      appBar: vaultAppBar(
-        context,
-        title: Text(
-          ShellCopy.vizorVault,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: context.secondaryText,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ),
-      body: SafeArea(
-        child: VaultPage(
-          child: VaultShortStatusLayout(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 40),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const ExcludeSemantics(
-                    child: ResultBadge(tone: ResultTone.ok),
-                  ),
-                  const SizedBox(height: 24),
-                  VaultStatusTitle(
-                    ShellCopy.walletRemoved,
-                    textStyle: context.type.title,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    ShellCopy.closeVaultAndOpenAgain,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodyLarge
-                        ?.copyWith(color: context.secondaryText),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    child: const ResultScaffold(
+      navigationTitle: ShellCopy.vizorVault,
+      showBack: false,
+      hero: ExcludeSemantics(child: ResultBadge(tone: ResultTone.ok)),
+      title: ShellCopy.walletRemoved,
+      detail: ShellCopy.closeVaultAndOpenAgain,
+      actions: [],
     ),
   );
 }
@@ -70,49 +33,13 @@ class WalletFullScreen extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     identifier: 'vault.screen.wallet_full',
     container: true,
-    child: Scaffold(
-      appBar: vaultAppBar(
-        context,
-        leading: IconButton(
-          tooltip: ShellCopy.back,
-          onPressed: onDone,
-          icon: const VaultIcon.headerBack(),
-        ),
-        title: Text(
-          ShellCopy.newWallet,
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: context.secondaryText),
-        ),
-      ),
-      body: SafeArea(
-        child: VaultPage(
-          child: Column(
-            children: [
-              Expanded(
-                child: VaultShortStatusLayout(
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 40),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const VaultStatusTitle(ShellCopy.cannotAddWallet),
-                        const SizedBox(height: 10),
-                        Text(
-                          ShellCopy.walletCapacityReached,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodyLarge
-                              ?.copyWith(color: context.secondaryText),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              VaultButton(label: ScreenCopy.done, onPressed: onDone),
-            ],
-          ),
-        ),
-      ),
+    child: ResultScaffold(
+      navigationTitle: ShellCopy.newWallet,
+      onBack: onDone,
+      hero: const ExcludeSemantics(child: ResultBadge(tone: ResultTone.warn)),
+      title: ShellCopy.cannotAddWallet,
+      detail: ShellCopy.walletCapacityReached,
+      actions: [VaultButton(label: ScreenCopy.done, onPressed: onDone)],
     ),
   );
 }

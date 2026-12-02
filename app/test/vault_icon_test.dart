@@ -97,11 +97,7 @@ void main() {
   testWidgets(
     'mirrors existing directional glyphs without mutating shared paths',
     (tester) async {
-      for (final glyph in [
-        VaultGlyph.back,
-        VaultGlyph.arrowRight,
-        VaultGlyph.list,
-      ]) {
+      for (final glyph in [VaultGlyph.arrowRight, VaultGlyph.list]) {
         final path = vaultIconPath(glyph);
         final bounds = path.getBounds();
         await mount(tester, glyph: glyph, direction: TextDirection.rtl);

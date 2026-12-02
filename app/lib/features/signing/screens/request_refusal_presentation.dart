@@ -2,15 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/screen_copy.dart';
-import '../../../core/design/theme/vault_icons.dart';
-import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/vault_logo.dart';
-import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../settings/screens/offline_update_screen.dart';
 import '../../../core/design/widgets/task_components.dart'
-    show VaultDetailsRow, VaultListRow;
+    show VaultDetailsRow, VaultListRow, VaultInlineDetails;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 enum RefusalAction { lock, settings, update, scanAgain }
@@ -142,36 +140,38 @@ class RequestRefusalPage extends StatelessWidget {
     final primary = action == RefusalAction.update
         ? onUpdate ?? () => _showUpdateGuide(context)
         : onPrimary;
-    return StepScaffold(
-      close: true,
-      closeIdentifier: closeIdentifier,
-      onClose: close,
-      handlesSystemBack: !shellHandlesBack,
-      centered: true,
-      hero: Padding(
-        padding: const EdgeInsets.only(top: 56),
-        child: action == RefusalAction.update
-            ? const VaultLogoMetal(size: 152)
-            : ResultBadge(tone: presentation.tone),
-      ),
-      title: presentation.title,
-      subtitle: detail,
-      content: [
-        const UnsignedRequestNote(),
-        if (onOpenSupport != null)
-          VaultListRow(
+    final supportRow = onOpenSupport != null
+        ? VaultListRow(
             label: ScreenCopy.detailsForSupport,
             semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
             onTap: onOpenSupport,
           )
-        else if (support case final details?)
-          VaultDetailsRow(
+        : support == null
+        ? null
+        : VaultDetailsRow(
             label: ScreenCopy.detailsForSupport,
             semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            child: details,
-          ),
-      ],
+            child: support!,
+          );
+    final inlineSupport =
+        onOpenSupport == null &&
+        context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() !=
+            null;
+    return ResultScaffold(
+      close: true,
+      closeIdentifier: closeIdentifier,
+      onClose: close,
+      handlesSystemBack: !shellHandlesBack,
+      hero: action == RefusalAction.update
+          ? const VaultLogoMetal(size: 176)
+          : ResultBadge(tone: presentation.tone),
+      wordsDrop: action == RefusalAction.update ? 50 : 0,
+      title: presentation.title,
+      detail: detail ?? '',
+      assurance: ScreenCopy.nothingWasSigned,
+      supplement: inlineSupport ? supportRow : null,
       actions: [
+        if (!inlineSupport && supportRow != null) supportRow,
         if (action != null && primary != null)
           VaultButton(
             label: switch (action) {
@@ -214,38 +214,4 @@ class RequestRefusalPage extends StatelessWidget {
       ),
     );
   }
-}
-
-class UnsignedRequestNote extends StatelessWidget {
-  const UnsignedRequestNote({super.key});
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: DecoratedBox(
-      decoration: ShapeDecoration(
-        color: context.colors.surfaceSunken,
-        shape: const StadiumBorder(),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 9, 18, 9),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(VaultIcons.shield, size: 20, color: context.colors.ink),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                ScreenCopy.nothingWasSigned,
-                textAlign: TextAlign.center,
-                style: context.type.callout.copyWith(
-                  color: context.colors.ink,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }

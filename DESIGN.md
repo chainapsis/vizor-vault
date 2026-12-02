@@ -643,3 +643,35 @@ a Show/Hide interaction or a second plaintext representation. Native shadow
 roles are platform adaptations rather than a proven four-layer shadow match.
 Full-scaled result/removal titles and factual rows reflow and scroll; they do
 not reduce system text scale or break fitting prose words into narrow fragments.
+
+### Blocking results and recovery guidance
+
+Blocking outcomes use ResultScaffold: source hero24 below the bar, independent
+centered title30/36 and lead20/26 medium detail with20pt between, then plain green
+18/24 semibold assurance with26pt shield and36pt clearance above actions. Measure
+full-scaled words; scale only artwork into remaining room, or stack and scroll
+all body content. Update uses logo176 and wordsDrop50. Optional navigation context
+stays in the bar. Only a confirmed pre-approval refusal receives Nothing was signed.
+A signed/uncertain response, storage fault or phrase failure never inherits it.
+
+Product-only support rows that open details are part of the measured Dock before
+the corrective actions. Inline diagnostic content belongs to the scrolling body
+before the assurance and forces stacked layout. Preserve typed causes, support
+sanitization, existing corrective actions and route/lifecycle ownership. Confirmed
+removal retains its no-action close/reopen terminal; capacity keeps its existing
+Done callback and uses the existing warning badge as an added-state adaptation.
+Public failure blocks use full-scaled title and lead roles with raised24 support
+cards; active loading remains neutral and keeps its original delay and owner.
+
+Offline update retains its owned page route with icon→16→source→4→title2→6→callout
+summary→22→grouped steps and pinned Done. Number circles are30pt minimum with
+headline16 numbers, allowed to grow. Recovery uses the same raised24 groups and
+raised Back while retaining its title-only steps, details disclosure, distinct
+fault/exposure instructions, diagnostics, guarded danger and conditional storage
+return. It has no invented warning hero or universal Done action.
+
+Bind product names only when the complete name fits the text's available line.
+At enlarged title sizes, allow a break between Vizor and Vault/Wallet rather
+than inside a fitting word. Keep the actual system scaler. An individual word
+wider than the entire page still uses normal wrapping; no fitting promise or
+font reduction applies to a physically unfit word.

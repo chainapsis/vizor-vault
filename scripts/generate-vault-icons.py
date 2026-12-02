@@ -143,14 +143,6 @@ def flutter_callers(root):
     )
     glyphs = set(re.findall(r"\bVaultGlyph\.(\w+)", callers))
     renderer = read_code([root / RENDERER])
-    if re.search(r"\bVaultIcon\.headerBack\s*\(", callers):
-        constructor = re.search(
-            r"const VaultIcon\.headerBack\(\{[^}]*\}\)\s*:\s*glyph\s*=\s*VaultGlyph\.(\w+)",
-            renderer,
-        )
-        if constructor is None:
-            raise ValueError("Cannot resolve the header-back glyph")
-        glyphs.add(constructor[1])
     symbols = set(re.findall(r"\bVaultIcons\.(\w+)", callers + "\n" + renderer))
     declarations = set(re.findall(r"\bstatic const ([a-zA-Z]\w*)\s*=", (root / SYMBOLS).read_text()))
     require_exact("Flutter symbol callers (unused declarations are missing)", declarations, symbols)

@@ -79,10 +79,10 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(home: WalletFullScreen(onDone: () => closed++)),
     );
-    expect(find.text('Can’t add a wallet'), findsOneWidget);
+    expect(find.text('Can’t add a vault'), findsOneWidget);
     expect(
       find.text(
-        'This phone holds as many wallets as it can. Remove a wallet first.',
+        'This phone holds as many vaults as it can. Remove a vault first.',
       ),
       findsOneWidget,
     );

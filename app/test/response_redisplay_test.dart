@@ -579,16 +579,22 @@ void main() {
 
   for (final recovery in const [
     (
-      code: 'network_mismatch',
-      action: ScreenCopy.closeRequest,
-      actionIdentifier: VaultSemanticIds.actionCloseRequest,
+      code: 'one_time_address_verification_disabled',
+      action: 'Open Vault settings',
+      opensVaultSettings: true,
       opensApplicationSettings: false,
     ),
     (
       code: 'camera_permission',
       action: 'Open Settings',
-      actionIdentifier: VaultSemanticIds.actionOpenSettings,
+      opensVaultSettings: false,
       opensApplicationSettings: true,
+    ),
+    (
+      code: 'network_mismatch',
+      action: ScreenCopy.closeRequest,
+      opensVaultSettings: false,
+      opensApplicationSettings: false,
     ),
   ]) {
     testWidgets(
@@ -650,12 +656,34 @@ void main() {
 
         expect(find.text(recovery.action), findsOneWidget);
         expect(app.requests.hasOwner, isTrue);
+        final approvals = service.approvals.length;
+        final reads = app.requests.protectedReadSerial;
+        if (recovery.code == 'network_mismatch') {
+          expect(
+            app.requests.message,
+            SharedRequestController.wrongNetworkMessage,
+          );
+          expect(vaultControl(VaultSemanticIds.settingsEntry), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.actionOpenSettings),
+            findsNothing,
+          );
+          expect(vaultControl(VaultSemanticIds.actionRetry), findsNothing);
+        }
         final terminate = Completer<void>();
         addTearDown(() {
           if (!terminate.isCompleted) terminate.complete();
         });
         service.onTerminate = (_) => terminate.future;
-        await tester.tap(vaultControl(recovery.actionIdentifier));
+        await tester.tap(
+          vaultControl(
+            recovery.opensVaultSettings
+                ? VaultSemanticIds.settingsEntry
+                : recovery.opensApplicationSettings
+                ? VaultSemanticIds.actionOpenSettings
+                : VaultSemanticIds.actionCloseRequest,
+          ),
+        );
         await tester.pumpAndSettle();
         expect(find.text('Cancel remaining requests?'), findsOneWidget);
         expect(service.terminated, isEmpty);
@@ -673,12 +701,17 @@ void main() {
         terminate.complete();
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.shell);
-        expect(app.section, AppSection.home);
+        expect(
+          app.section,
+          recovery.opensVaultSettings ? AppSection.settings : AppSection.home,
+        );
         expect(
           applicationSettings.calls,
           recovery.opensApplicationSettings ? 1 : 0,
         );
         expect(app.requests.hasOwner, isFalse);
+        expect(service.approvals, hasLength(approvals));
+        expect(app.requests.protectedReadSerial, reads);
       },
     );
   }

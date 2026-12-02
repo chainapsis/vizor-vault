@@ -924,7 +924,7 @@ void main() {
         if (scene == 'status') {
           final heading = tester.getRect(find.byType(VaultStatusBlock));
           final panel = tester.getRect(find.byType(VaultStatusPanel));
-          expect(heading.width, lessThanOrEqualTo(310));
+          expect(heading.width, closeTo(panel.width, 1));
           expect(heading.center.dx, closeTo(panel.center.dx, 1));
           expect(heading.top, lessThanOrEqualTo(viewport.size.height * 0.2));
           expect(find.text('Unlock this phone and try again.'), findsOneWidget);

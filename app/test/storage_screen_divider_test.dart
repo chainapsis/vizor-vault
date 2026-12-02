@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -60,13 +60,14 @@ void main() {
           await tester.pumpAndSettle();
 
           final cards = tester
-              .widgetList<VaultSurface>(find.byType(VaultSurface))
+              .widgetList<GroupCard>(find.byType(GroupCard))
               .where(
                 (surface) =>
-                    surface.child is Column &&
-                    (surface.child as Column).children.any(
-                      (child) => child is VaultListRow,
-                    ),
+                    surface.children.single is Padding &&
+                    (surface.children.single as Padding).child is Column &&
+                    ((surface.children.single as Padding).child as Column)
+                        .children
+                        .any((child) => child is VaultListRow),
               )
               .toList();
           final expectedRows =
@@ -75,7 +76,9 @@ void main() {
             expect(cards, isEmpty);
           } else {
             expect(cards, hasLength(1));
-            final children = (cards.single.child as Column).children;
+            final children =
+                ((cards.single.children.single as Padding).child as Column)
+                    .children;
             expect(children.first, isA<VaultListRow>());
             expect(children.last, isA<VaultListRow>());
             expect(children.whereType<VaultListRow>(), hasLength(expectedRows));

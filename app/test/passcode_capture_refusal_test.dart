@@ -223,7 +223,7 @@ void main() {
         } else if (code == 'vault_inactive') {
           expect(find.text(ScreenCopy.enterWalletPasscode), findsOneWidget);
           expect(
-            find.text('Return to this app and check wallet access again.'),
+            find.text('Return to this app and check vault access again.'),
             findsOneWidget,
           );
           expect(find.text(_captureMessage), findsNothing);
@@ -263,7 +263,7 @@ void main() {
       expect(problem.title, 'Storage could not be checked');
       expect(
         problem.description,
-        'Close this app completely, then reopen it to check your wallet.',
+        'Close this app completely, then reopen it to check your vault.',
       );
     },
   );

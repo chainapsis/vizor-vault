@@ -3423,7 +3423,7 @@ void main() {
         ),
         (
           SharedRequestController.walletAccessMessage,
-          'Wallet access unavailable',
+          'Vault access unavailable',
           VaultGlyph.wallet,
           controllerMessageText(SharedRequestController.walletAccessMessage),
         ),

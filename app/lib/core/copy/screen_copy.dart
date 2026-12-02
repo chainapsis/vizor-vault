@@ -392,7 +392,7 @@ abstract final class ScreenCopy {
   static const viewWords = 'View secret passphrase';
   static const closePhraseViewing = 'Close secret passphrase viewing';
   static const phraseViewingDetails =
-      'Enter your secret passphrase only in the offline signer’s recovery screen. Never enter it in your wallet app or send it through a QR. Screen capture protection depends on your operating system. Keep cameras and other people away. A hidden vault also needs its exact passphrase. The secret passphrase does not include it.';
+      'Enter your secret passphrase only in the offline signer’s recovery screen. Never enter it in Vizor Wallet or send it through a QR. Screen capture protection depends on your operating system. Keep cameras and other people away. A hidden vault also needs its exact extra word. The secret passphrase does not include it.';
   static const viewingStopped = 'Viewing stopped';
   static const retryWhileAppActive = 'Try again while this app is active.';
   static const finishPhraseViewing =
@@ -408,24 +408,24 @@ abstract final class ScreenCopy {
   static const keepRecoveryWordsOffline =
       'Keep your secret passphrase off connected devices';
   static const recoveryGuideDetail =
-      'Enter your secret passphrase only on a prepared offline signer. Never send it through QR or type it into your wallet app. A device fault does not by itself prove that your secret passphrase was exposed.';
-  static const reviewPhoneProblem = 'Review a phone or wallet data problem';
+      'Enter your secret passphrase only on a prepared offline signer. Never send it through QR or type it into Vizor Wallet. A device fault does not by itself prove that your secret passphrase was exposed.';
+  static const reviewPhoneProblem = 'Review a phone or vault data problem';
   static const recoveryWordsMayBeExposed = 'Secret passphrase may be exposed';
   static const danger = 'Danger';
   static const removeWalletFromPhone = 'Remove vault from this phone';
-  static const backToWalletCheck = 'Back to wallet check';
-  static const freshWalletStep = 'Create a fresh wallet';
+  static const backToWalletCheck = 'Back to vault check';
+  static const freshWalletStep = 'Create a fresh vault';
   static const freshWalletStepDetail =
       'Use a different secret passphrase on another prepared offline signer.';
   static const connectFreshAccountStep = 'Connect and verify the new account';
   static const connectFreshAccountStepDetail =
-      'Use the new signer’s account QR to connect it to your wallet app, then verify its receiving address on that signer before sending funds.';
-  static const moveFundsStep = 'Move funds with your wallet app';
+      'Use the new signer’s account QR to connect it to Vizor Wallet, then verify its receiving address on that signer before sending funds.';
+  static const moveFundsStep = 'Move funds with Vizor Wallet';
   static const moveFundsStepDetail =
-      'If protected access still works, use your existing signer to authorize the move. Otherwise, restore the old wallet on another prepared offline signer first. Keep access to the old wallet until your wallet app confirms the move to the fresh wallet.';
+      'If protected access still works, use your existing signer to authorize the move. Otherwise, restore the old vault on another prepared offline signer first. Keep access to the old vault until Vizor Wallet confirms the move to the fresh vault.';
   static const retireOldSignerStep = 'Retire the old signer last';
   static const retireOldSignerStepDetail =
-      'Confirm the transfer in your wallet app before removing old custody. This guide does not erase a vault.';
+      'Confirm the transfer in Vizor Wallet before removing old custody. This guide does not erase a vault.';
   static const keepRecoveryBackupStep = 'Keep your secret passphrase';
   static const keepRecoveryBackupStepDetail =
       'Keep this phone and your backup. Do not overwrite its storage or reinstall the app as a repair.';
@@ -795,11 +795,11 @@ abstract final class ScreenCopy {
   static const cameraAccessNeeded = 'Camera access needed';
   static const allowCameraToScan = 'Allow the camera to scan';
   static const cameraSettingsGuidance =
-      'Vault only reads QR codes from Vizor. Turn on Camera for Vizor Vault in Settings.';
+      'Vizor Vault only reads QR codes from Vizor Wallet. Turn on Camera for Vizor Vault in Settings.';
   static const backToHomeAfterScan = 'Back to home';
   static const scanSigningSafety = 'Nothing is signed until you slide.';
   static const restartVault = 'Restart Vizor Vault';
-  static const walletAccessUnavailable = 'Wallet access unavailable';
+  static const walletAccessUnavailable = 'Vault access unavailable';
   static const requestExceedsLimits = 'Request exceeds supported limits';
   static const expiryTooEarly = 'Expiry height is too early';
   static const requestVerificationFailed = "Couldn't verify this request";
@@ -810,10 +810,10 @@ abstract final class ScreenCopy {
   static const requestClosed = 'Request closed';
   static const requestUnavailable = 'Request unavailable';
   static const nothingWasSigned = 'Nothing was signed.';
-  static const otherWalletRefusal = 'This request is for another wallet';
+  static const otherWalletRefusal = 'This request is for another vault';
   static const otherWalletRefusalDetail =
-      "Lock Vault and enter that wallet’s PIN or password, then scan again.";
-  static const lockVault = 'Lock Vault';
+      "Lock Vizor Vault and unlock with that vault's PIN or password, then scan again.";
+  static const lockVault = 'Lock Vizor Vault';
   static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';
   static const updateRequestRefusal = 'Update Vizor Vault to read this request';
@@ -832,10 +832,10 @@ abstract final class ScreenCopy {
       'This request is for Zcash $requestNetwork. $walletName is on $walletNetwork.';
   static const unreadableQrRefusal = 'Vault can’t read this QR';
   static const unreadableQrRefusalDetail =
-      'Part of the code was damaged or missed. On Vizor, show the request again, then scan it from the start.';
+      'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
   static const requestSizeRefusal = 'This request is too large to sign at once';
   static const requestSizeRefusalDetail =
-      'On Vizor, send a smaller amount or fund fewer gift cards, then scan the new request.';
+      'On Vizor Wallet, send a smaller amount or fund fewer gift cards, then scan the new request.';
   static const saplingResponseViewingWarning =
       "Anyone who scans this can see this vault's Sapling activity.";
   static const externalSaplingRecipientRefusal =
@@ -844,17 +844,17 @@ abstract final class ScreenCopy {
       "Sapling funds can go to an Ironwood or transparent address, or stay in this vault.";
   static const orchardInflowRefusal = "This request would add funds to Orchard";
   static const orchardInflowRefusalDetail =
-      "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor.";
+      "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor Wallet.";
   static const saplingNewFundsRefusal = "Vault doesn't add new Sapling funds";
   static const saplingNewFundsRefusalDetail =
-      "This request would put funds into the older Sapling pool. Start a new request on Vizor.";
+      "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.";
   static const saplingRefusal = 'Vault can’t sign Sapling funds';
   static const saplingRefusalDetail =
       'Some of these funds are in the older Sapling pool.';
   static const upgradeExpiryRefusal =
       'This request would expire during a network upgrade';
   static const upgradeExpiryRefusalDetail =
-      'A Zcash network upgrade comes before this request could be confirmed. Start a new request on Vizor.';
+      'A Zcash network upgrade comes before this request could be confirmed. Start a new request on Vizor Wallet.';
   static const scanAgain = 'Scan again';
   static const backToHome = 'Back to home';
   static const verifyingRequestAnnouncement =

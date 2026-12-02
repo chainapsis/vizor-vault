@@ -5,6 +5,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/vault_status_title.dart';
+import 'package:vizor_vault/core/design/widgets/balanced_text.dart';
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 
 import 'support/design_capture.dart' show loadCaptureFonts;
@@ -216,30 +217,40 @@ void main() {
     expect(find.text(heading), findsOneWidget);
   });
 
-  testWidgets('status block shares the title and leaves body paint unchanged', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _host(
-        width: 240,
-        child: const VaultStatusBlock(
-          icon: VaultGlyph.warning,
-          title: title,
-          body: 'Return home and scan the address again.',
-          liveRegion: true,
+  testWidgets(
+    'public status block keeps full-scaled title and source lead detail',
+    (tester) async {
+      await tester.pumpWidget(
+        _host(
+          width: 320,
+          child: const VaultStatusBlock(
+            icon: VaultGlyph.warning,
+            title: title,
+            body: 'Return home and scan the address again.',
+            liveRegion: true,
+          ),
         ),
-      ),
-    );
-    expect(find.byType(VaultStatusTitle), findsOneWidget);
-    final paragraph = _paragraph(tester);
-    _expectWholeWord(paragraph, title, 'unavailable');
-    final body = tester.widget<Text>(
-      find.text('Return home and scan the address again.'),
-    );
-    expect(body.style!.fontSize, 16);
-    expect(body.style!.height, 24 / 16);
-    expect(tester.takeException(), isNull);
-  });
+      );
+      final heading = find.descendant(
+        of: find.byType(VaultStatusBlock),
+        matching: find.byWidgetPredicate(
+          (w) => w is BalancedText && w.data == title,
+        ),
+      );
+      expect(heading, findsOneWidget);
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: heading, matching: find.byType(RichText)).first,
+      );
+      _expectWholeWord(paragraph, title, 'unavailable');
+      expect(paragraph.textScaler.scale(30), 60);
+      final body = tester.widget<Text>(
+        find.text('Return home and scan the address again.'),
+      );
+      expect(body.style!.fontSize, 20);
+      expect(body.style!.height, 26 / 20);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('unbounded width keeps the original status style', (
     tester,

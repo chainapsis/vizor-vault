@@ -7,7 +7,6 @@ enum VaultGlyph {
   arrowInward,
   arrowOutward,
   arrowRight,
-  back,
   blocked,
   check,
   chevronDown,
@@ -54,7 +53,6 @@ Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.arrowInward => _arrowInward,
   VaultGlyph.arrowOutward => _arrowOutward,
   VaultGlyph.arrowRight => _arrowRight,
-  VaultGlyph.back => _back,
   VaultGlyph.blocked => _blocked,
   VaultGlyph.check => _check,
   VaultGlyph.chevronDown => _chevronDown,
@@ -191,24 +189,6 @@ final Path _arrowRight = Path()
   ..quadraticBezierTo(2.7, 12.538477, 2.7, 12)
   ..quadraticBezierTo(2.7, 11.461521, 3.080761, 11.08076)
   ..quadraticBezierTo(3.461522, 10.7, 4, 10.7)
-  ..close();
-
-final Path _back = Path()
-  ..moveTo(15.919239, 5.719239)
-  ..lineTo(9.638478, 12)
-  ..lineTo(15.919239, 18.280762)
-  ..quadraticBezierTo(16.299999, 18.661522, 16.299999, 19.199999)
-  ..quadraticBezierTo(16.299999, 19.738478, 15.919239, 20.11924)
-  ..quadraticBezierTo(15.538477, 20.5, 14.999998, 20.5)
-  ..quadraticBezierTo(14.461521, 20.5, 14.080761, 20.11924)
-  ..lineTo(6.880762, 12.919239)
-  ..quadraticBezierTo(6.5, 12.538477, 6.5, 11.999999)
-  ..quadraticBezierTo(6.5, 11.461521, 6.880762, 11.080761)
-  ..lineTo(14.080761, 3.880761)
-  ..quadraticBezierTo(14.461521, 3.5, 14.999999, 3.5)
-  ..quadraticBezierTo(15.538477, 3.5, 15.919239, 3.880761)
-  ..quadraticBezierTo(16.299999, 4.261522, 16.299999, 4.8)
-  ..quadraticBezierTo(16.299999, 5.338478, 15.919239, 5.719239)
   ..close();
 
 final Path _blocked = Path()
