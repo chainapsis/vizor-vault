@@ -22,6 +22,7 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
     show AddressBlock;
 import 'package:vizor_vault/features/signing/review/current_review_parts.dart'
@@ -304,6 +305,12 @@ void main() {
       );
       await tester.pump();
       expect(controller.phase, AddressPhase.verifying);
+      expect(tester.widget<AppBar>(find.byType(AppBar)).leadingWidth, 68);
+      expect(
+        tester.widget<VaultPage>(find.byType(VaultPage)).horizontalInset,
+        16,
+      );
+      expect(find.byType(VaultActionDock), findsOneWidget);
       final scope = tester.widget<Text>(
         find.byKey(const ValueKey('address-account-network')),
       );
