@@ -30,7 +30,6 @@ pub mod round_validation;
 mod signing_member;
 pub mod signing_round_verification;
 
-#[cfg(any(test, feature = "native-vault"))]
 use orchard::keys::SpendingKey;
 use orchard::{
     keys::{FullViewingKey, Scope},
@@ -50,7 +49,7 @@ use zcash_protocol::{
     memo::{Memo, MemoBytes},
 };
 use zeroize::Zeroizing;
-#[cfg(any(test, feature = "native-vault", feature = "test-authorization"))]
+#[cfg(any(test, feature = "test-authorization"))]
 use zip32::AccountId;
 
 pub use vault_protocol::{
@@ -242,7 +241,6 @@ impl AccountContext {
         self.transparent_account_pubkey
     }
 
-    #[cfg(feature = "native-vault")]
     pub fn orchard_fvk_bytes(&self) -> [u8; 96] {
         self.orchard_fvk.to_bytes()
     }

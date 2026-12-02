@@ -5,19 +5,15 @@
 //! obtain the borrowed bytes through the approved protected key-access operation.
 //! Neither this surface nor its lease is exposed through the Dart JSON bridge.
 
-#[cfg(feature = "native-vault")]
 use std::{collections::BTreeSet, sync::Arc};
 
 use vault_protocol::ReviewHash;
-#[cfg(feature = "native-vault")]
 use vault_protocol::signing_round::{
     AcceptedPrefixDigest, SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem,
 };
 use zeroize::Zeroize;
-#[cfg(feature = "native-vault")]
 use zeroize::Zeroizing;
 
-#[cfg(feature = "native-vault")]
 use crate::{
     native_vault::FreshVaultSigningContext, native_vault::VaultProcessViewingIdentity,
     native_vault::VaultViewingIdentityBinding, signing_member::MemberError,
@@ -39,7 +35,6 @@ use vault_core::{
     },
     signing_round_verification::{SigningMemberReview, SigningRoundLimits},
 };
-#[cfg(feature = "native-vault")]
 use vault_core::{
     signing_round_verification::SigningRoundLimitError,
     signing_round_verification::SigningRoundMemberChangeIndexReview,
@@ -51,7 +46,7 @@ use vault_core::{
     signing_round_verification::SigningRoundReviewBinding,
     signing_round_verification::SigningRoundVerifiedIntermediate,
 };
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 use vault_core::{
     signing_round_verification::map_member_prepare_error,
     signing_round_verification::map_prefix_prepare_error,
@@ -61,14 +56,12 @@ use vault_core::{
 };
 use vault_protocol::logical_manifest::LogicalSigningManifest;
 
-#[cfg(feature = "native-vault")]
 #[derive(Debug, PartialEq, Eq)]
 pub enum SigningRoundApprovalError {
     BindingMismatch,
     EntropyUnavailable,
 }
 
-#[cfg(feature = "native-vault")]
 #[derive(Debug, PartialEq, Eq)]
 pub enum SigningRoundFinishError {
     LeaseMismatch,
@@ -80,13 +73,11 @@ pub enum SigningRoundFinishError {
     ResourceLimit,
 }
 
-#[cfg(feature = "native-vault")]
 pub struct ComputedSigningPrefix {
     state: Arc<ComputedPrefix>,
     manifest: Arc<LogicalSigningManifest>,
 }
 
-#[cfg(feature = "native-vault")]
 impl ComputedSigningPrefix {
     pub fn digest(&self) -> [u8; 32] {
         self.state.digest()
@@ -101,7 +92,6 @@ impl ComputedSigningPrefix {
     }
 }
 
-#[cfg(feature = "native-vault")]
 pub struct PreparedSigningRound {
     state: ValidatedRound,
     limits: SigningRoundLimits,
@@ -109,7 +99,6 @@ pub struct PreparedSigningRound {
     prior: Option<Arc<ComputedSigningPrefix>>,
 }
 
-#[cfg(feature = "native-vault")]
 impl PreparedSigningRound {
     pub fn review(&self) -> &SigningRoundReview {
         self.state.review()
@@ -214,7 +203,6 @@ impl PreparedSigningRound {
     }
 }
 
-#[cfg(feature = "native-vault")]
 /// One approved native signing round. Completion remains behind
 /// [`crate::native_vault::VaultMaterial`], which supplies freshly retrieved
 /// selected material.
@@ -234,7 +222,6 @@ pub struct NativeSigningRoundOperation {
     lease: NativeLease,
 }
 
-#[cfg(feature = "native-vault")]
 impl NativeSigningRoundOperation {
     pub fn lease_bytes(&self) -> &[u8; 32] {
         &self.lease.0
@@ -409,17 +396,16 @@ impl NativeSigningRoundOperation {
     }
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 thread_local! {
     static SIGNING_ROUND_FINISH_RESOURCE_FAULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 fn fail_next_signing_round_finish_with_resource_limit() {
     SIGNING_ROUND_FINISH_RESOURCE_FAULT.with(|fault| fault.set(true));
 }
 
-#[cfg(feature = "native-vault")]
 /// A completed response and an unaccepted computed prefix candidate. This type
 /// exposes no continuation or publication authority.
 ///
@@ -436,13 +422,11 @@ pub struct CompletedSigningRound {
     candidate: ComputedSigningPrefix,
 }
 
-#[cfg(feature = "native-vault")]
 pub struct CompletedSigningRoundResponse {
     typed_response: SigningRoundResponse,
     canonical_response: Zeroizing<Vec<u8>>,
 }
 
-#[cfg(feature = "native-vault")]
 impl CompletedSigningRoundResponse {
     pub fn response(&self) -> &SigningRoundResponse {
         &self.typed_response
@@ -453,7 +437,6 @@ impl CompletedSigningRoundResponse {
     }
 }
 
-#[cfg(feature = "native-vault")]
 impl CompletedSigningRound {
     pub fn response(&self) -> &SigningRoundResponse {
         &self.typed_response
@@ -488,7 +471,6 @@ impl CompletedSigningRound {
     }
 }
 
-#[cfg(feature = "native-vault")]
 pub(crate) fn prepare_signing_round_zero(
     identity: &VaultProcessViewingIdentity,
     policy: SpendPolicy,
@@ -504,7 +486,6 @@ pub(crate) fn prepare_signing_round_zero(
     })
 }
 
-#[cfg(feature = "native-vault")]
 pub(crate) fn prepare_signing_round_continuation(
     identity: &VaultProcessViewingIdentity,
     policy: SpendPolicy,
@@ -538,7 +519,6 @@ fn pool_from_review(
     }
 }
 
-#[cfg(feature = "native-vault")]
 fn map_member_finish_error(
     error: MemberError,
     fallback: SigningRoundFinishError,
@@ -550,7 +530,6 @@ fn map_member_finish_error(
     }
 }
 
-#[cfg(feature = "native-vault")]
 fn map_aggregate_finish_error(error: SigningRoundPrepareError) -> SigningRoundFinishError {
     match error {
         SigningRoundPrepareError::ResourceLimit | SigningRoundPrepareError::Arithmetic => {

@@ -146,19 +146,19 @@ pub(crate) struct PreparedOperationSigningKeys {
     sapling: BTreeMap<SaplingKeyScope, Box<Zeroizing<[u8; 96]>>>,
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 thread_local! {
     static TEMPORARY_UFVK_CLEANUP: std::cell::Cell<(usize, usize)> = const {
         std::cell::Cell::new((0, 0))
     };
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 fn reset_temporary_ufvk_cleanup() {
     TEMPORARY_UFVK_CLEANUP.with(|cleanup| cleanup.set((0, 0)));
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 fn record_temporary_ufvk_cleanup(cleared: bool) {
     TEMPORARY_UFVK_CLEANUP.with(|cleanup| {
         let (drops, bad) = cleanup.get();
@@ -166,7 +166,7 @@ fn record_temporary_ufvk_cleanup(cleared: bool) {
     });
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 fn temporary_ufvk_cleanup() -> (usize, usize) {
     TEMPORARY_UFVK_CLEANUP.with(std::cell::Cell::get)
 }
@@ -193,7 +193,7 @@ impl Drop for TemporaryAccountExport {
             return;
         };
         export.canonical_ufvk.zeroize();
-        #[cfg(all(test, feature = "native-vault"))]
+        #[cfg(test)]
         record_temporary_ufvk_cleanup(export.canonical_ufvk.is_empty());
     }
 }
@@ -496,7 +496,7 @@ impl VaultProcessViewingIdentity {
     }
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 pub(crate) fn process_viewing_identity_from_raw_seed_for_test(
     network: NetworkId,
     seed: &[u8],

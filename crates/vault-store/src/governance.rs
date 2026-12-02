@@ -1,7 +1,6 @@
 use pczt::Pczt;
 use vault_core::governance::{GovernanceValidationError, ValidatedVotingDelegation};
 
-#[cfg(feature = "native-vault")]
 pub(crate) fn sign_revalidated(
     validated: ValidatedVotingDelegation,
     keys: &crate::native_vault::PreparedOperationSigningKeys,

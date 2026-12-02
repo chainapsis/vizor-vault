@@ -39,7 +39,6 @@ pub(crate) fn sign_fixture_member(
     .map_err(|e| SpendError::Protocol(e.to_string()))
 }
 
-#[cfg(any(test, feature = "native-vault"))]
 pub(crate) struct SignedSpend {
     #[cfg(test)]
     pub(crate) request_id: RequestId,
@@ -52,7 +51,6 @@ pub(crate) struct SignedSpend {
     pub(crate) signatures: Vec<ActionSignature>,
 }
 
-#[cfg(feature = "native-vault")]
 pub(crate) fn sign_revalidated_spend_prepared(
     validated: ValidatedSpend,
     keys: &crate::native_vault::PreparedOperationSigningKeys,
@@ -87,22 +85,22 @@ pub(crate) fn sign_revalidated_spend_prepared(
     )
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 pub(crate) fn observe_bundle_sign() {
     BUNDLE_SIGN_OBSERVER.with(|count| count.set(count.get() + 1));
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 std::thread_local! {
     static BUNDLE_SIGN_OBSERVER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 pub(crate) fn reset_bundle_sign_observer() {
     BUNDLE_SIGN_OBSERVER.with(|count| count.set(0));
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 pub(crate) fn bundle_sign_observer() -> usize {
     BUNDLE_SIGN_OBSERVER.with(std::cell::Cell::get)
 }
@@ -134,7 +132,6 @@ fn sign_revalidated_spend(
     finish_revalidated_spend(validated, pczt, &ask, transparent_signatures, Vec::new())
 }
 
-#[cfg(any(test, feature = "native-vault"))]
 fn finish_revalidated_spend(
     validated: ValidatedSpend,
     pczt: Pczt,
@@ -199,7 +196,6 @@ fn finish_revalidated_spend(
 
 /// Shared signing primitive for already fully revalidated member purposes.
 /// Admission and fresh selected-account verification remain with the owner.
-#[cfg(any(test, feature = "native-vault"))]
 pub(crate) fn sign_shielded_actions(
     pczt: Pczt,
     required: &[SignatureLocation],
@@ -223,7 +219,6 @@ pub(crate) fn sign_shielded_actions(
     Ok(signer.finish())
 }
 
-#[cfg(any(test, feature = "native-vault"))]
 pub(crate) fn shielded_action_signature(
     signed: &Pczt,
     location: &SignatureLocation,

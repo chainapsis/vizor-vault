@@ -4,7 +4,6 @@
 //! field and required signature location is derived from the immutable PCZT and
 //! the paired account viewing keys.
 
-#[cfg(any(test, feature = "native-vault"))]
 use orchard::keys::SpendAuthorizingKey;
 use orchard::{
     Note,
@@ -23,7 +22,6 @@ use pczt::{
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use thiserror::Error;
-#[cfg(any(test, feature = "native-vault"))]
 use vault_protocol::ActionSignature;
 use zcash_keys::address::Address as ZcashAddress;
 use zcash_primitives::transaction::fees::zip317::P2PKH_STANDARD_OUTPUT_SIZE;
@@ -37,7 +35,6 @@ use crate::transparent_inputs::{
     TransparentOutputClassification, classify_transparent_outputs, validate_transparent_inputs,
     verify_transparent_input_signature,
 };
-#[cfg(feature = "native-vault")]
 use crate::transparent_inputs::{TransparentChildId, sign_transparent_inputs_prepared};
 use crate::verified_facts::{
     VerifiedShieldedInputFact, VerifiedShieldedOutputFact, VerifiedSpendFacts,
@@ -341,14 +338,12 @@ pub struct SignatureLocation {
 
 pub struct ValidatedSpend {
     exact_pczt: Zeroizing<Vec<u8>>,
-    #[cfg(any(test, feature = "native-vault"))]
     policy: SpendPolicy,
     request_id: RequestId,
     account_commitment: vault_protocol::AccountCommitment,
     request_digest: RequestDigest,
     review_hash: ReviewHash,
     account: AccountContext,
-    #[cfg(any(test, feature = "native-vault"))]
     transparent_context: Option<TransparentAccountContext>,
     review: SpendReview,
     verified_facts: VerifiedSpendFacts,
@@ -444,11 +439,10 @@ impl ValidatedSpend {
     pub fn verified_facts(&self) -> &VerifiedSpendFacts {
         &self.verified_facts
     }
-    #[cfg(feature = "native-vault")]
     pub fn canonical_review_bytes(&self) -> Result<Vec<u8>, SpendError> {
         encode_review_cbor(&self.review)
     }
-    #[cfg(all(test, feature = "native-vault"))]
+    #[cfg(test)]
     pub(crate) fn invalidate_review_hash_for_test(&mut self) {
         let mut bytes = *self.review_hash.as_bytes();
         bytes[0] ^= 1;
@@ -565,7 +559,6 @@ pub(crate) fn verify_spend_response(
     Ok(())
 }
 
-#[cfg(any(test, feature = "native-vault"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RevalidationBinding {
     request_digest: RequestDigest,
@@ -576,7 +569,6 @@ struct RevalidationBinding {
     scope: SpendScope,
 }
 
-#[cfg(any(test, feature = "native-vault"))]
 impl From<&ValidatedSpend> for RevalidationBinding {
     fn from(value: &ValidatedSpend) -> Self {
         Self {
@@ -967,21 +959,18 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
 
     Ok(ValidatedSpend {
         exact_pczt: Zeroizing::new(request.pczt().to_vec()),
-        #[cfg(any(test, feature = "native-vault"))]
         policy,
         request_id: request.request_id(),
         account_commitment: request.account_commitment(),
         request_digest: request.request_digest(),
         review_hash,
         account: account.clone(),
-        #[cfg(any(test, feature = "native-vault"))]
         transparent_context: transparent_context.cloned(),
         review,
         verified_facts,
     })
 }
 
-#[cfg(any(test, feature = "native-vault"))]
 fn revalidate_validated_spend(validated: &ValidatedSpend) -> Result<ValidatedSpend, SpendError> {
     if ReviewHash::new(hash_review(&validated.review)?) != validated.review_hash {
         return Err(SpendError::ReviewBinding);
@@ -2601,7 +2590,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn refuses_sapling_outputs_without_a_positive_owned_sapling_source() {
         let (request, account) = fixture_request("v5-orchard-to-sapling");

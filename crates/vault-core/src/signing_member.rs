@@ -106,7 +106,6 @@ impl ValidatedSigningMember {
                 .map_err(MemberError::Voting),
         }
     }
-    #[cfg(feature = "native-vault")]
     pub(crate) fn purpose(&self) -> SigningPurpose {
         match self {
             Self::Payment(_) => SigningPurpose::Payment,
@@ -133,7 +132,6 @@ impl ValidatedSigningMember {
             Self::VotingDelegation(value) => value.required_signatures(),
         }
     }
-    #[cfg(feature = "native-vault")]
     pub(crate) fn canonical_review_bytes(&self) -> Result<Vec<u8>, MemberError> {
         match self {
             Self::Payment(value) => value.canonical_review_bytes().map_err(MemberError::Spend),
@@ -186,7 +184,7 @@ impl ValidatedSigningMember {
             }
         }
     }
-    #[cfg(all(test, feature = "native-vault"))]
+    #[cfg(test)]
     pub(crate) fn invalidate_review_hash_for_test(&mut self) {
         match self {
             Self::Payment(value) => value.invalidate_review_hash_for_test(),
@@ -200,7 +198,6 @@ pub(crate) enum SigningMemberRef<'a> {
     Payment(&'a ValidatedSpend),
     VotingDelegation(&'a ValidatedVotingDelegation),
 }
-#[cfg(feature = "native-vault")]
 impl SigningMemberRef<'_> {
     pub(crate) fn required_signatures(&self) -> &[SignatureLocation] {
         match self {

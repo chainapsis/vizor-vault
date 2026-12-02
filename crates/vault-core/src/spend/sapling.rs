@@ -440,7 +440,7 @@ mod orchard_balance_tests {
     }
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

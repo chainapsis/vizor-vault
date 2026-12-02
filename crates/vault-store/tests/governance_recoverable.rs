@@ -1,4 +1,3 @@
-#![cfg(feature = "native-vault")]
 
 use std::{fs, path::Path};
 

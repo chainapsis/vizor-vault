@@ -1,4 +1,3 @@
-#[cfg(feature = "native-vault")]
 fn derive_sapling_dfvk(
     network: NetworkId,
     seed: &[u8],
@@ -12,7 +11,6 @@ fn derive_sapling_dfvk(
     Ok(key.as_ref().to_diversifiable_full_viewing_key())
 }
 
-#[cfg(any(test, feature = "native-vault"))]
 fn derive_spending_key(network: NetworkId, seed: &[u8]) -> Result<SpendingKey, Error> {
     SpendingKey::from_zip32_seed(seed, coin_type(network), AccountId::ZERO)
         .map_err(|e| Error::KeyDerivation(format!("{e:?}")))
@@ -86,7 +84,7 @@ mod receive_issuance_tests {
     }
 }
 
-#[cfg(any(test, feature = "native-vault", feature = "test-authorization"))]
+#[cfg(any(test, feature = "test-authorization"))]
 fn validate_seed(seed: &[u8]) -> Result<(), Error> {
     if !(32..=252).contains(&seed.len()) {
         return Err(Error::InvalidSeedLength);

@@ -298,7 +298,6 @@ impl ComputedPurposePrefix {
             Self::VotingDelegation(value) => value.digest(),
         }
     }
-    #[cfg(feature = "native-vault")]
     pub(crate) fn canonical_cbor(&self) -> &[u8] {
         match self {
             Self::Payment(value) => value.canonical_cbor(),
@@ -337,7 +336,6 @@ pub(crate) struct PreparedRoundState {
     pub(crate) candidate: ComputedPurposePrefix,
     pub(crate) prior: Option<Arc<RoundPrefixState>>,
     pub(crate) review: SigningRoundReview,
-    #[cfg(feature = "native-vault")]
     pub(crate) limits: SigningRoundLimits,
 }
 
@@ -537,7 +535,6 @@ pub(crate) fn prepare_round(
         candidate,
         prior,
         review,
-        #[cfg(feature = "native-vault")]
         limits,
     })
 }
@@ -838,7 +835,7 @@ pub(crate) fn enforce_future_parent_ownership(
     round: &LogicalManifestRound,
     facts: &RetainedGraphFacts,
 ) -> Result<(), SigningRoundPrepareError> {
-    #[cfg(all(test, feature = "native-vault"))]
+    #[cfg(test)]
     if SKIP_NEXT_PREPARE_FUTURE_PARENT_GUARD.with(|skip| skip.replace(false)) {
         return Ok(());
     }
@@ -948,12 +945,12 @@ pub(crate) fn compute_candidate_review(
     }
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 thread_local! {
     static SKIP_NEXT_PREPARE_FUTURE_PARENT_GUARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 pub(crate) fn skip_next_prepare_future_parent_guard_for_test() {
     SKIP_NEXT_PREPARE_FUTURE_PARENT_GUARD.with(|skip| skip.set(true));
 }

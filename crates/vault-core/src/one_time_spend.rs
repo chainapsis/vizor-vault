@@ -105,7 +105,6 @@ pub(crate) fn input_hints(pczt: &pczt::Pczt) -> Result<Vec<Option<InputHint>>, S
 mod tests {
     use super::*;
     use crate::AccountContext;
-    #[cfg(feature = "native-vault")]
     use crate::signing_round_verification::SigningRoundLimits;
 
     #[test]
@@ -666,7 +665,6 @@ mod tests {
         assert!(validate(value, &account).is_err());
     }
 
-    #[cfg(feature = "native-vault")]
     fn public_material() -> crate::native_vault::VaultMaterial {
         let mut words = [0; 24];
         words[23] = 102;
@@ -681,7 +679,6 @@ mod tests {
 
     // Retarget the existing public pre-proof fixture with SDK note/key primitives.
     // This exercises signing and original-PCZT verification, not proving or consensus.
-    #[cfg(feature = "native-vault")]
     fn selected_request(
         identity: &crate::native_vault::VaultProcessViewingIdentity,
         purposes: [Option<u8>; 3],
@@ -763,7 +760,6 @@ mod tests {
         request_from_json(value, account)
     }
 
-    #[cfg(feature = "native-vault")]
     fn selected_round(
         requests: Vec<vault_protocol::SigningRequest>,
     ) -> vault_protocol::signing_round::SigningRoundRequest {
@@ -796,7 +792,6 @@ mod tests {
         .unwrap()
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn native_one_time_direct_requests_keep_real_transparent_input() {
         for (purposes, suffix) in [
@@ -835,7 +830,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "native-vault")]
     fn native_one_time_round_signs_selected_base_and_hidden_accounts() {
         use crate::signing_round_verification::{SigningRoundLimits, prepare_round_zero};
         use crate::spend::{AddressSource, SpendPolicy};
@@ -915,7 +909,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "native-vault")]
     fn native_one_time_round_rejects_changed_identity_and_invalid_later_member() {
         use crate::signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError};
         use crate::spend::{SpendPolicy, bundle_sign_observer, reset_bundle_sign_observer};

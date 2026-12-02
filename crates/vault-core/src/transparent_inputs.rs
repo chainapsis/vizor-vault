@@ -569,7 +569,7 @@ pub enum TransparentInputError {
     InvalidSignature(u32),
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 pub(crate) fn with_public_fixture_transparent_input(
     pczt: &Pczt,
     template: &Pczt,
@@ -588,7 +588,7 @@ pub(crate) fn with_public_fixture_transparent_input(
     bytes
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 pub(crate) fn with_public_fixture_internal_change_output(
     pczt: &Pczt,
     context: &TransparentAccountContext,
@@ -650,7 +650,6 @@ mod tests {
         assert_eq!(fixed_account_pubkey_encoding(vec![0x5a; 65]), [0x5a; 65]);
     }
 
-    #[cfg(feature = "native-vault")]
     use pczt::roles::redactor::Redactor;
 
     thread_local! {
@@ -666,12 +665,9 @@ mod tests {
         });
     }
 
-    #[cfg(feature = "native-vault")]
     const PAYMENT: &[u8] = include_bytes!("../../../fixtures/pczt-validation/tex-payment.pczt");
-    #[cfg(feature = "native-vault")]
     const FUNDING: &[u8] = include_bytes!("../../../fixtures/pczt-validation/tex-funding.pczt");
 
-    #[cfg(feature = "native-vault")]
     fn fixture() -> (NetworkId, Pczt, AccountContext, TransparentAccountContext) {
         use crate::native_vault::VaultDraft;
         use zeroize::Zeroizing;
@@ -708,7 +704,6 @@ mod tests {
         SIGNATURE_DROPS.with(|counts| assert_eq!(counts.get(), (2, 0)));
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn validates_owned_ephemeral_payment_input() {
         let (network, pczt, _, context) = fixture();
@@ -722,7 +717,6 @@ mod tests {
         assert_ne!(reviewed[0].sighash, [0; 32]);
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn rejects_unpaired_seed_fingerprint_and_missing_derivation() {
         let (network, pczt, ordinary, context) = fixture();
@@ -749,7 +743,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn enforces_input_resource_limit() {
         let (network, pczt, _, context) = fixture();
@@ -762,7 +755,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn rejects_input_lock_requirements_absent_from_the_product_review() {
         let (network, pczt, _, context) = fixture();
@@ -791,7 +783,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn marks_only_verified_internal_or_ephemeral_outputs_as_change() {
         let (network, payment, _, context) = fixture();
@@ -845,7 +836,6 @@ mod tests {
         assert_eq!(derived_pubkey, pubkey);
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn high_internal_change_index_warns_and_still_signs_once() {
         let (network, payment, ordinary, context) = fixture();
@@ -866,7 +856,6 @@ mod tests {
         assert_eq!(signatures.len(), 1);
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn selected_seed_verification_covers_both_networks_and_rejects_a_foreign_t_context() {
         use crate::native_vault::VaultDraft;
@@ -927,7 +916,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn signs_reviewed_input_as_verified_compact_ecdsa() {
         let (network, pczt, ordinary, context) = fixture();

@@ -1,4 +1,3 @@
-#![cfg(feature = "native-vault")]
 use proptest::prelude::*;
 use vault_store::multi_wallet::{
     AttemptBudget, AttemptKind, Clock, DOCUMENT_BYTES, FAILURE_DECAY_MS, MultiWalletError,

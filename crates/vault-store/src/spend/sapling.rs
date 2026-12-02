@@ -53,7 +53,6 @@ fn scope_for_address(
     }
 }
 
-#[cfg(feature = "native-vault")]
 pub(super) fn sign_prepared(
     pczt: Pczt,
     validated: &ValidatedSpend,

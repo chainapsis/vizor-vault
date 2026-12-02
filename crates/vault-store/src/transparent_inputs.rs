@@ -15,7 +15,6 @@ use vault_core::{
 };
 use vault_protocol::NetworkId;
 
-#[cfg(feature = "native-vault")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct TransparentChildId {
     pub(crate) scope: TransparentInputScope,
@@ -124,7 +123,6 @@ pub(crate) fn sign_transparent_inputs(
     Ok(signatures)
 }
 
-#[cfg(feature = "native-vault")]
 pub(crate) fn sign_transparent_inputs_prepared(
     network: NetworkId,
     pczt: &Pczt,

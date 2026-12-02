@@ -89,7 +89,6 @@ pub struct ValidatedVotingDelegation {
     review: GovernanceReview,
     review_hash: ReviewHash,
     bindings: GovernanceBindings,
-    #[cfg(feature = "native-vault")]
     policy: SpendPolicy,
     context_bytes: usize,
     review_bytes: usize,
@@ -181,7 +180,7 @@ impl ValidatedVotingDelegation {
         Ok(())
     }
 
-    #[cfg(all(test, feature = "native-vault"))]
+    #[cfg(test)]
     pub(crate) fn invalidate_review_hash_for_test(&mut self) {
         let mut hash = *self.review_hash.as_bytes();
         hash[0] ^= 1;
@@ -433,7 +432,6 @@ pub fn validate_delegation(
         review,
         review_hash,
         bindings,
-        #[cfg(feature = "native-vault")]
         policy,
         context_bytes,
         review_bytes: encoded.len(),

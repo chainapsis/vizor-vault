@@ -667,7 +667,6 @@ fn states_match_presence(
         && (mask & P2PKH == 0 || t.owned())
 }
 
-#[cfg(feature = "native-vault")]
 #[test]
 fn active_public_passphrase_context_is_not_replaced_by_base_context() {
     let mnemonic=bip39::Mnemonic::parse_in_normalized(bip39::Language::English,"abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about").unwrap();
