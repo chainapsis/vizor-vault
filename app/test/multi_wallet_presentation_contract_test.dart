@@ -30,7 +30,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Unlock wallet'), findsNothing);
       expect(find.text('Wallet locked'), findsNothing);
-      expect(find.text('Enter this vault’s passcode'), findsNothing);
+      expect(find.text('Enter this vault’s PIN or password'), findsNothing);
       expect(find.text('Storage could not be checked'), findsOneWidget);
       expect(rig.app.hasLockedVault, isFalse);
     },

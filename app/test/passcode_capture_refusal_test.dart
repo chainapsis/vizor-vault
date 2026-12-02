@@ -138,6 +138,13 @@ void main() {
     );
   });
 
+  test('generic credential prompt names both supported methods', () {
+    expect(
+      ScreenCopy.enterWalletPasscode,
+      'Enter this vault’s PIN or password',
+    );
+  });
+
   for (final (code, viewport) in [
     for (final viewport in captureViewports)
       ('vault_screen_capture_active', viewport),
