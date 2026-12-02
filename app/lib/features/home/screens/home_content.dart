@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
@@ -76,8 +75,8 @@ class HomeContent extends StatefulWidget {
     this.scrollStorageKey,
     this.passphraseClose,
     this.warning,
+    this.autoShowWarning = true,
     this.admittedWithRisk = false,
-    this.unavailable,
   });
 
   final String name;
@@ -90,8 +89,8 @@ class HomeContent extends StatefulWidget {
   final bool animateEntrance;
   final PageStorageKey<Object>? scrollStorageKey;
   final VoidCallback? warning;
+  final bool autoShowWarning;
   final bool admittedWithRisk;
-  final Widget? unavailable;
 
   final bool firstRun, isHidden;
   final VoidCallback? onArrivalComplete;
@@ -174,14 +173,9 @@ class _HomeContentState extends State<HomeContent>
   bool _effectsStopping = false;
   bool _shown = false;
   bool _arrivalFinished = false;
-  bool _bannerRead = false;
-  bool _connectConsumed = true;
-  bool _showConnect = false;
-  bool _consumeQueued = false;
   bool _scanOpening = false;
   int _scanEpoch = 0;
   Timer? _scanTimer;
-  final _connectBannerKey = GlobalKey();
 
   /// Gyroscope-driven camera orbit (a few degrees at most).
   final TiltParallax _tilt = TiltParallax();
@@ -341,7 +335,6 @@ class _HomeContentState extends State<HomeContent>
     super.initState();
     _intro = widget.firstRun;
     WidgetsBinding.instance.addObserver(this);
-    _readBanner();
     _entrance.addStatusListener(_onEntranceStatus);
     _arrival.addStatusListener(_onArrivalStatus);
     if (_intro) {
@@ -461,7 +454,6 @@ class _HomeContentState extends State<HomeContent>
       _scheduleGate();
     }
     if (widget.onScan == null && _stage == _Stage.locked) _resetToHome();
-    _syncBanner();
   }
 
   @override
@@ -490,11 +482,9 @@ class _HomeContentState extends State<HomeContent>
       _scanTimer?.cancel();
       _lastFrame = null;
       _stopEffects();
-      _showConnect = false;
       if (!_scanOpening && _stage != _Stage.home) _resetToHome();
       return;
     }
-    if (!wasShown) unawaited(_readBanner());
     if (!wasShown && _scanOpening) {
       _scanOpening = false;
       _resetToHome();
@@ -524,7 +514,6 @@ class _HomeContentState extends State<HomeContent>
     if (_gatePending || (_arrivalFinished && widget.warning != null)) {
       _scheduleGate();
     }
-    _syncBanner();
   }
 
   void _onEntranceStatus(AnimationStatus status) {
@@ -549,74 +538,7 @@ class _HomeContentState extends State<HomeContent>
       setState(() => _arrivalFinished = true);
       if (widget.firstRun) widget.onArrivalComplete?.call();
       _scheduleGate();
-      _syncBanner();
     });
-  }
-
-  Future<void> _readBanner() async {
-    try {
-      final consumed = await _effects.connectBannerConsumed();
-      if (!mounted) return;
-      setState(() {
-        _connectConsumed = consumed;
-        _bannerRead = true;
-      });
-      _syncBanner();
-    } catch (_) {
-      /* Keep Connect available through its tile without guessing persisted state. */
-    }
-  }
-
-  void _syncBanner() {
-    final eligible =
-        _shown &&
-        _arrivalFinished &&
-        _stage == _Stage.home &&
-        _present.value == 0 &&
-        widget.warning == null &&
-        widget.onConnect != null &&
-        widget.unavailable == null;
-    if (!eligible) {
-      _showConnect = false;
-      return;
-    }
-    if (!_bannerRead || _connectConsumed || _showConnect) return;
-    _showConnect = true;
-  }
-
-  void _consumeConnectAfterPaint() {
-    if (_consumeQueued || _connectConsumed) return;
-    _consumeQueued = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _consumeQueued = false;
-      if (!mounted ||
-          !_shown ||
-          !_showConnect ||
-          _stage != _Stage.home ||
-          _present.value != 0 ||
-          widget.warning != null ||
-          (ModalRoute.isCurrentOf(context) == false)) {
-        return;
-      }
-      final box = _connectBannerKey.currentContext?.findRenderObject();
-      if (box is! RenderBox || !box.attached || !box.hasSize) return;
-      final bounds = box.localToGlobal(Offset.zero) & box.size;
-      var visible = Offset.zero & MediaQuery.sizeOf(context);
-      final viewport = RenderAbstractViewport.maybeOf(box);
-      final RenderBox? viewportBox = viewport is RenderBox
-          ? viewport as RenderBox
-          : null;
-      if (viewportBox != null && viewportBox.hasSize) {
-        visible = visible.intersect(
-          viewportBox.localToGlobal(Offset.zero) & viewportBox.size,
-        );
-      }
-      if (bounds.intersect(visible).isEmpty) return;
-      _connectConsumed = true;
-      unawaited(_effects.consumeConnectBanner().catchError((Object _) {}));
-    });
-    // Reduce Motion can leave no continuous ticker to flush this callback.
-    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// Raises the network warning after this frame: never while building.
@@ -629,6 +551,7 @@ class _HomeContentState extends State<HomeContent>
     if (!mounted ||
         !_shown ||
         !_arrivalFinished ||
+        !widget.autoShowWarning ||
         _gateOffered ||
         widget.warning == null ||
         widget.admittedWithRisk) {
@@ -894,7 +817,6 @@ class _HomeContentState extends State<HomeContent>
     unawaited(Haptics.knock());
     setState(() {
       _stage = _Stage.locked;
-      _showConnect = false;
     });
     // The key rises like a sheet: quick start, long soft settle.
     if (_reduceMotion) {
@@ -911,15 +833,12 @@ class _HomeContentState extends State<HomeContent>
     setState(() => _stage = _Stage.home);
     if (_reduceMotion) {
       _present.value = 0;
-      _syncBanner();
     } else {
-      _present
-          .animateBack(0, duration: _presentOut, curve: VaultMotion.easeOut)
-          .then((_) {
-            if (mounted && _shown && _stage == _Stage.home) {
-              setState(_syncBanner);
-            }
-          });
+      _present.animateBack(
+        0,
+        duration: _presentOut,
+        curve: VaultMotion.easeOut,
+      );
     }
   }
 
@@ -1106,7 +1025,7 @@ class _HomeContentState extends State<HomeContent>
                         if (_ready) _keyLane(),
                         // Fades in once loaded and warmed up, rather than
                         // popping in. The scene clears to transparent.
-                        if (_ready && widget.unavailable == null)
+                        if (_ready)
                           Positioned.fill(
                             child: FadeTransition(
                               opacity: _lockOpacity,
@@ -1192,7 +1111,7 @@ class _HomeContentState extends State<HomeContent>
   /// from the lock, with a soft edge. Nothing of it can be touched before
   /// the lock lands.
   Widget _revealed(Widget layout) {
-    if (!_intro || widget.unavailable != null) return layout;
+    if (!_intro) return layout;
     return AnimatedBuilder(
       animation: _arrival,
       child: layout,
@@ -1267,7 +1186,7 @@ class _HomeContentState extends State<HomeContent>
       animation: _present,
       dy: leaveDy,
       still: _reduceMotion,
-      child: widget.unavailable != null || !widget.animateEntrance
+      child: !widget.animateEntrance
           ? child
           : _intro
           ? EntranceFade(
@@ -1290,106 +1209,94 @@ class _HomeContentState extends State<HomeContent>
       ignoring: _stage != _Stage.home,
       child: SafeArea(
         child: LayoutBuilder(
-          builder: (context, constraints) => NotificationListener<ScrollNotification>(
-            onNotification: (_) {
-              if (_showConnect) _consumeConnectAfterPaint();
-              return false;
-            },
-            child: EdgeFade.whenScrollable(
-              child: SingleChildScrollView(
-                key: widget.scrollStorageKey,
-                physics: const ClampingScrollPhysics(),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: IntrinsicHeight(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 39, 24, 16),
-                      child: Column(
-                        children: [
-                          // The header and its notices can change height while
-                          // home is showing (the phone coming online, the
-                          // passphrase wallet closing). The lock is framed to
-                          // the slot below, so re-measure it on every frame of
-                          // that change and the lock moves with the layout.
-                          NotificationListener<SizeChangedLayoutNotification>(
-                            onNotification: (_) {
-                              WidgetsBinding.instance.addPostFrameCallback(
-                                (_) => _measureSlot(),
-                              );
-                              return true;
-                            },
-                            child: SizeChangedLayoutNotifier(
-                              child: Column(
-                                children: [
-                                  enter(
-                                    0,
-                                    _header(passphrase: passphrase),
-                                    leaveDy: -8,
-                                  ),
-                                  const SizedBox(height: 36),
-                                ],
-                              ),
+          builder: (context, constraints) => EdgeFade.whenScrollable(
+            child: SingleChildScrollView(
+              key: widget.scrollStorageKey,
+              physics: const ClampingScrollPhysics(),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: IntrinsicHeight(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 39, 24, 16),
+                    child: Column(
+                      children: [
+                        // The header and its notices can change height while
+                        // home is showing (the phone coming online, the
+                        // passphrase wallet closing). The lock is framed to
+                        // the slot below, so re-measure it on every frame of
+                        // that change and the lock moves with the layout.
+                        NotificationListener<SizeChangedLayoutNotification>(
+                          onNotification: (_) {
+                            WidgetsBinding.instance.addPostFrameCallback(
+                              (_) => _measureSlot(),
+                            );
+                            return true;
+                          },
+                          child: SizeChangedLayoutNotifier(
+                            child: Column(
+                              children: [
+                                enter(
+                                  0,
+                                  _header(passphrase: passphrase),
+                                  leaveDy: -8,
+                                ),
+                                const SizedBox(height: 36),
+                              ],
                             ),
                           ),
-                          // The lock is drawn by the 3D scene behind, framed to
-                          // exactly this box: its height sets the lock's size
-                          // (and the key's, which shares the camera).
-                          if (widget.unavailable != null)
-                            SizedBox(height: 320, child: widget.unavailable)
-                          else
-                            KeyedSubtree(
-                              key: const ValueKey('home-lock-artwork'),
-                              child: SizedBox(
-                                key: _lockSlot,
-                                width: 186,
-                                height: _lockSlotHeight,
-                                child: _loadError != null
-                                    ? Center(
-                                        child: Text(
-                                          'The lock could not be drawn.',
-                                          textAlign: TextAlign.center,
-                                          style: t.footnote.copyWith(
-                                            color: c.inkSecondary,
-                                          ),
-                                        ),
-                                      )
-                                    : _skeletonDue
-                                    // In quickly, out quicker; gone before the
-                                    // lock fades in.
-                                    ? TweenAnimationBuilder<double>(
-                                        tween: Tween(
-                                          begin: 0,
-                                          end: _skeletonShown ? 1 : 0,
-                                        ),
-                                        duration: _skeletonShown
-                                            ? VaultMotion.base
-                                            : VaultMotion.quick,
-                                        curve: VaultMotion.easeOut,
-                                        builder: (context, shown, child) =>
-                                            Opacity(
-                                              opacity: shown,
-                                              child: child,
-                                            ),
-                                        child: TickerMode(
-                                          enabled: _shown,
-                                          child: const LockSkeleton(),
-                                        ),
-                                      )
-                                    : null,
-                              ),
-                            ),
-                          if (widget.unavailable == null) ...[
-                            const SizedBox(height: 71),
-                            enter(
-                              1,
-                              _scanOrOnline(online: online, blocked: blocked),
-                              leaveDy: 16,
-                            ),
-                          ],
-                          const Spacer(),
-                          enter(2, _tiles()),
+                        ),
+                        // The lock is drawn by the 3D scene behind, framed to
+                        // exactly this box: its height sets the lock's size
+                        // (and the key's, which shares the camera).
+                        KeyedSubtree(
+                          key: const ValueKey('home-lock-artwork'),
+                          child: SizedBox(
+                            key: _lockSlot,
+                            width: 186,
+                            height: _lockSlotHeight,
+                            child: _loadError != null
+                                ? Center(
+                                    child: Text(
+                                      'The lock could not be drawn.',
+                                      textAlign: TextAlign.center,
+                                      style: t.footnote.copyWith(
+                                        color: c.inkSecondary,
+                                      ),
+                                    ),
+                                  )
+                                : _skeletonDue
+                                // In quickly, out quicker; gone before the
+                                // lock fades in.
+                                ? TweenAnimationBuilder<double>(
+                                    tween: Tween(
+                                      begin: 0,
+                                      end: _skeletonShown ? 1 : 0,
+                                    ),
+                                    duration: _skeletonShown
+                                        ? VaultMotion.base
+                                        : VaultMotion.quick,
+                                    curve: VaultMotion.easeOut,
+                                    builder: (context, shown, child) =>
+                                        Opacity(opacity: shown, child: child),
+                                    child: TickerMode(
+                                      enabled: _shown,
+                                      child: const LockSkeleton(),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        ),
+                        ...[
+                          const SizedBox(height: 71),
+                          enter(
+                            1,
+                            _scanOrOnline(online: online, blocked: blocked),
+                            leaveDy: 16,
+                          ),
                         ],
-                      ),
+                        const Spacer(),
+                        enter(2, _tiles()),
+                      ],
                     ),
                   ),
                 ),
@@ -1571,57 +1478,6 @@ class _HomeContentState extends State<HomeContent>
                       onPressed: widget.onScan == null ? null : _presentKey,
                     ),
                   ),
-          ),
-        ),
-        _Collapse(
-          open: _showConnect,
-          onVisible: _consumeConnectAfterPaint,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Pressable(
-              key: _connectBannerKey,
-              identifier: 'vault.home.connect_banner',
-              semanticLabel: 'Connect Vizor Wallet',
-              onPressed: widget.onConnect,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 6,
-                ),
-                decoration: ShapeDecoration(
-                  color: context.colors.surfaceSunken,
-                  shape: RoundedSuperellipseBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      VaultIcons.qrCode,
-                      size: 16,
-                      color: context.colors.ink,
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        'Connect Vizor\u00A0Wallet',
-                        style: context.type.callout.copyWith(
-                          color: context.colors.ink,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Icon(
-                      VaultIcons.chevronRight,
-                      size: 16,
-                      color: context.colors.inkSecondary,
-                    ),
-                  ],
-                ),
-              ),
-            ),
           ),
         ),
         _Collapse(
@@ -1935,11 +1791,10 @@ class _NetworkStrip extends StatelessWidget {
 /// first third; opening, it waits for that third. So when one notice gives
 /// way to another, the two are never seen together. Reduce Motion snaps.
 class _Collapse extends StatefulWidget {
-  const _Collapse({required this.open, required this.child, this.onVisible});
+  const _Collapse({required this.open, required this.child});
 
   final bool open;
   final Widget child;
-  final VoidCallback? onVisible;
 
   @override
   State<_Collapse> createState() => _CollapseState();
@@ -1966,29 +1821,10 @@ class _CollapseState extends State<_Collapse>
   /// The content to show; kept while closing, so it leaves as it was.
   late Widget _shown = widget.child;
 
-  bool _reportedVisible = false;
-  @override
-  void initState() {
-    super.initState();
-    _controller.addListener(_reportVisible);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reportVisible());
-  }
-
-  void _reportVisible() {
-    if (!mounted || !widget.open || _reportedVisible || _fade.value <= 0) {
-      return;
-    }
-    _reportedVisible = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.open && _fade.value > 0) widget.onVisible?.call();
-    });
-  }
-
   @override
   void didUpdateWidget(_Collapse oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.open) _shown = widget.child;
-    if (!widget.open) _reportedVisible = false;
     if (widget.open == oldWidget.open) return;
     if (VaultMotion.reduced(context)) {
       _controller.value = widget.open ? 1 : 0;

@@ -10,8 +10,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'support/vault_semantic_finders.dart';
 
 class _Effects implements HomePresentationClient {
-  var consumed = false;
-  var writes = 0;
   var listens = 0;
   late final samples = StreamController<HomeRotation>.broadcast(
     onListen: () => listens++,
@@ -24,18 +22,11 @@ class _Effects implements HomePresentationClient {
   Future<void> playUnlock() async {}
   @override
   Future<void> stop() async {}
-  @override
-  Future<bool> connectBannerConsumed() async => consumed;
-  @override
-  Future<void> consumeConnectBanner() async {
-    consumed = true;
-    writes++;
-  }
 }
 
 void main() {
   testWidgets(
-    'concealed first Home waits; warning precedes actual banner consumption',
+    'concealed first Home waits before offering the network warning',
     (tester) async {
       tester.view.physicalSize = const Size(393, 852);
       tester.view.devicePixelRatio = 1;
@@ -73,7 +64,6 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 4));
       expect(completed, 0);
-      expect(effects.writes, 0);
       expect(
         vaultControl(VaultSemanticIds.homeConnectionWarning),
         findsNothing,
@@ -101,12 +91,10 @@ void main() {
         findsOneWidget,
       );
       expect(tester.getSize(find.byKey(const ValueKey('online'))), slot.size);
-      expect(effects.writes, 0);
       warning.value = false;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
-      expect(effects.writes, 1);
       active.value = false;
       await tester.pump();
       active.value = true;
@@ -116,13 +104,12 @@ void main() {
       );
       await tester.pump();
       expect(completed, 1);
-      expect(effects.writes, 1);
       expect(effects.listens, greaterThanOrEqualTo(2));
       await tester.pumpWidget(const SizedBox());
     },
   );
 
-  testWidgets('banner below the viewport waits until scrolled into view', (
+  testWidgets('Connect remains only the permanent Home shortcut', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(320, 568);
@@ -130,6 +117,7 @@ void main() {
     addTearDown(tester.view.reset);
     final effects = _Effects();
     addTearDown(effects.samples.close);
+    var connects = 0;
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
@@ -144,26 +132,31 @@ void main() {
             avatar: const SizedBox.square(dimension: 40),
             onSettings: () {},
             onScan: () {},
-            onConnect: () {},
+            onConnect: () => connects++,
             onAddress: () {},
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(effects.writes, 0);
-    final banner = find.byWidgetPredicate(
-      (widget) =>
-          widget is Semantics &&
-          widget.properties.identifier == 'vault.home.connect_banner',
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.identifier == 'vault.home.connect_banner',
+      ),
+      findsNothing,
     );
-    await tester.ensureVisible(banner);
+    final connect = vaultControl(VaultSemanticIds.homeConnectWallet);
+    expect(connect, findsOneWidget);
+    await tester.ensureVisible(connect);
     await tester.pumpAndSettle();
-    expect(effects.writes, 1);
+    await tester.tap(connect);
+    expect(connects, 1);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('Reduce Motion consumes a visible banner with no idle ticker', (
+  testWidgets('Reduce Motion leaves no motion subscription or idle ticker', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(393, 852);
@@ -192,7 +185,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(effects.writes, 1);
     expect(effects.listens, 0);
     expect(tester.binding.hasScheduledFrame, isFalse);
     await tester.pumpWidget(const SizedBox());
@@ -203,7 +195,7 @@ void main() {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final effects = _Effects()..consumed = true;
+    final effects = _Effects();
     addTearDown(effects.samples.close);
     final active = ValueNotifier(true);
     addTearDown(active.dispose);

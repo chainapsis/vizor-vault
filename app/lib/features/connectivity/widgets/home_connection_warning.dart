@@ -16,12 +16,38 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/widgets/vault_components.dart';
 
+bool homeConnectionWarningNeedsCurrentUi(ConnectionObservation observation) =>
+    [
+      observation.airplaneMode,
+      observation.wifi,
+      observation.bluetooth,
+      observation.locationServices,
+    ].contains(ConnectionSetting.unknown) ||
+    (observation.support != ConnectionSupport.observed &&
+        observation.networkStatus == NetworkConnectionStatus.unknown);
+
 /// Owns only this informational sheet, so a private-state notice can replace it.
 class HomeConnectionWarningPresentation {
+  HomeConnectionWarningPresentation({this.onCurrentUiChanged});
+
+  final ValueChanged<bool>? onCurrentUiChanged;
   ModalRoute<dynamic>? _route;
   bool _retired = false;
+  bool _usesCurrentUi = false;
 
   bool get isCurrent => !_retired && _route?.isCurrent == true;
+  bool get usesCurrentUi => _usesCurrentUi;
+
+  void showCurrentUi(bool value) {
+    if (_retired || value == _usesCurrentUi) return;
+    _usesCurrentUi = value;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (isCurrent && _usesCurrentUi == value) {
+        onCurrentUiChanged?.call(value);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   void attach(ModalRoute<dynamic> route) {
     _route = route;
@@ -63,6 +89,7 @@ Future<void> showHomeConnectionWarning(
         presentation.attach(ModalRoute.of(context)!);
         return _ConnectionRemediation(
           connections: connections,
+          onCurrentUiChanged: presentation.showCurrentUi,
           onIgnore: () {
             if (!presentation.isCurrent) return false;
             controller.ignoreHomeConnectionWarning(walletEpoch: walletEpoch);
@@ -78,10 +105,12 @@ class _ConnectionRemediation extends StatefulWidget {
   const _ConnectionRemediation({
     required this.connections,
     required this.onIgnore,
+    required this.onCurrentUiChanged,
   });
 
   final ConnectionStateController connections;
   final bool Function() onIgnore;
+  final ValueChanged<bool> onCurrentUiChanged;
 
   @override
   State<_ConnectionRemediation> createState() => _ConnectionRemediationState();
@@ -97,6 +126,11 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       final observation = widget.connections.observation;
       final android = observation.support == ConnectionSupport.observed;
       final active = observation.homeBlockingCauses;
+      widget.onCurrentUiChanged(
+        _checking ||
+            widget.connections.settingsFailure != null ||
+            homeConnectionWarningNeedsCurrentUi(observation),
+      );
       String setting(ConnectionSetting value) => switch (value) {
         ConnectionSetting.on => ShellCopy.on,
         ConnectionSetting.off => ShellCopy.off,

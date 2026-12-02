@@ -392,17 +392,11 @@ cleanup run independently of animation.
   motion, sensor work
   and sound stop while Home is covered or inactive. Reduce Motion stops
   tilt, turns, springs and the ring while retaining the same actions.
-- After the arrival, the connection warning precedes the Connect banner.
-  A new private-state interruption notice takes precedence over that
-  informational sheet. Retire only its exact route without accepting risk or
-  acknowledging the pending notice; stale Ignore callbacks remain inactive.
-  Keep its blocking action slot at 54 pt during first Home, with no strip,
+- After the arrival, show the prototype's connection warning. Keep its
+  blocking action slot at 54 pt during first Home, with no strip,
   hit target or accessibility action until that arrival has visibly completed.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
-  occupies Scan's place; an admitted warning sits beneath it. Show
-  **Connect Vizor Wallet** once per install across all vaults after the
-  warning clears. Record consumption when the banner actually paints in
-  the visible viewport, and retain that preference when vaults are removed.
+  occupies Scan's place; an admitted warning sits beneath it.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
   on transaction and account QR screens where it identifies what is reviewed
