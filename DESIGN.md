@@ -245,7 +245,9 @@ radius and a 3-point stroke.
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
   Native-only review types retain their centered figures, flat grouped cards
-  and card-style details entry. Their request chrome uses a 16-point gutter
+  and card-style details entry. Their existing body heading has 12 points
+  below it; active connection warnings and request context retain their
+  established position before the figure. Their request chrome uses a 16-point gutter
   and 68-point navigation slots. Arbitrary memo data and transparent batch
   members keep that presentation while preserving full native facts and
   bound detail routes. Exact values in these reviews keep recognized address

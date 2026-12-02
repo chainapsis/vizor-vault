@@ -492,7 +492,7 @@ void main() {
             );
           }
         } else if (scenario == 'migration-immediate-single-review') {
-          expect(find.text('Move to Ironwood'), findsNothing);
+          expect(find.text('Move to Ironwood'), findsOneWidget);
           expect(find.text('Review transfer'), findsNothing);
           expect(find.text('Orchard'), findsOneWidget);
           expect(find.text('Ironwood'), findsOneWidget);
