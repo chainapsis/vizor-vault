@@ -47,6 +47,13 @@ abstract final class ScreenCopy {
   static const wifi = 'Wi-Fi';
   static const airplaneMode = 'Airplane Mode';
   static const thisPhoneNow = 'This phone now';
+  static const homeTurnOnAirplaneMode = 'Turn on Airplane Mode';
+  static const homeTurnOffLocationServices = 'Turn off Location Services';
+  static const homeCheckingConnection = 'Checking…';
+  static const homeConnectionSettingsAdvice =
+      'Airplane Mode, Wi-Fi & Bluetooth: system connection settings.';
+  static const homeLocationSettingsAdvice =
+      'Location Services: system location settings.';
   static const networkConnection = 'Network connection';
   static const openLocationSettings = 'Open location settings';
   static const locationSettingsAdvice =

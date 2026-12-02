@@ -6678,13 +6678,13 @@ final class AppFlowUITests: XCTestCase {
   private func homeConnectionRemediationIsVisible() -> Bool {
     if element(identifier: "vault.home.ignore_connection_warning").exists { return true }
     let headings = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "This phone is connected to a network")
+      NSPredicate(format: "label == %@", "Set this phone offline")
     ).allElementsBoundByIndex.filter { item in
       guard item.exists else { return false }
       let frame = item.frame
       return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
     }
-    XCTAssertLessThanOrEqual(headings.count, 1, "The online remediation heading must be unique")
+    XCTAssertLessThanOrEqual(headings.count, 1, "The connection remediation heading must be unique")
     return headings.count == 1
   }
 

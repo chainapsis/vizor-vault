@@ -541,11 +541,8 @@ even when every personal checkbox is checked.
   **This phone now**. Keep the offline update guide under About, with
   platform-specific numbered instructions and a pinned **Done**.
   Unknown observation details retain their grouped status cards and static signal.
-  Connection remediation keeps one modal owner while switching known observed
-  content to the designed sheet and manual, checking or failed reads to the
-  existing floating sheet. The latter uses a 120-point static signal and stops
-  ripple and presence controllers. Returning to known observations restores
-  the designed sheet without reopening the route or granting an override.
+  Connection remediation keeps one modal owner across observation changes,
+  without reopening the route or granting an override.
 - Use the selected vault's name and picture on the removal confirmation.
   State that removal affects this phone and that restoring needs the secret
   passphrase. Keep the danger badge and recessed slider, then require the
@@ -709,9 +706,7 @@ authoritative.
 
 The connection panel uses source 164 pt height, 64 pt symbol, 4800 ms amber ripples
 and green ASCII texture. Manual/unknown is a separate neutral state. Stop its
-decorative clocks when inactive, concealed or reduced. Home's network warning
-uses a top-rounded sheet with fixed signal/grip/Close, scrolling centered copy
-and grouped native facts, and fixed source Dock actions. Ignore until Vizor Vault
+decorative clocks when inactive, concealed or reduced. Ignore until Vizor Vault
 locks retains the captured wallet epoch; unknown never becomes observed-off.
 The source check-result notice swaps in after the actual native refresh.
 
