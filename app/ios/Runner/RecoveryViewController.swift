@@ -1647,7 +1647,10 @@ final class IOSNativeDashedNotice: UIView {
     backgroundColor = .clear
     contentMode = .redraw
     accessibilityIdentifier = identifier
-    let label = IOSNativeTextLabel(size: 16, weight: "SemiBold", lineHeight: 22)
+    let callout = IOSVaultFoundation.callout
+    let label = IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(
+      size: callout.size, lineHeight: callout.lineHeight, weight: .semibold,
+      tracking: callout.tracking, tabular: callout.tabular))
     label.text = text
     label.textColor = IOSRecoveryStyle.secondary
     label.textAlignment = .center
@@ -1693,6 +1696,8 @@ final class IOSNativeDashedNotice: UIView {
 }
 
 final class IOSSeedPhraseCard: UIStackView {
+  private var adaptiveHeader: (row: UIStackView, heading: UILabel, total: UILabel)?
+
   init(title: String?, cells: [UIView], readOnlyPhrase: Bool = false) {
     super.init(frame: .zero)
     let usesFoundation = readOnlyPhrase
@@ -1711,19 +1716,22 @@ final class IOSSeedPhraseCard: UIStackView {
       heading.text = title ?? IOSNativeCopy.recoveryCardRange
       let onCard = IOSVaultFoundation.color(light: IOSVaultFoundation.Light.onDarkCard, dark: IOSVaultFoundation.Dark.onDarkCard)
       heading.textColor = usesFoundation ? onCard.withAlphaComponent(0.6) : IOSRecoveryStyle.phraseWord
-      heading.numberOfLines = 1; heading.lineBreakMode = .byTruncatingTail
+      heading.numberOfLines = 0; heading.lineBreakMode = .byWordWrapping
       heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
       heading.accessibilityTraits.insert(.header)
       let row = UIStackView(arrangedSubviews: [heading]); row.axis = .horizontal; row.spacing = 12
+      row.alignment = .center
       row.isLayoutMarginsRelativeArrangement = true
       row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: usesFoundation ? 5 : 0, bottom: 0, trailing: 0)
       if readOnlyPhrase {
         let total = IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(size: 16, lineHeight: 21, weight: .semibold, tracking: -0.31, tabular: true))
         total.text = IOSNativeCopy.recoveryCardTotal; total.textColor = onCard.withAlphaComponent(0.6)
-        total.numberOfLines = 1
+        total.numberOfLines = 0; total.lineBreakMode = .byWordWrapping
+        total.textAlignment = .right
         total.setContentHuggingPriority(.required, for: .horizontal)
         total.setContentCompressionResistancePriority(.required, for: .horizontal)
         row.addArrangedSubview(total)
+        adaptiveHeader = (row, heading, total)
       }
       addArrangedSubview(row)
       if !readOnlyPhrase { heightAnchor.constraint(greaterThanOrEqualToConstant: 488).isActive = true }
@@ -1732,6 +1740,25 @@ final class IOSSeedPhraseCard: UIStackView {
   }
 
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
+
+  override func layoutSubviews() {
+    if let header = adaptiveHeader, bounds.width > 0 {
+      let available = bounds.width - directionalLayoutMargins.leading - directionalLayoutMargins.trailing
+        - header.row.directionalLayoutMargins.leading - header.row.directionalLayoutMargins.trailing
+      let rangeWidth = header.heading.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude,
+        height: CGFloat.greatestFiniteMagnitude)).width
+      let totalWidth = header.total.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude,
+        height: CGFloat.greatestFiniteMagnitude)).width
+      let axis: NSLayoutConstraint.Axis = ceil(rangeWidth + totalWidth + header.row.spacing) > available ? .vertical : .horizontal
+      if header.row.axis != axis {
+        header.row.axis = axis
+        header.row.alignment = axis == .vertical ? .fill : .center
+        header.total.setContentHuggingPriority(axis == .vertical ? .defaultLow : .required, for: .horizontal)
+        header.total.setContentCompressionResistancePriority(axis == .vertical ? .defaultLow : .required, for: .horizontal)
+      }
+    }
+    super.layoutSubviews()
+  }
 }
 
 final class IOSSeedPhraseIntro: UIStackView {

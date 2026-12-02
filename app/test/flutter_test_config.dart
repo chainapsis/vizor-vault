@@ -10,6 +10,8 @@ import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 
 import 'support/material_symbols_test_font.dart';
 
+import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
+
 import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
 import 'package:vizor_vault/features/home/widgets/lock_skeleton.dart';
 import 'package:vizor_vault/features/home/widgets/key_lane.dart';
@@ -43,6 +45,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   await loadMaterialSymbolsTestFont();
   LiquidMetal.debugDisableMotion = true;
   AsciiField.debugDisableMotion = true;
+  ConnectionSignalPanel.debugDisableMotion = true;
   SlideToApprove.debugDisableShimmer = true;
   LockSkeleton.debugDisableMotion = true;
   KeyLane.debugDisableMotion = true;

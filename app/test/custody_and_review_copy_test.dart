@@ -39,7 +39,7 @@ void main() {
   test('approved conditional copy remains exact', () {
     expect(
       AppCopy.message(AppMessage.removalUnconfirmed),
-      'Wallet removal could not be confirmed. Check this vault before trying again.',
+      'Vault removal could not be confirmed. Check this vault before trying again.',
     );
     expect(
       AppCopy.message(AppMessage.phraseUnavailable),

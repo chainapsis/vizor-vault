@@ -344,8 +344,14 @@ Waits start after the sixth incorrect attempt with tiers of 1, 5, 15 and
 60 minutes.
 
 Show **Your Secret Passphrase** with the words covered until **Show words**.
-Show all 24 numbered words in one scrolling grid, in row order. Use three
-columns when they fit and two at larger sizes. Put the shield and dashed
+Show all 24 numbered words in one scrolling grid, in row order. In Settings,
+place **Your Secret Passphrase** in the navigation bar using headline 17/22
+semibold, with the selected vault name as a centered 16/21 semibold body eyebrow.
+Show no additional paper instruction. Keep the shield note **Anyone who sees
+these words can take your funds.** Dock **Hide** below the approved all-24 grid;
+hiding immediately conceals words and completes the same native owner cleanup.
+Use 24 pt content/action sides, a 54 pt minimum primary action and bottom padding
+of max(safe-area bottom, 16). Use three columns when they fit and two at larger sizes. Put the shield and dashed
 protection note below the grid. In the read-only grid, fit each complete word
 horizontally when needed and keep its full line height and the gap after its
 ordinal. Use the same row order when re-showing words from Settings after a
@@ -474,6 +480,11 @@ design and keep their recovery presentation.
   hidden-vault entry, adding more vaults and locking in that order.
   **Name and picture** uses the dark name card above the picture grid,
   marks the selected image and docks **Save**.
+  A manual connection summary, pending native preference or failed preference
+  read retains the existing body-sized rows, toggle behavior and supporting
+  copy. Known observed Online/Offline states use the designed callout rows,
+  status marks and press feedback. Unlock metadata loading and retry states
+  retain their existing presentation and coalesced native reads.
 - **Change PIN or password** and **Manage biometrics** live under Security.
   Both open native authorization for the exact selected vault. After a
   confirmed biometric enrollment change, explain that the extra check was
@@ -494,11 +505,20 @@ design and keep their recovery presentation.
   On iOS, separate **Vault checked** and **You check**. On Android, use
   **This phone now**. Keep the offline update guide under About, with
   platform-specific numbered instructions and a pinned **Done**.
+  Unknown observation details retain flat status cards and their static signal.
+  Connection remediation keeps one modal owner while switching known observed
+  content to the designed sheet and manual, checking or failed reads to the
+  existing floating sheet. The latter uses a 120-point static signal and stops
+  ripple and presence controllers. Returning to known observations restores
+  the designed sheet without reopening the route or granting an override.
 - Use the selected vault's name and picture on the removal confirmation.
   State that removal affects this phone and that restoring needs the secret
   passphrase. Keep the danger badge and recessed slider, then require the
   selected vault's credential and enabled biometric check. **Vault removed**
   gives the close-and-reopen instruction.
+  Busy removal, cancelled approval, uncertain outcomes and diagnostics retain
+  the existing status layout and actions. Only the initial confirmation uses
+  the designed Back control and recessed approval dock.
 
 ### Connect and addresses
 
@@ -621,3 +641,53 @@ accessibility identifiers and native methods as technical identifiers.
 Payment review, receive address and address verdicts share aligned address
 columns. Break only at established group boundaries, keep the full address
 available to assistive technologies and preserve a single reading order.
+
+
+### Settings presentation
+
+Settings rows use system callout 16/22, medium titles and regular values. Give
+short values their natural width up to 132 pt so titles keep room. Preserve full
+native facts: when a whole word cannot fit or enlarged text crowds the two
+columns, place the value below the title. Observed Online/Offline use source
+20 pt warning/shield marks and semibold values; unknown remains neutral. Keep
+the verified pressed contrast roles. When complete switch-row words need
+more room than the trailing adaptive control leaves, place the switch below
+the full-width label and detail. Preserve the whole native preference explanation.
+
+Name and picture keeps the 72 pt avatar in a .9 scale Swap, quick 3 pt selection
+ring, raised grid and one pick haptic when selection actually changes. Use Vault
+name as the hint; keep its existing .6 on-dark alpha for readable contrast.
+Existing native-bound editing, saving, replacement and error states remain
+authoritative.
+
+The connection panel uses source 164 pt height, 64 pt symbol, 4800 ms amber ripples
+and green ASCII texture. Manual/unknown is a separate neutral state. Stop its
+decorative clocks when inactive, concealed or reduced. Home's network warning
+uses a top-rounded sheet with fixed signal/grip/Close, scrolling centered copy
+and grouped native facts, and fixed source Dock actions. Ignore until Vizor Vault
+locks retains the captured wallet epoch; unknown never becomes observed-off.
+The source check-result notice swaps in after the actual native refresh.
+
+Designed Settings switches preserve adaptive platform controls and native preference
+commit/readback. Row taps and Android flips use source directional toggle
+feedback, or a warning when enabling Experimental. iOS switch taps and drag steps
+already emit SDK feedback; do not add a second haptic in that callback. Initial removal confirmation
+uses top-aligned source hero/title spacing of 24 pt, subtitle gap of 10 pt,
+card gap of 28 pt, a raised 24 pt selected-vault card and full 24 pt page sides.
+Its existing exact selected-PIN and attempt-bound slider remain unchanged.
+
+Native phrase and hidden-vault headers have 10 pt sides, 48 pt control slots
+and a growing system headline title. Phrase keeps all 24 words in one native
+grid; the complete range and count stack before either label fragments. Hidden
+entry groups each native masked field in a raised 16 pt card, with a footnote
+label, body input and 3 pt focus border. Animate only its public border color
+over 180 ms with the shared ease-out; Reduce Motion applies it immediately.
+Keep native validation, focus, clearing and concealment authority. Do not add
+a Show/Hide interaction or a second plaintext representation. Native shadow
+roles are platform adaptations rather than a proven four-layer shadow match.
+The actual hidden-vault mismatch retains its 16/22 medium message and 34-point
+reserve. Other native input, composition, limit and finishing statuses retain
+their existing row metrics. The exact-space warning keeps its existing native
+label treatment; exact comparison alone does not supply a designed warning.
+Full-scaled result/removal titles and factual rows reflow and scroll; they do
+not reduce system text scale or break fitting prose words into narrow fragments.

@@ -34,10 +34,16 @@ class SectionLabel extends StatelessWidget {
 
 /// A rounded card holding rows separated by inset hairlines.
 class GroupCard extends StatelessWidget {
-  const GroupCard({super.key, required this.children, this.dividerIndent = 56});
+  const GroupCard({
+    super.key,
+    required this.children,
+    this.dividerIndent = 56,
+    this.elevated = true,
+  });
 
   final List<Widget> children;
   final double dividerIndent;
+  final bool elevated;
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +63,7 @@ class GroupCard extends StatelessWidget {
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: c.surface,
-        shadows: VaultShadows.raised(c),
+        shadows: elevated ? VaultShadows.raised(c) : null,
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(VaultRadius.card),
         ),
@@ -74,10 +80,16 @@ enum CheckState { ok, warn, pending, idle }
 
 /// Round status glyph: a check, an alert, or a spinner while checking.
 class StatusGlyph extends StatelessWidget {
-  const StatusGlyph(this.state, {super.key, this.size = 26});
+  const StatusGlyph(
+    this.state, {
+    super.key,
+    this.size = 26,
+    this.currentUi = false,
+  });
 
   final CheckState state;
   final double size;
+  final bool currentUi;
 
   @override
   Widget build(BuildContext context) {
@@ -88,7 +100,14 @@ class StatusGlyph extends StatelessWidget {
         icon: VaultIcons.okFill,
         color: c.ok,
       ),
-      CheckState.warn => WarnMark(key: const ValueKey('warn'), size: size),
+      CheckState.warn =>
+        currentUi
+            ? _mark(
+                key: const ValueKey('warn'),
+                icon: VaultIcons.warnFill,
+                color: c.warn,
+              )
+            : WarnMark(key: const ValueKey('warn'), size: size),
       CheckState.pending => SizedBox(
         key: const ValueKey('pending'),
         width: size,
@@ -141,14 +160,119 @@ class StatusRow extends StatelessWidget {
     required this.label,
     required this.state,
     this.value,
+    this.currentUi = false,
   });
 
   final String label;
   final CheckState state;
   final String? value;
+  final bool currentUi;
 
   @override
   Widget build(BuildContext context) {
+    if (currentUi) return _currentBuild(context);
+    final c = context.colors;
+    final t = context.type;
+    final valueColor = switch (state) {
+      CheckState.ok => c.ok,
+      CheckState.warn => c.warnInk,
+      _ => c.inkTertiary,
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final labelStyle = t.body.copyWith(color: c.ink);
+          final valueStyle = t.callout.copyWith(
+            color: valueColor,
+            fontWeight: FontWeight.w600,
+          );
+          double textWidth(String text, TextStyle style) {
+            final defaults = DefaultTextStyle.of(context).style;
+            var effective = defaults.merge(style);
+            if (MediaQuery.boldTextOf(context)) {
+              effective = effective.copyWith(fontWeight: FontWeight.bold);
+            }
+            final painter = TextPainter(
+              text: TextSpan(text: text, style: effective),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+            )..layout();
+            final width = painter.width;
+            painter.dispose();
+            return width;
+          }
+
+          double widestWord(String text, TextStyle style) {
+            var widest = 0.0;
+            for (final word in text.split(RegExp(r'\s+'))) {
+              final width = textWidth(word, style);
+              if (width > widest) widest = width;
+            }
+            return widest;
+          }
+
+          final valueWidth = value == null
+              ? 0.0
+              : textWidth(
+                  value!,
+                  valueStyle,
+                ).clamp(0.0, constraints.maxWidth * .46);
+          final stacked =
+              value != null &&
+              (widestWord(value!, valueStyle) > valueWidth ||
+                  widestWord(label, labelStyle) >
+                      constraints.maxWidth - 26 - 14 - 12 - valueWidth);
+          final labelText = BalancedText(label, style: labelStyle);
+          final valueText = value == null
+              ? null
+              : Swap(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    value!,
+                    key: ValueKey(value),
+                    textAlign: TextAlign.end,
+                    style: valueStyle,
+                  ),
+                );
+          if (stacked) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    StatusGlyph(state),
+                    const SizedBox(width: 14),
+                    Expanded(child: labelText),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                valueText!,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              StatusGlyph(state),
+              const SizedBox(width: 14),
+              Expanded(child: labelText),
+              if (value != null) ...[
+                const SizedBox(width: 12),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * .46,
+                  ),
+                  child: valueText,
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _currentBuild(BuildContext context) {
     final c = context.colors;
     final t = context.type;
     final valueColor = switch (state) {
@@ -161,10 +285,10 @@ class StatusRow extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) => Row(
           children: [
-            StatusGlyph(state),
+            StatusGlyph(state, currentUi: true),
             const SizedBox(width: 14),
             Expanded(
-              child: BalancedText(label, style: t.body.copyWith(color: c.ink)),
+              child: Text(label, style: t.body.copyWith(color: c.ink)),
             ),
             if (value != null) ...[
               const SizedBox(width: 12),

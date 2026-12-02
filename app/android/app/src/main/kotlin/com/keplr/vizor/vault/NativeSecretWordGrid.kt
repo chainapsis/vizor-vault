@@ -259,14 +259,38 @@ internal class NativeSeedPhraseCard(
         }
         if (title != null || readOnlyPhrase) {
             if (!readOnlyPhrase) minimumHeight = dp(488)
-            val titleRow = LinearLayout(context).apply {
+            val titleRow = object : LinearLayout(context) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    if (childCount == 2 && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+                        val range = getChildAt(0) as android.widget.TextView
+                        val total = getChildAt(1) as android.widget.TextView
+                        val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                        val rangeWidth = android.text.Layout.getDesiredWidth(range.text, range.paint)
+                        val totalWidth = android.text.Layout.getDesiredWidth(total.text, total.paint)
+                        val next = if (ceil(rangeWidth + totalWidth + dp(12)) > available) VERTICAL else HORIZONTAL
+                        if (orientation != next) {
+                            orientation = next
+                            range.layoutParams = LayoutParams(if (next == VERTICAL) LayoutParams.MATCH_PARENT else 0,
+                                LayoutParams.WRAP_CONTENT, if (next == VERTICAL) 0f else 1f).apply {
+                                if (next == HORIZONTAL) marginEnd = dp(12)
+                            }
+                            total.layoutParams = LayoutParams(if (next == VERTICAL) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT,
+                                LayoutParams.WRAP_CONTENT).apply { if (next == VERTICAL) topMargin = dp(12) }
+                        }
+                    }
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }.apply {
                 orientation = HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 if (usesFoundation) setPadding(dp(5), 0, 0, 0)
             }
             val heading = if (usesFoundation) NativeVizorText(context, 16f, 21f).apply {
                 typeface = VaultFoundationTokens.headline.typeface()
-                fontFeatureSettings = "tnum"; setLogicalTracking(-0.31f); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                fontFeatureSettings = "tnum"; setLogicalTracking(-0.31f)
+                maxLines = Int.MAX_VALUE; ellipsize = null
+                breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+                hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
             }
                 else NativeVizorText(context, 18f, 26f).apply {
                     typeface = Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
@@ -282,6 +306,10 @@ internal class NativeSeedPhraseCard(
             if (readOnlyPhrase) titleRow.addView(NativeVizorText(context, 16f, 21f).apply {
                 typeface = VaultFoundationTokens.headline.typeface(); fontFeatureSettings = "tnum"; setLogicalTracking(-0.31f)
                 setText(R.string.native_recovery_card_total)
+                maxLines = Int.MAX_VALUE; ellipsize = null
+                breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+                hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+                gravity = android.view.Gravity.END
                 val onCard = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.onDarkCard else VaultFoundationTokens.Light.onDarkCard
                 setTextColor((onCard and 0x00ffffff) or (153 shl 24))
                 isSaveEnabled = false

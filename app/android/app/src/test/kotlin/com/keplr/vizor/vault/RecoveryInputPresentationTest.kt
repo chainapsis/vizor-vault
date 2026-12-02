@@ -435,6 +435,8 @@ class RecoveryInputPresentationTest {
             assertTrue(heading is NativeVizorText)
             assertEquals(Gravity.CENTER, heading.gravity)
             assertEquals("Open hidden vault", heading.text.toString())
+            assertEquals(Int.MAX_VALUE, heading.maxLines)
+            assertNull(heading.ellipsize)
             assertTrue(descendants(overlay).filterIsInstance<TextView>().any {
                 it.text.toString() == "Any extra word opens a vault. A typo opens an empty one."
             })
@@ -464,13 +466,28 @@ class RecoveryInputPresentationTest {
                 assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, field.importantForAutofill)
                 assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO, field.importantForContentCapture)
                 assertNotNull(field.background)
+                assertEquals(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 17f,
+                    activity.resources.displayMetrics), field.textSize, 0.01f)
+                val card = field.parent as LinearLayout
+                assertEquals(16, card.paddingLeft)
+                assertEquals(10, card.paddingTop)
+                assertEquals(8, card.paddingRight)
+                assertEquals(8, card.paddingBottom)
+                assertTrue(card.measuredWidth > 0 && card.measuredHeight > 0)
+                val pixels = android.graphics.Bitmap.createBitmap(card.measuredWidth,
+                    card.measuredHeight, android.graphics.Bitmap.Config.ARGB_8888)
+                try { card.draw(android.graphics.Canvas(pixels)) } finally { pixels.recycle() }
+                val outline = android.graphics.Outline()
+                card.background.getOutline(outline)
+                assertEquals(16f, outline.radius, 0.01f)
+                assertTrue(card.background.isStateful)
             }
             val buttons = descendants(overlay).filterIsInstance<Button>()
             val submit = buttons.single { it.text.toString() == "Open" }
             val cancel = overlay.findViewById<ImageButton>(R.id.vault_native_passphrase_cancel)
             assertEquals("Cancel", cancel.contentDescription)
             val dock = submit.parent as LinearLayout
-            val header = cancel.parent as NativeVizorHeader
+            val header = cancel.parent as FrameLayout
             val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
             val scrollParams = scroll.layoutParams as LinearLayout.LayoutParams
             assertSame(scroll.parent, header.parent)
@@ -492,6 +509,24 @@ class RecoveryInputPresentationTest {
             directSubmit.invoke(overlay)
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("Enter an extra word.", status.text.toString())
+            assertEquals(20f, (status as NativeVizorText).lineBoxSp, 0f)
+            assertEquals(0f, status.letterSpacing, 0.000001f)
+            val statusSlot = status.parent as FrameLayout
+            assertEquals(0, statusSlot.minimumHeight)
+            assertEquals(12, (statusSlot.layoutParams as LinearLayout.LayoutParams).topMargin)
+            assertEquals(0, (status.layoutParams as FrameLayout.LayoutParams).marginStart)
+            val showStatus = AndroidPassphraseOverlay::class.java.getDeclaredMethod("showStatus",
+                String::class.java, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            showStatus.invoke(overlay, activity.getString(R.string.native_passphrase_mismatch), true, true)
+            assertEquals(22f, status.lineBoxSp, 0f)
+            assertEquals(34, statusSlot.minimumHeight)
+            assertEquals(0, (statusSlot.layoutParams as LinearLayout.LayoutParams).topMargin)
+            assertEquals(4, (status.layoutParams as FrameLayout.LayoutParams).marginStart)
+            showStatus.invoke(overlay, activity.getString(R.string.native_passphrase_required), true, false)
+            assertEquals(20f, status.lineBoxSp, 0f)
+            assertEquals(0, statusSlot.minimumHeight)
+            assertEquals(12, (statusSlot.layoutParams as LinearLayout.LayoutParams).topMargin)
+            assertEquals(0, (status.layoutParams as FrameLayout.LayoutParams).marginStart)
             assertNull(status.background)
             assertNotNull(status.compoundDrawablesRelative[0])
             assertEquals(Color.parseColor("#963E49"), status.currentTextColor)

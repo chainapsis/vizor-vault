@@ -1,8 +1,83 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:vizor_vault/core/design/widgets/balanced_text.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
+
+import 'support/design_capture.dart' show loadCaptureFonts;
 
 void main() {
+  setUpAll(loadCaptureFonts);
+  for (final status in [false, true]) {
+    testWidgets(
+      'large ${status ? 'status facts' : 'balanced title'} keep whole words',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: const TextScaler.linear(2)),
+                child: Scaffold(
+                  body: Center(
+                    child: SizedBox(
+                      width: 272,
+                      child: status
+                          ? const StatusRow(
+                              label: 'Network connection',
+                              state: CheckState.idle,
+                              value: 'Check manually',
+                            )
+                          : BalancedText(
+                              'No connection detected',
+                              textAlign: TextAlign.center,
+                              style: context.type.title2,
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        for (final word
+            in status
+                ? ['Network', 'connection', 'Check', 'manually']
+                : ['connection', 'detected']) {
+          final finder = find.byWidgetPredicate(
+            (widget) =>
+                widget is RichText && widget.text.toPlainText().contains(word),
+          );
+          final paragraph = tester.renderObject<RenderParagraph>(finder);
+          final text = paragraph.text.toPlainText();
+          final start = text.indexOf(word);
+          expect(
+            paragraph.getBoxesForSelection(
+              TextSelection(
+                baseOffset: start,
+                extentOffset: start + word.length,
+              ),
+            ),
+            hasLength(1),
+            reason: word,
+          );
+        }
+        if (status) {
+          expect(
+            tester.getTopLeft(find.text('Check manually')).dy,
+            greaterThan(
+              tester.getBottomLeft(find.text('Network connection')).dy,
+            ),
+          );
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   testWidgets('updates rendered line breaks when softWrap changes', (
     tester,
   ) async {

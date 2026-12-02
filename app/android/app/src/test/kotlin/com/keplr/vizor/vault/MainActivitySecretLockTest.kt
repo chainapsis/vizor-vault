@@ -470,10 +470,26 @@ class MainActivitySecretLockTest {
             assertFalse(cell.isSaveFromParentEnabled)
         }
         assertEquals("Hide secret passphrase", overlay.findViewById<View>(R.id.vault_native_phrase_close).contentDescription)
-        assertTrue(descendants(overlay).filterIsInstance<android.widget.TextView>().any {
+        val title = overlay.findViewById<android.widget.TextView>(R.id.vault_native_phrase_title)
+        assertEquals("Your Secret Passphrase", title.text.toString())
+        assertEquals(Int.MAX_VALUE, title.maxLines)
+        assertNull(title.ellipsize)
+        val cardHeaderLabels = descendants(overlay).filterIsInstance<android.widget.TextView>().filter {
+            it.text.toString() in setOf("Words 1–24", "of 24")
+        }
+        assertEquals(2, cardHeaderLabels.size)
+        cardHeaderLabels.forEach { label ->
+            assertEquals(Int.MAX_VALUE, label.maxLines)
+            assertNull(label.ellipsize)
+        }
+        assertTrue(title.isAccessibilityHeading)
+        assertFalse(descendants(overlay).filterIsInstance<android.widget.TextView>().any {
             it.text.toString() == "Keep all 24 words in order on paper."
         })
-        assertEquals("Done viewing", overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_done).text)
+        assertTrue(descendants(overlay).filterIsInstance<android.widget.TextView>().any {
+            it.text.toString() == "Anyone who sees these words can take your funds."
+        })
+        assertEquals("Hide", overlay.findViewById<android.widget.Button>(R.id.vault_native_phrase_done).text)
         f.lock()
         assertTrue(packet.all { it == 0.toByte() })
         f.scheduler.drain()

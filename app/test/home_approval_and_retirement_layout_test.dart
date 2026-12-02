@@ -129,9 +129,24 @@ void main() {
         findsNothing,
       );
       final scan = vaultControl(VaultSemanticIds.actionScanRequest);
-      expect(find.byKey(const ValueKey('home-scan-progress')), findsOneWidget);
+      expect(rig.app.inventoryBusy, isTrue);
+      expect(rig.app.busy, isTrue);
+      expect(rig.app.stage, AppStage.shell);
       expect(tester.widget<Semantics>(scan).properties.enabled, isFalse);
-      expect(find.text('Ready to sign'), findsNothing);
+      expect(
+        tester
+            .widget<foundation.VaultButton>(
+              vaultControlAncestor<foundation.VaultButton>(
+                VaultSemanticIds.actionScanRequest,
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(scan);
+      await tester.pump();
+      await rig.app.openUnifiedScan();
+      expect(rig.app.stage, AppStage.shell);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -143,6 +158,10 @@ void main() {
       );
       pendingInventory.complete(observed);
       await refresh;
+      await tester.pumpAndSettle();
+      expect(rig.app.inventoryBusy, isFalse);
+      expect(rig.app.stage, AppStage.shell);
+      expect(tester.widget<Semantics>(scan).properties.enabled, isTrue);
     });
 
     for (final (scene, fullLabel, compactLabel, cancelLabel) in const [
@@ -263,7 +282,7 @@ void main() {
       retirement.onLaunch = (_) => receipt.future;
       final pending = rig.app.launchRetirement();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Removing wallet…'), findsOneWidget);
+      expect(find.text('Removing vault…'), findsOneWidget);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -280,7 +299,7 @@ void main() {
       final cancelled = find.text('Removal cancelled');
       await tester.scrollUntilVisible(cancelled, 180);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Your wallet remains on this phone.'), findsOneWidget);
+      expect(find.text('Your vault remains on this phone.'), findsOneWidget);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,

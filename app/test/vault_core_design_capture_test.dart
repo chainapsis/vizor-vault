@@ -18,7 +18,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -215,15 +214,13 @@ void main() {
           expect(find.text(ScreenCopy.exposedWordsMoveFunds), findsNothing);
           final dock = tester.getRect(find.byType(ReviewApprovalDock));
           if (viewport.textScale == 1) {
+            final decision = tester.getRect(
+              find.byKey(const ValueKey('retirement-decision-content')),
+            );
             expect(
-              tester
-                  .getRect(
-                    find.byKey(const ValueKey('retirement-decision-content')),
-                  )
-                  .center
-                  .dy,
+              decision.top,
               closeTo(
-                tester.getRect(find.byType(VaultShortStatusLayout)).center.dy,
+                tester.getRect(find.byType(SingleChildScrollView)).top + 16,
                 0.1,
               ),
             );

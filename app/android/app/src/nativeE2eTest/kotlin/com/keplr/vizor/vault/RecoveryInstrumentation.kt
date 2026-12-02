@@ -105,6 +105,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var phrasePagesPath = false
     private var sensitiveAccessibilityBaseline = false
     private var nativeAccessibilityTheme = "dark"
+    private var nativeAccessibilityScale = 2f
+    private var nativeHiddenCapture = false
     private var appFaultsPath = false
     private var sourcePartBoundaryPath = false
     private var intakeBudgetPath = false
@@ -223,6 +225,11 @@ class RecoveryInstrumentation : Instrumentation() {
         nativeAccessibilityTheme = arguments?.getString("nativeAccessibilityTheme") ?: "dark"
         check(nativeAccessibilityTheme in setOf("dark", "light", "system-dark", "system-light"))
         check(nativeAccessibilityPath || arguments?.getString("nativeAccessibilityTheme") == null)
+        val accessibilityScale = arguments?.getString("nativeAccessibilityScale")
+        check(accessibilityScale == null || (nativeAccessibilityPath && accessibilityScale in setOf("1", "2")))
+        nativeAccessibilityScale = accessibilityScale?.toFloat() ?: 2f
+        nativeHiddenCapture = arguments?.getString("nativeHiddenCapture") == "true"
+        check(!nativeHiddenCapture || nativeAccessibilityPath)
         appFaultsPath = lane == "app-faults"
         sourcePartBoundaryPath = lane == "source-part-boundary"
         intakeBudgetPath = lane == "intake-budgets"
@@ -5737,7 +5744,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(check)
         }
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
-        awaitFlutter("Vault checks")
+        awaitFlutter("Vizor Vault checks")
         awaitFlutterActions(resultAction)
     }
 
@@ -6993,7 +7000,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val transitionScale = animationScale(android.provider.Settings.Global.TRANSITION_ANIMATION_SCALE)
         val animatorScale = animationScale(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE)
         val expectedDark = nativeAccessibilityTheme.endsWith("dark")
-        check(configuration.fontScale >= 1.99f)
+        check(kotlin.math.abs(configuration.fontScale - nativeAccessibilityScale) < 0.01f)
         check(windowScale == 0f && transitionScale == 0f && animatorScale == 0f)
 
         stage = "native accessibility phrase grid and scroll to action"
@@ -7009,7 +7016,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val surfaceConfiguration = mainNowResult { phraseOverlay().resources.configuration }
         val dark = surfaceConfiguration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
-        check(surfaceConfiguration.fontScale >= 1.99f && dark == expectedDark)
+        check(kotlin.math.abs(surfaceConfiguration.fontScale - nativeAccessibilityScale) < 0.01f && dark == expectedDark)
         mainNow {
             val overlay = phraseOverlay()
             val title = descendants(overlay).filterIsInstance<TextView>().single {
@@ -7036,9 +7043,10 @@ class RecoveryInstrumentation : Instrumentation() {
             val done = descendants(phraseOverlay()).filterIsInstance<Button>().single {
                 it.id == R.id.vault_native_phrase_done
             }
-            check(done.text.toString() == "Done viewing")
+            check(done.text.toString() == "Hide")
             val rect = android.graphics.Rect()
-            scroll.scrollY > 0 && last.getGlobalVisibleRect(lastBounds) && lastBounds.height() == last.height &&
+            (scroll.getChildAt(0).height <= scroll.height || scroll.scrollY > 0) &&
+                last.getGlobalVisibleRect(lastBounds) && lastBounds.height() == last.height &&
                 done.getGlobalVisibleRect(rect) && rect.height() == done.height && done.isEnabled
         }
         capture(activity, report, "phraseAccessibilityPng")
@@ -7078,6 +7086,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(removal!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
         check(mainNowResult { activity.inspectNativeInventory() } == inventoryBefore)
 
+        if (nativeHiddenCapture) verifyNativeHiddenDesign(activity, report)
+
         report.putString(
             "nativeAccessibilityEvidence",
             JSONObject()
@@ -7105,10 +7115,57 @@ class RecoveryInstrumentation : Instrumentation() {
         )
     }
 
+    /** Excluded renderer: public native field fixtures, no hidden-vault submission. */
+    private fun verifyNativeHiddenDesign(activity: E2EMainActivity, report: Bundle) {
+        stage = "public native hidden-vault design"
+        var completed: Result<Unit>? = null
+        mainNow { activity.presentPassphrase("ab".repeat(32)) { completed = it } }
+        fun overlay() = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
+        await { descendants(activity.window.decorView).any { it is AndroidPassphraseOverlay && it.isShown } }
+        val fields = mainNowResult { passphraseInputs(overlay()).also(::checkPassphraseInputPrivacy) }
+        fun frames(prefix: String) {
+            mainNow {
+                activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                    ?.hideSoftInputFromWindow(overlay().windowToken, 0)
+                fields.forEach { it.clearFocus() }
+            }
+            waitForIdleSync()
+            await { activity.window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true }
+            val scroll = mainNowResult { descendants(overlay()).filterIsInstance<android.widget.ScrollView>().single() }
+            val bottom = mainNowResult { maxOf(0, scroll.getChildAt(0).height - scroll.height) }
+            val step = mainNowResult { (scroll.height * .78f).toInt().coerceAtLeast(1) }
+            val pages = (1 + (bottom + step - 1) / step).coerceAtMost(24)
+            repeat(pages) { page ->
+                mainNow { scroll.scrollTo(0, minOf(bottom, page * step)) }
+                waitForIdleSync()
+                capture(activity, report, "${prefix}S${page + 1}Png")
+            }
+            report.putInt(prefix + "Segments", pages)
+        }
+        frames("hiddenEntry")
+        mainNow {
+            fields.last().onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
+        }
+        waitForIdleSync()
+        Thread.sleep(200)
+        frames("hiddenError")
+        mainNow {
+            fields.forEach { it.setText("public fixture"); it.clearFocus() }
+            checkPassphraseInputPrivacy(fields)
+            check(overlay().findViewById<View>(R.id.vault_native_passphrase_open).isEnabled)
+        }
+        frames("hiddenMasked")
+        mainNow { overlay().close() }
+        await { completed != null && !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPassphraseOverlay } }
+        check((completed!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
+        mainNow { check(fields.all { it.text.isEmpty() && !it.isAttachedToWindow }) }
+        report.putBoolean("nativeHiddenPublicFixtureCancelledAndCleared", true)
+    }
+
     private fun verifyPhraseNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter phrase warning and denied authentication"
         openFlutterSettings()
-        revealFlutter("View secret passphrase")
+        revealFlutter("Show secret passphrase")
         clickFlutter(FlutterControlId.PHRASE_ENTRY)
         awaitFlutter("View in private")
         mainNow {
@@ -7191,7 +7248,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("Secret passphrase viewing cancelled.")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
         clickFlutter(FlutterControlId.PHRASE_CLOSE)
-        revealFlutter("View secret passphrase")
+        revealFlutter("Show secret passphrase")
 
         stage = "native phrase completion callback isolation"
         val callbacks = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -7219,7 +7276,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (flutterNode(FlutterControlId.SETTINGS_RECHECK, action = true) != null) {
             clickFlutter(FlutterControlId.SETTINGS_RECHECK)
         }
-        revealFlutter("View secret passphrase")
+        revealFlutter("Show secret passphrase")
         val path = activity.testRoot.resolve("vault/vault.bin")
         val corrupted = Files.readAllBytes(path)
         corrupted[corrupted.lastIndex] = (corrupted.last().toInt() xor 1).toByte()
@@ -8558,7 +8615,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (!polishNativeEntryOnly && polishCaptureIds != setOf("passphrase-space")) {
             openFlutterSettings()
             catalogSettingsOpen = true
-            revealFlutter("View secret passphrase")
+            revealFlutter("Show secret passphrase")
             clickFlutter(FlutterControlId.PHRASE_ENTRY)
             awaitFlutterActions(FlutterControlId.PHRASE_APPROVE)
             activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
@@ -8588,7 +8645,7 @@ class RecoveryInstrumentation : Instrumentation() {
             click(activity, R.id.vault_native_phrase_done)
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
             await { !activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay } }
-            revealFlutter("View secret passphrase")
+            revealFlutter("Show secret passphrase")
             if (publicPhraseReshow) {
                 check(descendants(activity.window.decorView).none { it is NativeSecretWordCell })
                 java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))

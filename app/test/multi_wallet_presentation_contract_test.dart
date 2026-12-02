@@ -123,14 +123,15 @@ void main() {
     expect(find.text('Protected by'), findsNothing);
     expect(tester.widget<Semantics>(lock).properties.enabled, isTrue);
     expect(
-      find.descendant(of: lock, matching: find.text('Lock Vault')),
+      find.descendant(of: lock, matching: find.text('Lock Vizor Vault')),
       findsOneWidget,
     );
     expect(
       find.descendant(of: lock, matching: find.byIcon(VaultIcons.chevronRight)),
       findsNothing,
     );
-    await tester.ensureVisible(lock);
+    await Scrollable.ensureVisible(tester.element(lock), alignment: .5);
+    await tester.pumpAndSettle();
     expect(lock.hitTestable(), findsOneWidget);
 
     String? changeId;
@@ -150,18 +151,18 @@ void main() {
         biometricAvailable: true,
       );
     };
-    await tester.ensureVisible(unlockMethod);
+    await Scrollable.ensureVisible(tester.element(unlockMethod), alignment: .5);
     await tester.tap(unlockMethod);
     await tester.pumpAndSettle();
     expect(tester.widget<Semantics>(change).properties.enabled, isTrue);
     expect(tester.widget<Semantics>(biometrics).properties.enabled, isTrue);
     expect(find.text('Change password'), findsOneWidget);
-    await tester.ensureVisible(change);
+    await Scrollable.ensureVisible(tester.element(change), alignment: .5);
     await tester.tap(change);
     await tester.pumpAndSettle();
     expect(changeId, isNotNull);
     expect(find.text('Vault unlock credential changed.'), findsOneWidget);
-    await tester.ensureVisible(biometrics);
+    await Scrollable.ensureVisible(tester.element(biometrics), alignment: .5);
     await tester.tap(biometrics);
     await tester.pump();
     expect(biometricConfigurations, 1);

@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/design/appearance/app_appearance_client.dart';
@@ -25,6 +27,7 @@ import 'support/custody_fakes.dart';
 import 'support/connection_state_fake.dart';
 
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
+import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
@@ -99,8 +102,8 @@ const _groups = <String, List<(String, String, IconData?)>>{
   'Vault': [
     ('Show secret passphrase', VaultSemanticIds.phraseEntry, VaultIcons.key),
     ('Open hidden vault', VaultSemanticIds.passphraseEntry, VaultIcons.layers),
-    ('Add more vaults', VaultSemanticIds.settingsAddWallet, VaultIcons.add),
-    ('Lock Vault', VaultSemanticIds.settingsLockWallet, VaultIcons.lock),
+    ('Add another vault', VaultSemanticIds.settingsAddWallet, VaultIcons.add),
+    ('Lock Vizor Vault', VaultSemanticIds.settingsLockWallet, VaultIcons.lock),
   ],
   'Security': [
     ('Unlock method', VaultSemanticIds.settingsUnlockMethod, VaultIcons.pin),
@@ -136,6 +139,7 @@ Future<GlobalKey> _mount(
   bool fail = false,
   bool hidden = false,
   ConnectionStateController? connections,
+  TargetPlatform? platform,
 }) async {
   configureCaptureViewport(tester, viewport, safeArea: true);
   final signer = VaultController(CustodyObservationNative());
@@ -171,7 +175,8 @@ Future<GlobalKey> _mount(
         controller: appearance,
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: buildAppTheme(viewport.brightness),
+          theme: buildAppTheme(viewport.brightness)
+              .copyWith(platform: platform),
           home: ProductShell(controller: app),
         ),
       ),
@@ -213,6 +218,54 @@ void main() {
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
   );
+
+  testWidgets('enlarged switch explanation keeps complete words', (
+    tester,
+  ) async {
+    final connections = ConnectionStateController(ConnectionFake())
+      ..onLifecycle(AppLifecycleState.resumed);
+    addTearDown(connections.dispose);
+    await connections.refresh();
+    await _mount(
+      tester,
+      captureViewports.firstWhere((v) => v.name == '320-200-light'),
+      connections: connections,
+      platform: TargetPlatform.android,
+    );
+    final text = find.text(ShellCopy.appliesToNewQRExchanges);
+    final phrase = tester.renderObject<RenderParagraph>(
+      find.text('Show secret passphrase'),
+    );
+    const phraseLabel = 'Show secret passphrase';
+    final phraseStart = phraseLabel.indexOf('passphrase');
+    expect(
+      phrase.getBoxesForSelection(
+        TextSelection(
+          baseOffset: phraseStart,
+          extentOffset: phraseLabel.length,
+        ),
+      ),
+      hasLength(1),
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(text);
+    final offset = ShellCopy.appliesToNewQRExchanges.indexOf('exchanges');
+    expect(offset, greaterThanOrEqualTo(0));
+    expect(
+      paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: offset, extentOffset: offset + 9),
+      ),
+      hasLength(1),
+    );
+    final control = find.descendant(
+      of: vaultControl(VaultSemanticIds.settingsQrAutoClose),
+      matching: find.byType(Switch),
+    );
+    expect(
+      tester.getTopLeft(control).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(text).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   test(
     'Settings value, description and destructive role pairs meet 4.5 to 1',
@@ -305,7 +358,16 @@ void main() {
   testWidgets(
     'Settings groups and rows follow the prototype order, role and glyph',
     (tester) async {
-      await _mount(tester, captureViewports[1]);
+      final connections = ConnectionStateController(ConnectionFake())
+        ..onLifecycle(AppLifecycleState.resumed);
+      addTearDown(connections.dispose);
+      await connections.refresh();
+      await _mount(
+        tester,
+        captureViewports[1],
+        connections: connections,
+        platform: TargetPlatform.android,
+      );
       final profile = vaultControl(VaultSemanticIds.settingsName);
       expect(profile, findsOneWidget);
       for (final retired in ['Account', 'Appearance', 'Protection', 'Theme']) {
@@ -343,6 +405,14 @@ void main() {
             find.descendant(of: control, matching: find.text(label)),
             findsOneWidget,
           );
+          final rowLabel = find.descendant(
+            of: control,
+            matching: find.text(label),
+          );
+          expect(
+            tester.widget<Text>(rowLabel).style!.fontSize,
+            tester.element(rowLabel).type.callout.fontSize,
+          );
           expect(tester.getTopLeft(control).dy, greaterThanOrEqualTo(bottom));
           bottom = tester.getBottomLeft(control).dy;
           if (glyph != null) {
@@ -379,6 +449,63 @@ void main() {
       );
       expect(label.style!.color, tester.element(remove).colors.danger);
       expect(remove.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'manual Settings summary keeps current rows and unknown observations',
+    (tester) async {
+      const observation = ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.unknown,
+        wifi: ConnectionSetting.unknown,
+        bluetooth: ConnectionSetting.unknown,
+        locationServices: ConnectionSetting.unknown,
+        usbDebugging: UsbDebuggingSetting.unknown,
+      );
+      final connections = ConnectionStateController(
+        ConnectionFake()..result = observation,
+      )..onLifecycle(AppLifecycleState.resumed);
+      addTearDown(connections.dispose);
+      await connections.refresh();
+      await _mount(
+        tester,
+        captureViewports[1],
+        connections: connections,
+        platform: TargetPlatform.android,
+      );
+      expect(find.text('Add more vaults'), findsOneWidget);
+      expect(find.text('Add another vault'), findsNothing);
+      expect(find.text('Lock Vault'), findsOneWidget);
+      expect(find.text('Lock Vizor Vault'), findsNothing);
+      final label = find.text('Show secret passphrase');
+      expect(
+        tester.widget<Text>(label).style!.fontSize,
+        tester.element(label).type.body.fontSize,
+      );
+      final offline = vaultControl(VaultSemanticIds.settingsProtection);
+      await Scrollable.ensureVisible(tester.element(offline), alignment: .5);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: offline, matching: find.text('Check manually')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: offline, matching: find.text('Offline')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: offline, matching: find.text('Online')),
+        findsNothing,
+      );
+      expect(connections.observation.airplaneMode, ConnectionSetting.unknown);
+      expect(connections.observation.wifi, ConnectionSetting.unknown);
+      expect(connections.observation.bluetooth, ConnectionSetting.unknown);
+      expect(
+        connections.observation.locationServices,
+        ConnectionSetting.unknown,
+      );
       expect(tester.takeException(), isNull);
     },
   );

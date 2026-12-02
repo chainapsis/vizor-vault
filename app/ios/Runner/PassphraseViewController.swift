@@ -35,18 +35,28 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private let scroll = IOSNativeOverflowScrollView()
   private let column = UIStackView()
   private let dock = UIStackView()
+  private let navigationBar = UIView()
+  private let navigationTitle = IOSNativeTextLabel(role: IOSVaultFoundation.headline)
+  private var dockRestingBottom: NSLayoutConstraint?
+  private var dockKeyboardBottom: NSLayoutConstraint?
   private let first = IOSPrivateTextField()
   private let confirmation = IOSPrivateTextField()
+  private var fieldHeights: [(UITextField, NSLayoutConstraint)] = []
   private lazy var firstLabel = inputLabel(IOSNativeCopy.passphrase)
   private lazy var confirmationLabel = inputLabel(IOSNativeCopy.confirmPassphrase)
   private lazy var firstGroup = inputGroup(label: firstLabel, field: first)
   private lazy var confirmationGroup = inputGroup(label: confirmationLabel, field: confirmation)
-  private lazy var errorLabel = IOSNativeTextLabel(size: 16, weight: "Medium", lineHeight: 22)
+  private lazy var errorLabel = IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(
+    size: 16, lineHeight: 22, weight: .medium, tracking: -0.31, tabular: false))
+  private lazy var currentErrorLabel = IOSNativeTextLabel(size: 16, weight: "Medium", lineHeight: 22)
   private let errorGroup = UIStackView()
+  private var errorReserveHeight: NSLayoutConstraint?
+  private var errorLeading: NSLayoutConstraint?
+  private let errorReserve = UIView()
   private let spaceWarningGroup = UIStackView()
   private lazy var spaceWarningLabel = IOSNativeTextLabel(size: 16, weight: "Medium", lineHeight: 22)
   private lazy var submitButton = IOSRecoveryButton(title: IOSNativeCopy.openWallet, filled: true)
-  private let cancelButton = UIButton(type: .system)
+  private let cancelButton = IOSHiddenBackButton()
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
   var testMarkedText: (() -> Bool)?
@@ -69,7 +79,11 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   var testScrollView: UIScrollView { scroll }
   var testSubmitButton: UIButton { submitButton }
   var testCancelButton: UIButton { cancelButton }
-  var testError: String? { errorLabel.text }
+  var testNavigationTitle: UILabel { navigationTitle }
+  var testFirstGroup: UIView { firstGroup }
+  var testConfirmationGroup: UIView { confirmationGroup }
+  var testError: String? { errorLabel.text ?? currentErrorLabel.text }
+  var testErrorLabel: UILabel { errorLabel.isHidden ? currentErrorLabel : errorLabel }
   #endif
 
   init(
@@ -103,7 +117,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     }
     view.accessibilityViewIsModal = true
     column.axis = .vertical
-    column.spacing = 16
+    column.spacing = 12
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.alwaysBounceVertical = true
@@ -112,67 +126,104 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     dock.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(scroll)
     view.addSubview(dock)
+    view.addSubview(navigationBar)
     view.addSubview(cancelButton)
+    navigationBar.translatesAutoresizingMaskIntoConstraints = false
+    navigationTitle.translatesAutoresizingMaskIntoConstraints = false
+    navigationTitle.text = IOSNativeCopy.passphraseTitle
+    navigationTitle.textColor = IOSRecoveryStyle.heading
+    navigationTitle.textAlignment = .center
+    navigationTitle.numberOfLines = 0
+    navigationTitle.lineBreakMode = .byWordWrapping
+    navigationTitle.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseScreen
+    navigationTitle.accessibilityTraits.insert(.header)
+    navigationBar.addSubview(navigationTitle)
     cancelButton.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(column)
-    let restingBottom = dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
+    let restingBottom = dock.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+    let keyboardBottom = dock.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor)
+    dockRestingBottom = restingBottom
+    dockKeyboardBottom = keyboardBottom
     restingBottom.priority = .defaultHigh
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 56),
-      cancelButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
-      cancelButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-      cancelButton.widthAnchor.constraint(equalToConstant: 44),
-      cancelButton.heightAnchor.constraint(equalToConstant: 44),
-      scroll.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -16),
-      dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-      dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-      dock.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -16),
+      navigationBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      navigationBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 10),
+      navigationBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -10),
+      navigationBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+      navigationTitle.topAnchor.constraint(equalTo: navigationBar.topAnchor, constant: 8),
+      navigationTitle.bottomAnchor.constraint(equalTo: navigationBar.bottomAnchor, constant: -8),
+      navigationTitle.leadingAnchor.constraint(equalTo: navigationBar.leadingAnchor, constant: 48),
+      navigationTitle.trailingAnchor.constraint(equalTo: navigationBar.trailingAnchor, constant: -48),
+      scroll.topAnchor.constraint(equalTo: navigationBar.bottomAnchor),
+      cancelButton.centerYAnchor.constraint(equalTo: navigationBar.centerYAnchor),
+      cancelButton.leadingAnchor.constraint(equalTo: navigationBar.leadingAnchor),
+      cancelButton.widthAnchor.constraint(equalToConstant: 48),
+      cancelButton.heightAnchor.constraint(equalToConstant: 48),
+      scroll.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -4),
+      dock.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+      dock.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+      keyboardBottom,
       restingBottom,
-      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
-      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
-      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
-      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
-      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
+      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
+      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
+      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
+      column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -40),
+      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
     ])
-    let heading = IOSNativeTitleLabel(role: IOSVaultFoundation.title)
-    heading.text = IOSNativeCopy.passphraseTitle
-    heading.textAlignment = .center
-    heading.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseScreen
-    heading.accessibilityTraits.insert(.header)
-    column.addArrangedSubview(heading)
     let explanation = IOSNativeTextLabel(role: IOSVaultFoundation.body)
-    explanation.text = IOSNativeCopy.passphraseExplanation
+    explanation.balancePublicCopy(IOSNativeCopy.passphraseExplanation)
     explanation.textColor = IOSRecoveryStyle.body
     explanation.textAlignment = .center
     column.addArrangedSubview(explanation)
+    column.setCustomSpacing(28, after: explanation)
     configure(first, label: IOSNativeCopy.passphrase, placeholder: IOSNativeCopy.enterPassphrase)
     configure(confirmation, label: IOSNativeCopy.confirmPassphrase, placeholder: IOSNativeCopy.enterPassphraseAgain)
     first.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseInput
     confirmation.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseConfirmation
     column.addArrangedSubview(firstGroup)
     column.addArrangedSubview(confirmationGroup)
+    column.setCustomSpacing(0, after: confirmationGroup)
     errorLabel.numberOfLines = 0
     errorLabel.textColor = IOSRecoveryStyle.role(0x963E49, 0xED9FA7)
-    errorLabel.font = IOSRecoveryStyle.font(14, "Medium")
-    errorLabel.adjustsFontForContentSizeCategory = true
     errorLabel.isHidden = true
     errorGroup.isHidden = true
     errorGroup.axis = .horizontal; errorGroup.alignment = .top
     errorGroup.addArrangedSubview(errorLabel)
-    errorGroup.isHidden = true; column.addArrangedSubview(errorGroup)
+    currentErrorLabel.numberOfLines = 0
+    currentErrorLabel.textColor = IOSRecoveryStyle.role(0x963E49, 0xED9FA7)
+    currentErrorLabel.font = IOSRecoveryStyle.font(14, "Medium")
+    currentErrorLabel.adjustsFontForContentSizeCategory = true
+    currentErrorLabel.isHidden = true
+    errorGroup.addArrangedSubview(currentErrorLabel)
+    errorGroup.isHidden = true
+    errorGroup.translatesAutoresizingMaskIntoConstraints = false
+    errorReserve.addSubview(errorGroup)
+    let errorReserveHeight = errorReserve.heightAnchor.constraint(greaterThanOrEqualToConstant: 34)
+    let errorLeading = errorGroup.leadingAnchor.constraint(equalTo: errorReserve.leadingAnchor, constant: 4)
+    self.errorReserveHeight = errorReserveHeight
+    self.errorLeading = errorLeading
+    NSLayoutConstraint.activate([
+      errorReserveHeight,
+      errorGroup.topAnchor.constraint(equalTo: errorReserve.topAnchor),
+      errorLeading,
+      errorGroup.trailingAnchor.constraint(equalTo: errorReserve.trailingAnchor),
+      errorGroup.bottomAnchor.constraint(lessThanOrEqualTo: errorReserve.bottomAnchor),
+    ])
+    column.addArrangedSubview(errorReserve)
+    column.setCustomSpacing(0, after: errorReserve)
     spaceWarningGroup.axis = .horizontal; spaceWarningGroup.alignment = .top
     spaceWarningLabel.text = IOSNativeCopy.passphraseSpaceWarning
-    spaceWarningLabel.numberOfLines = 0; spaceWarningLabel.adjustsFontForContentSizeCategory = true
-    spaceWarningLabel.font = IOSRecoveryStyle.font(14, "Medium"); spaceWarningLabel.textColor = IOSRecoveryStyle.heading
+    spaceWarningLabel.numberOfLines = 0
+    spaceWarningLabel.font = IOSRecoveryStyle.font(14, "Medium")
+    spaceWarningLabel.adjustsFontForContentSizeCategory = true
+    spaceWarningLabel.textColor = IOSRecoveryStyle.heading
     spaceWarningGroup.addArrangedSubview(spaceWarningLabel)
     spaceWarningGroup.isHidden = true; column.addArrangedSubview(spaceWarningGroup)
-    column.addArrangedSubview(IOSNativeDashedNotice(text: IOSNativeCopy.passphraseTypoNote,
-      icon: IOSVaultIcon.warningCircle, tint: IOSRecoveryStyle.warning, identifier: nil))
-    submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
-    IOSRecoveryStyle.configureCloseButton(cancelButton)
-    cancelButton.setImage(IOSVaultIcon.back.image, for: .normal)
+    column.addArrangedSubview(warningNotice())
+    submitButton.useTypography(IOSVaultFoundation.headline)
+    submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
     cancelButton.accessibilityLabel = IOSNativeCopy.cancel
     submitButton.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseOpen
     cancelButton.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseCancel
@@ -226,6 +277,10 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    let resting = max(16 - view.safeAreaInsets.bottom, 0)
+    let keyboardHeight = max(0, view.bounds.maxY - view.keyboardLayoutGuide.layoutFrame.minY)
+    dockRestingBottom?.constant = -resting
+    dockKeyboardBottom?.constant = keyboardHeight > view.safeAreaInsets.bottom + 1 ? -16 : -resting
     if started, !closed, attachedWindow !== view.window || attachedScene !== view.window?.windowScene { cancel() }
   }
 
@@ -263,22 +318,16 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     field.accessibilityValue = nil
     field.restorationIdentifier = nil
     field.borderStyle = .none
-    field.backgroundColor = IOSRecoveryStyle.base
-    field.layer.cornerRadius = IOSRecoveryStyle.inputRadius
-    field.layer.borderWidth = 1
-    field.layer.borderColor = IOSRecoveryStyle.divider.resolvedColor(with: traitCollection).cgColor
+    field.backgroundColor = .clear
+    field.layer.cornerRadius = 0
+    field.layer.borderWidth = 0
     field.clipsToBounds = true
-    field.attributedPlaceholder = NSAttributedString(
-      string: placeholder,
-      attributes: [.foregroundColor: IOSRecoveryStyle.secondary]
-    )
-    field.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
-    field.leftViewMode = .always
-    field.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
-    field.rightViewMode = .always
-    field.font = IOSRecoveryStyle.font(18, "Regular")
-    field.adjustsFontForContentSizeCategory = true
-    field.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+    field.placeholder = placeholder
+    field.font = IOSVaultFoundation.body.font(compatibleWith: traitCollection)
+    updateFieldTypography(field)
+    let height = field.heightAnchor.constraint(equalToConstant: max(32, ceil(field.font!.pointSize * 24 / 17) + 8))
+    fieldHeights.append((field, height))
+    height.isActive = true
     field.addTarget(self, action: #selector(inputChanged), for: .editingChanged)
   }
 
@@ -310,7 +359,9 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func inputLabel(_ text: String) -> UILabel {
-    let value = label(text, size: 16, weight: "Medium")
+    let value = IOSNativeTextLabel(role: IOSVaultFoundation.footnote)
+    value.text = text
+    value.textColor = IOSRecoveryStyle.secondary
     // The secure field retains the spoken label. Keep this visible label out
     // of the accessibility tree so VoiceOver does not announce it twice.
     value.isAccessibilityElement = false
@@ -319,10 +370,56 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func inputGroup(label: UILabel, field: UITextField) -> UIStackView {
-    let group = UIStackView(arrangedSubviews: [label, field])
+    let group = IOSHiddenInputCard(arrangedSubviews: [label, field])
     group.axis = .vertical
-    group.spacing = 8
+    group.spacing = 0
+    group.isLayoutMarginsRelativeArrangement = true
+    group.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 8, trailing: 8)
+    group.backgroundColor = IOSRecoveryStyle.base
+    group.layer.cornerRadius = 16
+    group.layer.cornerCurve = .continuous
+    group.layer.borderWidth = 3
+    group.layer.borderColor = UIColor.clear.cgColor
+    group.layer.shadowColor = IOSRecoveryStyle.role(0x141818, 0x141818).cgColor
+    group.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0 : 0.08
+    group.layer.shadowRadius = 2
+    group.layer.shadowOffset = CGSize(width: 0, height: 1)
     return group
+  }
+
+  private func warningNotice() -> UIView {
+    let container = UIView()
+    let notice = IOSNativeDashedNotice(text: IOSNativeCopy.passphraseTypoNote,
+      icon: .warningCircle, tint: .clear, identifier: nil)
+    let backing = UIView()
+    backing.backgroundColor = IOSVaultFoundation.color(light: IOSVaultFoundation.Light.onWarn,
+      dark: IOSVaultFoundation.Dark.onWarn)
+    backing.layer.cornerRadius = 24 * 0.62 / 2
+    let glyph = UIImageView(image: IOSVaultIcon.warningCircle.image)
+    glyph.tintColor = IOSVaultFoundation.color(light: IOSVaultFoundation.Light.warn,
+      dark: IOSVaultFoundation.Dark.warn)
+    glyph.contentMode = .scaleAspectFit
+    for item in [notice, backing, glyph] {
+      item.translatesAutoresizingMaskIntoConstraints = false
+      container.addSubview(item)
+    }
+    backing.isUserInteractionEnabled = false; backing.accessibilityElementsHidden = true
+    glyph.isUserInteractionEnabled = false; glyph.accessibilityElementsHidden = true
+    NSLayoutConstraint.activate([
+      notice.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+      notice.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+      notice.topAnchor.constraint(equalTo: container.topAnchor),
+      notice.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+      backing.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+      backing.centerYAnchor.constraint(equalTo: container.topAnchor, constant: 14),
+      backing.widthAnchor.constraint(equalToConstant: 24 * 0.62),
+      backing.heightAnchor.constraint(equalToConstant: 24 * 0.62),
+      glyph.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+      glyph.centerYAnchor.constraint(equalTo: container.topAnchor, constant: 14),
+      glyph.widthAnchor.constraint(equalToConstant: 24 * 1.2),
+      glyph.heightAnchor.constraint(equalToConstant: 24 * 1.2),
+    ])
+    return container
   }
 
   func textFieldShouldReturn(_ textField: UITextField) -> Bool {
@@ -388,7 +485,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     case .success:
       break // The terminal begin callback owns successful publication.
     case .failure(.passphraseMismatch):
-      showInputError(IOSNativeCopy.passphrasesDoNotMatch)
+      showInputError(IOSNativeCopy.passphrasesDoNotMatch, prototypeMismatch: true)
     case .failure(.invalidInput):
       showInputError(IOSNativeCopy.passphraseInvalid)
     case .failure(.resourceLimit):
@@ -406,28 +503,65 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     }
   }
 
-  private func showInputError(_ message: String) {
+  private func showInputError(_ message: String, prototypeMismatch: Bool = false) {
     updateSubmitAvailability()
     revealInput(restoreKeyboard: true)
-    showError(message)
+    showError(message, prototypeMismatch: prototypeMismatch)
   }
 
   func textFieldDidBeginEditing(_ textField: UITextField) { updateInputBorders() }
   func textFieldDidEndEditing(_ textField: UITextField) { updateInputBorders() }
   private func updateInputBorders() {
-    for field in [first, confirmation] {
-      field.layer.borderWidth = field.isFirstResponder ? 2 : 1
-      field.layer.borderColor = (field.isFirstResponder ? IOSRecoveryStyle.heading : IOSRecoveryStyle.divider)
+    for (field, group) in [(first, firstGroup), (confirmation, confirmationGroup)] {
+      let target = (field.isFirstResponder ? IOSRecoveryStyle.heading : .clear)
         .resolvedColor(with: traitCollection).cgColor
+      let current = group.layer.presentation()?.borderColor ?? group.layer.borderColor
+      group.layer.removeAnimation(forKey: IOSHiddenInputCard.focusAnimationKey)
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      group.layer.borderColor = target
+      CATransaction.commit()
+      if !UIAccessibility.isReduceMotionEnabled, group.window != nil, !group.isHidden,
+         let current, current != target {
+        let animation = CABasicAnimation(keyPath: "borderColor")
+        animation.fromValue = current
+        animation.toValue = target
+        animation.duration = Double(IOSVaultFoundation.quickMillis) / 1000
+        animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+        group.layer.add(animation, forKey: IOSHiddenInputCard.focusAnimationKey)
+      }
+      group.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0 : 0.08
     }
   }
   override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
     super.traitCollectionDidChange(previousTraitCollection)
+    for (field, height) in fieldHeights {
+      updateFieldTypography(field)
+      height.constant = max(32, ceil(field.font!.pointSize * 24 / 17) + 8)
+    }
     updateInputBorders()
   }
+
+  private func updateFieldTypography(_ field: UITextField) {
+    let font = IOSVaultFoundation.body.font(compatibleWith: traitCollection)
+    field.font = font
+    field.defaultTextAttributes = [.font: font, .kern: -0.41, .foregroundColor: IOSRecoveryStyle.heading]
+    if let placeholder = field.placeholder {
+      field.attributedPlaceholder = NSAttributedString(string: placeholder, attributes: [
+        .font: font, .kern: -0.41, .foregroundColor: IOSVaultFoundation.color(
+          light: IOSVaultFoundation.Light.inkTertiary, dark: IOSVaultFoundation.Dark.inkTertiary),
+      ])
+    }
+  }
   private func setContentAccessibilityHidden(_ hidden: Bool) {
-    if hidden { entryAppearance.conceal() }
+    if hidden {
+      entryAppearance.conceal()
+      for group in [firstGroup, confirmationGroup] {
+        group.layer.removeAnimation(forKey: IOSHiddenInputCard.focusAnimationKey)
+      }
+    }
     column.accessibilityElementsHidden = hidden
+    navigationBar.accessibilityElementsHidden = hidden
     dock.accessibilityElementsHidden = hidden
     cancelButton.accessibilityElementsHidden = hidden
     cancelButton.isAccessibilityElement = !hidden
@@ -457,9 +591,15 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     }
   }
 
-  private func showError(_ message: String) {
-    errorLabel.text = message
-    errorLabel.isHidden = false
+  private func showError(_ message: String, prototypeMismatch: Bool = false) {
+    errorLabel.text = prototypeMismatch ? message : nil
+    currentErrorLabel.text = prototypeMismatch ? nil : message
+    errorLabel.isHidden = !prototypeMismatch
+    currentErrorLabel.isHidden = prototypeMismatch
+    errorReserveHeight?.constant = prototypeMismatch ? 34 : 0
+    errorLeading?.constant = prototypeMismatch ? 4 : 0
+    column.setCustomSpacing(prototypeMismatch ? 0 : 12, after: confirmationGroup)
+    column.setCustomSpacing(prototypeMismatch ? 0 : 12, after: errorReserve)
     errorGroup.isHidden = false
     UIAccessibility.post(notification: .announcement, argument: message)
   }
@@ -548,12 +688,85 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       attachedWindow === view.window && attachedScene === view.window?.windowScene
   }
 
-  private func label(_ text: String, size: CGFloat = 16, weight: String = "Regular") -> UILabel {
-    let value = IOSNativeTextLabel(size: size, weight: weight, lineHeight: 22)
-    value.text = text
-    value.font = IOSRecoveryStyle.font(size, weight)
-    value.adjustsFontForContentSizeCategory = true
-    value.textColor = size == 28 ? IOSRecoveryStyle.heading : IOSRecoveryStyle.body
-    return value
+}
+
+private final class IOSHiddenInputCard: UIStackView {
+  static let focusAnimationKey = "hidden.input.focus"
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil { layer.removeAnimation(forKey: Self.focusAnimationKey) }
   }
+
+  override var isHidden: Bool {
+    didSet { if isHidden { layer.removeAnimation(forKey: Self.focusAnimationKey) } }
+  }
+}
+
+// Public Back artwork follows native highlighted state; its 48-point control stays fixed.
+private final class IOSHiddenBackButton: UIButton {
+  private let surface = UIView()
+  private var pressAnimator: UIViewPropertyAnimator?
+
+  init() {
+    super.init(frame: .zero)
+    surface.isUserInteractionEnabled = false
+    surface.backgroundColor = IOSRecoveryStyle.base
+    surface.layer.cornerRadius = 20
+    surface.layer.shadowColor = UIColor.black.cgColor
+    surface.layer.shadowRadius = 2
+    surface.layer.shadowOffset = CGSize(width: 0, height: 1)
+    surface.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(surface)
+    let icon = UIImageView(image: IOSVaultIcon.back.image)
+    icon.tintColor = IOSRecoveryStyle.heading
+    icon.contentMode = .scaleAspectFit
+    icon.translatesAutoresizingMaskIntoConstraints = false
+    surface.addSubview(icon)
+    NSLayoutConstraint.activate([
+      surface.centerXAnchor.constraint(equalTo: centerXAnchor),
+      surface.centerYAnchor.constraint(equalTo: centerYAnchor),
+      surface.widthAnchor.constraint(equalToConstant: 40),
+      surface.heightAnchor.constraint(equalToConstant: 40),
+      icon.centerXAnchor.constraint(equalTo: surface.centerXAnchor),
+      icon.centerYAnchor.constraint(equalTo: surface.centerYAnchor),
+      icon.widthAnchor.constraint(equalToConstant: 20),
+      icon.heightAnchor.constraint(equalToConstant: 20),
+    ])
+    updateShadow()
+  }
+
+  override var isHighlighted: Bool {
+    didSet {
+      guard isHighlighted != oldValue else { return }
+      let reduceMotion = UIAccessibility.isReduceMotionEnabled
+      let currentTransform = surface.layer.presentation()?.affineTransform() ?? surface.transform
+      let currentFill = surface.layer.presentation()?.backgroundColor.map { UIColor(cgColor: $0) } ?? surface.backgroundColor
+      if pressAnimator?.state == .active { pressAnimator?.stopAnimation(true) }
+      pressAnimator = nil
+      surface.transform = currentTransform
+      surface.backgroundColor = currentFill
+      let highlighted = isHighlighted
+      let update = { [weak self] in
+        guard let self else { return }
+        self.surface.transform = highlighted && !reduceMotion ? CGAffineTransform(scaleX: 0.92, y: 0.92) : .identity
+        self.surface.backgroundColor = highlighted ? IOSRecoveryStyle.disabledFill : IOSRecoveryStyle.base
+      }
+      if reduceMotion { UIView.performWithoutAnimation(update); return }
+      let timing = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.23, y: 1),
+        controlPoint2: CGPoint(x: 0.32, y: 1))
+      let animator = UIViewPropertyAnimator(duration: Double(IOSVaultFoundation.pressMillis) / 1000,
+        timingParameters: timing)
+      animator.addAnimations(update)
+      pressAnimator = animator
+      animator.startAnimation()
+    }
+  }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    updateShadow()
+  }
+  private func updateShadow() { surface.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0 : 0.08 }
+  required init?(coder: NSCoder) { nil }
 }

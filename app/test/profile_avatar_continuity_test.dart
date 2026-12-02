@@ -276,6 +276,7 @@ void main() {
                 isTrue,
                 reason: 'Unknown/hidden/generation-unverified frames must stay masked',
               );
+              expect(accessiblePicture, isNull);
             }
             if (capture && captureDestinationReady) {
               final stem =

@@ -144,6 +144,9 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
             main { overlay?.interrupt() }
             result.putString("nativeSetupFailureType", error.javaClass.simpleName)
             result.putString("nativeSetupFailureStage", stage)
+            result.putString("nativeSetupFailureLocation", error.stackTrace.firstOrNull()?.let {
+                "${it.className}.${it.methodName}:${it.lineNumber}"
+            })
             if (error is VaultFailure) result.putString("nativeSetupFailureCode", error.code.name)
             actor.finish(Activity.RESULT_CANCELED, result)
         } finally {

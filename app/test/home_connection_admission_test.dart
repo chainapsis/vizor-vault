@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/vault_sheet.dart'
+    show VaultFloatingSheet;
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -112,14 +115,30 @@ void main() {
           await tester.ensureVisible(action);
           await tester.tap(action);
           await tester.pumpAndSettle();
-          expect(find.text(ScreenCopy.thisPhoneNow), findsOneWidget);
+          if (ios) {
+            expect(find.text(ScreenCopy.thisPhoneNow), findsOneWidget);
+            expect(
+              find.text('This phone is connected to a network'),
+              findsNothing,
+            );
+            expect(find.byType(VaultFloatingSheet), findsOneWidget);
+          } else {
+            expect(
+              find.text('This phone is connected to a network'),
+              findsOneWidget,
+            );
+            expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
+            expect(find.byType(VaultFloatingSheet), findsNothing);
+          }
+          final panel = tester.widget<ConnectionSignalPanel>(
+            find.byType(ConnectionSignalPanel),
+          );
+          expect(panel.signal, ConnectionSignal.active);
+          expect(panel.currentUi, ios);
+          expect(panel.height, ios ? 120 : 164);
           expect(
-            tester
-                .widget<ConnectionSignalPanel>(
-                  find.byType(ConnectionSignalPanel),
-                )
-                .signal,
-            ConnectionSignal.active,
+            tester.getSize(find.byType(ConnectionSignalPanel)).height,
+            ios ? 120 : 164,
           );
           await captureDesignSurface(
             tester,
@@ -196,6 +215,13 @@ void main() {
       await tester.tap(offlineCheck);
       await tester.pumpAndSettle();
       expect(find.text('This phone is offline'), findsOneWidget);
+      final airplane = tester.widget<StatusRow>(
+        find.byWidgetPredicate(
+          (widget) => widget is StatusRow && widget.label == 'Airplane mode',
+        ),
+      );
+      expect(airplane.state, CheckState.ok);
+      expect(airplane.value, 'On');
       expect(
         tester
             .widget<ConnectionSignalPanel>(find.byType(ConnectionSignalPanel))
@@ -220,10 +246,28 @@ void main() {
     final rig = await host(tester, service, captureViewports[1]);
     await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
     await tester.pumpAndSettle();
+    StatusRow airplaneRow() => tester.widget<StatusRow>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is StatusRow && widget.label == ShellCopy.airplaneMode,
+      ),
+    );
+    expect(airplaneRow().state, CheckState.warn);
+    service.result = const ConnectionObservation(
+      support: ConnectionSupport.observed,
+      airplaneMode: ConnectionSetting.on,
+      wifi: ConnectionSetting.on,
+      bluetooth: ConnectionSetting.on,
+      locationServices: ConnectionSetting.on,
+      usbDebugging: UsbDebuggingSetting.unknown,
+    );
+    await rig.app.connections!.refresh();
+    await tester.pumpAndSettle();
+    expect(airplaneRow().state, CheckState.ok);
     await tester.ensureVisible(find.text(ScreenCopy.checkAgain));
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
-    expect(find.text(ScreenCopy.thisPhoneNow), findsOneWidget);
+    expect(find.text('This phone is connected to a network'), findsOneWidget);
     expect(rig.app.homeConnectionBlocked, isTrue);
     service.result = const ConnectionObservation(
       support: ConnectionSupport.observed,
@@ -234,7 +278,7 @@ void main() {
     );
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
-    expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
+    expect(find.text('This phone is connected to a network'), findsNothing);
     expect(rig.app.homeConnectionBlocked, isFalse);
     expect(rig.app.ignoredOfflineRisk, isFalse);
   });

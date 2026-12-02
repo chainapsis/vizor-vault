@@ -1545,8 +1545,9 @@ final class VaultTests: XCTestCase {
           phrase.close(); throw NSError(domain: "NonPublicPhraseCaptureRefused", code: 1)
         }
         let texts = nodes.compactMap { ($0 as? UILabel)?.text }
-        XCTAssertEqual(texts.filter { $0 == IOSNativeCopy.writeDownRecoveryWordsPaper }.count, 1)
-        XCTAssertEqual(texts.filter { $0 == IOSNativeCopy.writeDownRecoveryWordsWarning }.count, 1)
+        XCTAssertFalse(texts.contains(IOSNativeCopy.writeDownRecoveryWordsPaper))
+        XCTAssertEqual(texts.filter { $0 == IOSNativeCopy.phraseTitle }.count, 1)
+        XCTAssertEqual(texts.filter { $0 == IOSNativeCopy.phraseWarning }.count, 1)
         XCTAssertFalse(texts.contains("This screen closes automatically."))
         XCTAssertFalse(texts.contains("Do not photograph or share this screen. It closes automatically."))
         try NativePolishCapture.record("recovery-words-all", profile: profile, controller: phrase, test: self)
@@ -4032,6 +4033,16 @@ final class VaultTests: XCTestCase {
       presenter.present(controller, animated: false, completion: { shown.fulfill() })
     }
     wait(for: [shown], timeout: 8)
+    let entrySettled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      var settled = false
+      self.onMain {
+        let scroll = controller.testScrollView
+        settled = scroll.transform.isIdentity && scroll.alpha > 0.999 &&
+          (scroll.layer.animationKeys()?.isEmpty ?? true)
+      }
+      return settled
+    }, object: nil)
+    wait(for: [entrySettled], timeout: 8)
     onMain {
       controller.view.layoutIfNeeded()
       let scroll = controller.testScrollView
@@ -4039,7 +4050,7 @@ final class VaultTests: XCTestCase {
       let cancel = controller.testCancelButton
       let submitRect = submit.convert(submit.bounds, to: controller.view)
       let cancelRect = cancel.convert(cancel.bounds, to: controller.view)
-      XCTAssertGreaterThanOrEqual(submitRect.minY, scroll.frame.maxY + 15)
+      XCTAssertGreaterThanOrEqual(submitRect.minY, scroll.frame.maxY + 3)
       XCTAssertLessThanOrEqual(cancelRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
       XCTAssertLessThanOrEqual(cancelRect.maxY, controller.view.safeAreaLayoutGuide.layoutFrame.maxY - 15)
       scroll.setContentOffset(CGPoint(x: 0, y: 60), animated: false)
@@ -4058,10 +4069,10 @@ final class VaultTests: XCTestCase {
         if #available(iOS 17.0, *) { XCTAssertEqual(field.inlinePredictionType, .no) }
         XCTAssertNil(field.restorationIdentifier)
         XCTAssertEqual(field.borderStyle, .none)
-        XCTAssertEqual(field.backgroundColor, IOSRecoveryStyle.base)
-        XCTAssertEqual(field.layer.cornerRadius, IOSRecoveryStyle.inputRadius)
-        XCTAssertEqual(field.leftView?.frame.width, 12)
-        XCTAssertEqual(field.rightView?.frame.width, 12)
+        XCTAssertEqual(field.backgroundColor, .clear)
+        XCTAssertEqual(field.layer.cornerRadius, 0)
+        XCTAssertNil(field.leftView)
+        XCTAssertNil(field.rightView)
       }
       XCTAssertEqual(controller.testFirstField.placeholder, "Extra word")
       XCTAssertEqual(controller.testConfirmationField.placeholder, "Enter it again")
@@ -4071,8 +4082,14 @@ final class VaultTests: XCTestCase {
       XCTAssertFalse(controller.testConfirmationLabel.isAccessibilityElement)
       XCTAssertTrue(controller.testFirstLabel.accessibilityElementsHidden)
       XCTAssertTrue(controller.testConfirmationLabel.accessibilityElementsHidden)
-      XCTAssertTrue(controller.testFirstLabel.adjustsFontForContentSizeCategory)
-      XCTAssertTrue(controller.testConfirmationLabel.adjustsFontForContentSizeCategory)
+      for label in [controller.testFirstLabel, controller.testConfirmationLabel] {
+        XCTAssertEqual(label.font, IOSVaultFoundation.footnote.font(compatibleWith: label.traitCollection))
+      }
+      for group in [controller.testFirstGroup, controller.testConfirmationGroup] {
+        XCTAssertEqual(group.backgroundColor, IOSRecoveryStyle.base)
+        XCTAssertEqual(group.layer.cornerRadius, 16)
+        XCTAssertEqual(group.layer.borderWidth, 3)
+      }
       controller.view.layoutIfNeeded()
       XCTAssertGreaterThan(controller.testFirstLabel.intrinsicContentSize.height, 0)
       XCTAssertGreaterThan(controller.testConfirmationLabel.intrinsicContentSize.height, 0)
@@ -4086,11 +4103,18 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testCancelButton.superview === controller.view)
       XCTAssertFalse(controller.testSubmitButton.superview === controller.testCancelButton.superview)
       let safe = controller.view.safeAreaLayoutGuide.layoutFrame
-      XCTAssertEqual(cancel.center.y - cancel.bounds.height / 2, safe.minY + 6)
-      XCTAssertEqual(cancelRect.size, CGSize(width: 44, height: 44))
-      XCTAssertEqual(cancelRect.minX, safe.minX + 16)
-      XCTAssertEqual(scroll.center.y - scroll.bounds.height / 2, safe.minY + 56)
-      XCTAssertEqual(scroll.frame.minY - cancelRect.maxY, 6)
+      let navigationTitle = controller.testNavigationTitle
+      let navigationBar = navigationTitle.superview!
+      XCTAssertEqual(navigationTitle.text, "Open hidden vault")
+      XCTAssertEqual(navigationTitle.numberOfLines, 0)
+      XCTAssertEqual(navigationTitle.lineBreakMode, .byWordWrapping)
+      XCTAssertEqual(navigationTitle.font, IOSVaultFoundation.headline.font(compatibleWith: navigationTitle.traitCollection))
+      XCTAssertEqual(navigationBar.frame.minY, safe.minY)
+      XCTAssertGreaterThanOrEqual(navigationBar.frame.height, 52)
+      XCTAssertEqual(cancel.center.y, navigationBar.frame.midY)
+      XCTAssertEqual(cancelRect.size, CGSize(width: 48, height: 48))
+      XCTAssertEqual(cancelRect.minX, safe.minX + 10)
+      XCTAssertEqual(scroll.frame.minY, navigationBar.frame.maxY)
       XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "Enter an extra word.")
@@ -4339,9 +4363,13 @@ final class VaultTests: XCTestCase {
       presenter.present(controller, animated: false) { shown.fulfill() }
     }
     wait(for: [shown], timeout: 8)
-    onMain {
+    try onMain {
       controller.testFirstField.text = " public"; controller.testFirstField.sendActions(for: .editingChanged)
       XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertEqual(announcements, [IOSNativeCopy.passphraseSpaceWarning])
+      let warning = try XCTUnwrap(controller.testSpaceWarningView.subviews.compactMap { $0 as? UILabel }.first)
+      XCTAssertEqual(warning.font.pointSize, IOSRecoveryStyle.font(14, "Medium").pointSize, accuracy: 0.01)
+      XCTAssertTrue(warning.adjustsFontForContentSizeCategory)
+      XCTAssertEqual(warning.numberOfLines, 0)
       controller.testFirstField.text = " public fixture"; controller.testFirstField.sendActions(for: .editingChanged)
       XCTAssertEqual(announcements.count, 1)
       controller.testFirstField.text = "public fixture"; controller.testFirstField.sendActions(for: .editingChanged)
@@ -4442,6 +4470,8 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "Enter an extra word.")
+      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(14, "Medium").pointSize, accuracy: 0.01)
+      XCTAssertTrue(controller.testErrorLabel.adjustsFontForContentSizeCategory)
       XCTAssertEqual(sessions.passphraseSubmits, 0)
       XCTAssertEqual(keychain.readPolicies.count, baselineReads)
     }
@@ -4458,6 +4488,7 @@ final class VaultTests: XCTestCase {
       controller.testConfirmationField.text = String(repeating: "a", count: 1025)
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "This extra word is too long. Enter a shorter one.")
+      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(14, "Medium").pointSize, accuracy: 0.01)
       XCTAssertEqual(sessions.passphraseSubmits, 0)
     }
     let inputFocus = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -4484,10 +4515,12 @@ final class VaultTests: XCTestCase {
     wait(for: [mismatch], timeout: 8)
     onMain {
       controller.view.layoutIfNeeded()
+      let mismatchRole = IOSVaultFoundation.TypeRole(size: 16, lineHeight: 22, weight: .medium, tracking: -0.31, tabular: false)
+      XCTAssertEqual(controller.testErrorLabel.font.pointSize, mismatchRole.font(compatibleWith: controller.traitCollection).pointSize, accuracy: 0.01)
+      XCTAssertFalse(controller.testErrorLabel.adjustsFontForContentSizeCategory)
       let submitRect = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
-      let cancelRect = controller.testCancelButton.convert(controller.testCancelButton.bounds, to: controller.view)
-      XCTAssertGreaterThanOrEqual(submitRect.minY, controller.testScrollView.frame.maxY + 15)
-      XCTAssertLessThanOrEqual(cancelRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
+      XCTAssertEqual(submitRect.minY, controller.testScrollView.frame.maxY + 4, accuracy: 1)
+      XCTAssertLessThanOrEqual(submitRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
       XCTAssertTrue(controller.testFirstField.isFirstResponder)
       XCTAssertFalse(controller.testConfirmationField.isFirstResponder)
       XCTAssertTrue(controller.testFirstField.text?.isEmpty == true)
@@ -4503,7 +4536,8 @@ final class VaultTests: XCTestCase {
     }
     #if VAULT_NATIVE_POLISH_CAPTURE
     if !(ProcessInfo.processInfo.environment["VAULT_POLISH_CAPTURE_RUN"] ?? "").isEmpty {
-      try NativePolishCapture.keyboardCheckpoint("passphrase-input-error-mismatch-light", test: self)
+      try NativePolishCapture.keyboardCheckpoint("passphrase-input-error-mismatch-light", test: self,
+        metadata: ["public_fixture_only": true, "input_values_captured": false])
     }
     #endif
     onMain {
@@ -5832,6 +5866,30 @@ final class VaultTests: XCTestCase {
         .compactMap(\.accessibilityIdentifier), expected)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
         .contains { $0.configuration?.title == IOSNativeCopy.doneViewing })
+      let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
+      let cardHeaderLabels = labels.filter { $0.text == IOSNativeCopy.recoveryCardRange || $0.text == IOSNativeCopy.recoveryCardTotal }
+      XCTAssertEqual(cardHeaderLabels.count, 2)
+      for label in cardHeaderLabels {
+        XCTAssertEqual(label.numberOfLines, 0)
+        XCTAssertEqual(label.lineBreakMode, .byWordWrapping)
+        XCTAssertFalse(label.adjustsFontSizeToFitWidth)
+      }
+      let title = labels.first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.phraseScreen }
+      XCTAssertEqual(title?.text, IOSNativeCopy.phraseTitle)
+      XCTAssertEqual(title?.numberOfLines, 0)
+      XCTAssertEqual(title?.lineBreakMode, .byWordWrapping)
+      if let title {
+        XCTAssertEqual(title.font, IOSVaultFoundation.headline.font(compatibleWith: title.traitCollection))
+      }
+      XCTAssertFalse(labels.contains { $0.text == IOSNativeCopy.writeDownRecoveryWordsPaper })
+      XCTAssertTrue(labels.contains { $0.text == "Anyone who sees these words can take your funds." })
+      if let warning = labels.first(where: { $0.text == IOSNativeCopy.phraseWarning }) {
+        let callout = IOSVaultFoundation.callout
+        let role = IOSVaultFoundation.TypeRole(size: callout.size, lineHeight: callout.lineHeight,
+          weight: .semibold, tracking: callout.tracking, tabular: callout.tabular)
+        XCTAssertEqual(warning.font, role.font(compatibleWith: warning.traitCollection))
+      }
+      XCTAssertEqual(IOSNativeCopy.doneViewing, "Hide")
       suppressFocus = true
       NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
     }
@@ -9778,6 +9836,16 @@ final class VaultTests: XCTestCase {
       }
     }, evaluatedWith: context.presenter)
     wait(for: [visible], timeout: 8)
+    #if VAULT_NATIVE_POLISH_CAPTURE
+    let phrase = onMainValue { context.presenter.presentedViewController as! IOSPhraseViewController }
+    for profile in NativePolishCapture.remainingBoardProfiles {
+      try polishOnMain {
+        let labels = NativeRecoveryTestUI.descendants(phrase.view).compactMap { $0 as? UILabel }
+        XCTAssertTrue(labels.contains { $0.text == IOSNativeCopy.walletPINNumberedWalletName(1) }, "The actual selected-PIN route includes its native wallet eyebrow")
+        try NativePolishCapture.record("phrase-selected", profile: profile, controller: phrase, test: self)
+      }
+    }
+    #endif
     XCTAssertNil(response)
     XCTAssertEqual(context.sessions.phraseWrites, 1)
     XCTAssertEqual(context.keychain.readPolicies.count, setupReads + 2)

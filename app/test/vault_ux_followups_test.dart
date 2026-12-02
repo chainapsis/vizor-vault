@@ -22,8 +22,8 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultCloseButton;
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
+    show BackChevron;
 import 'package:vizor_vault/app/storage/vault_problem_details.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -357,7 +357,7 @@ void main() {
       expect(find.text('0.1.0 (build 1)'), findsNothing);
       await capture('settings-about', ['About & update guide']);
       final phrase = vaultControl(VaultSemanticIds.phraseEntry);
-      await tester.ensureVisible(phrase);
+      await Scrollable.ensureVisible(phrase.evaluate().single, alignment: .5);
       await tester.pumpAndSettle();
       expect(phrase.hitTestable(), findsOneWidget);
       expect(find.text('Secret passphrase'), findsNothing);
@@ -378,11 +378,11 @@ void main() {
       final attempt = app.launchRetirement();
       await tester.pump();
       expect(app.retirementBusy, isTrue);
-      expect(find.text('Removing wallet…'), findsOneWidget);
+      expect(find.text('Removing vault…'), findsOneWidget);
       expect(find.text('Remove this vault?'), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
       expect(
-        vaultControlAncestor<VaultCloseButton>(VaultSemanticIds.actionClose),
+        vaultControlAncestor<BackChevron>(VaultSemanticIds.actionClose),
         findsOneWidget,
       );
       expect(find.text('Keep vault'), findsNothing);
@@ -392,7 +392,7 @@ void main() {
       await attempt;
       await tester.pumpAndSettle();
       expect(app.canCheckRetirement, isTrue);
-      expect(find.text('Check wallet removal'), findsOneWidget);
+      expect(find.text('Check vault removal'), findsOneWidget);
       expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
       final check = vaultControlAncestor<VaultButton>(
         VaultSemanticIds.retirementRecheck,

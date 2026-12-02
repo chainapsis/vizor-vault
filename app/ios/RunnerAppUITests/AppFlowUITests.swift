@@ -4231,7 +4231,7 @@ final class AppFlowUITests: XCTestCase {
       expectedPublic: true
     )
     recordDesignScreen("vault-recovery-grid.png")
-    reveal(identifier: "vault.native.phrase.done"); XCTAssertEqual(element(identifier: "vault.native.phrase.done").label, "Done viewing")
+    reveal(identifier: "vault.native.phrase.done"); XCTAssertEqual(element(identifier: "vault.native.phrase.done").label, "Hide")
     XCTAssertTrue(element(identifier: "vault.native.phrase.done").isHittable && element(identifier: "vault.native.phrase.done").isEnabled)
     tap(identifier: "vault.native.phrase.done")
     XCTAssertTrue(element(identifier: "vault.native.phrase.screen")
@@ -6575,7 +6575,7 @@ final class AppFlowUITests: XCTestCase {
         XCTAssertTrue(intro.waitForNonExistence(timeout: 5))
         return
       }
-      if handleHomeConnectionWarningIfPresent() { continue }
+      if handleHomeConnectionWarningIfPresent(deadline: deadline) { continue }
       if resolvedAction(identifier: "vault.action.scan_request", requireButton: true) != nil { return }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
@@ -6621,22 +6621,42 @@ final class AppFlowUITests: XCTestCase {
     approval.press(forDuration: 1.3)
   }
 
-  @discardableResult
-  private func handleHomeConnectionWarningIfPresent() -> Bool {
-    let remediationHeading = app.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", "This phone now")
-    ).allElementsBoundByIndex.contains { item in
-      item.exists && !item.frame.isEmpty && app.frame.intersects(item.frame)
+  private func homeConnectionRemediationIsVisible() -> Bool {
+    if element(identifier: "vault.home.ignore_connection_warning").exists { return true }
+    let headings = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", "This phone is connected to a network")
+    ).allElementsBoundByIndex.filter { item in
+      guard item.exists else { return false }
+      let frame = item.frame
+      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
     }
-    if element(identifier: "vault.home.ignore_connection_warning").exists || remediationHeading {
+    XCTAssertLessThanOrEqual(headings.count, 1, "The online remediation heading must be unique")
+    return headings.count == 1
+  }
+
+  @discardableResult
+  private func handleHomeConnectionWarningIfPresent(deadline: Date? = nil) -> Bool {
+    if homeConnectionRemediationIsVisible() {
       // Arrival may already have opened the sheet with Ignore below its
       // viewport. The normal tap actor scrolls that action into view.
       tap(identifier: "vault.home.ignore_connection_warning")
       return true
     }
-    guard element(identifier: "vault.home.connection_warning").exists else { return false }
+    let warning = element(identifier: "vault.home.connection_warning")
+    guard warning.exists else { return false }
+    // Arrival can replace the strip with its automatic sheet between AX
+    // snapshots. Observe that handoff within the existing action budget
+    // before resolving a button that may no longer be in the current tree.
+    let remaining = deadline?.timeIntervalSinceNow ?? 5
+    let handoffBudget = min(5, max(0, remaining))
+    if handoffBudget > 0 { _ = warning.waitForNonExistence(timeout: handoffBudget) }
+    if homeConnectionRemediationIsVisible() {
+      tap(identifier: "vault.home.ignore_connection_warning")
+      return true
+    }
+    guard warning.exists, deadline.map({ Date() < $0 }) ?? true else { return false }
     // A Simulator can report both a path and Location Services. Drive the
-    // visible wallet-scoped override before asserting ready Home actions.
+    // strict manual reopen if the already-offered sheet was put away.
     tap(identifier: "vault.home.connection_warning")
     tap(identifier: "vault.home.ignore_connection_warning")
     return true
@@ -6649,6 +6669,11 @@ final class AppFlowUITests: XCTestCase {
       dismissHomeIntroduction()
     }
     var scrolled = false
+    func warningSheetAlreadyOpened() -> Bool {
+      // First-Home arrival can open this same sheet during action resolution.
+      // The caller still drives Ignore through the strict identified actor.
+      identifier == "vault.home.connection_warning" && homeConnectionRemediationIsVisible()
+    }
     func readyAction() -> XCUIElement? {
       if !scrolled { return uniqueAction(identifier: identifier) }
       let role = element(identifier: identifier)
@@ -6662,20 +6687,24 @@ final class AppFlowUITests: XCTestCase {
       return uniqueAction(identifier: identifier)
     }
     for _ in 0..<16 {
+      if warningSheetAlreadyOpened() { return }
       if let value = readyAction() {
         value.tap()
         if identifier == "vault.action.scan_request" { completeHomeUnlockIfPresented() }
         return
       }
+      if warningSheetAlreadyOpened() { return }
       app.swipeUp()
       scrolled = true
     }
     for _ in 0..<16 {
+      if warningSheetAlreadyOpened() { return }
       if let value = readyAction() {
         value.tap()
         if identifier == "vault.action.scan_request" { completeHomeUnlockIfPresented() }
         return
       }
+      if warningSheetAlreadyOpened() { return }
       app.swipeDown()
     }
     XCTFail("UI action is not available: \(identifier)")
