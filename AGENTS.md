@@ -20,7 +20,7 @@
 - A change that adds a reusable UI component or settles a visual rule updates `DESIGN.md` in the same change.
 - `develop` is the integration branch. Do in-progress work on a feature branch. Commit, push, publishing, installation, deployment, or actual funds are performed only when the agreed delivery includes them.
 - After publishing a branch for review, do not rebase, amend or force-push it without the owner's explicit request. Catch up by merging `develop` into the feature branch.
-- PR titles use `type(scope): subject` with the work-lane scope. UI PRs use `design` and include before/after captures of each changed screen.
+- PR titles use `type(scope): subject` with the work-lane scope. UI PRs include design-reference, before and after captures of each changed screen.
 - Never place real recovery phrases, seeds, spending keys, personal UFVKs, Android production signing keys, iOS distribution private keys, or real-device provisioning assets in this repository or tool output. Fixtures use clearly marked synthetic keys with no real funds.
 - Do not write persistent agent memory unless the user explicitly requests it.
 - Delegate independent review lanes when useful. Keep changes to shared files under one owner. Review findings are input; the primary agent verifies and owns the final result.
