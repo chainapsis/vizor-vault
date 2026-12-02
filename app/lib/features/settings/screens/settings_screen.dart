@@ -892,6 +892,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       ? _UnlockSettingsReadState.failed
       : _UnlockSettingsReadState.loading;
   bool _reading = false;
+  bool _readAgain = false;
 
   @override
   void initState() {
@@ -902,26 +903,39 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
   }
 
   Future<void> _refresh() async {
-    if (_reading) return;
+    if (_reading) {
+      _readAgain = true;
+      return;
+    }
     _reading = true;
-    if (_readState == _UnlockSettingsReadState.failed && mounted) {
-      setState(() => _readState = _UnlockSettingsReadState.loading);
-    }
-    VaultUnlockSettings? settings;
     try {
-      settings = await widget.controller.readVaultUnlockSettings();
-    } catch (_) {
-      settings = null;
+      do {
+        _readAgain = false;
+        if (_readState == _UnlockSettingsReadState.failed && mounted) {
+          setState(() => _readState = _UnlockSettingsReadState.loading);
+        }
+        VaultUnlockSettings? settings;
+        try {
+          settings = await widget.controller.readVaultUnlockSettings();
+        } catch (_) {
+          settings = null;
+        }
+        if (!_readAgain &&
+            mounted &&
+            _epoch == widget.controller.walletPresentationEpoch) {
+          setState(() {
+            _settings = settings;
+            _readState = settings == null
+                ? _UnlockSettingsReadState.failed
+                : _UnlockSettingsReadState.available;
+          });
+        }
+      } while (_readAgain &&
+          mounted &&
+          _epoch == widget.controller.walletPresentationEpoch);
+    } finally {
+      _reading = false;
     }
-    if (mounted && _epoch == widget.controller.walletPresentationEpoch) {
-      setState(() {
-        _settings = settings;
-        _readState = settings == null
-            ? _UnlockSettingsReadState.failed
-            : _UnlockSettingsReadState.available;
-      });
-    }
-    _reading = false;
   }
 
   Future<void> _apply(Future<void> Function() action) async {

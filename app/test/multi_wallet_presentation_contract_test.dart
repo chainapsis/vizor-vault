@@ -227,4 +227,60 @@ void main() {
     expect(tester.widget<Semantics>(biometrics).properties.enabled, isTrue);
     expect(tester.widget<Semantics>(biometrics).properties.toggled, isTrue);
   });
+
+  testWidgets('biometric change repeats an overlapping metadata read', (
+    tester,
+  ) async {
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    const disabled = VaultUnlockSettings(
+      usesPassword: false,
+      biometricName: 'Fingerprint',
+      biometricEnabled: false,
+      biometricAvailable: true,
+    );
+    const enabled = VaultUnlockSettings(
+      usesPassword: false,
+      biometricName: 'Fingerprint',
+      biometricEnabled: true,
+      biometricAvailable: true,
+    );
+    rig.vault.unlockSettings = disabled;
+    await rig.app.refreshInventory();
+    rig.app.selectSection(AppSection.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final initialRead = Completer<VaultUnlockSettings>();
+    rig.vault.onReadUnlockSettings = () async {
+      if (!initialRead.isCompleted) return initialRead.future;
+      return rig.vault.unlockSettings;
+    };
+    rig.vault.onConfigureBiometrics = () async {
+      rig.vault.unlockSettings = enabled;
+    };
+    final unlockMethod = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+    await Scrollable.ensureVisible(tester.element(unlockMethod), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(unlockMethod);
+    await tester.pump();
+
+    final biometrics = vaultControl(VaultSemanticIds.settingsBiometrics);
+    expect(tester.widget<Semantics>(biometrics).properties.toggled, isFalse);
+    await tester.tap(biometrics);
+    await tester.pump();
+    expect(rig.vault.unlockSettings, enabled);
+    final readsAfterConfigure = rig.vault.unlockSettingsReads;
+
+    initialRead.complete(disabled);
+    await tester.pumpAndSettle();
+
+    expect(rig.vault.unlockSettingsReads, readsAfterConfigure + 1);
+    expect(tester.widget<Semantics>(biometrics).properties.toggled, isTrue);
+  });
 }
