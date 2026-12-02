@@ -55,7 +55,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final Future<AppVersionMetadata?> _version = AppVersionClient().read();
   bool _pushing = false;
   ({int epoch, Object token})? _unlockRead;
-  ({int epoch, VaultUnlockSettings? value})? _unlockSettings;
+  ({int epoch, VaultUnlockSettings? value, bool failed})? _unlockSettings;
 
   List<SecurityLogEvent>? _securityEvents;
   ({int epoch, String session})? _securityBinding;
@@ -132,6 +132,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ? _unlockSettings?.value
       : null;
 
+  bool get _unlockSettingsReadFailed =>
+      _unlockSettings?.epoch == controller.walletPresentationEpoch &&
+      _unlockSettings?.failed == true;
+
   @override
   void initState() {
     super.initState();
@@ -206,9 +210,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     AppController owner,
     ({int epoch, Object token}) read,
   ) async {
-    final value = await owner.readVaultUnlockSettings();
+    VaultUnlockSettings? value;
+    try {
+      value = await owner.readVaultUnlockSettings();
+    } catch (_) {
+      value = null;
+    }
     if (mounted && _unlockRead == read) {
-      setState(() => _unlockSettings = (epoch: read.epoch, value: value));
+      setState(
+        () => _unlockSettings = (
+          epoch: read.epoch,
+          value: value,
+          failed: value == null,
+        ),
+      );
     }
   }
 
@@ -216,6 +231,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _UnlockMethodSettings(
       controller: controller,
       initial: _currentUnlockSettings,
+      initialReadFailed: _unlockSettingsReadFailed,
     ),
   );
 
@@ -850,11 +866,18 @@ class _BoolRow extends StatelessWidget {
   }
 }
 
+enum _UnlockSettingsReadState { loading, available, failed }
+
 class _UnlockMethodSettings extends StatefulWidget {
-  const _UnlockMethodSettings({required this.controller, this.initial});
+  const _UnlockMethodSettings({
+    required this.controller,
+    required this.initialReadFailed,
+    this.initial,
+  });
 
   final AppController controller;
   final VaultUnlockSettings? initial;
+  final bool initialReadFailed;
 
   @override
   State<_UnlockMethodSettings> createState() => _UnlockMethodSettingsState();
@@ -863,6 +886,13 @@ class _UnlockMethodSettings extends StatefulWidget {
 class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
   late final int _epoch = widget.controller.walletPresentationEpoch;
   late VaultUnlockSettings? _settings = widget.initial;
+  late _UnlockSettingsReadState _readState = widget.initial != null
+      ? _UnlockSettingsReadState.available
+      : widget.initialReadFailed
+      ? _UnlockSettingsReadState.failed
+      : _UnlockSettingsReadState.loading;
+  bool _reading = false;
+  bool _readAgain = false;
 
   @override
   void initState() {
@@ -873,9 +903,38 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
   }
 
   Future<void> _refresh() async {
-    final settings = await widget.controller.readVaultUnlockSettings();
-    if (mounted && _epoch == widget.controller.walletPresentationEpoch) {
-      setState(() => _settings = settings);
+    if (_reading) {
+      _readAgain = true;
+      return;
+    }
+    _reading = true;
+    try {
+      do {
+        _readAgain = false;
+        if (_readState == _UnlockSettingsReadState.failed && mounted) {
+          setState(() => _readState = _UnlockSettingsReadState.loading);
+        }
+        VaultUnlockSettings? settings;
+        try {
+          settings = await widget.controller.readVaultUnlockSettings();
+        } catch (_) {
+          settings = null;
+        }
+        if (!_readAgain &&
+            mounted &&
+            _epoch == widget.controller.walletPresentationEpoch) {
+          setState(() {
+            _settings = settings;
+            _readState = settings == null
+                ? _UnlockSettingsReadState.failed
+                : _UnlockSettingsReadState.available;
+          });
+        }
+      } while (_readAgain &&
+          mounted &&
+          _epoch == widget.controller.walletPresentationEpoch);
+    } finally {
+      _reading = false;
     }
   }
 
@@ -892,6 +951,9 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       final settings = _epoch == controller.walletPresentationEpoch
           ? _settings
           : null;
+      final readState = _epoch == controller.walletPresentationEpoch
+          ? _readState
+          : _UnlockSettingsReadState.loading;
       final active = settings != null && controller.canManageWalletSecurity;
       return StepScaffold(
         title: 'Unlock method',
@@ -920,22 +982,40 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           _Section(
             label: 'Extra security',
             children: [
-              _BoolRow(
-                icon: VaultIcons.shield,
-                title: settings?.biometricName ?? 'Biometrics',
-                detail: settings?.biometricAvailable == false
-                    ? 'No eligible biometric is enrolled on this device.'
-                    : 'An extra check after your PIN or password.',
-                identifier: VaultSemanticIds.settingsBiometrics,
-                value: settings?.biometricEnabled ?? false,
-                onChanged:
-                    active &&
-                        (settings.biometricAvailable ||
-                            settings.biometricEnabled)
-                    ? (_) =>
-                          unawaited(_apply(controller.configureVaultBiometrics))
-                    : null,
-              ),
+              switch (readState) {
+                _UnlockSettingsReadState.loading => _Row(
+                  icon: VaultIcons.shield,
+                  title: 'Biometrics',
+                  value: ShellCopy.loading,
+                  identifier: VaultSemanticIds.settingsBiometrics,
+                ),
+                _UnlockSettingsReadState.failed => _Row(
+                  icon: VaultIcons.shield,
+                  title: 'Biometrics',
+                  value: ShellCopy.couldnTLoadTapToRetry,
+                  identifier: VaultSemanticIds.settingsBiometrics,
+                  onPressed: controller.canManageWalletSecurity
+                      ? () => unawaited(_refresh())
+                      : null,
+                ),
+                _UnlockSettingsReadState.available => _BoolRow(
+                  icon: VaultIcons.shield,
+                  title: settings!.biometricName,
+                  detail: settings.biometricAvailable == false
+                      ? 'No eligible biometric is enrolled on this device.'
+                      : 'An extra check after your PIN or password.',
+                  identifier: VaultSemanticIds.settingsBiometrics,
+                  value: settings.biometricEnabled,
+                  onChanged:
+                      active &&
+                          (settings.biometricAvailable ||
+                              settings.biometricEnabled)
+                      ? (_) => unawaited(
+                          _apply(controller.configureVaultBiometrics),
+                        )
+                      : null,
+                ),
+              },
               if (controller.walletSecurityMessage case final message?)
                 _PreferenceNotice(text: AppCopy.message(message)),
             ],

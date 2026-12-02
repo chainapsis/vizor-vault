@@ -592,8 +592,8 @@ or runtime USB product channel.
 
 The release app performs no wallet sync, RPC, proof generation, finalization,
 broadcast, telemetry or remote crash upload. `scripts/inspect-ios-artifact.py`
-checks the unsigned release/AOT bundle: production executable/identity and
-camera purpose are required; microphone/photo purposes, file sharing/document
+checks the unsigned release/AOT bundle: production executable/identity,
+nonempty camera and Face ID purposes are required; microphone/photo purposes, file sharing/document
 opening, URL handlers, background modes, ATS overrides, document declarations,
 test custody/fixtures and duplicate Rust definitions are rejected. Its reviewed
 Runner/App/Flutter linkage inventory and collected hashes must be fresh; an
