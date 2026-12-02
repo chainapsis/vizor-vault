@@ -75,7 +75,8 @@ fvm flutter analyze --no-pub
 fvm flutter test --no-pub test/<affected>_test.dart
 # Rust, from the repository root
 cargo fmt --all -- --check
-cargo test --locked -p vault-core --features native-vault
+cargo test --locked -p vault-core
+cargo test --locked -p vault-store --features test-authorization
 cargo test --locked -p vault-mobile
 cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
 ```

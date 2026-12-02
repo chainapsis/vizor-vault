@@ -225,7 +225,7 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
             "spend::tests::schema_three_review_hash_has_a_golden_value",
         ),
         (
-            "vault-core",
+            "vault-store",
             "lib",
             "native_operation::round_fixture_tests::shielded_complete_zero_display_fact_preserves_legacy_round_binding",
         ),
@@ -245,7 +245,7 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
             "verified_graph::prefix::tests::actual_transparent_facts_are_included_in_canonical_prefix",
         ),
         (
-            "vault-core",
+            "vault-store",
             "lib",
             "native_vault::tests::sapling_viewing_identity_uses_zip32_account_zero_and_binds_all_dfvk_bytes",
         ),
@@ -256,7 +256,7 @@ fn stage_binding_vectors(source_root: &Path, stage: &Path) -> Result<()> {
             .env("VAULT_BINDING_VECTOR_EXPORT_DIR", &output)
             .args(["test", "--locked", "--offline", "-p", package]);
         if target == "lib" {
-            command.args(["--lib", "--features", "native-vault"]);
+            command.arg("--lib");
         } else {
             command.args(["--test", target]);
         }
@@ -287,11 +287,9 @@ fn stage_one_time_requests(source_root: &Path, stage: &Path) -> Result<()> {
             "--locked",
             "--offline",
             "-p",
-            "vault-core",
+            "vault-store",
             "--lib",
-            "--features",
-            "native-vault",
-            "one_time_spend::tests::native_one_time_round_signs_selected_base_and_hidden_accounts",
+            "one_time_tests::native_one_time_round_signs_selected_base_and_hidden_accounts",
             "--",
             "--exact",
         ])
