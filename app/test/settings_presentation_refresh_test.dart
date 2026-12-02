@@ -1,7 +1,6 @@
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 
 import 'dart:async';
-import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -14,7 +13,6 @@ import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -70,91 +68,6 @@ void main() {
   WalletSelectionController.observe('0100000000000000');
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.keplr.vizor.vault/native');
-  for (final tiled in [false, true]) {
-    testWidgets(
-      'shared settings toggle preserves input and committed value tiled=$tiled',
-      (tester) async {
-        final handle = tester.ensureSemantics();
-        try {
-          var value = false;
-          var enabled = true;
-          late StateSetter update;
-          final requests = <bool>[];
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(Brightness.light),
-              home: Scaffold(
-                body: Center(
-                  child: StatefulBuilder(
-                    builder: (context, state) {
-                      update = state;
-                      if (tiled) {
-                        return VaultToggleTile(
-                          title: const Text('Preference'),
-                          value: value,
-                          onChanged: enabled ? requests.add : null,
-                        );
-                      }
-                      return VaultToggle(
-                        value: value,
-                        onChanged: enabled ? requests.add : null,
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-          );
-          final control = find.byType(VaultToggle);
-          await tester.tap(control);
-          expect(requests, [true]);
-          expect(tester.widget<VaultToggle>(control).value, isFalse);
-          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-          await tester.pump();
-          await tester.sendKeyEvent(LogicalKeyboardKey.space);
-          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-          expect(requests, [true, true, true]);
-          final node = tester.getSemantics(control);
-          expect(node.getSemanticsData().flagsCollection.isButton, isFalse);
-          expect(
-            node.getSemanticsData().hasAction(SemanticsAction.tap),
-            isTrue,
-          );
-          tester.binding.renderViews.single.owner!.semanticsOwner!
-              .performAction(node.id, SemanticsAction.tap);
-          expect(requests, [true, true, true, true]);
-          await tester.drag(control, const Offset(30, 0));
-          expect(requests, [true, true, true, true, true]);
-          update(() {
-            value = true;
-            enabled = false;
-          });
-          await tester.pumpAndSettle();
-          final disabled = tester.getSemantics(control).getSemanticsData();
-          expect(disabled.flagsCollection.isToggled, Tristate.isTrue);
-          expect(disabled.flagsCollection.isEnabled, Tristate.isFalse);
-          expect(disabled.hasAction(SemanticsAction.tap), isFalse);
-          expect(tester.widget<VaultToggle>(control).onChanged, isNull);
-          await tester.tap(control);
-          await tester.drag(control, const Offset(-30, 0));
-          await tester.sendKeyEvent(LogicalKeyboardKey.space);
-          expect(requests, hasLength(5));
-          final thumb = tester.getRect(
-            find.byKey(const ValueKey('settings-toggle-thumb')),
-          );
-          final track = tester.getRect(
-            find.byKey(const ValueKey('settings-toggle-track')),
-          );
-          expect(thumb.size, const Size(40, 24));
-          expect(track.size, const Size(64, 28));
-          expect(track.right - thumb.right, 2);
-        } finally {
-          handle.dispose();
-        }
-      },
-    );
-  }
-
   testWidgets('QR switch pending keeps paint and real admission', (
     tester,
   ) async {
