@@ -87,9 +87,8 @@ class PresentationPreferencesTest {
         val clock = Clock.fixed(Instant.parse("2025-12-31T15:30:00Z"), ZoneId.of("Asia/Seoul"))
         assertEquals("2026-01", VaultSetupMonth.local(clock))
         assertTrue(VaultSetupMonth.isCanonical("2026-01"))
+        assertFalse(VaultSetupMonth.isCanonical("2026-1"))
         assertFalse(VaultSetupMonth.isCanonical("2026-13"))
-        try { VaultSetupMetadata(VaultSetupOrigin.CREATED, "2026-1"); fail("Expected invalid month") }
-        catch (_: IllegalArgumentException) {}
     }
 
 
