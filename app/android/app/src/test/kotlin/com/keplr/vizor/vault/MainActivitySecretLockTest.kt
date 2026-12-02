@@ -9,6 +9,8 @@ import android.widget.FrameLayout
 import java.io.File
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.crypto.Cipher
@@ -31,6 +33,14 @@ class MainActivitySecretLockTest {
     }
     private fun descendants(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+
+    private fun await(latch: CountDownLatch) {
+        repeat(200) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (latch.await(10, TimeUnit.MILLISECONDS)) return
+        }
+        fail("Timed out waiting for the biometric configuration result")
+    }
 
     private class Fixture {
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
@@ -100,6 +110,41 @@ class MainActivitySecretLockTest {
         assertNull(overlay.parent)
     }
 
+    @Test @Config(sdk = [32]) fun legacyBackSettlesTheExactBiometricConfigurationOwner() {
+        val f = Fixture()
+        val walletId = ByteArray(16) { (it + 1).toByte() }
+        val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, walletId.copyOf())
+        val delivered = CountDownLatch(1)
+        var value: Any? = null
+        var error: String? = null
+        val result = object : io.flutter.plugin.common.MethodChannel.Result {
+            override fun success(result: Any?) { value = result; delivered.countDown() }
+            override fun error(code: String, message: String?, details: Any?) {
+                error = code
+                delivered.countDown()
+            }
+            override fun notImplemented() = fail("Biometric configuration channel must exist")
+        }
+        val ownerType = Class.forName("com.keplr.vizor.vault.MainActivity\$BiometricConfigurationOwner")
+        val owner = ownerType.getDeclaredConstructor(
+            io.flutter.plugin.common.MethodChannel.Result::class.java,
+            WalletCredentialBinding::class.java,
+            Boolean::class.javaPrimitiveType,
+        ).apply { isAccessible = true }.newInstance(result, binding, true)
+        set(f.activity, "isForeground", true)
+        set(f.activity, "biometricConfiguration", owner)
+
+        f.activity.onBackPressed()
+        await(delivered)
+
+        assertNull(error)
+        assertEquals(mapOf("version" to 1, "status" to "cancelled"), value)
+        assertTrue(binding.walletId.all { it == 0.toByte() })
+        assertNull(MainActivity::class.java.getDeclaredField("biometricConfiguration")
+            .apply { isAccessible = true }.get(f.activity))
+        assertFalse(f.activity.isFinishing)
+    }
+
     @Test fun explicitPhraseBackAndProgrammaticCloseKeepDistinctCancellationOrigins() {
         for (user in listOf(false, true)) {
             val f = Fixture()
@@ -152,9 +197,20 @@ class MainActivitySecretLockTest {
                         else -> error("Unexpected native call ${method.name}")
                     }
                 } as VaultNativeSessions
-            val presenter = Class.forName("com.keplr.vizor.vault.AndroidWalletPasscodePresenter")
-                .getDeclaredConstructor(android.app.Activity::class.java).apply { isAccessible = true }
-                .newInstance(f.activity) as WalletPasscodePresenter
+            val presenter = object : WalletPasscodePresenter {
+                override fun present(
+                    authorizationDetail: WalletPinAuthorizationDetail,
+                    attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
+                    completed: (Result<ByteArray?>) -> Unit,
+                ): AutoCloseable = WalletPasscodeOverlay(
+                    activity = f.activity,
+                    purpose = WalletPasscodePurpose.REAUTHORIZE,
+                    attempt = attempt,
+                    cancelAccepted = { done -> done(Result.success(Unit)) },
+                    completed = completed,
+                    authorizationDetail = authorizationDetail.text(f.activity),
+                ).also { it.present(f.activity.findViewById(android.R.id.content)) }
+            }
             val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
                 sessions, { owner }, {}, nativeAccess = SyntheticVaultNative(), passcodePresenter = presenter)
             var value: Any? = null
@@ -208,6 +264,62 @@ class MainActivitySecretLockTest {
         }
     }
 
+    @Test fun lockedWalletFlowCanReturnToTheChooserFromEitherCredential() {
+        val f = Fixture()
+        var completions = 0
+        val flow = AndroidWalletFlow(f.activity, f.coordinator,
+            java.util.concurrent.Executor { it.run() }, 1) { completions++ }
+        val content = f.activity.findViewById<ViewGroup>(android.R.id.content)
+        fun drain() {
+            repeat(3) {
+                f.scheduler.drain()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+        }
+        try {
+            flow.present()
+            descendants(content).single { it.id == R.id.vault_native_recovery_primary }.performClick()
+            val pin = descendants(content).filterIsInstance<WalletPasscodeOverlay>().single()
+            descendants(pin).filterIsInstance<android.widget.Button>()
+                .single { it.text.toString() == "1" }.performClick()
+            val enteredPIN = WalletPasscodeOverlay::class.java.getDeclaredField("input")
+                .apply { isAccessible = true }.get(pin) as WalletPasscode
+            assertEquals(1, enteredPIN.count)
+            descendants(pin).filterIsInstance<android.widget.Button>()
+                .single { it.text.toString() == "Use a password" }.performClick()
+            drain()
+
+            assertEquals(0, completions)
+            assertEquals(0, enteredPIN.count)
+            assertNull(pin.parent)
+            val chooser = descendants(content).filterIsInstance<WalletCredentialChoiceOverlay>().single()
+            descendants(chooser).single {
+                it.contentDescription?.toString()?.startsWith("Password.") == true
+            }.performClick()
+            descendants(chooser).single { it.id == R.id.vault_native_recovery_primary }.performClick()
+            val password = descendants(content).filterIsInstance<WalletPasswordOverlay>().single()
+            val input = descendants(password).filterIsInstance<EditText>().single()
+            input.setText("PublicPass1!")
+            descendants(password).filterIsInstance<android.widget.Button>()
+                .single { it.text.toString() == "Use a 6-digit PIN" }.performClick()
+            drain()
+
+            assertEquals(0, completions)
+            assertEquals(0, input.text.length)
+            assertNull(password.parent)
+            val returnedChooser = descendants(content).filterIsInstance<WalletCredentialChoiceOverlay>().single()
+            descendants(returnedChooser).single {
+                it.id == R.id.vault_native_recovery_primary
+            }.performClick()
+            assertEquals(1, descendants(content).filterIsInstance<WalletPasscodeOverlay>().size)
+            assertEquals(0, completions)
+        } finally {
+            flow.close()
+            drain()
+        }
+        assertEquals(1, completions)
+    }
+
     @Test fun walletFlowExpiryConcealsTheRealPinBeforeAStalledWorkerCanDrain() {
         val f = Fixture()
         val gate = AndroidVaultStorageGate()
@@ -243,10 +355,15 @@ class MainActivitySecretLockTest {
             coordinator.resume()
             flow.present()
             val content = f.activity.findViewById<ViewGroup>(android.R.id.content)
+            descendants(content).single { it.id == R.id.vault_native_recovery_primary }.performClick()
             val pin = descendants(content).filterIsInstance<WalletPasscodeOverlay>().single()
             for (digit in 1..6) descendants(pin).filterIsInstance<android.widget.Button>()
                 .single { it.text.toString() == digit.toString() }.performClick()
             assertTrue(pin.blocksUserBack)
+            descendants(pin).filterIsInstance<android.widget.Button>()
+                .single { it.text.toString() == "Use a password" }.performClick()
+            assertEquals(content, pin.parent)
+            assertTrue(descendants(content).none { it is WalletCredentialChoiceOverlay })
             // Finish preparation, then deliberately leave the read queued behind a stalled worker.
             f.scheduler.workers.removeFirst()()
             while (f.scheduler.mains.isNotEmpty()) f.scheduler.mains.removeFirst()()

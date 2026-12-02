@@ -99,6 +99,26 @@ private class TestWalletPasscodePresenter : WalletPasscodePresenter {
     val pending get() = attempt != null
 }
 
+private class TestWalletBiometricPresenter : WalletBiometricPresenter {
+    private var completed: ((AndroidVaultBiometrics.Outcome) -> Unit)? = null
+    override fun isConfigured(binding: WalletCredentialBinding) = true
+    override fun present(
+        binding: WalletCredentialBinding,
+        completed: (AndroidVaultBiometrics.Outcome) -> Unit,
+    ): AutoCloseable {
+        this.completed = completed
+        return AutoCloseable { this.completed = null }
+    }
+
+    fun complete(outcome: AndroidVaultBiometrics.Outcome) {
+        val callback = checkNotNull(completed)
+        completed = null
+        callback(outcome)
+    }
+
+    val pending get() = completed != null
+}
+
 // Test source only. The callback deliberately exposes race orderings that an
 // OS prompt may create, without making any hardware-authentication claim.
 private class RecordingAccountChannelResult : io.flutter.plugin.common.MethodChannel.Result {
@@ -340,6 +360,9 @@ class VaultCoordinatorTest {
         val scheduler = ManualVaultScheduler()
         val sessions = SyntheticVaultSessions()
         val passcodePresenter = TestWalletPasscodePresenter()
+        val biometricPresenter = TestWalletBiometricPresenter()
+        var walletCredentialAction: VaultCredentialAction? = null
+        var walletCredentialActionFactory: ((Int, ByteArray, ByteArray) -> VaultProtectedRead)? = null
         val admission = AndroidRustAdmission()
         val cameras = CameraAdmissionRegistry()
         var retryableCreationFailures = 0
@@ -402,6 +425,14 @@ class VaultCoordinatorTest {
                             )
                         }
                     }
+
+                    override fun prepareWalletAction(
+                        kind: Int,
+                        passcode: ByteArray,
+                        authorization: ByteArray,
+                    ): VaultProtectedRead = walletCredentialActionFactory?.invoke(kind, passcode, authorization)
+                        ?: walletCredentialAction
+                        ?: base.prepareWalletAction(kind, passcode, authorization)
                 }
             },
             admission = admission,
@@ -415,6 +446,7 @@ class VaultCoordinatorTest {
                 else { releasedSetupGrants.add(token.copyOf()); true }
             },
             passcodePresenter = passcodePresenter,
+            biometricPresenter = biometricPresenter,
         )
         var foreground = true
         var registerSucceeds = true
@@ -463,6 +495,157 @@ class VaultCoordinatorTest {
     private fun fixture(
         decrypt: (Cipher, ByteArray) -> ByteArray = { cipher, ciphertext -> cipher.doFinal(ciphertext) },
     ) = Fixture(temporary.newFolder().toPath(), decrypt)
+
+    @Test fun biometricStorageOutcomeBlocksExactCustodyWithoutCommittingPreparedAction() {
+        val f = fixture()
+        var commits = 0
+        f.walletCredentialAction = object : VaultCredentialAction {
+            override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            override fun prepareFirstFactor(
+                authenticated: Cipher?,
+                lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket,
+            ): VaultCredentialAttempt {
+                lifetime.requireActive(ticket)
+                return object : VaultCredentialAttempt {
+                    override val binding = WalletCredentialBinding(
+                        WalletCredentialMethod.PASSWORD, ByteArray(16) { 3 })
+                    override fun commit(
+                        lifetime: AndroidVaultLifetime,
+                        ticket: AndroidVaultLifetime.Ticket,
+                    ): ByteArray {
+                        commits++
+                        return ByteArray(0)
+                    }
+                    override fun close() = binding.close()
+                }
+            }
+            override fun finish(
+                authenticated: Cipher?,
+                lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket,
+            ): ByteArray = error("Credential action must remain prepared")
+            override fun close() = Unit
+        }
+
+        assertTrue(f.coordinator.walletAction(3, "PublicFixture1!".encodeToByteArray()) {
+            f.results.add(it)
+        })
+        f.scheduler.drain()
+        assertTrue(f.biometricPresenter.pending)
+
+        f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.STORAGE)
+        f.scheduler.drain()
+
+        assertEquals(0, commits)
+        assertTrue(f.storageGate.hasCleanupFault)
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+    }
+
+    @Test fun passcodeChangeExpiryAfterPreparationCancelsExactAuthorizationWithoutCommit() {
+        val f = fixture()
+        val deadline = f.scheduler.now() + 50
+        val authorization = ByteArray(32) { 6 }
+        var commits = 0
+        var closes = 0
+        var attemptCloses = 0
+        var ownedAuthorization: ByteArray? = null
+        f.walletCredentialActionFactory = { kind, _, owned ->
+            assertEquals(4, kind)
+            ownedAuthorization = owned
+            object : VaultCredentialAction {
+                override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                override fun prepareFirstFactor(
+                    authenticated: Cipher?,
+                    lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket,
+                ): VaultCredentialAttempt {
+                    lifetime.requireActive(ticket)
+                    f.scheduler.clock = deadline
+                    return object : VaultCredentialAttempt {
+                        override val binding: WalletCredentialBinding? = null
+                        override fun commit(
+                            lifetime: AndroidVaultLifetime,
+                            ticket: AndroidVaultLifetime.Ticket,
+                        ): ByteArray {
+                            commits++
+                            return ByteArray(0)
+                        }
+                        override fun close() { attemptCloses++ }
+                    }
+                }
+                override fun finish(
+                    authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket,
+                ): ByteArray = error("Credential action must use its prepared attempt")
+                override fun close() {
+                    closes++
+                    owned.fill(0)
+                }
+            }
+        }
+
+        assertTrue(f.coordinator.walletAction(
+            4, "Replacement1!".encodeToByteArray(), authorization, deadline = deadline,
+        ) { f.results.add(it) })
+        f.scheduler.drain()
+
+        assertEquals(VaultFailureCode.EXPIRED, f.failure())
+        assertEquals(0, commits)
+        assertEquals(1, closes)
+        assertEquals(1, attemptCloses)
+        assertTrue(checkNotNull(ownedAuthorization).all { it == 0.toByte() })
+        assertTrue(authorization.all { it == 6.toByte() })
+    }
+
+    @Test fun expiredPasscodeChangeDeadlineIsRejectedBeforeCustodyAdmission() {
+        val f = fixture()
+        var prepares = 0
+        f.walletCredentialActionFactory = { _, _, _ ->
+            prepares++
+            error("Expired authorization must not prepare custody")
+        }
+
+        assertFalse(f.coordinator.walletAction(
+            4, "Replacement1!".encodeToByteArray(), ByteArray(32) { 7 },
+        ) { f.results.add(it) })
+        assertEquals(VaultFailureCode.INVALID_INPUT, f.failure())
+        f.results.clear()
+
+        assertFalse(f.coordinator.walletAction(
+            4, "Replacement1!".encodeToByteArray(), ByteArray(32) { 7 },
+            deadline = f.scheduler.now(),
+        ) { f.results.add(it) })
+
+        assertEquals(VaultFailureCode.EXPIRED, f.failure())
+        assertEquals(0, prepares)
+        assertTrue(f.owner.isCurrent)
+    }
+
+    @Test fun rejectedSetupReportsStorageWhenStagedBiometricCleanupIsUnconfirmed() {
+        val f = fixture()
+        val pending = AndroidVaultBiometrics.PendingEnrollment(
+            null, WalletCredentialMethod.PASSWORD,
+            ByteArray(16) { 4 }, ByteArray(12), ByteArray(48),
+            cleanupMaterial = { _, _ -> throw java.io.IOException("injected staged cleanup failure") },
+            blockCustody = { f.storageGate.block() },
+        )
+
+        assertFalse(f.coordinator.createConfirmedDraft(
+            AndroidVaultProfile.STRONGBOX,
+            byteArrayOf(1),
+            ByteArray(32) { 7 },
+            ByteArray(0),
+            f.scheduler.now() + 300_000,
+            f::creationRetry,
+            setupBiometric = pending,
+        ) { f.results.add(it) })
+
+        assertEquals(VaultFailureCode.STORAGE, f.failure())
+        assertTrue(f.storageGate.hasCleanupFault)
+        try { pending.close(); fail("Failed cleanup must remain failed") }
+        catch (failure: VaultFailure) { assertEquals(VaultFailureCode.STORAGE, failure.code) }
+    }
 
 
     @Test fun matchingSpacePassphrasesReachAuthenticationWithExactRawInput() {

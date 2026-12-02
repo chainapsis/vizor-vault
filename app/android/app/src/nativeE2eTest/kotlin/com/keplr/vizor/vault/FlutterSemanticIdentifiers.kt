@@ -15,6 +15,8 @@ internal enum class FlutterControlId(override val value: String) : FlutterContro
     SETUP_CONFIRM_PAPER("vault.setup.confirm_paper"),
     SETUP_BACK_TO_CHECK("vault.setup.back_to_check"),
     SETTINGS_ENTRY("vault.settings.entry"),
+    SETTINGS_LOCK_WALLET("vault.settings.lock_wallet"),
+    SETTINGS_UNLOCK_METHOD("vault.settings.unlock_method"),
     HOME_DISMISS_INTRODUCTION("vault.home.dismiss_introduction"),
     HOME_CONNECTION_WARNING("vault.home.connection_warning"),
     HOME_IGNORE_CONNECTION_WARNING("vault.home.ignore_connection_warning"),

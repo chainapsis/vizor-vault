@@ -181,7 +181,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun runRelaunch(owned: E2EMainActivity) {
         stage = "relaunch cold entry"
-        await { descendants(owned.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
+        await { descendants(owned.window.decorView).any { it is WalletCredentialChoiceOverlay && it.isShown } }
         check(NativeBridge.viewingStatus() != 0)
         enterPIN(owned)
         stage = "relaunch locked home"
@@ -526,6 +526,21 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun enterPIN(owned: E2EMainActivity, setup: Boolean = false) {
+        val window = owned.window.decorView
+        await { descendants(window).any {
+            it.isShown && (it is WalletCredentialChoiceOverlay || it is WalletPasscodeOverlay)
+        } }
+        mainNow {
+            descendants(window).filterIsInstance<WalletCredentialChoiceOverlay>()
+                .singleOrNull { it.isShown }?.let { chooser ->
+                    check(descendants(chooser).single {
+                        it.isShown && it.isClickable &&
+                            it.contentDescription?.toString()?.startsWith("6-digit PIN.") == true
+                    }.performClick())
+                    check(descendants(chooser).filterIsInstance<Button>()
+                        .single { it.isShown && it.text.toString() == "Continue" }.performClick())
+                }
+        }
         for (title in if (setup) listOf("Set a PIN", "Confirm PIN") else listOf<String?>(null)) {
             await { descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>().any { overlay ->
                 overlay.isShown && (title == null || descendants(overlay).filterIsInstance<TextView>().any {
@@ -552,6 +567,16 @@ class CreationModeInstrumentation : Instrumentation() {
             waitForIdleSync()
         }
         await { descendants(owned.window.decorView).none { it is WalletPasscodeOverlay && it.isShown } }
+        var hasBiometricChoice = false
+        if (setup) mainNow {
+            hasBiometricChoice = descendants(window)
+                .filterIsInstance<WalletBiometricSetupOverlay>().any { it.isShown }
+        }
+        if (hasBiometricChoice) mainNow {
+            val choice = descendants(window).filterIsInstance<WalletBiometricSetupOverlay>().single { it.isShown }
+            check(descendants(choice).filterIsInstance<Button>()
+                .single { it.text.toString() == "Not now" }.performClick())
+        }
     }
 
     private fun awaitNativeText(owned: E2EMainActivity, id: Int, expectedText: String) {

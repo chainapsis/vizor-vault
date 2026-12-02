@@ -1130,6 +1130,88 @@ class RecoveryInputPresentationTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun biometricSetupOffersOnlyExplicitUseOrNotNowActions() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        var selected: Boolean? = null
+        val overlay = WalletBiometricSetupOverlay(activity, WalletCredentialMethod.PIN) { selected = it }
+        try {
+            overlay.present(root)
+            settle(root)
+            val progress = descendants(overlay).filterIsInstance<NativeSetupProgress>().single()
+            assertEquals("Step 2 of 3: Lock", progress.contentDescription)
+            assertEquals(1f, progress.fraction, 0.001f)
+            assertFalse(descendants(overlay).any { it.contentDescription == "Back" })
+            val actions = descendants(overlay).filterIsInstance<Button>().map { it.text.toString() }
+            assertEquals(listOf("Use ${AndroidVaultBiometrics.displayName(activity)}", "Not now"), actions)
+            descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "Not now" }
+                .performClick()
+            assertEquals(false, selected)
+            assertNull(overlay.parent)
+        } finally {
+            overlay.close()
+            controller.pause().stop().destroy()
+            check(fonts.delete())
+        }
+    }
+
+    @Test fun biometricSetupConsumesBackUntilTheWholeSetupIsCancelled() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+        var sessions = 0
+        var choices = 0
+        var terminal: Result<Unit>? = null
+        val recovery = AndroidRecoveryOverlay(
+            activity,
+            {
+                sessions++
+                AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime,
+                    AndroidRecoverySession.Mode.CREATE)
+            },
+            AndroidVaultProfile.entries.first(),
+            coordinator,
+            null,
+            true,
+            AndroidRecoverySession.Mode.CREATE,
+        ) { terminal = it }
+        val choice = WalletBiometricSetupOverlay(activity, WalletCredentialMethod.PIN) { choices++ }
+        try {
+            choice.present(root)
+            org.robolectric.util.ReflectionHelpers.setField(recovery, "biometricChoice", choice)
+
+            assertTrue(recovery.handleBack())
+            assertSame(root, choice.parent)
+            assertEquals(0, choices)
+            assertEquals(0, sessions)
+
+            recovery.close()
+            assertNull(choice.parent)
+            assertEquals(0, choices)
+            assertEquals(0, sessions)
+            assertEquals(VaultFailureCode.CANCELLED,
+                (terminal?.exceptionOrNull() as? VaultFailure)?.code)
+        } finally {
+            recovery.close()
+            choice.close()
+            controller.pause().stop().destroy()
+            check(fonts.delete())
+        }
+    }
+
     @Test fun creationHasNoInputTimerAndKeepsSecurityWarningsWithOwnedWakeGrant() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE)
 
@@ -1636,7 +1718,8 @@ class RecoveryInputPresentationTest {
     private fun repositoryFontAssets(): File = File.createTempFile("vault-recovery-test-fonts-", ".apk").apply {
         ZipOutputStream(outputStream()).use { zip ->
             for (name in listOf("Geist-Regular.ttf", "Geist-Medium.ttf", "Geist-SemiBold.ttf",
-                "GeistMono-Regular.ttf", "YoungSerif-Medium.ttf")) {
+                "GeistMono-Regular.ttf", "YoungSerif-Medium.ttf",
+                "material-symbols/MaterialSymbolsRounded.ttf")) {
                 zip.putNextEntry(ZipEntry("assets/flutter_assets/assets/fonts/$name"))
                 File("../../assets/fonts/$name").inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()

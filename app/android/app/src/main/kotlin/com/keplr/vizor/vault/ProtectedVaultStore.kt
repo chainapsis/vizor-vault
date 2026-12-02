@@ -21,6 +21,36 @@ internal interface VaultSelectedRead : VaultProtectedRead {
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket,
     ): ByteArray
+
+    fun prepareWithCredential(
+        credential: ByteArray,
+        lifetime: AndroidVaultLifetime,
+        ticket: AndroidVaultLifetime.Ticket,
+    ): VaultCredentialAttempt {
+        val result = finishWithPasscode(credential, lifetime, ticket)
+        return object : VaultCredentialAttempt {
+            override val binding: WalletCredentialBinding? = null
+            override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket) = result
+            override fun close() = result.fill(0)
+        }
+    }
+}
+
+/** A credential action whose Rust mutation remains prepared until its optional second factor. */
+internal interface VaultCredentialAction : VaultProtectedRead {
+    fun prepareFirstFactor(
+        authenticated: Cipher?,
+        lifetime: AndroidVaultLifetime,
+        ticket: AndroidVaultLifetime.Ticket,
+    ): VaultCredentialAttempt
+}
+
+internal interface VaultCredentialAttempt : AutoCloseable {
+    val binding: WalletCredentialBinding?
+    fun commit(
+        lifetime: AndroidVaultLifetime,
+        ticket: AndroidVaultLifetime.Ticket,
+    ): ByteArray
 }
 
 internal interface VaultProtectedCreation : AutoCloseable {
@@ -28,6 +58,9 @@ internal interface VaultProtectedCreation : AutoCloseable {
     val commitsViewing: Boolean
     val durableMutation: Boolean get() = false
     val retryableFailure: Boolean get() = false
+    fun attachSetupBiometric(enrollment: AndroidVaultBiometrics.PendingEnrollment): Unit {
+        throw VaultFailure(VaultFailureCode.NATIVE)
+    }
     fun authorizeSetupPIN(
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket,
