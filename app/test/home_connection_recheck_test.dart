@@ -6,6 +6,8 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
+import 'package:vizor_vault/features/home/screens/home_content.dart';
+import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/connection_state_fake.dart';
@@ -126,6 +128,15 @@ void main() {
               );
             }
             expect(find.byType(BottomSheet), findsOneWidget);
+            expect(find.byType(HomeContent), findsOneWidget);
+            expect(find.byType(HomeStatusContent), findsNothing);
+            expect(
+              tester
+                  .getRect(vaultControl(VaultSemanticIds.settingsEntry))
+                  .center
+                  .dx,
+              greaterThan(viewport.size.width * .8),
+            );
             expect(
               find.text('Some connection settings could not be checked.'),
               findsOneWidget,
