@@ -733,11 +733,13 @@ scale cap of 1.5; their body copy retains the system scaler.
 ### Blocking results and recovery guidance
 
 The four designed refusals (other vault, verified network mismatch, unsupported
-version and disabled one-time address verification) use ResultScaffold: source hero24 below the bar, independent
-centered title30/36 and lead20/26 medium detail with20pt between, then plain green
-18/24 semibold assurance with26pt shield and36pt clearance above actions. Measure
-full-scaled words; scale only artwork into remaining room, or stack and scroll
-all body content. Update uses logo176 and wordsDrop50. Optional navigation context
+version and disabled one-time address verification) use ResultScaffold: the hero
+stands 28 pt above a centered title30/36 and lead20/26 medium detail with20pt
+between, and the hero and words are centered together in the room above the foot,
+at least 24 pt below the bar; then plain green 18/24 semibold assurance with26pt
+shield and36pt clearance above actions. Measure full-scaled words; scale only
+artwork into remaining room, or stack and scroll all body content. Update uses
+logo176. Optional navigation context
 stays in the bar. Only a confirmed pre-approval refusal receives Nothing was signed.
 A signed/uncertain response, storage fault or phrase failure never inherits it.
 

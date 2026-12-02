@@ -180,7 +180,6 @@ class RequestRefusalPage extends StatelessWidget {
       hero: action == RefusalAction.update
           ? const VaultLogoMetal(size: 176)
           : ResultBadge(tone: presentation.tone),
-      wordsDrop: action == RefusalAction.update ? 50 : 0,
       title: presentation.title,
       detail: detail ?? '',
       assurance: ScreenCopy.nothingWasSigned,
