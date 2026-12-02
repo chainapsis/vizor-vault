@@ -618,6 +618,56 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testSetupBiometricChoiceDisablesBackUntilANormalPhase() throws {
+    var terminalResults = 0
+    var uses = 0
+    var skips = 0
+    let controller = IOSWalletPINViewController(purpose: .set) { _ in
+      terminalResults += 1
+    }
+    controller.loadViewIfNeeded()
+    let back = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }
+      .first { $0.accessibilityIdentifier == "native.wallet.pin.back" })
+    XCTAssertFalse(back.isHidden)
+    XCTAssertTrue(back.isEnabled)
+    XCTAssertTrue(back.isAccessibilityElement)
+
+    controller.presentSetupBiometricChoice(use: { uses += 1 }, notNow: { skips += 1 })
+
+    XCTAssertTrue(back.isHidden)
+    XCTAssertFalse(back.isEnabled)
+    XCTAssertFalse(back.isAccessibilityElement)
+    XCTAssertTrue(controller.isModalInPresentation)
+    XCTAssertEqual(controller.modalPresentationStyle, .overFullScreen)
+    XCTAssertFalse(descendants(controller.view).flatMap { $0.gestureRecognizers ?? [] }
+      .contains { $0 is UIScreenEdgePanGestureRecognizer })
+    controller.testRequestBack()
+    back.sendActions(for: .touchUpInside)
+    XCTAssertEqual(terminalResults, 0)
+    let use = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }
+      .first { $0.accessibilityIdentifier == "native.wallet.setup.biometrics.use" })
+    let notNow = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }
+      .first { $0.accessibilityIdentifier == "native.wallet.setup.biometrics.not_now" })
+    use.sendActions(for: .touchUpInside)
+    XCTAssertEqual(uses, 1)
+    XCTAssertEqual(skips, 0)
+
+    controller.showSetupBiometricFailure()
+    XCTAssertTrue(back.isHidden)
+    XCTAssertFalse(back.isEnabled)
+    controller.testRequestBack()
+    XCTAssertEqual(terminalResults, 0)
+    notNow.sendActions(for: .touchUpInside)
+    XCTAssertEqual(skips, 1)
+
+    controller.replace(
+      purpose: .set, feedback: .none, completion: { _ in }, reduceMotion: true)
+    XCTAssertFalse(back.isHidden)
+    XCTAssertTrue(back.isEnabled)
+    XCTAssertTrue(back.isAccessibilityElement)
+    controller.finishPresentation()
+  }
+
   func testPasswordSetupEntrySubmitsBoundedCredentialAndRejectsPaste() throws {
     onMain {
       var submitted: IOSWalletPIN?

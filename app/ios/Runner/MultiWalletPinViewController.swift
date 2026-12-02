@@ -315,6 +315,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     setupBiometricPresentation.systemImageName
   }
   var testBiometricBadgeImage: UIImage? { biometricBadge.image }
+  func testRequestBack() { requestBack() }
   var testConfirmationMismatchSignaled: (() -> Void)?
   var testShieldVisible: Bool { !shield.isHidden }
   #endif
@@ -1289,11 +1290,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   }
   private func requestBack() {
     precondition(Thread.isMainThread)
-    guard !closed, acceptingInput, back.isEnabled else { return }
-    if presentingSetupBiometrics {
-      finish(.failure(.cancelled))
-      return
-    }
+    guard !closed, acceptingInput, !presentingSetupBiometrics, back.isEnabled else { return }
     if isSetupMethodFlow, purpose == .set, methodChosen {
       pin.erase()
       pin = IOSWalletPIN(method: credentialMethod)
@@ -1514,6 +1511,9 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     precondition(Thread.isMainThread)
     acceptingInput = true
     presentingSetupBiometrics = true
+    back.isHidden = true
+    back.isEnabled = false
+    back.isAccessibilityElement = false
     biometricUseAction = use
     biometricSkipAction = notNow
     passwordField.text = nil
