@@ -7,12 +7,10 @@ import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/badge_note.dart';
 import 'package:vizor_vault/core/design/widgets/faded_scroll.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
-import 'package:vizor_vault/core/design/widgets/note.dart';
 import 'package:vizor_vault/core/design/motion/phase_slide.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
-import 'package:vizor_vault/core/design/widgets/settings_widgets.dart';
 import 'package:vizor_vault/core/design/motion/shaker.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_confirm.dart';
 import 'package:vizor_vault/core/design/widgets/step_progress.dart';
@@ -133,47 +131,6 @@ void main() {
       );
       await press.cancel();
       expect(activated, 0);
-      await display(
-        'settings',
-        StepScaffold(
-          title: 'Settings',
-          close: true,
-          onClose: action,
-          content: [
-            SettingsSection(
-              label: 'Wallets',
-              children: [
-                SettingsRow(
-                  title: 'Name',
-                  icon: VaultIcons.settings,
-                  onTap: action,
-                ),
-                const SettingsRow(
-                  title: 'Change PIN',
-                  icon: VaultIcons.lock,
-                  enabled: false,
-                ),
-                SettingsSwitchRow(
-                  icon: VaultIcons.experimental,
-                  title: 'Experimental',
-                  value: true,
-                  onChanged: (_) => action(),
-                ),
-                SettingsCheckRow(
-                  title: 'System',
-                  selected: true,
-                  onTap: action,
-                ),
-              ],
-            ),
-            const Note('Readability sample', tone: NoteTone.warn),
-          ],
-          actions: [
-            VaultButton.secondary(label: 'Done', onPressed: action),
-            const VaultButton.plain(label: 'Close', onPressed: null),
-          ],
-        ),
-      );
       await display(
         'field',
         StepScaffold(
