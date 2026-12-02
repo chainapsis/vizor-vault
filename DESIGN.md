@@ -666,6 +666,10 @@ use a brighter graphite surface without a shadow. The amber roles have
 separate painted fill, legible ink and soft background values. On an amber
 fill, use dark ink in both appearances. Use the darker crimson ink role for
 small text, and reserve the accent for symbols.
+A warning on a page or sheet is the dashed BadgeNote with the warning mark on
+its top edge, not a filled amber card. Only a warning laid over the live camera
+image keeps the filled amber banner, because a dashed outline disappears into
+the picture.
 
 Young Serif Medium is used for brand moments and figures. Use lining numerals
 for monetary values. Task headings and labels use the platform system face.

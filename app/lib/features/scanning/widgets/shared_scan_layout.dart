@@ -25,7 +25,7 @@ import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/widgets/vault_components.dart'
-    show VaultCautionCard;
+    show VaultCautionBanner;
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
@@ -809,7 +809,7 @@ class SharedScanViewport extends StatelessWidget {
                 right: 24,
                 child: fullScreen
                     ? _ViewfinderConnectionNote(style: warningStyle)
-                    : const VaultCautionCard(
+                    : const VaultCautionBanner(
                         key: ValueKey('scan-connection-warning'),
                         text: ScreenCopy.offlineWarningIgnored,
                       ),

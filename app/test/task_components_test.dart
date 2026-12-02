@@ -5,7 +5,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/badge_note.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
+import 'package:vizor_vault/core/design/widgets/warn_mark.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     show CloseButtonRound;
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
@@ -486,7 +488,8 @@ void main() {
           home: const Scaffold(
             body: Column(
               children: [
-                VaultCautionCard(text: 'Keep this offline.'),
+                VaultCautionBanner(text: 'Keep this offline.'),
+                VaultCautionCard(text: 'Read this warning.'),
                 VaultRequestFactRow(label: 'Account', value: 'Account 0'),
               ],
             ),
@@ -497,7 +500,7 @@ void main() {
       final decoration =
           tester
                   .widget<DecoratedBox>(
-                    find.byKey(const ValueKey('vault-caution-card')),
+                    find.byKey(const ValueKey('vault-caution-banner')),
                   )
                   .decoration
               as BoxDecoration;
@@ -506,7 +509,7 @@ void main() {
         dark ? const Color(0xFF3A2E12) : const Color(0xFFFBF1D6),
       );
       expect(decoration.borderRadius, BorderRadius.circular(16));
-      final cautionCard = find.byKey(const ValueKey('vault-caution-card'));
+      final cautionCard = find.byKey(const ValueKey('vault-caution-banner'));
       expect(
         tester
             .widget<Padding>(
@@ -516,7 +519,10 @@ void main() {
         const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       );
       final cautionIcon = tester.widget<VaultIcon>(
-        findVaultIcon(VaultGlyph.warning),
+        find.descendant(
+          of: cautionCard,
+          matching: findVaultIcon(VaultGlyph.warning),
+        ),
       );
       expect(cautionIcon.size, 20);
       expect(
@@ -530,6 +536,16 @@ void main() {
       expect(
         caution.style!.color,
         dark ? const Color(0xFFEFC66E) : const Color(0xFF845B15),
+      );
+      // A page warning is the dashed note with the warning mark on its edge.
+      final pageCaution = find.byKey(const ValueKey('vault-caution-card'));
+      expect(
+        find.descendant(of: pageCaution, matching: find.byType(BadgeNote)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: pageCaution, matching: find.byType(WarnMark)),
+        findsOneWidget,
       );
       final labelFinder = find.text('Account');
       final valueFinder = find.text('Account\u00a00');

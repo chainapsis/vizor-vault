@@ -12,7 +12,9 @@ import 'vault_sheet.dart';
 import '../motion/vault_motion.dart';
 import '../../../features/signing/review/review_presentation.dart';
 import '../accessibility/vault_identified_semantics.dart';
+import 'badge_note.dart';
 import 'vault_icon.dart';
+import 'warn_mark.dart';
 import 'step_scaffold.dart' show CloseButtonRound;
 
 AppBar vaultAppBar(
@@ -402,8 +404,40 @@ enum VaultNoticeTone { info, caution, verified }
 
 /// The filled caution treatment shared by the approved recovery, connection,
 /// and public-recipient surfaces.
+/// A warning on a page or sheet: the dashed note with its mark on the top
+/// edge ([BadgeNote]), as every warning in the design is drawn.
 class VaultCautionCard extends StatelessWidget {
   const VaultCautionCard({
+    super.key,
+    required this.text,
+    this.icon = VaultGlyph.warning,
+  });
+
+  final String text;
+  final VaultGlyph icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Semantics(
+      container: true,
+      child: KeyedSubtree(
+        key: const ValueKey('vault-caution-card'),
+        child: BadgeNote(
+          text: text,
+          mark: icon == VaultGlyph.warning
+              ? const WarnMark(size: 24)
+              : VaultIcon(icon, size: 24, color: c.warnInk),
+        ),
+      ),
+    );
+  }
+}
+
+/// A filled warning that must stay legible over a live camera image, where
+/// a dashed outline would disappear into the picture.
+class VaultCautionBanner extends StatelessWidget {
+  const VaultCautionBanner({
     super.key,
     required this.text,
     this.icon = VaultGlyph.warning,
@@ -421,7 +455,7 @@ class VaultCautionCard extends StatelessWidget {
     return Semantics(
       container: true,
       child: DecoratedBox(
-        key: const ValueKey('vault-caution-card'),
+        key: const ValueKey('vault-caution-banner'),
         decoration: BoxDecoration(
           color: dark
               ? AppColors.cautionSurfaceDark
