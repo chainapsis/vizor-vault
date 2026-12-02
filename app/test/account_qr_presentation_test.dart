@@ -24,6 +24,8 @@ import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_presentation_surface.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
+import 'package:vizor_vault/core/design/widgets/badge_note.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -203,6 +205,19 @@ void main() {
       await _pump(tester);
 
       expect(rig.app.hasTimedAccountDisplay, timed);
+      if (timed) {
+        final card = tester
+            .widgetList<DecoratedBox>(
+              find.descendant(
+                of: find.byKey(const ValueKey('account-share-metadata')),
+                matching: find.byType(DecoratedBox),
+              ),
+            )
+            .map((box) => box.decoration)
+            .whereType<ShapeDecoration>()
+            .first;
+        expect(card.shadows, hasLength(4));
+      }
       final heading = tester.getRect(find.text(ScreenCopy.vaultQrCode));
       final initialPlate = tester.getRect(
         find.byKey(const ValueKey('qr-plate-square')),
@@ -316,6 +331,19 @@ void main() {
         expect(rig.account.reveals, hasLength(1));
         expect(rig.app.accountMessage, isNotNull);
         final failure = find.text(AppCopy.message(rig.app.accountMessage!));
+        final note = tester.widget<BadgeNote>(
+          find.ancestor(of: failure, matching: find.byType(BadgeNote)),
+        );
+        expect(note.icon, VaultIcons.warnLine);
+        expect(note.mark, isNull);
+        expect(note.balanceText, isFalse);
+        final disclosure = tester.widget<BadgeNote>(
+          find.ancestor(
+            of: find.text(_connectWarning),
+            matching: find.byType(BadgeNote),
+          ),
+        );
+        expect(disclosure.balanceText, isFalse);
         expect(failure.hitTestable(), findsOneWidget);
         expect(
           tester.getRect(failure).bottom,

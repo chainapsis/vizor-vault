@@ -321,6 +321,7 @@ abstract final class ScreenCopy {
   static const closeAddressCheck = 'Close address check';
   static const addressCheckConfirms = 'What this check confirms';
   static const checkingAddress = 'Checking address…';
+  static const verifyingReceiveAddress = 'Checking this address…';
   static const addressCheckUnavailable = 'Address check unavailable';
   static const scanAddressAgain = 'Return home and scan the address again.';
   static const scanReceiveAddressInVizor =
