@@ -343,6 +343,13 @@ Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
 
+Keep the existing presentation for backup-confirmation, invalid-checksum,
+commit and return-to-draft states. Recovery views with design evidence use
+fixed logical tracking; native text defaults retain tracking that scales with
+the text, including credential and extra-word views outside this recovery
+composition. Quiz feedback and the entered-word review sheet have their own
+design and keep their recovery presentation.
+
 ## Do's and Don'ts
 
 ### Setup and Home
@@ -353,6 +360,8 @@ cleanup run independently of animation.
   viewing and sending on the second phone, keeping keys and signing on this
   phone, and the QR-only exchange. The additional-vault introduction instead
   shows the avatar strip, capacity of five and unique-credential guidance.
+  Welcome with an interruption notice or an explicit Back action keeps its
+  existing responsive artwork, text and action layout.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading
@@ -360,6 +369,9 @@ cleanup run independently of animation.
   after a result that needs attention. Observed connections and the phone
   passcode check are advisory here. Confirmed key protection enables
   native setup.
+  A missing protection profile keeps the existing immediate unconfirmed
+  result, checks and disabled continuation, without the staged readiness
+  animation used for the designed results.
 - Confirm the PIN or password and make the biometric choice before creating
   or entering words. After verified backup or validated restore entry, commit
   the vault in the native flow. After word 24, **Continue** on the entry screen.

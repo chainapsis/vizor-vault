@@ -128,9 +128,21 @@ final class IOSRecoveryViewController: UIViewController {
   private var scrollTop: NSLayoutConstraint!
   private var columnBottom: NSLayoutConstraint!
   private var columnTop: NSLayoutConstraint!
+  private var columnLeading: NSLayoutConstraint!
+  private var columnTrailing: NSLayoutConstraint!
+  private var columnWidth: NSLayoutConstraint!
   private var backupStatusPresentation = false
   private var scrollBottom: NSLayoutConstraint!
   private var restoreError: String?
+  private var usesNativeResultLayout: Bool {
+    guard let session else { return false }
+    switch session.phase {
+    case .backupConfirmed: return !quizBusy
+    case .committing: return true
+    case .entering: return restoreError != nil
+    default: return false
+    }
+  }
   private var primary: UIButton?
   private var primaryBottom: NSLayoutConstraint?
   private var primaryLeading: NSLayoutConstraint?
@@ -207,16 +219,19 @@ final class IOSRecoveryViewController: UIViewController {
     scroll.addSubview(column)
     columnTop = column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16)
     columnBottom = column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -32)
+    columnLeading = column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24)
+    columnTrailing = column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24)
+    columnWidth = column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
       scroll.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
       scrollTop,
       scrollBottom,
-      column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
-      column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
+      columnLeading,
+      columnTrailing,
       columnTop,
       columnBottom,
-      column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+      columnWidth,
     ])
     shield.backgroundColor = IOSRecoveryStyle.ground
     shield.translatesAutoresizingMaskIntoConstraints = false
@@ -381,6 +396,10 @@ final class IOSRecoveryViewController: UIViewController {
   private func render(postFocus: Bool = true) throws {
     clearColumn()
     guard let session else { return }
+    let side: CGFloat = usesNativeResultLayout ? 16 : 24
+    columnLeading.constant = side
+    columnTrailing.constant = -side
+    columnWidth.constant = -2 * side
     let focusTarget: UIView?
     switch session.phase {
     case .revealing:
@@ -465,6 +484,7 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func updatePrimaryBottom() {
+    if usesNativeResultLayout { primaryBottom?.constant = -16; return }
     let resting = max(16 - view.safeAreaInsets.bottom, 0)
     let keyboard = keyboardTopInView.map { max(0, view.safeAreaLayoutGuide.layoutFrame.maxY - $0) + 16 }
     primaryBottom?.constant = -(keyboard ?? resting)
@@ -884,14 +904,14 @@ final class IOSRecoveryViewController: UIViewController {
     let message = restoreError ?? IOSNativeCopy.allWordsEntered
     status.text = message
     status.textAlignment = .center
-    status.textColor = restoreError == nil ? IOSRecoveryStyle.body : IOSRecoveryStyle.recoveryDanger
+    status.textColor = restoreError == nil ? IOSRecoveryStyle.body : IOSRecoveryStyle.error
     column.addArrangedSubview(status)
     UIAccessibility.post(notification: .announcement, argument: message)
     return message
   }
 
   private func renderCompletedRestore(_ session: IOSRecoverySession) {
-    column.addArrangedSubview(IOSRecoveryWordView(session, 23))
+    column.addArrangedSubview(IOSRecoveryWordView(session, 23, alignsNumberToWord: usesNativeResultLayout))
     restoreProgress?.update(fraction: 1, detail: addCompletedRestoreStatus())
     let action = restoreError == nil ? IOSNativeCopy.recoveryContinue : IOSNativeCopy.restartRestore
     let proceed = addPinnedPrimary(action) {
@@ -1305,12 +1325,14 @@ final class IOSRecoveryViewController: UIViewController {
                                  backupPresentation: Bool = false, backupProgress: CGFloat? = nil) -> UILabel {
     if let backupProgress { _ = addBackupProgressBar(fraction: backupProgress) }
     else { _ = addTaskHeading("") }
-    backupStatusPresentation = backupPresentation
-    if backupPresentation { columnTop.constant = 0; columnBottom.constant = 0 }
-    let status = IOSNativeStatusContent(title: title, body: body, icon: icon, backupPresentation: backupPresentation)
+    let separatesBadgeFromText = backupPresentation && !usesNativeResultLayout
+    backupStatusPresentation = separatesBadgeFromText
+    if separatesBadgeFromText { columnTop.constant = 0; columnBottom.constant = 0 }
+    let status = IOSNativeStatusContent(title: title, body: body, icon: icon,
+      backupPresentation: backupPresentation, separatesBadgeFromText: separatesBadgeFromText)
     centeredStatus = status
     column.addArrangedSubview(status)
-    let height = status.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor, constant: backupPresentation ? 0 : -48)
+    let height = status.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor, constant: separatesBadgeFromText ? 0 : -48)
     height.priority = .defaultHigh; height.isActive = true
     status.titleLabel.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
     return status.titleLabel
@@ -1372,10 +1394,10 @@ final class IOSRecoveryViewController: UIViewController {
     return bar.titleLabel
   }
 
-  private func addPinnedPrimary(_ title: String, minimumHeight: CGFloat = 54, action: @escaping () -> Void) -> UIButton {
+  private func addPinnedPrimary(_ title: String, minimumHeight: CGFloat? = nil, action: @escaping () -> Void) -> UIButton {
     let value = IOSRecoveryButton(title: title, filled: true)
-    value.useTypography(IOSVaultFoundation.headline)
-    value.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight).isActive = true
+    if !usesNativeResultLayout { value.useTypography(IOSVaultFoundation.headline) }
+    value.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight ?? (usesNativeResultLayout ? 56 : 54)).isActive = true
     value.addAction(UIAction { [weak self, weak value] _ in
       guard let self, let value, !self.closed, self.primary === value else { return }
       action()
@@ -1386,13 +1408,15 @@ final class IOSRecoveryViewController: UIViewController {
     primary = value
     scrollBottom.isActive = false
     scrollBottom = scroll.bottomAnchor.constraint(equalTo: value.topAnchor, constant: backupStatusPresentation ? -4 : -16)
-    let bottom = value.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -max(16 - view.safeAreaInsets.bottom, 0))
+    let bottomInset: CGFloat = usesNativeResultLayout ? 16 : max(16 - view.safeAreaInsets.bottom, 0)
+    let bottom = value.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -bottomInset)
     primaryBottom = bottom
-    let leading = value.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24)
+    let side: CGFloat = usesNativeResultLayout ? 16 : 24
+    let leading = value.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: side)
     primaryLeading = leading
     NSLayoutConstraint.activate([
       leading,
-      value.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+      value.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -side),
       bottom, scrollBottom,
     ])
     return value
@@ -1400,9 +1424,11 @@ final class IOSRecoveryViewController: UIViewController {
   private func button(_ title: String, filled: Bool, outlined: Bool = false, minimumHeight: CGFloat? = nil, quizChoice: Bool = false,
                       action: @escaping () -> Void) -> UIButton {
     let button = IOSRecoveryButton(title: title, filled: filled, outlined: outlined, quizChoice: quizChoice)
-    button.useTypography(quizChoice ? IOSVaultFoundation.TypeRole(size: 19, lineHeight: 24, weight: .semibold, tracking: -0.2, tabular: false)
-      : filled ? IOSVaultFoundation.headline : IOSVaultFoundation.word)
-    button.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight ?? (filled ? 54 : outlined ? 50 : 48)).isActive = true
+    if !usesNativeResultLayout {
+      button.useTypography(quizChoice ? IOSVaultFoundation.TypeRole(size: 19, lineHeight: 24, weight: .semibold, tracking: -0.2, tabular: false)
+        : filled ? IOSVaultFoundation.headline : IOSVaultFoundation.word)
+    }
+    button.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight ?? (filled ? (usesNativeResultLayout ? 56 : 54) : outlined ? 50 : 48)).isActive = true
     button.addAction(UIAction { [weak self, weak button] _ in
       guard let self, let button, !self.closed, button.isEnabled, button.isDescendant(of: self.view) else { return }
       action()
@@ -2297,7 +2323,9 @@ final class IOSNativeStatusContent: UIView {
   private let content = UIStackView()
   private let badge = UIView()
   let titleLabel: IOSNativeTitleLabel
-  init(title: String, body: String, icon: IOSVaultIcon = IOSVaultIcon.lock, backupPresentation: Bool = false) {
+  init(title: String, body: String, icon: IOSVaultIcon = IOSVaultIcon.lock,
+       backupPresentation: Bool = false, separatesBadgeFromText: Bool = true) {
+    let separatedBadge = backupPresentation && separatesBadgeFromText
     titleLabel = backupPresentation ? IOSNativeTitleLabel(role: IOSVaultFoundation.title)
       : IOSNativeTitleLabel.statusTitle()
     super.init(frame: .zero)
@@ -2328,21 +2356,22 @@ final class IOSNativeStatusContent: UIView {
       iconView.widthAnchor.constraint(equalToConstant: iconSize),
       iconView.heightAnchor.constraint(equalToConstant: iconSize)])
     titleLabel.text = title; titleLabel.textAlignment = .center
-    titleLabel.usesSourcePublicBalance = backupPresentation
-    let detail = backupPresentation ? IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(size: 20, lineHeight: 26, weight: .medium, tracking: -0.3, tabular: false))
+    titleLabel.usesSourcePublicBalance = separatedBadge
+    let detail = separatedBadge ? IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(size: 20, lineHeight: 26, weight: .medium, tracking: -0.3, tabular: false))
+      : backupPresentation ? IOSNativeTextLabel(role: IOSVaultFoundation.body)
       : IOSNativeTextLabel(size: 16, lineHeight: 22)
     detail.text = body; detail.textAlignment = .center
-    if backupPresentation { detail.balancePublicCopy(body) }
+    if separatedBadge { detail.balancePublicCopy(body) }
     detail.textColor = IOSRecoveryStyle.secondary
-    if !backupPresentation { content.addArrangedSubview(badge) }
+    if !separatedBadge { content.addArrangedSubview(badge) }
     content.addArrangedSubview(titleLabel)
     if backupPresentation {
       // Fitting must use the viewport instead of a width derived from the previous font.
       titleLabel.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
     }
-    content.setCustomSpacing(backupPresentation ? 20 : 10, after: titleLabel); content.addArrangedSubview(detail)
+    content.setCustomSpacing(separatedBadge ? 20 : 10, after: titleLabel); content.addArrangedSubview(detail)
     addSubview(scroll); scroll.addSubview(wrapper); wrapper.addSubview(content)
-    if backupPresentation {
+    if separatedBadge {
       badge.translatesAutoresizingMaskIntoConstraints = false; wrapper.addSubview(badge)
       NSLayoutConstraint.activate([
         badge.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 24),
@@ -2351,7 +2380,7 @@ final class IOSNativeStatusContent: UIView {
       ])
       detail.textColor = IOSRecoveryStyle.heading
     }
-    let centered = content.centerYAnchor.constraint(equalTo: wrapper.centerYAnchor, constant: backupPresentation ? 0 : -20)
+    let centered = content.centerYAnchor.constraint(equalTo: wrapper.centerYAnchor, constant: separatedBadge ? 0 : -20)
     centered.priority = .defaultHigh
     NSLayoutConstraint.activate([
       scroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
@@ -2364,8 +2393,8 @@ final class IOSNativeStatusContent: UIView {
       wrapper.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
       wrapper.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
       wrapper.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor),
-      content.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: backupPresentation ? 0 : 24),
-      content.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: backupPresentation ? 0 : -24),
+      content.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: separatedBadge ? 0 : 24),
+      content.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: separatedBadge ? 0 : -24),
       content.topAnchor.constraint(greaterThanOrEqualTo: wrapper.topAnchor, constant: 24),
       content.bottomAnchor.constraint(lessThanOrEqualTo: wrapper.bottomAnchor, constant: -24), centered,
     ])
@@ -2808,6 +2837,7 @@ class IOSSecretWordCell: UIControl {
   private let readOnlyPhrase: Bool
   private let enteredReview: Bool
   private let restoreCard: Bool
+  private let alignsNumberToWord: Bool
   func setCurrentInput(_ active: Bool) {
     currentInput = active
     layer.borderWidth = inPhraseCard || enteredReview ? 0 : (active ? 2 : 1)
@@ -2815,11 +2845,13 @@ class IOSSecretWordCell: UIControl {
       .resolvedColor(with: traitCollection).cgColor
   }
   init(position: Int, label: String, inPhraseCard: Bool = false,
-       readOnlyPhrase: Bool = false, enteredReview: Bool = false, restoreCard: Bool = false, readWord: @escaping () -> String?) {
+       readOnlyPhrase: Bool = false, enteredReview: Bool = false, restoreCard: Bool = false,
+       alignsNumberToWord: Bool = false, readWord: @escaping () -> String?) {
     self.inPhraseCard = inPhraseCard
     self.readOnlyPhrase = readOnlyPhrase
     self.enteredReview = enteredReview
     self.restoreCard = restoreCard
+    self.alignsNumberToWord = alignsNumberToWord
     self.position = position; self.readWord = readWord
     super.init(frame: .zero)
     backgroundColor = inPhraseCard || enteredReview ? .clear : IOSRecoveryStyle.base
@@ -2906,8 +2938,14 @@ class IOSSecretWordCell: UIControl {
     let ordinalWidth = (ordinal as NSString).size(withAttributes: [.font: numberFont, .kern: numberTracking]).width
     let ordinalX = inPhraseCard ? wordX - 10 - ordinalWidth : sideInset
     let onCard = IOSVaultFoundation.color(light: IOSVaultFoundation.Light.onDarkCard, dark: IOSVaultFoundation.Dark.onDarkCard)
-    ordinal.draw(at: CGPoint(x: ordinalX, y: max(8, (bounds.height - numberFont.lineHeight) / 2)),
-      withAttributes: [.font: numberFont, .kern: numberTracking, .foregroundColor: enteredReview && currentInput ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.accent, dark: IOSVaultFoundation.Dark.accentInk) : inPhraseCard ? onCard.withAlphaComponent(0.6) : enteredReview ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.inkTertiary, dark: IOSVaultFoundation.Dark.inkTertiary) : IOSRecoveryStyle.secondary])
+    if alignsNumberToWord {
+      String(format: "%02d", position + 1).draw(
+        at: CGPoint(x: sideInset, y: top + wordFont.ascender - numberFont.ascender),
+        withAttributes: [.font: numberFont, .foregroundColor: IOSRecoveryStyle.secondary])
+    } else {
+      ordinal.draw(at: CGPoint(x: ordinalX, y: max(8, (bounds.height - numberFont.lineHeight) / 2)),
+        withAttributes: [.font: numberFont, .kern: numberTracking, .foregroundColor: enteredReview && currentInput ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.accent, dark: IOSVaultFoundation.Dark.accentInk) : inPhraseCard ? onCard.withAlphaComponent(0.6) : enteredReview ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.inkTertiary, dark: IOSVaultFoundation.Dark.inkTertiary) : IOSRecoveryStyle.secondary])
+    }
     if readOnlyPhrase || enteredReview, let graphics = UIGraphicsGetCurrentContext() {
       let onCard = readOnlyPhrase ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.onDarkCard, dark: IOSVaultFoundation.Dark.onDarkCard) : IOSRecoveryStyle.heading
       graphics.saveGState()
@@ -2998,10 +3036,12 @@ final class IOSSecretWordGrid: UIStackView {
 private final class IOSRecoveryWordView: IOSSecretWordCell {
   init(_ session: IOSRecoverySession, _ position: Int,
        passcodeBackDraft: Bool = false, inPhraseCard: Bool = false,
-       readOnlyPhrase: Bool = false, enteredReview: Bool = false, restoreCard: Bool = false) {
+       readOnlyPhrase: Bool = false, enteredReview: Bool = false, restoreCard: Bool = false,
+       alignsNumberToWord: Bool = false) {
     super.init(position: position,
       label: IOSNativeCopy.recoveryWord(position + 1),
-      inPhraseCard: inPhraseCard, readOnlyPhrase: readOnlyPhrase, enteredReview: enteredReview, restoreCard: restoreCard, readWord: {
+      inPhraseCard: inPhraseCard, readOnlyPhrase: readOnlyPhrase, enteredReview: enteredReview, restoreCard: restoreCard,
+      alignsNumberToWord: alignsNumberToWord || passcodeBackDraft, readWord: {
         let index = passcodeBackDraft
           ? try? session.passcodeBackWordIndex(at: position)
           : try? session.wordIndex(at: position)
