@@ -7,6 +7,7 @@ import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
+import 'dashed_outline.dart';
 import 'warn_mark.dart';
 import 'balanced_text.dart';
 import '../motion/swap.dart';
@@ -76,7 +77,9 @@ class GroupCard extends StatelessWidget {
   }
 }
 
-enum CheckState { ok, warn, pending, idle }
+/// [manual] marks a setting this phone cannot read: the person checks it
+/// themselves, so it is never drawn as ok or warn.
+enum CheckState { ok, warn, pending, idle, manual }
 
 /// Round status glyph: a check, an alert, or a spinner while checking.
 class StatusGlyph extends StatelessWidget {
@@ -118,6 +121,31 @@ class StatusGlyph extends StatelessWidget {
             value: VaultMotion.reduced(context) ? 0.25 : null,
             strokeWidth: 2,
             color: c.inkTertiary,
+          ),
+        ),
+      ),
+      CheckState.manual => CustomPaint(
+        key: const ValueKey('manual'),
+        painter: DashedOutlinePainter(
+          color: c.inkTertiary,
+          radius: size / 2,
+          dash: 3,
+          gap: 2.5,
+          strokeWidth: 1.5,
+        ),
+        child: SizedBox.square(
+          dimension: size,
+          child: Center(
+            child: Text(
+              '?',
+              textScaler: TextScaler.noScaling,
+              style: TextStyle(
+                fontSize: size * 0.58,
+                height: 1,
+                fontWeight: FontWeight.w700,
+                color: c.inkSecondary,
+              ),
+            ),
           ),
         ),
       ),

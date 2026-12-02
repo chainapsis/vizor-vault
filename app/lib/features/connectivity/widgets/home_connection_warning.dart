@@ -194,6 +194,8 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                   ? state == ConnectionSetting.on
                   : state == ConnectionSetting.off)
             ? CheckState.ok
+            : state == ConnectionSetting.unknown
+            ? CheckState.manual
             : CheckState.idle,
         value: switch (state) {
           ConnectionSetting.on => ShellCopy.on,
@@ -207,7 +209,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
               observation.networkStatus == NetworkConnectionStatus.unknown)
             const StatusRow(
               label: ScreenCopy.networkConnection,
-              state: CheckState.idle,
+              state: CheckState.manual,
               value: ShellCopy.checkManually,
             ),
           radio(

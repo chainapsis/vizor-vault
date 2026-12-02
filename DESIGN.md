@@ -217,6 +217,9 @@ radius and a 3-point stroke.
   between rows. Settings rows are at least 60 points tall. Separate the
   label, value and trailing navigation or status control. Use an ink check
   for the selected network and a filled check for a ticked confirmation.
+  A setting this phone cannot read uses the manual status glyph, a dashed
+  inkTertiary ring with a secondary-ink question mark, never the ok or warning
+  glyph.
   Expose selection and disabled state to assistive technology. Keep a
   visible focus ring for enabled keyboard-operated controls. Press over the
   shared 120 ms ease-out. On a pressed Settings removal row use the existing
