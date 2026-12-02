@@ -67,6 +67,10 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
         : controller.homeWalletName;
     final blocked = controller.homeConnectionBlocked;
     final message = controller.accountMessage;
+    final done = VaultButton(
+      label: ScreenCopy.done,
+      onPressed: controller.closeAccountReveal,
+    );
 
     return Semantics(
       identifier: VaultSemanticIds.screenReceiveAddress,
@@ -193,6 +197,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
               label: ScreenCopy.showMyAddress,
               onPressed: controller.revealAccount,
             ),
+          if (display == null) done,
           VaultButton.plain(
             label: ScreenCopy.checkAnAddress,
             icon: const VaultIcon(VaultGlyph.qrScan, size: 18),
@@ -201,10 +206,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
                 ? null
                 : controller.checkFromReceiveAddress,
           ),
-          VaultButton(
-            label: ScreenCopy.done,
-            onPressed: controller.closeAccountReveal,
-          ),
+          if (display != null) done,
         ],
       ),
     );

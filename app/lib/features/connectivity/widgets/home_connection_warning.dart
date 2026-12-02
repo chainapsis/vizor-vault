@@ -427,6 +427,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     final observation = widget.connections.observation;
     final android = observation.support == ConnectionSupport.observed;
     final active = observation.homeBlockingCauses;
+    final incomplete = active.isEmpty ? observation.warning : null;
     String setting(ConnectionSetting value) => switch (value) {
       ConnectionSetting.on => ShellCopy.on,
       ConnectionSetting.off => ShellCopy.off,
@@ -490,6 +491,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           if (active.contains(ConnectionWarningCause.locationServicesOn))
             const Text(ScreenCopy.locationSettingsAdvice),
         ],
+        if (incomplete != null) Text(incomplete),
         if (widget.connections.settingsFailure case final failure?)
           Text(controllerMessageText(failure)),
         VaultButton(
@@ -522,7 +524,19 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     setState(() => _checking = true);
     await widget.connections.refresh();
     if (!mounted) return;
-    final offline = widget.connections.observation.homeBlockingCauses.isEmpty;
+    final observation = widget.connections.observation;
+    final offline =
+        widget.connections.settingsFailure == null &&
+        switch (observation.support) {
+          ConnectionSupport.observed =>
+            observation.wifi == ConnectionSetting.off &&
+                observation.bluetooth == ConnectionSetting.off &&
+                observation.locationServices == ConnectionSetting.off,
+          ConnectionSupport.iosPath =>
+            observation.networkStatus == NetworkConnectionStatus.notDetected &&
+                observation.locationServices == ConnectionSetting.off,
+          ConnectionSupport.staticOnly => false,
+        };
     final currentUi =
         widget.connections.settingsFailure != null ||
         homeConnectionWarningNeedsCurrentUi(widget.connections.observation);

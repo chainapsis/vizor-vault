@@ -1304,8 +1304,7 @@ class _HomeScreenState extends State<HomeScreen> {
             controller.homeAccessUnavailable ||
             (controller.busy && !scannerOwnsForeground) ||
             attention != null ||
-            _attentionShowing ||
-            (_connectionWarning?.usesCurrentUi ?? false);
+            _attentionShowing;
         if (!currentUi) _hasDesignHome = true;
         _homePaint = Stack(
           fit: StackFit.expand,

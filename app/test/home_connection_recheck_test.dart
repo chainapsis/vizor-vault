@@ -1,0 +1,188 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
+import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
+import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
+import 'package:vizor_vault/features/home/screens/home_content.dart';
+import 'package:vizor_vault/features/home/screens/home_status_content.dart';
+
+import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/connection_state_fake.dart';
+import 'support/custody_fakes.dart';
+import 'support/design_capture.dart';
+import 'support/vault_semantic_finders.dart';
+
+class _RecheckService extends ConnectionFake {
+  bool failed = false;
+
+  @override
+  Future<ConnectionObservation> read() async {
+    if (failed) throw StateError('synthetic unavailable read');
+    return super.read();
+  }
+
+  @override
+  Stream<ConnectionObservation> watchPath(int generation) =>
+      Stream.value(failed ? ConnectionObservation.unknown(support) : result);
+}
+
+void main() {
+  setUpAll(loadCaptureFonts);
+
+  for (final ios in [false, true]) {
+    for (final partial in [false, true]) {
+      for (final viewport in captureViewports) {
+        final platform = ios ? 'iOS' : 'Android';
+        testWidgets(
+          '$platform ${partial ? 'partial' : 'failed'} recheck stays manual until observed clear ${viewport.name}',
+          (tester) async {
+            configureCaptureViewport(tester, viewport, safeArea: true);
+            final service = _RecheckService()
+              ..support = ios
+                  ? ConnectionSupport.iosPath
+                  : ConnectionSupport.observed
+              ..result = ios
+                  ? const ConnectionObservation.networkPath(
+                      NetworkConnectionStatus.detected,
+                      {ConnectionInterface.wifi},
+                      ConnectionSetting.off,
+                    )
+                  : const ConnectionObservation(
+                      support: ConnectionSupport.observed,
+                      airplaneMode: ConnectionSetting.on,
+                      wifi: ConnectionSetting.on,
+                      bluetooth: ConnectionSetting.off,
+                      locationServices: ConnectionSetting.off,
+                      usbDebugging: UsbDebuggingSetting.unknown,
+                    );
+            final active = service.result;
+            final connections = ConnectionStateController(service)
+              ..onLifecycle(AppLifecycleState.resumed);
+            final native = CustodyObservationNative();
+            final rig = RetirementRig(native: native, connections: connections);
+            addTearDown(() async {
+              await rig.dispose();
+              connections.dispose();
+            });
+            await rig.app.refreshInventory();
+            await connections.refresh();
+            final boundary = GlobalKey();
+            await tester.pumpWidget(
+              RepaintBoundary(
+                key: boundary,
+                child: MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: buildAppTheme(viewport.brightness),
+                  home: ProductShell(
+                    controller: rig.app,
+                    connectionState: connections,
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            if (find.byType(BottomSheet).evaluate().isEmpty) {
+              await tester.tap(
+                vaultControl(VaultSemanticIds.homeConnectionWarning),
+              );
+              await tester.pumpAndSettle();
+            }
+            expect(find.byType(BottomSheet), findsOneWidget);
+            final probes = native.probeCalls;
+            service.failed = !partial;
+            if (partial) {
+              service.result = ios
+                  ? const ConnectionObservation.networkPath(
+                      NetworkConnectionStatus.notDetected,
+                      {},
+                      ConnectionSetting.unknown,
+                    )
+                  : const ConnectionObservation(
+                      support: ConnectionSupport.observed,
+                      airplaneMode: ConnectionSetting.on,
+                      wifi: ConnectionSetting.unknown,
+                      bluetooth: ConnectionSetting.off,
+                      locationServices: ConnectionSetting.off,
+                      usbDebugging: UsbDebuggingSetting.unknown,
+                    );
+            }
+            await tester.ensureVisible(find.text('Check again'));
+            await tester.tap(find.text('Check again'));
+            await tester.pumpAndSettle();
+            if (!partial && viewport.textScale == 1) {
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario: 'home-recheck-unavailable-${platform.toLowerCase()}',
+                viewport: viewport,
+                primaryControls: const ['Check again', 'Close'],
+                evidence: {
+                  'sheetVisible': find.byType(BottomSheet).evaluate().length,
+                  'blockingCauses': connections.observation.homeBlockingCauses
+                      .map((cause) => cause.name)
+                      .toList(),
+                },
+              );
+            }
+            expect(find.byType(BottomSheet), findsOneWidget);
+            expect(find.byType(HomeContent), findsOneWidget);
+            expect(find.byType(HomeStatusContent), findsNothing);
+            expect(
+              tester
+                  .getRect(vaultControl(VaultSemanticIds.settingsEntry))
+                  .center
+                  .dx,
+              greaterThan(viewport.size.width * .8),
+            );
+            expect(
+              find.text('Some connection settings could not be checked.'),
+              findsOneWidget,
+            );
+            expect(find.text('Check manually'), findsWidgets);
+            expect(
+              tester
+                  .widget<ConnectionSignalPanel>(
+                    find.byType(ConnectionSignalPanel),
+                  )
+                  .signal,
+              ConnectionSignal.manual,
+            );
+            expect(connections.observation.homeBlockingCauses, isEmpty);
+            expect(rig.app.homeConnectionBlocked, isFalse);
+            expect(rig.app.ignoredOfflineRisk, isFalse);
+            expect(find.text('Ignore and proceed'), findsNothing);
+            expect(native.probeCalls, probes);
+
+            service
+              ..failed = false
+              ..result = active;
+            await tester.ensureVisible(find.text('Check again'));
+            await tester.tap(find.text('Check again'));
+            await tester.pumpAndSettle();
+            expect(find.byType(BottomSheet), findsOneWidget);
+            expect(rig.app.homeConnectionBlocked, isTrue);
+            expect(rig.app.ignoredOfflineRisk, isFalse);
+
+            service.result = ios
+                ? const ConnectionObservation.networkPath(
+                    NetworkConnectionStatus.notDetected,
+                    {},
+                    ConnectionSetting.off,
+                  )
+                : quietConnections;
+            await tester.ensureVisible(find.text('Check again'));
+            await tester.tap(find.text('Check again'));
+            await tester.pumpAndSettle();
+            expect(find.byType(BottomSheet), findsNothing);
+            expect(rig.app.homeConnectionBlocked, isFalse);
+            expect(rig.app.ignoredOfflineRisk, isFalse);
+            expect(native.probeCalls, probes);
+          },
+        );
+      }
+    }
+  }
+}

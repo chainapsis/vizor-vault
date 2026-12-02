@@ -1352,6 +1352,11 @@ void main() {
         if (board == 'R2') {
           // The canonical review: the title sits in the bar, the figure
           // stands alone and the kind is a fact among the others.
+          final approval = tester.widget<SlideToApprove>(
+            find.byType(SlideToApprove),
+          );
+          expect(approval.foundationAppearance, isTrue);
+          expect(approval.currentReviewAppearance, isFalse);
           expect(
             find.descendant(
               of: find.byType(AppBar),
