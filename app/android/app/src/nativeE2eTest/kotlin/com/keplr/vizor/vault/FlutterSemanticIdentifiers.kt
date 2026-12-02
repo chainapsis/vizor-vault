@@ -19,6 +19,7 @@ internal enum class FlutterControlId(override val value: String) : FlutterContro
     SETTINGS_NAME_INPUT("vault.settings.name.input"),
     SETTINGS_LOCK_WALLET("vault.settings.lock_wallet"),
     SETTINGS_UNLOCK_METHOD("vault.settings.unlock_method"),
+    SETTINGS_SECURITY_LOG("vault.settings.security_log"),
     HOME_DISMISS_INTRODUCTION("vault.home.dismiss_introduction"),
     HOME_WALLET_NAME("vault.home.wallet_name"),
     HOME_CONNECTION_WARNING("vault.home.connection_warning"),

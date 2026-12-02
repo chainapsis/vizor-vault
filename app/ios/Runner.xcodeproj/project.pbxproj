@@ -13,6 +13,7 @@
 		7D4D57414C00000100000001 /* MultiWallet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000001 /* MultiWallet.swift */; };
 		7D4D57414C00000100000002 /* MultiWalletPinViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000002 /* MultiWalletPinViewController.swift */; };
 		7D42494F4D00000100000001 /* VaultBiometrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D42494F4D00000200000001 /* VaultBiometrics.swift */; };
+		7D5345434C00000100000001 /* WalletSecurityLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345434C00000200000001 /* WalletSecurityLog.swift */; };
 		7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000003 /* MultiWalletTests.swift */; };
 		7D5345414C00000100000092 /* QrAutoClosePreferenceTransactionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */; };
 		D2C0A1100000000100000001 /* NativeCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C0A1100000000200000001 /* NativeCopy.swift */; };
@@ -122,6 +123,7 @@
 		7D4D57414C00000200000001 /* MultiWallet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWallet.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000002 /* MultiWalletPinViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWalletPinViewController.swift; sourceTree = "<group>"; };
 		7D42494F4D00000200000001 /* VaultBiometrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultBiometrics.swift; sourceTree = "<group>"; };
+		7D5345434C00000200000001 /* WalletSecurityLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletSecurityLog.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000003 /* MultiWalletTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWalletTests.swift; sourceTree = "<group>"; };
 		7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QrAutoClosePreferenceTransactionTests.swift; sourceTree = "<group>"; };
 		D2C0A1100000000200000001 /* NativeCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCopy.swift; sourceTree = "<group>"; };
@@ -336,6 +338,7 @@
 				7D4D57414C00000200000001 /* MultiWallet.swift */,
 				7D4D57414C00000200000002 /* MultiWalletPinViewController.swift */,
 				7D42494F4D00000200000001 /* VaultBiometrics.swift */,
+				7D5345434C00000200000001 /* WalletSecurityLog.swift */,
 				7D5345414C00000200000003 /* VaultStore.swift */,
 				7D5345414C00000200000043 /* SharedSpendCoordinator.swift */,
 				7D5345414C00000200000025 /* VaultExpectation.swift */,
@@ -647,6 +650,7 @@
 				7D4D57414C00000100000001 /* MultiWallet.swift in Sources */,
 				7D4D57414C00000100000002 /* MultiWalletPinViewController.swift in Sources */,
 				7D42494F4D00000100000001 /* VaultBiometrics.swift in Sources */,
+				7D5345434C00000100000001 /* WalletSecurityLog.swift in Sources */,
 				7D5345414C00000100000003 /* VaultStore.swift in Sources */,
 				7D5345414C00000100000043 /* SharedSpendCoordinator.swift in Sources */,
 				7D5345414C00000100000025 /* VaultExpectation.swift in Sources */,

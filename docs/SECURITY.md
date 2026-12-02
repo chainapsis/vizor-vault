@@ -484,6 +484,88 @@ cleanup barriers or the evidence required to report a wallet removed.
 
 UFVKs, addresses, memos, PCZT/QR payloads, signatures, and correlatable request/review hashes are private wallet data even when they contain no spending secret. Do not include them in production logs, exception messages, diagnostics, analytics, remote crash reports, or OS state-restoration archives. Keep transient request data within the bounded session; any persistent account/vault metadata needs an explicit purpose, protection, and deletion rule. Debug fixtures and diagnostic artifacts contain synthetic accounts only.
 
+### Local security activity
+
+The Settings Security log stores at most 20 events per vault, newest insertion
+first. Every entry is only a fixed kind and an int64 UTC epoch-millisecond time
+from the native device clock. Kinds cover creation, restoration, completed
+signing, detected network/radio signals, an ignored online warning and confirmed
+settings changes. There are no amounts, addresses, request bytes, transaction or
+review identifiers, vault names, output counts or credential values. Device
+clock changes do not reorder insertions. This best-effort activity view is not a
+complete, append-only, rollback-resistant or tamper-proof audit trail.
+
+Native code owns one sidecar per 16-byte vault identity; the filename is a
+domain-separated SHA-256 of that identity. Credential method and reusable slot
+position are not file keys. Signing times reveal activity to a forensic reader,
+so OS sandbox protection alone is insufficient: names and avatars already live
+inside credential-encrypted slots, and the activity log is encrypted too.
+
+Rust seals each complete log using ChaCha20-Poly1305, a fresh OS-random 96-bit
+nonce, and authenticated store/vault identity. The fixed 211-byte envelope
+contains only a format byte, nonce and ciphertext/tag; its padded 182-byte
+plaintext hides the event count as well as kinds and times. A separate SHA-256
+domain derives its 256-bit key from the already-authenticated slot entropy, a
+purpose-separated OS-root context, and fixed-length store/vault identities. A
+copied phrase alone or the OS root alone cannot open it, matching the two-layer
+root/credential boundary protecting names and avatars. The root context is
+operation-local and zeroizing; it never crosses the ABI or survives the document
+owner. For the log, the native selected-wallet zeroizing owner retains only
+this derived key, never another entropy or credential copy. It is
+available only after the ordinary vault credential unlock, survives name/avatar
+and credential changes, and is erased with that selection on Lock. No key crosses
+the native ABI or reaches Flutter, and log work never performs a root/seed read
+or spends an authentication grant. The bounded native seal/open commands require
+the exact selection session and vault ID and reject hidden/transition states.
+This adds no custody document field, migration or QR format.
+Secret-bearing SHA-256 uses the already-locked `sha2 0.11.1` with state/buffer
+zeroization, separately from public `sha2 0.10.9` digests. The existing
+`poly1305 0.9.1` MAC also enables its state-erasing feature. These native-only
+direct edges add no crate version and do not change QR hash algorithms.
+
+Android stores the ciphertext under `noBackupFilesDir/security-log-v1` with
+0700/0600 permissions, outside both backup and device-transfer file sets. iOS
+uses Application Support with `NSFileProtectionComplete`, 0700/0600 permissions,
+and exclusion from backup; it verifies these attributes on reads and after every
+atomic replacement. Those are the same file protection and backup boundaries as
+the custody document, in addition to credential-gated application encryption.
+The isolated Simulator E2E adapter substitutes only the unobservable
+NSFileProtection attribute assertion, as its custody-file lane does; actual
+files, encryption, permissions and backup exclusion are still checked. Simulator
+results do not establish physical Data Protection. File existence, mtime and
+update frequency remain visible to filesystem examination. A compromised OS
+while the vault is unlocked, deletion or replay of an older valid ciphertext is
+outside this best-effort activity view's protection; it is not a security audit
+log or an authorization input.
+
+Native read admission and final delivery require the exact still-open selection
+session, current foreground and base context. Queue workers use a bounded
+Rust-native base-selection check, never a main-thread UI coordinator or a
+synchronous dispatch to the main queue. Final channel delivery rechecks the
+platform foreground and custody state on the main queue. Reads are rechecked around file
+access. Hidden vaults have no log: their events and their opened/closed transitions
+are never persisted, and the base log is unavailable while hidden. Flutter sends
+only a closed radio/ignored kind and its captured session; critical-action events
+come from native successful results. No arbitrary text, timestamp or vault ID is
+accepted from Flutter. Existing Home/pre-scan connection observations are consumed
+without another radio query; unknown/unobservable radio states are never inferred.
+
+A bounded serial utility queue writes atomically outside signing work. Failed,
+full-queue or stale writes do not alter or wait for signing, setup or settings
+outcomes. Corrupt/unreadable logs fail as unavailable rather than an empty list.
+After removal authentication succeeds, native cleanup fences queued writes and
+deletes that vault's final and temporary log files before changing the custody
+document. This prevents a process interruption from orphaning the removed
+vault's log. A failed removal may therefore lose its earlier best-effort events;
+it cannot lose vault material through the logger. Only the existing exact
+unchanged-document cancellation proof can release the transient fence; a commit
+or uncertain cleanup retains it. Log cleanup failure cannot publish successful
+removal. Logs have no export, transport or diagnostics integration. Android uses
+its no-backup directory; iOS requests backup exclusion each time it saves and
+verifies that flag, which is OS backup guidance rather than a guarantee about
+all backups/restores. Removal makes no forensic-erasure claim against a
+compromised OS or storage hardware.
+
 Voting context openings, padding and blinding follow the same private-wallet-data
 rule. Directly owned context fields, partial decode owners, parser scratch,
 canonical encoding/digest buffers and retained request payloads have scoped

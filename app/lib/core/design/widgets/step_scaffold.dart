@@ -26,6 +26,7 @@ class StepScaffold extends StatelessWidget {
     this.progress,
     this.eyebrow,
     this.title,
+    this.navigationTitle,
     this.titleMaxWidth,
     this.titleStyle,
     this.headingGap = 28,
@@ -48,6 +49,9 @@ class StepScaffold extends StatelessWidget {
   final StepPosition? progress;
   final String? eyebrow;
   final String? title;
+
+  /// A compact destination title beside Back, independent of a setup heading.
+  final String? navigationTitle;
   final double? titleMaxWidth;
   final TextStyle? titleStyle;
   final double headingGap;
@@ -176,6 +180,7 @@ class StepScaffold extends StatelessWidget {
               _TopBar(
                 showBack: showBack,
                 progress: progress,
+                title: navigationTitle,
                 close: close,
                 closeIdentifier: closeIdentifier,
                 onAction: back,
@@ -309,6 +314,7 @@ class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.showBack,
     required this.progress,
+    this.title,
     this.close = false,
     this.closeIdentifier,
     this.onAction,
@@ -317,6 +323,7 @@ class _TopBar extends StatelessWidget {
 
   final bool showBack;
   final StepPosition? progress;
+  final String? title;
   final bool close;
   final String? closeIdentifier;
   final VoidCallback? onAction;
@@ -347,9 +354,20 @@ class _TopBar extends StatelessWidget {
             ),
             Expanded(
               child: Center(
-                child: progress == null
+                child: progress != null
+                    ? StepProgress(position: progress!)
+                    : title == null
                     ? null
-                    : StepProgress(position: progress!),
+                    : Semantics(
+                        header: true,
+                        child: Text(
+                          title!,
+                          textAlign: TextAlign.center,
+                          style: context.type.headline.copyWith(
+                            color: context.colors.ink,
+                          ),
+                        ),
+                      ),
               ),
             ),
             const SizedBox(width: 48),

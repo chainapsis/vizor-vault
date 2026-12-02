@@ -378,6 +378,18 @@ cleanup run independently of animation.
   Both open native authorization for the exact selected vault. After a
   confirmed biometric enrollment change, explain that the extra check was
   turned off and can be enabled again in Settings.
+- **Security log** follows **Unlock method** in Security and shows the selected
+  vault's event count. Its page uses the compact, centred 17-point headline
+  beside Back in the shared scaffold's navigation bar, without a duplicate
+  display heading. Its page uses a newest-first timeline: 32-point symbol
+  circles, 18-point symbols, a 14-point text gap and 22 points between entries.
+  Warning events use the warning fill and its on-fill ink; other events use the
+  primary fill and ink. Join circles with a two-point hairline, ending at the
+  oldest entry. Keep the local-only note above the timeline, event time below
+  each title and the 20-event retention footer below it. An empty log shows
+  **No events yet.** A failed read offers the existing retry label, not an empty
+  state. The row and page are unavailable in a hidden vault. Removal erases the
+  removed vault's log, so no removed-vault or hidden-vault event is displayed.
 - Keep the offline check's heading and signal above its check cards.
   On iOS, separate **Vault checked** and **You check**. On Android, use
   **This phone now**. Keep the offline update guide under About, with

@@ -1,3 +1,7 @@
+import '../../../core/wallet/wallet_selection_controller.dart';
+import '../native/security_log_client.dart';
+import 'security_log_screen.dart';
+
 // Layout adapted from Nikita's lib/features/settings/settings_screen.dart and
 // settings_widgets.dart. Values and actions come from Vault's selected wallet.
 import 'dart:async';
@@ -51,6 +55,76 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _pushing = false;
   ({int epoch, Object token})? _unlockRead;
   ({int epoch, VaultUnlockSettings? value})? _unlockSettings;
+
+  List<SecurityLogEvent>? _securityEvents;
+  ({int epoch, String session})? _securityBinding;
+  bool _securityReading = false;
+
+  Future<void> _loadSecurityLog() async {
+    final session = controller.securityLogSession;
+    if (session == null) {
+      _securityBinding = null;
+      _securityEvents = null;
+      return;
+    }
+    final binding = (
+      epoch: controller.walletPresentationEpoch,
+      session: session,
+    );
+    if (_securityReading) {
+      if (_securityBinding != binding) {
+        _securityBinding = binding;
+        _securityEvents = null;
+      }
+      return;
+    }
+    _securityBinding = binding;
+    _securityReading = true;
+    try {
+      final events = await controller.securityLog.read(session);
+      if (mounted &&
+          _securityBinding == binding &&
+          controller.securityLogSession == session &&
+          controller.walletPresentationEpoch == binding.epoch) {
+        setState(() => _securityEvents = events);
+      }
+    } catch (_) {
+      if (mounted && _securityBinding == binding) {
+        setState(() => _securityEvents = null);
+      }
+    } finally {
+      _securityReading = false;
+      if (mounted && _securityBinding != null && _securityBinding != binding) {
+        unawaited(_loadSecurityLog());
+      }
+    }
+  }
+
+  Future<void> _openSecurityLog() async {
+    if (!controller.canManageWalletSecurity) return;
+    final epoch = controller.walletPresentationEpoch;
+    try {
+      final session = await WalletSelectionController.capture();
+      if (!mounted ||
+          epoch != controller.walletPresentationEpoch ||
+          !controller.canManageWalletSecurity) {
+        return;
+      }
+      await _push(
+        SecurityLogScreen(
+          controller: controller,
+          session: session,
+          epoch: epoch,
+          client: controller.securityLog,
+        ),
+      );
+      if (mounted) unawaited(_loadSecurityLog());
+    } catch (_) {
+      if (mounted && epoch == controller.walletPresentationEpoch) {
+        setState(() => _securityEvents = null);
+      }
+    }
+  }
 
   VaultUnlockSettings? get _currentUnlockSettings =>
       _unlockSettings?.epoch == controller.walletPresentationEpoch
@@ -115,6 +189,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _loadUnlockSettingsWhenAvailable() {
+    unawaited(_loadSecurityLog());
     if (!controller.canManageWalletSecurity) {
       _unlockRead = null;
       return;
@@ -298,6 +373,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? () => unawaited(_openUnlockMethod())
                       : null,
                 ),
+                if (!controller.hasPassphraseWallet)
+                  _Row(
+                    icon: VaultIcons.history,
+                    title: 'Security log',
+                    value:
+                        _securityBinding?.session ==
+                                controller.securityLogSession &&
+                            _securityBinding?.epoch ==
+                                controller.walletPresentationEpoch &&
+                            _securityEvents != null
+                        ? '${_securityEvents!.length} ${_securityEvents!.length == 1 ? 'event' : 'events'}'
+                        : null,
+                    identifier: VaultSemanticIds.settingsSecurityLog,
+                    onPressed: controller.canManageWalletSecurity
+                        ? () => unawaited(_openSecurityLog())
+                        : null,
+                  ),
                 _Row(
                   icon: VaultIcons.airplane,
                   title: 'Offline check',

@@ -1823,6 +1823,75 @@ mod tests {
         begun.context
     }
 
+    #[test]
+    fn hidden_signing_and_settings_cannot_encrypt_base_activity() {
+        use vault_core::multi_wallet::*;
+        let _serial = crate::global_c_abi_test_guard();
+        reset_for_test();
+        let payload = payload();
+        crate::install_viewing_for_test(&payload);
+        let root = RootRecord::generate().unwrap();
+        let mut document = VaultDocument::empty(&root).unwrap();
+        let now = Clock {
+            boot: [1; 16],
+            milliseconds: 0,
+        };
+        let mut budget = AttemptBudget::fresh(root.store_id(), now);
+        let reserve = budget.begin(AttemptKind::Duplicate, now, &root).unwrap();
+        let readback = reserve.checkpoint().to_vec();
+        let mut attempt = budget.acknowledge_reserved(reserve, &readback).unwrap();
+        let mut words = [0; 24];
+        words[23] = 102;
+        let plain = WalletPlaintext::from_material(
+            VaultDraft::restore(&words)
+                .unwrap()
+                .complete_restore()
+                .unwrap(),
+            "public fixture",
+            1,
+        )
+        .unwrap();
+        let selected = document
+            .add_opened(
+                &Passcode::from_digits(b"123456").unwrap(),
+                plain,
+                &mut attempt,
+            )
+            .unwrap()
+            .into_parts()
+            .0;
+        budget.complete(attempt, now).unwrap();
+        let id = selected.selection().wallet_id();
+        healthy_lock().unwrap().wallet = Some(Arc::new(selected));
+        let session = wallet_selection::session().unwrap();
+        let base = wallet_selection::activity_cipher(&session, &id, &[1, 0], true).unwrap();
+        assert!(wallet_selection::activity_is_current(&session, &id).is_ok());
+        open_hidden(&payload, b"public extra word", b"public extra word");
+        assert!(wallet_selection::activity_is_current(&session, &id).is_err());
+        for kind in [3, 9] {
+            // Completed signing and settings remain base-log ineligible.
+            let event = [1, 1, kind, 0, 0, 0, 0, 0, 0, 0, 1];
+            assert!(wallet_selection::activity_cipher(&session, &id, &event, true).is_err());
+        }
+        assert!(wallet_selection::activity_cipher(&session, &id, &base, false).is_err());
+        let close = vault_passphrase_context_close_begin();
+        assert_eq!(close.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_passphrase_context_close_commit(close.close),
+            VaultNativeStatus::Ok
+        );
+        assert_eq!(
+            wallet_selection::activity_cipher(&session, &id, &base, false)
+                .unwrap()
+                .as_slice(),
+            &[1, 0]
+        );
+        assert!(wallet_selection::activity_cipher(&session, &[0; 16], &[1, 0], true).is_err());
+        wallet_selection::lock();
+        assert!(wallet_selection::activity_cipher(&session, &id, &[1, 0], true).is_err());
+        reset_for_test();
+    }
+
     // Observe selection under the mutex without constructing an admitted snapshot.
     fn assert_pending_base_selection(base: &ViewingSnapshot) -> u64 {
         assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));

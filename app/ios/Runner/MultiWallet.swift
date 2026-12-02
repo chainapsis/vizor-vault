@@ -1334,6 +1334,7 @@ final class IOSMultiWalletStore {
     guard let document = observed.snapshot.document else { throw IOSVaultFailure.custodyMissing }
     var pendingToken = Data()
     var releaseExpectedDocument: Data?
+    var securityLogRetirement: Data?
     do {
       return try roots.withFreshRoot { root in
       guard current() else { throw IOSVaultFailure.cancelled }
@@ -1394,6 +1395,12 @@ final class IOSMultiWalletStore {
          authenticatedIdentity == nil {
         throw IOSVaultFailure.storage
       }
+      if kind == .delete, prepared.document != reservedSnapshot.document,
+         let identity = authenticatedIdentity {
+        guard current() else { throw IOSVaultFailure.cancelled }
+        securityLogRetirement = identity.walletID
+        try IOSWalletSecurityLog.shared.retire(walletID: identity.walletID)
+      }
       let committed = try files.commit(
         commitSnapshot, document: prepared.document, counter: prepared.counter,
         current: operationCurrent)
@@ -1426,7 +1433,10 @@ final class IOSMultiWalletStore {
     } catch {
       try releaseNonRecoveryPending(
         after: error, token: pendingToken,
-        expectedUnchangedDocument: releaseExpectedDocument)
+        expectedUnchangedDocument: releaseExpectedDocument,
+        onExactUnchanged: {
+          if let walletID = securityLogRetirement { IOSWalletSecurityLog.shared.releaseRetirement(walletID: walletID) }
+        })
     }
   }
 
@@ -1817,11 +1827,13 @@ final class IOSMultiWalletStore {
   private func releaseNonRecoveryPending(
     after failure: Error,
     token: Data,
-    expectedUnchangedDocument: Data?
+    expectedUnchangedDocument: Data?,
+    onExactUnchanged: (() -> Void)? = nil
   ) throws -> Never {
     guard !token.isEmpty else { throw failure }
     do {
       try releasePending(token, expectedUnchangedDocument: expectedUnchangedDocument)
+      if expectedUnchangedDocument != nil { onExactUnchanged?() }
     } catch {
       // Once the exact unchanged-document proof is unavailable, cancellation
       // cannot establish which custody document is durable. Invalidate the

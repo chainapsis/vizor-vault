@@ -40,6 +40,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private var requestedFixtureNetwork: String? = null
     private var realKeystoreProbe = false
+    private var securityLogTheme: AppAppearance.Theme? = null
     private var walkthroughCase: String? = null
     private var walkthroughRun = ""
     private lateinit var walkthroughDirectory: java.io.File
@@ -135,6 +136,10 @@ class RecoveryInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
+        if (lane == "security-log") {
+            securityLogTheme = checkNotNull(AppAppearance.Theme.parse(arguments.getString("appearance")))
+            check(securityLogTheme != AppAppearance.Theme.SYSTEM)
+        }
         if (lane == "vault-unlock-capture") {
             unlockCaptureTheme = checkNotNull(AppAppearance.Theme.parse(arguments.getString("appearance")))
             check(unlockCaptureTheme != AppAppearance.Theme.SYSTEM)
@@ -338,6 +343,11 @@ class RecoveryInstrumentation : Instrumentation() {
             return
         }
         try {
+            securityLogTheme?.let { theme ->
+                runSecurityLogCapture(theme, report)
+                finish(Activity.RESULT_OK, report)
+                return
+            }
             unlockCaptureTheme?.let { theme ->
                 runVaultUnlockCapture(theme, unlockCaptureCreating, unlockCapturePIN, report)
                 finish(Activity.RESULT_OK, report)
@@ -3814,6 +3824,48 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("earlyReturnBeforeSigning", true)
             .toString())
         finish(Activity.RESULT_OK, report)
+    }
+
+    private fun runSecurityLogCapture(theme: AppAppearance.Theme, report: Bundle) {
+        check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
+        AppAppearance.write(targetContext, theme)
+        val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("vaultMultiWalletStoreMode", true)
+            .putExtra("vaultPublicRecoveryFixture", true)
+            .putExtra("vaultE2ERootNamespace", "security-log-${java.util.UUID.randomUUID()}")) as E2EMainActivity
+        currentActivity = activity
+        waitForIdleSync()
+        awaitFlutterScreen(FlutterScreenId.WELCOME)
+        launchFlutterRestoration(activity)
+        enterAndRestore(activity)
+        awaitFlutterScreen(FlutterScreenId.HOME)
+        check(activity.walkthroughGeneratedCreates() == 0)
+        val commands = activity.multiWalletCommandSnapshot()
+        check(commands.indexOf("duplicate-check-6") >= 0 &&
+            commands.indexOf("draft-14") > commands.indexOf("duplicate-check-6") &&
+            commands.lastIndexOf("ack-4") > commands.indexOf("draft-14"))
+        clickFlutter(FlutterControlId.SETTINGS_ENTRY)
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        revealFlutter("Security log")
+        fun captureLogScreen(name: String) {
+            // Only restored public fixture metadata is visible; production never clears FLAG_SECURE.
+            val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
+            val hadProtection = mainValue { activity.window.attributes.flags and secure != 0 }
+            mainNow { activity.window.clearFlags(secure) }
+            try {
+                waitForIdleSync(); Thread.sleep(200)
+                val bitmap = checkNotNull(uiAutomation.takeScreenshot())
+                val file = activity.filesDir.resolve("$name-android-${theme.wire}.png")
+                try { file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
+                finally { bitmap.recycle() }
+                report.putString(name, file.absolutePath)
+            } finally { if (hadProtection) mainNow { activity.window.addFlags(secure) } }
+        }
+        captureLogScreen("settings")
+        clickFlutter(FlutterControlId.SETTINGS_SECURITY_LOG)
+        awaitFlutter("Vault restored")
+        awaitFlutter("Local events only. No amounts or addresses stored.")
+        captureLogScreen("security-log")
     }
 
     private fun runVaultUnlockCapture(

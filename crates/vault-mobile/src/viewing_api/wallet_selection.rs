@@ -599,6 +599,51 @@ pub(crate) fn presentation() -> Result<Zeroizing<[u8; 154]>, MultiWalletError> {
     bytes[146..].copy_from_slice(&owner.wallet_epoch.to_le_bytes());
     Ok(bytes)
 }
+/// Check base selection under OWNER without consulting a platform UI coordinator.
+fn activity_wallet<'a>(
+    owner: &'a ViewingOwner,
+    expected: &[u8],
+    wallet_id: &[u8],
+) -> Result<&'a SelectedWallet, MultiWalletError> {
+    if expected != owner.wallet_epoch.to_le_bytes()
+        || selection_mutation_pending(owner)
+        || owner.active_hidden.is_some()
+    {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    let wallet = owner
+        .wallet
+        .as_ref()
+        .ok_or(MultiWalletError::StaleSelection)?;
+    if wallet_id != wallet.selection().wallet_id() {
+        return Err(MultiWalletError::StaleSelection);
+    }
+    Ok(wallet)
+}
+pub(crate) fn activity_is_current(
+    expected: &[u8],
+    wallet_id: &[u8],
+) -> Result<(), MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    activity_wallet(&owner, expected, wallet_id)?;
+    Ok(())
+}
+/// Keep this short bounded operation under OWNER so Lock erases its key before returning.
+pub(crate) fn activity_cipher(
+    expected: &[u8],
+    wallet_id: &[u8],
+    bytes: &[u8],
+    seal: bool,
+) -> Result<Zeroizing<Vec<u8>>, MultiWalletError> {
+    let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
+    let wallet = activity_wallet(&owner, expected, wallet_id)?;
+    if seal {
+        wallet.seal_activity(bytes)
+    } else {
+        wallet.open_activity(bytes)
+    }
+}
+
 pub(crate) fn credential_identity() -> Result<[u8; 17], MultiWalletError> {
     let owner = healthy_lock().map_err(|_| MultiWalletError::StaleSelection)?;
     if selection_mutation_pending(&owner) {
