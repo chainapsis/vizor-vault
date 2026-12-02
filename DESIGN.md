@@ -673,7 +673,8 @@ and a 32-point circular Close at the directional end, inside a 48-point hit
 target. Headers use 32-point top and 16-point side padding, with 16 points
 between the title and body and 24 points below the body. The title wraps at full
 system text scale and grows the fixed header while reserving space for Close.
-It stays visible while the body scrolls. Content keeps clear
+It stays visible while the body scrolls. When a short keyboard viewport cannot
+fit the title and body, they scroll together under the fixed Close. Content keeps clear
 of the bottom safe area, and only the keyboard lifts the sheet. Existing
 dismiss semantics are retained.
 
