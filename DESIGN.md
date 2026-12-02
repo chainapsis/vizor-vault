@@ -244,6 +244,15 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
+  Native-only review types retain their centered figures, flat grouped cards
+  and card-style details entry. Their request chrome uses a 16-point gutter
+  and 68-point navigation slots. Arbitrary memo data and transparent batch
+  members keep that presentation while preserving full native facts and
+  bound detail routes. Exact values in these reviews keep recognized address
+  prefixes together before grouping the remaining characters in fours.
+  Timed responses, native-only request types and ordinary continuation
+  responses retain the centered body title and existing response instructions;
+  untimed final payments and vote continuations use the canonical QR layout.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
   across density changes. For multipart displays, expose the visible part
   and playback controls. A coarser level is available through **Scan not

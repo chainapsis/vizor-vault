@@ -391,6 +391,13 @@ void main() {
         findsNothing,
       );
       expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byType(CurrentReviewActionAmount),
+        ),
+        findsNothing,
+      );
+      expect(
         find.descendant(of: sheet, matching: find.byType(VerifiedRecipient)),
         findsNothing,
       );
@@ -624,7 +631,8 @@ void main() {
       );
       expect(
         find.byWidgetPredicate(
-          (widget) => widget is ReviewActionAmount && widget.amountZat == 0,
+          (widget) =>
+              widget is CurrentReviewActionAmount && widget.amountZat == 0,
         ),
         findsOneWidget,
       );
@@ -670,7 +678,7 @@ void main() {
         expect(
           find.byWidgetPredicate(
             (widget) =>
-                widget is ReviewActionAmount &&
+                widget is CurrentReviewActionAmount &&
                 widget.amountZat == (zeroValue ? 0 : 10000),
           ),
           findsOneWidget,
@@ -752,7 +760,8 @@ void main() {
       );
       expect(
         find.byWidgetPredicate(
-          (widget) => widget is ReviewActionAmount && widget.amountZat == 0,
+          (widget) =>
+              widget is CurrentReviewActionAmount && widget.amountZat == 0,
         ),
         findsOneWidget,
       );
@@ -1261,7 +1270,8 @@ void main() {
     expect(find.text(ScreenCopy.youSend), findsOneWidget);
     expect(
       find.byWidgetPredicate(
-        (widget) => widget is ReviewActionAmount && widget.amountZat == 0,
+        (widget) =>
+            widget is CurrentReviewActionAmount && widget.amountZat == 0,
       ),
       findsOneWidget,
     );
