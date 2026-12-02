@@ -18,7 +18,7 @@ import 'screen_copy.dart';
 /// turns their typed presentation state into text at the UI boundary.
 abstract final class ModelCopy {
   static const passcodeScreenCaptureActive =
-      "The passcode pad didn't open because screen recording or mirroring is active. Turn it off, then try again.";
+      "The PIN or password screen didn’t open because screen recording or mirroring is active. Turn it off, then try again.";
 
   static String accountAvatarLabel(AccountAvatar avatar) =>
       'Profile ${avatar.id}';

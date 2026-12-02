@@ -345,6 +345,12 @@ internal class WalletPasswordOverlay(
             } catch (error: Exception) { bytes.fill(0); finish(Result.failure(error)) }
             return
         }
+        if (purpose != WalletPasscodePurpose.SET && !validNewPassword(bytes)) {
+            bytes.fill(0)
+            message.text = "Include a letter, number and symbol."
+            refreshSubmit()
+            return
+        }
         eraseInput()
         if (purpose == WalletPasscodePurpose.SET && first == null) {
             if (!validNewPassword(bytes)) {
@@ -482,7 +488,12 @@ internal class WalletPasswordOverlay(
             ruleMixed.setTextColor(if (mixed) style.heading else style.secondary)
             confirmation.background = passwordFieldBackground(mismatch)
             submit.isEnabled = controlsEnabled && longEnough && mixed && matches
-        } else submit.isEnabled = controlsEnabled && validLength(input.text)
+        } else {
+            val bytes = copyPassword(input.text)
+            val valid = bytes?.let(::validNewPassword) == true
+            bytes?.fill(0)
+            submit.isEnabled = controlsEnabled && valid
+        }
     }
 
     private fun eraseInput() { input.text?.clear(); confirmation.text?.clear() }

@@ -12,19 +12,22 @@
 - A discussion, review, or agreed concept does not authorize implementation.
 - All repository documentation, code, symbols, and commit messages use English.
 - Commit messages and code comments, including doc comments, must describe the concrete change, behavior, or rationale. Do not include internal goal or milestone labels.
-- Keep `README.md` limited to the project introduction, layout, build and document links. Put working rules in `AGENTS.md` and product or technical specifications under `docs/`, using the explicit `.gitignore` allowlist. Goals, execution plans, review reports and research notes stay local. Versioned documents must not link to ignored local notes or depend on them for their meaning.
+- Keep versioned documents minimal agent guidance: entry points, authoritative constraints and verification commands. State each rule once and link its owning document. Rust navigation and test placement belong in [crates/AGENTS.md](crates/AGENTS.md). Human-facing documentation comes later; do not scaffold mdBook now.
+- Keep `README.md` to the introduction, layout, build and document links. Working rules belong in `AGENTS.md`; technical contracts use the `docs/` allowlist. Goals, plans, reports and research stay local, and versioned documents must not depend on them.
 
 ## Ownership and delivery
 
 - A change that adds a reusable UI component or settles a visual rule updates `DESIGN.md` in the same change.
 - `develop` is the integration branch. Do in-progress work on a feature branch. Commit, push, publishing, installation, deployment, or actual funds are performed only when the agreed delivery includes them.
+- After publishing a branch for review, do not rebase, amend or force-push it without the owner's explicit request. Catch up by merging `develop` into the feature branch.
+- PR titles use `type(scope): subject` with the work-lane scope. UI PRs include design-reference, before and after captures of each changed screen.
 - Never place real recovery phrases, seeds, spending keys, personal UFVKs, Android production signing keys, iOS distribution private keys, or real-device provisioning assets in this repository or tool output. Fixtures use clearly marked synthetic keys with no real funds.
 - Do not write persistent agent memory unless the user explicitly requests it.
 - Delegate independent review lanes when useful. Keep changes to shared files under one owner. Review findings are input; the primary agent verifies and owns the final result.
 
 ## Signer boundaries
 
-- QR auto-close is one native-authoritative app-wide preference, OFF by default. Preserve captured Untimed/Timed policy across retained responses and dependent continuation; changing Settings affects new exchanges only. Enabling and disabling need no authentication prompt; preserve exact native commit/readback and lifecycle fencing. No seed read is justified for this setting. Preserve finite protected-action and non-QR budgets. Follow [the lifetime contract](docs/QR_TRANSPORT.md#qr-presentation-lifetime).
+- QR auto-close is one native-authoritative app-wide preference, OFF by default; follow [QR presentation lifetime](docs/QR_TRANSPORT.md#qr-presentation-lifetime).
 - Treat the online host and every QR payload as untrusted. Derive the review model from the parsed transaction and verified ownership, never from a host-supplied summary.
 - Show and sign the same immutable request. Validate input ownership, output commitments, change ownership, amount, fee, network, account, and supported transaction policy before approval.
 - Never expose a generic blind-sign/hash-sign escape hatch. An unsupported transaction must fail closed.
@@ -36,23 +39,24 @@
 
 ## Key custody and release
 
-- Build one production `com.keplr.vizor.vault` app without a network build flag. One fixed canonical Mainnet custody record supplies both networks through explicit native ZIP32 derivation. The product stays on Mainnet. Isolated E2E builds can activate Testnet for public fixtures through the exact native derivation intent without OS authentication. Later cached test activations use the verified context. Empty wallets cannot switch. Preserve Mainnet bytes, keys and paths; do not query, adopt or migrate old Testnet namespaces. Network selection/epochs remain native authority and QR bytes never select them. Hidden wallets retain identity across switching and end on actual background/lock. Account QR disclosure uses the selected viewing context after explicit button acknowledgement, without a vault credential, protected read, or OS authentication. Confirmed whole-wallet removal resets empty selection to Mainnet only after exact cleanup; failures remain blocked.
-- Follow the common protection floor and prioritized platform choices in `docs/SECURITY.md`. Android automatically prefers measured StrongBox, otherwise separately measured TEE, with no user profile choice; keep the selected profile and exact persistent-key checks. Software, unverifiable protection and Android 11 or earlier are unsupported. iOS uses device-only WhenUnlocked Keychain without a device-passcode ACL; each root query uses a fresh never-evaluated LAContext with interactionNotAllowed=true solely to prohibit UI; additional Secure Enclave wrapping needs evidence of a concrete benefit. These are design proposals pending device tests, not interchangeable assurances or hardware Zcash signing.
+- Build one production `com.keplr.vizor.vault` app without a network build flag. Testnet exists only in isolated E2E builds; follow [one custody record and derived networks](docs/SECURITY.md#one-custody-record-and-derived-networks).
+- Follow the [platform protection floor](docs/SECURITY.md#platform-design-principle-and-protection-floor) and its current-only root policies. Device credentials and biometrics never release the custody root. Software checks do not establish physical hardware protection.
 - Seed/key material may exist in native memory during authorized signing. Minimize copies and lifetime; zeroize owned buffers. Do not promise perfect deletion against a compromised OS.
 - Keep secrets out of Dart state, logs, exceptions, analytics, crash reports, clipboard, snapshots, fixtures, cloud backups, and device transfer. Validate Android backup exclusions and iOS Keychain/backup/migration behavior separately. Dedicated recovery-word UI must be included in the secret-handling review.
 - Treat UFVKs, addresses, memos, PCZT/QR payloads, signatures, and correlatable session hashes as private wallet data. Do not put them in production logs, diagnostics, uploads, or unneeded persistent state. Account export requires an explicit viewing-key reveal action.
 - Kotlin/native on Android passes secret bytes through JNI/direct native ABI to Rust. Swift/native on iOS uses a direct C ABI. Do not route plaintext seeds through MethodChannel, Dart strings/typed lists, or Dart FRB serialization. Dart receives opaque handles and non-secret review/results only. Both bridges must address the same native request/session owner.
-- Each vault uses a native six-digit PIN or password. Unlock, deletion, credential changes, signing and phrase viewing require the vault's exact credential under the durable shared attempt budget. Signing and phrase viewing additionally require a one-use intent-bound Rust read grant. Optional biometrics run after the first factor on the same native operation, with an enrollment-bound per-vault key or item. Confirmed biometric invalidation retires the second factor so the first factor still works. Require fresh first-factor authorization before re-enrollment. Follow [the security contract](docs/SECURITY.md#wallet-custody-and-authorization).
-- Keep Android custody wrapping keys measured StrongBox/TEE with user authentication disabled. iOS Root64 uses WhenUnlockedThisDeviceOnly without an authentication ACL and with a fresh never-evaluated, noninteractive query-only LAContext. Device credentials and biometrics cannot release the custody root or replace the vault credential. Do not migrate old key policies.
+- Each vault requires its native six-digit PIN or password and any enrolled biometric second factor under the durable shared attempt budget. Signing and phrase viewing also require a one-use intent-bound Rust read grant; follow [custody and authorization](docs/SECURITY.md#wallet-custody-and-authorization).
 - Recover an invalidated or missing custody root from the recovery phrase on an offline signer. Do not suggest reinstalling or deleting the vault as an automatic repair.
-- The release APK must omit network and Bluetooth permissions. Inspect the final merged manifest/binary; source manifests alone are insufficient evidence. iOS has no equivalent general INTERNET permission switch; inspect dependencies, entitlements, binaries, and runtime network behavior separately.
-- App network permissions do not prove device air gap. Device radio state and OS integrity are separate operating assumptions.
-- QR-only applies to product data exchanged between Vizor and the offline signer. Compare verified distribution lanes separately for Android and iOS before fixing one. Never silently reconnect a seed-bearing device. Do not add ADB, a network updater, or package-over-QR without revisiting the distribution contract.
-- Platform artifact authenticity, pinned release identity, dependency verification, reproducible builds, and signing-key operations are distinct controls. Verify Android APK certificates and iOS signing/provisioning identities separately. A valid platform signature alone does not identify the official first install or prove a safe build.
+- Follow [offline app/device](docs/SECURITY.md#offline-app-and-offline-device) and [installation/update](docs/SECURITY.md#platform-installation-and-updates) requirements. Inspect final platform artifacts separately; permissions do not prove air gap. Never silently reconnect a seed-bearing device or add ADB, a network updater or package-over-QR without revisiting the distribution contract.
 
 ## Verification
 
 Rust-specific implementation rules are in [crates/AGENTS.md](crates/AGENTS.md).
+
+When copy, steps or routes change, search the old text and step counts across
+`app/test`, `app/ios/RunnerTests`, `app/ios/RunnerAppUITests`,
+`app/android/app/src/{test,nativeE2eTest,testE2e,e2e}` and `scripts/`.
+Update affected expectations in the same change.
 
 Match validation cost to the boundary changed. Display-only UI, copy, layout and
 design work uses the affected unit/widget/JVM tests plus analysis; it does not
@@ -91,3 +95,4 @@ fresh receipts. A documented command is not evidence of a successful run.
 - Do not report items under "Not a vulnerability" in SECURITY.md unless the
   change makes them worse.
 - Write review comments in English.
+- Answer and resolve every review thread, then request `@codex review` again. Explain false positives with code evidence. A P1 caused by the change blocks merge; route pre-existing findings to their owner before fixing them.

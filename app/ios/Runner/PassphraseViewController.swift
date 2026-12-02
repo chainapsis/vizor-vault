@@ -296,6 +296,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     field.smartDashesType = .no
     field.smartInsertDeleteType = .no
     field.autocapitalizationType = .none
+    if #available(iOS 17.0, *) { field.inlinePredictionType = .no }
     field.clearButtonMode = .never
     field.isAccessibilityElement = true
     field.accessibilityLabel = label
