@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/semantics.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -140,8 +141,20 @@ void main() {
             expect(rowData.hasAction(SemanticsAction.tap), isTrue);
             await t.tap(offline);
             await t.pumpAndSettle();
-            expect(find.text('This phone now'), findsOneWidget);
-            expect(find.text('Network connection'), findsOneWidget);
+            expect(find.text('This phone is not offline'), findsOneWidget);
+            expect(find.text('Network connection'), findsNothing);
+            expect(
+              t
+                  .widgetList<StatusRow>(find.byType(StatusRow))
+                  .map((row) => (row.label, row.value)),
+              [('Airplane mode', 'Off'), ('Wi-Fi', 'On'), ('Bluetooth', 'On')],
+            );
+            expect(
+              t
+                  .widgetList<ConfirmRow>(find.byType(ConfirmRow))
+                  .map((row) => (row.label, row.checked)),
+              [('Turn off Location Services', false)],
+            );
             expect(find.text('Wi-Fi'), findsOneWidget);
             expect(find.text('Open connection settings'), findsNothing);
             await t.tap(find.text('Done'));

@@ -154,16 +154,10 @@ void main() {
         vaultControl(VaultSemanticIds.setupCheckProtection),
       );
       expect(check.properties.enabled, isFalse);
-      for (final mark in [
-        VaultSemanticIds.setupConfirmAirplane,
-        VaultSemanticIds.setupConfirmUpdate,
-        VaultSemanticIds.setupConfirmPaper,
-      ]) {
-        await tap(mark);
-      }
+      await confirmPreparationChecks(tester);
       await tap(VaultSemanticIds.setupCheckProtection);
       expect(find.text('Vizor Vault checks'), findsOneWidget);
-      expect(find.text('You confirmed'), findsOneWidget);
+      expect(find.text('You confirm'), findsOneWidget);
       expect(find.text('Readiness check result'), findsNothing);
       await shot('readiness');
       await tap(VaultSemanticIds.setupCreate);
@@ -264,8 +258,11 @@ void main() {
       expect(find.text('No connection detected'), findsOneWidget);
       expectSignal(ConnectionSignal.manual);
       expect(find.text('Vault checked'), findsOneWidget);
-      expect(find.text('You check'), findsOneWidget);
-      expect(find.text('Check manually'), findsNWidgets(3));
+      expect(find.text('You confirm'), findsOneWidget);
+      expect(find.text('Check manually'), findsNothing);
+      expect(vaultControl('vault.settings.confirm_airplane'), findsOneWidget);
+      expect(vaultControl('vault.settings.confirm_wifi'), findsOneWidget);
+      expect(vaultControl('vault.settings.confirm_bluetooth'), findsOneWidget);
       expect(find.text('This phone is offline'), findsNothing);
       await shot('offline-check');
       connectionService.result = const ConnectionObservation.networkPath(
@@ -276,7 +273,12 @@ void main() {
       expect(find.text('No connection detected'), findsNothing);
       expect(find.text('Check this phone'), findsOneWidget);
       expectSignal(ConnectionSignal.manual);
-      expect(find.text('Check manually'), findsNWidgets(5));
+      expect(find.text('Check manually'), findsNothing);
+      expect(
+        vaultControl('vault.settings.confirm_network_path'),
+        findsOneWidget,
+      );
+      expect(vaultControl('vault.settings.confirm_location'), findsOneWidget);
       await shot('offline-check-unknown');
       connectionService.result = const ConnectionObservation.networkPath(
         NetworkConnectionStatus.detected,
@@ -287,7 +289,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('This phone is not offline'), findsOneWidget);
       expectSignal(ConnectionSignal.active);
-      expect(find.text('Check manually'), findsNWidgets(3));
+      expect(find.text('Check manually'), findsNothing);
+      expect(vaultControl('vault.settings.confirm_airplane'), findsOneWidget);
+      expect(vaultControl('vault.settings.confirm_wifi'), findsOneWidget);
+      expect(vaultControl('vault.settings.confirm_bluetooth'), findsOneWidget);
       await shot('offline-check-detected');
       await tap(VaultSemanticIds.actionBack);
       await tap(VaultSemanticIds.actionBack);

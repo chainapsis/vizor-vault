@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../wallet/native/account_avatar_client.dart';
 import '../../connectivity/native/connection_state_client.dart';
+import '../../connectivity/presentation/device_check_projection.dart';
+import '../../connectivity/widgets/device_check_groups.dart';
 import '../native/recovery_client.dart';
 import '../native/screen_lock_advice_client.dart';
 import '../../wallet/screens/account_avatar_picker.dart';
@@ -83,8 +85,27 @@ class _PreparationState extends State<_Preparation>
   bool _foreground = true;
   bool _onStage = true;
   bool _announced = false;
+  bool _manualReturnScheduled = false;
   AppController get controller => widget.controller;
   bool get ios => Theme.of(context).platform == TargetPlatform.iOS;
+
+  DeviceCheckProjection get _projection => DeviceCheckProjection(
+    observation: widget.connections?.observation,
+    support:
+        widget.connections?.service.support ?? ConnectionSupport.staticOnly,
+    phonePasscode: switch (_lock) {
+      ScreenLockAdvice.set => ConnectionSetting.on,
+      ScreenLockAdvice.notSet => ConnectionSetting.off,
+      ScreenLockAdvice.unknown => ConnectionSetting.unknown,
+    },
+    setup: true,
+  );
+
+  void _observationsChanged() {
+    if (!mounted) return;
+    controller.reconcileSetupConfirmations(_projection.manual);
+    _announceResult();
+  }
 
   @override
   void initState() {
@@ -94,7 +115,7 @@ class _PreparationState extends State<_Preparation>
         WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     controller.addListener(_announceResult);
-    widget.connections?.addListener(_announceResult);
+    widget.connections?.addListener(_observationsChanged);
     unawaited(_readLock());
   }
 
@@ -114,8 +135,11 @@ class _PreparationState extends State<_Preparation>
       controller.addListener(_announceResult);
     }
     if (oldWidget.connections != widget.connections) {
-      oldWidget.connections?.removeListener(_announceResult);
-      widget.connections?.addListener(_announceResult);
+      oldWidget.connections?.removeListener(_observationsChanged);
+      widget.connections?.addListener(_observationsChanged);
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _observationsChanged(),
+      );
     }
   }
 
@@ -124,7 +148,7 @@ class _PreparationState extends State<_Preparation>
     ++_epoch;
     _checkTimer?.cancel();
     controller.removeListener(_announceResult);
-    widget.connections?.removeListener(_announceResult);
+    widget.connections?.removeListener(_observationsChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -138,6 +162,36 @@ class _PreparationState extends State<_Preparation>
   }
 
   bool get _done => _resolved >= 3 && !controller.signer.busy;
+
+  bool get _needsManualConfirmation {
+    final checks = _projection;
+    return _done &&
+        controller.recoveryProfiles.isNotEmpty &&
+        !(widget.connections?.observation.homeBlockingCauses.isNotEmpty ??
+            false) &&
+        checks.observed.every(deviceCheckIsSafe) &&
+        !controller.setupConfirmationsComplete(checks.manual);
+  }
+
+  void _returnToPreparation() {
+    if (_manualReturnScheduled || !_foreground || !_onStage) return;
+    _manualReturnScheduled = true;
+    final owner = controller;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _manualReturnScheduled = false;
+      if (!mounted ||
+          !identical(owner, controller) ||
+          !widget.checking ||
+          !_foreground ||
+          !_onStage ||
+          controller.busy ||
+          controller.stage != AppStage.protection ||
+          !_needsManualConfirmation) {
+        return;
+      }
+      unawaited(controller.goBack());
+    });
+  }
 
   void _scheduleCheck() {
     if (!widget.checking || !_foreground || !_onStage || _resolved >= 3) {
@@ -168,6 +222,7 @@ class _PreparationState extends State<_Preparation>
         !_onStage ||
         !_done ||
         controller.recoveryProfiles.isEmpty ||
+        !controller.setupConfirmationsComplete(_projection.manual) ||
         _announced) {
       return;
     }
@@ -175,7 +230,7 @@ class _PreparationState extends State<_Preparation>
     final attention =
         (widget.connections?.observation.homeBlockingCauses.isNotEmpty ??
             false) ||
-        _lock == ScreenLockAdvice.notSet;
+        _projection.observed.any((fact) => !deviceCheckIsSafe(fact));
     if (controller.recoveryProfiles.isNotEmpty && !attention) {
       Haptics.success();
     } else {
@@ -195,7 +250,7 @@ class _PreparationState extends State<_Preparation>
       setState(() {
         _lock = lock;
       });
-      _announceResult();
+      _observationsChanged();
     }
   }
 
@@ -212,63 +267,24 @@ class _PreparationState extends State<_Preparation>
     ]);
   }
 
-  static const _checks = [
-    (
-      'Turn on Airplane mode',
-      'Airplane mode is on',
-      VaultSemanticIds.setupConfirmAirplane,
-    ),
-    (
-      'Update the system',
-      'System is up to date',
-      VaultSemanticIds.setupConfirmUpdate,
-    ),
-    (
-      'Have pen and paper',
-      'Pen and paper are ready',
-      VaultSemanticIds.setupConfirmPaper,
-    ),
-  ];
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([controller, widget.connections]),
     builder: (context, _) {
       final data = widget.connections?.observation;
       final radioRisk = data?.homeBlockingCauses.isNotEmpty ?? false;
-      final location = data?.locationServices;
-      final bluetooth = data?.bluetooth;
-      final path = data?.networkStatus;
-      final wifi = data?.wifi;
-      final phone = switch (_lock) {
-        ScreenLockAdvice.set => ConnectionSetting.on,
-        ScreenLockAdvice.notSet => ConnectionSetting.off,
-        ScreenLockAdvice.unknown => ConnectionSetting.unknown,
-      };
-      final networkActive =
-          path == NetworkConnectionStatus.detected ||
-          wifi == ConnectionSetting.on;
-      final networkSetting = networkActive
-          ? ConnectionSetting.on
-          : ios
-          ? ConnectionSetting.unknown
-          : wifi;
-      final networkValue = networkActive
-          ? wifi == ConnectionSetting.on ||
-                    data?.interfaces.contains(ConnectionInterface.wifi) == true
-                ? 'Wi-Fi'
-                : 'Active'
-          : ios && path == NetworkConnectionStatus.notDetected
-          ? 'None detected'
-          : null;
+      final checks = _projection;
+      final confirmed = controller.setupConfirmationsComplete(checks.manual);
       final checking = widget.checking;
       final ready = controller.recoveryProfiles.isNotEmpty;
       final pending = controller.signer.busy;
-      final attention = radioRisk || _lock == ScreenLockAdvice.notSet;
+      final attention =
+          radioRisk || checks.observed.any((fact) => !deviceCheckIsSafe(fact));
       final launch = !ready || controller.busy
           ? null
           : () => unawaited(controller.launchRecovery(controller.setupMode));
-      if (!checking) {
+      if (!checking || _needsManualConfirmation) {
+        if (checking) _returnToPreparation();
         return StepScaffold(
           progress: SetupStage.prepare.at(.5),
           title: 'Prepare this phone',
@@ -277,62 +293,27 @@ class _PreparationState extends State<_Preparation>
           onBack: () => unawaited(controller.goBack()),
           handlesSystemBack: false,
           content: [
-            const SectionLabel('Vizor Vault checks'),
-            GroupCard(
-              children: [
-                _checkRow('Set a phone passcode', phone, warnWhenOn: false),
-                if (!ios &&
-                    data?.support == ConnectionSupport.observed &&
-                    widget.connections != null)
-                  Pressable(
-                    identifier: VaultSemanticIds.actionOpenSettings,
-                    semanticLabel: 'Disconnect from all networks',
-                    onPressed: controller.busy
-                        ? null
-                        : () => unawaited(
-                            controller.openPreparationSettings(() async {
-                              final connections = widget.connections!;
-                              await connections.openSettings(
-                                target: ConnectionSettingsTarget.connections,
-                              );
-                              return connections.settingsFailure == null;
-                            }),
-                          ),
-                    child: _checkRow(
-                      'Disconnect from all networks',
-                      networkSetting,
-                      value: networkValue,
-                    ),
-                  )
-                else
-                  _checkRow(
-                    'Disconnect from all networks',
-                    networkSetting,
-                    value: networkValue,
-                  ),
-                _checkRow(
-                  'Turn off Location Services & Bluetooth',
-                  _radios(location, bluetooth),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            const SectionLabel('You confirm'),
-            GroupCard(
-              children: [
-                for (final (i, (label, _, id)) in _checks.indexed)
-                  VaultIdentifiedSemantics(
-                    identifier: id,
-                    child: ConfirmRow(
-                      label: label,
-                      checked: controller.setupConfirmed(i),
-                      onChanged: controller.busy
-                          ? null
-                          : (_) => controller.toggleSetupConfirmation(i),
-                    ),
-                  ),
-              ],
-            ),
+            ...DeviceCheckGroups(
+              checks: checks,
+              setup: true,
+              preparing: true,
+              confirmed: controller.setupConfirmed,
+              onToggle: controller.busy
+                  ? null
+                  : controller.toggleSetupConfirmation,
+              onOpenConnectionSettings:
+                  !ios && widget.connections != null && !controller.busy
+                  ? () => unawaited(
+                      controller.openPreparationSettings(() async {
+                        final connections = widget.connections!;
+                        await connections.openSettings(
+                          target: ConnectionSettingsTarget.connections,
+                        );
+                        return connections.settingsFailure == null;
+                      }),
+                    )
+                  : null,
+            ).sections,
             if (!ios) ...[
               const SizedBox(height: 24),
               const Note(
@@ -345,8 +326,7 @@ class _PreparationState extends State<_Preparation>
             VaultButton(
               label: 'Check this phone',
               identifier: VaultSemanticIds.setupCheckProtection,
-              onPressed:
-                  controller.busy || !controller.setupConfirmationsComplete
+              onPressed: controller.busy || !confirmed
                   ? null
                   : () => unawaited(controller.inspectProtection()),
             ),
@@ -355,13 +335,7 @@ class _PreparationState extends State<_Preparation>
       }
 
       if (!ready && !pending) {
-        return _unconfirmedResult(
-          phone: phone,
-          network: networkSetting,
-          networkActive: networkActive,
-          bluetooth: bluetooth,
-          location: location,
-        );
+        return _unconfirmedResult(checks);
       }
 
       final done = _done;
@@ -373,7 +347,7 @@ class _PreparationState extends State<_Preparation>
           ? 'Turn off active connections first'
           : 'This phone is ready for Vizor Vault';
       final (check, recheck) = (
-        ready && !attention,
+        ready && !attention && confirmed,
         done && (!ready || attention),
       );
       return StepScaffold(
@@ -438,53 +412,16 @@ class _PreparationState extends State<_Preparation>
               ),
             const SizedBox(height: 24),
           ],
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SectionLabel('Vizor Vault checks'),
-              GroupCard(
-                children: [
-                  _checkRow(
-                    'Phone passcode',
-                    phone,
-                    warnWhenOn: false,
-                    pending: pending || _resolved < 1,
-                  ),
-                  _checkRow(
-                    'Network & Bluetooth',
-                    _radios(networkSetting, bluetooth),
-                    value: networkActive || bluetooth == ConnectionSetting.on
-                        ? 'Active'
-                        : null,
-                    pending: pending || _resolved < 2,
-                  ),
-                  _checkRow(
-                    'Location Services',
-                    location,
-                    pending: pending || _resolved < 3,
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SectionLabel('You confirmed'),
-              GroupCard(
-                children: [
-                  for (final (i, (_, done, _)) in _checks.indexed)
-                    StatusRow(
-                      label: done,
-                      state: controller.setupConfirmed(i)
-                          ? CheckState.ok
-                          : CheckState.idle,
-                    ),
-                ],
-              ),
-            ],
-          ),
+          ...DeviceCheckGroups(
+            checks: checks,
+            setup: true,
+            confirmed: controller.setupConfirmed,
+            onToggle: controller.busy
+                ? null
+                : controller.toggleSetupConfirmation,
+            pending: pending,
+            resolved: _resolved,
+          ).sections,
           AnimatedSize(
             duration: VaultMotion.base,
             curve: VaultMotion.easeOut,
@@ -519,20 +456,14 @@ class _PreparationState extends State<_Preparation>
             identifier: controller.setupMode == RecoveryMode.restore
                 ? VaultSemanticIds.setupRestore
                 : VaultSemanticIds.setupCreate,
-            onPressed: !done ? null : launch,
+            onPressed: !done || !confirmed ? null : launch,
           ),
         ],
       );
     },
   );
 
-  Widget _unconfirmedResult({
-    required ConnectionSetting phone,
-    required ConnectionSetting? network,
-    required bool networkActive,
-    required ConnectionSetting? bluetooth,
-    required ConnectionSetting? location,
-  }) => StepScaffold(
+  Widget _unconfirmedResult(DeviceCheckProjection checks) => StepScaffold(
     progress: SetupStage.prepare.at(1),
     centered: true,
     onBack: () => unawaited(controller.goBack()),
@@ -564,33 +495,12 @@ class _PreparationState extends State<_Preparation>
           ),
         const SizedBox(height: 24),
       ],
-      const SectionLabel('Vault checks'),
-      GroupCard(
-        children: [
-          _checkRow('Phone passcode', phone, warnWhenOn: false),
-          _checkRow(
-            'Network & Bluetooth',
-            _radios(network, bluetooth),
-            value: networkActive || bluetooth == ConnectionSetting.on
-                ? 'Active'
-                : null,
-          ),
-          _checkRow('Location Services', location),
-        ],
-      ),
-      const SizedBox(height: 24),
-      const SectionLabel('You confirmed'),
-      GroupCard(
-        children: [
-          for (final (i, (_, done, _)) in _checks.indexed)
-            StatusRow(
-              label: done,
-              state: controller.setupConfirmed(i)
-                  ? CheckState.ok
-                  : CheckState.idle,
-            ),
-        ],
-      ),
+      ...DeviceCheckGroups(
+        checks: checks,
+        setup: true,
+        confirmed: controller.setupConfirmed,
+        onToggle: controller.busy ? null : controller.toggleSetupConfirmation,
+      ).sections,
       const SizedBox(height: 24),
       const Note('Protection could not be confirmed', tone: NoteTone.warn),
     ],
@@ -611,41 +521,6 @@ class _PreparationState extends State<_Preparation>
     ],
   );
 }
-
-ConnectionSetting _radios(ConnectionSetting? one, ConnectionSetting? two) {
-  if (one == ConnectionSetting.on || two == ConnectionSetting.on) {
-    return ConnectionSetting.on;
-  }
-  if (one == ConnectionSetting.off && two == ConnectionSetting.off) {
-    return ConnectionSetting.off;
-  }
-  return ConnectionSetting.unknown;
-}
-
-StatusRow _checkRow(
-  String label,
-  ConnectionSetting? setting, {
-  String? value,
-  bool warnWhenOn = true,
-  bool pending = false,
-}) => StatusRow(
-  label: label,
-  state: pending
-      ? CheckState.pending
-      : switch (setting) {
-          ConnectionSetting.on => warnWhenOn ? CheckState.warn : CheckState.ok,
-          ConnectionSetting.off => warnWhenOn ? CheckState.ok : CheckState.warn,
-          _ => CheckState.idle,
-        },
-  value: pending
-      ? null
-      : value ??
-            switch (setting) {
-              ConnectionSetting.on => 'On',
-              ConnectionSetting.off => 'Off',
-              _ => 'Check manually',
-            },
-);
 
 /// Names the already committed wallet in the current native selection.
 class WalletNamePage extends StatefulWidget {

@@ -18,6 +18,7 @@ import 'support/design_capture.dart';
 import 'support/request_fakes.dart';
 import 'account_service_test.dart' show fixture;
 import 'support/passphrase_fakes.dart';
+import 'support/vault_semantic_finders.dart';
 
 typedef _ProductRig = ({
   AppController app,
@@ -249,11 +250,14 @@ void main() {
         await tester.pump(const Duration(milliseconds: 900));
         await _renderStableFrame(tester);
         if (const {'protection', 'create', 'restore'}.contains(entry.key)) {
-          // Three presentation rows resolve sequentially at 420 ms each.
+          // Three check categories resolve sequentially at 420 ms each.
           for (var row = 0; row < 3; row++) {
             await tester.pump(const Duration(milliseconds: 420));
           }
           await _renderStableFrame(tester);
+        }
+        if (const {'create', 'restore'}.contains(entry.key)) {
+          await confirmPreparationChecks(tester);
         }
         if (primaryControls.isNotEmpty) {
           await _makeVisible(tester, primaryControls.first);

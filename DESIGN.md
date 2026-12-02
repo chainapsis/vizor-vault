@@ -410,6 +410,29 @@ design and keep their recovery presentation.
   after a result that needs attention. Observed connections and the phone
   passcode check are advisory here. Confirmed key protection enables
   native setup.
+- Prepare and its readiness result separate actual observations from personal
+  acknowledgments. Put only known observations in **Vault checks**, with their
+  actual **On/Off** value. On iOS, a known **Network connection** uses
+  **Detected/Not detected**; it never supplies a Wi-Fi, Bluetooth or Airplane
+  switch value. Android reports its individual known switches and location,
+  not an all-network-path observation. Split each fact so an active setting
+  cannot hide an unknown sibling. Known phone-passcode advice is observed;
+  unavailable advice, missing replies and failed reads stay personal checks.
+  Omit an empty observations group rather than inventing Off values.
+- Put every unobserved item below in **You confirm** as an actual checkbox.
+  Setup always also asks for the system update and pen and paper. Platform
+  sets intentionally differ. Enable the public Check/Continue control after
+  its current personal checklist is complete; preserve native capability and
+  recovery admission independently. When a completed safe check gains an
+  unconfirmed manual item, return to the existing Prepare form without a new
+  result page or Ready announcement. Keep the actual native protection-failure
+  result. Use stable item identities, retain
+  unrelated acknowledgments across refresh, and clear an item's acknowledgment
+  when it becomes observed so a later unknown requires a new check. Keep the
+  three timed presentation categories without timing an unknown into success.
+  Settings keeps its native-only static hero and flat rows for unavailable
+  observations while applying the same observed/manual separation. Route-local
+  checkboxes never dismiss a Home connection warning or grant native authority.
   A missing protection profile keeps the existing immediate unconfirmed
   result, checks and disabled continuation, without the staged readiness
   animation used for the designed results.
@@ -475,6 +498,15 @@ design and keep their recovery presentation.
   actions remain in the surrounding accessible content.
 
 ### Settings and wallet actions
+
+Offline check uses the same observed/personal classification for connection
+and location items, without adding setup's phone-passcode, update or paper
+tasks. Its checkboxes live only in the current detail presentation. Done and
+Back close the detail; they do not acknowledge a Home risk, authenticate,
+change a setting or grant any operation. A known Android Wi-Fi Off state does
+not establish that every network is disconnected. Keep headings and signal
+states limited to the actual observed facts, and preserve active warnings
+even when every personal checkbox is checked.
 
 - Start Settings with the selected vault's picture and name. Follow with
   Vault, Security, Experimental, Network and About groups, then the
