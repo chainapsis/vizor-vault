@@ -167,31 +167,68 @@ class VaultFloatingSheet extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: BoxConstraints(maxHeight: maxHeight),
-    child: Padding(
-      padding: EdgeInsets.fromLTRB(
-        VaultSheetTokens.margin,
-        0,
-        VaultSheetTokens.margin,
-        VaultSheetTokens.margin + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: Material(
-        key: surfaceKey,
-        color: Theme.of(context).colorScheme.surface,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(VaultSheetTokens.radius),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
         ),
-        clipBehavior: Clip.antiAlias,
-        child: Builder(
-          builder: (cardContext) => VaultCardPressScope(
-            cardContext: cardContext,
-            child: VaultSheetScope(child: _SheetExitRetirement(child: child)),
+        child: Material(
+          key: surfaceKey,
+          color: theme.scaffoldBackgroundColor,
+          shape: const RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(VaultSheetTokens.radius),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Builder(
+            builder: (cardContext) => VaultCardPressScope(
+              cardContext: cardContext,
+              child: VaultSheetScope(
+                child: _SheetExitRetirement(
+                  child: Stack(
+                    children: [
+                      Padding(
+                        // The sheet reaches the bottom edge, so its content
+                        // keeps clear of the home indicator itself.
+                        padding: EdgeInsets.only(
+                          bottom: MediaQuery.paddingOf(context).bottom,
+                        ),
+                        child: child,
+                      ),
+                      Positioned(
+                        top: VaultSheetTokens.gripTop,
+                        left: 0,
+                        right: 0,
+                        child: ExcludeSemantics(
+                          child: Center(
+                            child: Container(
+                              width: VaultSheetTokens.gripWidth,
+                              height: VaultSheetTokens.gripHeight,
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.onSurfaceVariant
+                                    .withValues(alpha: 0.4),
+                                borderRadius: BorderRadius.circular(
+                                  VaultSheetTokens.gripHeight / 2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The card may exit for 160ms; its dismissed content must leave immediately.
@@ -232,7 +269,7 @@ class _SheetExitRetirementState extends State<_SheetExitRetirement> {
 }
 
 /// The close action stays fixed while content scrolls above the keyboard.
-class VaultSheetContents extends StatelessWidget {
+class VaultSheetContents extends StatefulWidget {
   const VaultSheetContents({
     super.key,
     required this.title,
@@ -241,18 +278,84 @@ class VaultSheetContents extends StatelessWidget {
     this.closeLabel = ScreenCopy.close,
     this.closeIdentifier = VaultSemanticIds.actionClose,
     this.closeKey,
-  });
+    this.constrainBody = false,
+  }) : assert(title != '');
 
-  final String? title;
+  final String title;
   final Widget child;
   final VoidCallback? onClose;
   final String closeLabel;
   final String closeIdentifier;
   final Key? closeKey;
 
+  /// Keep an existing caller-owned scroll view and footer below the header.
+  final bool constrainBody;
+
+  @override
+  State<VaultSheetContents> createState() => _VaultSheetContentsState();
+}
+
+class _VaultSheetContentsState extends State<VaultSheetContents> {
+  final _bodyKey = GlobalKey(debugLabel: 'vault-sheet-body');
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final contents = KeyedSubtree(key: _bodyKey, child: widget.child);
+    final header = Padding(
+      padding: const EdgeInsetsDirectional.only(
+        start: VaultSheetTokens.side,
+        top: VaultSheetTokens.top,
+        end: VaultSheetTokens.side + VaultSheetTokens.titleClearance,
+      ),
+      child: Semantics(
+        header: true,
+        child: Text(
+          widget.title,
+          textAlign: TextAlign.start,
+          style: VaultSheetTokens.title,
+        ),
+      ),
+    );
+    final body = DefaultTextStyle.merge(
+      style: const TextStyle(fontSize: 16, height: 22 / 16),
+      child: contents,
+    );
+    Widget scrolling({required bool includeHeader}) => ScrollAffordance(
+      expand: false,
+      topFadeHeight: 20,
+      bottomFadeHeight: 28,
+      fadeColor: theme.scaffoldBackgroundColor,
+      builder: (scroll) => SingleChildScrollView(
+        controller: scroll,
+        padding: includeHeader
+            ? const EdgeInsets.only(bottom: VaultSheetTokens.bottom)
+            : const EdgeInsets.fromLTRB(
+                VaultSheetTokens.side,
+                VaultSheetTokens.titleGap,
+                VaultSheetTokens.side,
+                VaultSheetTokens.bottom,
+              ),
+        child: includeHeader
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  header,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      VaultSheetTokens.side,
+                      VaultSheetTokens.titleGap,
+                      VaultSheetTokens.side,
+                      0,
+                    ),
+                    child: body,
+                  ),
+                ],
+              )
+            : body,
+      ),
+    );
     return Theme(
       data: theme.copyWith(
         textTheme: theme.textTheme.copyWith(
@@ -262,74 +365,98 @@ class VaultSheetContents extends StatelessWidget {
           ),
         ),
       ),
-      child: Stack(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              VaultSheetTokens.side,
-              VaultSheetTokens.top,
-              VaultSheetTokens.side,
-              VaultSheetTokens.bottom,
-            ),
-            child: ScrollAffordance(
-              expand: false,
-              topFadeHeight: 20,
-              bottomFadeHeight: 28,
-              fadeColor: theme.colorScheme.surface,
-              builder: (scroll) => SingleChildScrollView(
-                controller: scroll,
-                child: Column(
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final titlePainter =
+              TextPainter(
+                text: TextSpan(
+                  text: widget.title,
+                  style: DefaultTextStyle.of(context).style
+                      .merge(VaultSheetTokens.title),
+                ),
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+              )..layout(
+                maxWidth: math.max(
+                  0,
+                  bounds.maxWidth -
+                      VaultSheetTokens.side * 2 -
+                      VaultSheetTokens.titleClearance,
+                ),
+              );
+          final headerHeight = VaultSheetTokens.top + titlePainter.height;
+          titlePainter.dispose();
+          // A keyboard can leave less room than the full-scaled title itself.
+          // Share the scroll in that viewport so every word remains reachable.
+          final scrollHeader =
+              !widget.constrainBody &&
+              bounds.maxHeight <
+                  headerHeight +
+                      VaultSheetTokens.titleGap +
+                      VaultSheetTokens.closeSize;
+          return Stack(
+            children: [
+              if (scrollHeader)
+                scrolling(includeHeader: true)
+              else
+                Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (title case final title?) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          right: VaultSheetTokens.titleClearance,
-                        ),
-                        child: Text(title, style: VaultSheetTokens.title),
-                      ),
-                      const SizedBox(height: VaultSheetTokens.titleGap),
-                    ] else
-                      const SizedBox(
-                        height:
-                            VaultSheetTokens.closeSize +
-                            VaultSheetTokens.titleGap,
-                      ),
-                    DefaultTextStyle.merge(
-                      style: const TextStyle(fontSize: 16, height: 22 / 16),
-                      child: child,
+                    header,
+                    Flexible(
+                      child: widget.constrainBody
+                          ? Padding(
+                              padding: const EdgeInsets.only(
+                                top: VaultSheetTokens.titleGap,
+                              ),
+                              child: contents,
+                            )
+                          : scrolling(includeHeader: false),
                     ),
                   ],
                 ),
-              ),
-            ),
-          ),
-          Positioned(
-            top: VaultSheetTokens.closeTop,
-            right: VaultSheetTokens.side,
-            child: VaultIdentifiedSemantics(
-              identifier: closeIdentifier,
-              child: IconButton(
-                key: closeKey,
-                tooltip: closeLabel,
-                onPressed: onClose,
-                style: IconButton.styleFrom(
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                  shape: const StadiumBorder(),
-                  minimumSize: const Size.square(VaultSheetTokens.closeSize),
-                  maximumSize: const Size.square(VaultSheetTokens.closeSize),
-                  padding: EdgeInsets.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              PositionedDirectional(
+                top: VaultSheetTokens.closeTop,
+                end: VaultSheetTokens.closeEnd,
+                child: VaultIdentifiedSemantics(
+                  identifier: widget.closeIdentifier,
+                  child: IconButton(
+                    key: widget.closeKey,
+                    tooltip: widget.closeLabel,
+                    onPressed: widget.onClose,
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size.square(
+                        VaultSheetTokens.closeSize,
+                      ),
+                      maximumSize: const Size.square(
+                        VaultSheetTokens.closeSize,
+                      ),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: Container(
+                      key: const ValueKey('vault-sheet-close-circle'),
+                      width: VaultSheetTokens.closeVisualSize,
+                      height: VaultSheetTokens.closeVisualSize,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: const VaultIcon(
+                        VaultGlyph.close,
+                        size: VaultSheetTokens.closeGlyph,
+                      ),
+                    ),
+                  ),
                 ),
-                icon: const VaultIcon(
-                  VaultGlyph.close,
-                  size: VaultSheetTokens.closeGlyph,
-                ),
               ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

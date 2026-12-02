@@ -16,17 +16,16 @@ import 'step_scaffold.dart';
 /// refused, an address that is not theirs, a check failed) and offers what
 /// to do next.
 ///
-/// One layout for all of them, in three groups with room between:
+/// One layout for all of them, in two groups:
 ///
-///  * the picture at the top, a little under the bar;
-///  * the title and the line under it in the middle of the page, at the same
-///    height whatever the picture's size;
+///  * the picture directly over the title and the line under it, centred
+///    together in the room above the foot;
 ///  * an [assurance] ("Nothing was signed."), in the colour for good news,
 ///    directly over the actions, where it is seen at the moment of deciding.
 ///
 /// The words never shrink. If they leave the picture less than its own
 /// height, the picture is drawn smaller; if they don't fit at all (large
-/// text, a short phone) the three groups stack and the page scrolls.
+/// text, a short phone) the groups stack and the page scrolls.
 class ResultScaffold extends StatelessWidget {
   const ResultScaffold({
     super.key,
@@ -37,7 +36,6 @@ class ResultScaffold extends StatelessWidget {
     this.titleStyle,
     this.navigationTitle,
     this.assurance,
-    this.wordsDrop = 0,
     this.progress,
     this.showBack = true,
     this.close = false,
@@ -63,9 +61,6 @@ class ResultScaffold extends StatelessWidget {
   /// One fact to be sure of, shown with a shield right over the actions.
   final String? assurance;
 
-  /// How far below the middle of the page the words sit: for a tall picture
-  /// (the logo), which would otherwise stand too close over them.
-  final double wordsDrop;
   final List<Widget> actions;
 
   final StepPosition? progress;
@@ -81,6 +76,9 @@ class ResultScaffold extends StatelessWidget {
 
   /// Between the bar and the picture.
   static const double _heroTop = VaultSpace.lg;
+
+  /// Between the picture and the title when they are centred together.
+  static const double _heroGap = 28;
 
   /// Between the title and the line under it: one group, so well under the
   /// room that separates the groups.
@@ -186,49 +184,39 @@ class ResultScaffold extends StatelessWidget {
                     _footGap;
           // The words sit in the middle when each half of what is left can
           // hold what goes in it: the picture above, the foot below.
-          final half = (room.maxHeight - wordsHeight) / 2 - wordsDrop;
           final centred =
               supplement == null &&
-              half >=
-                  math.max(
-                    footHeight + VaultSpace.lg,
-                    _heroTop + _heroLeast + VaultSpace.lg,
-                  );
+              room.maxHeight - footHeight >=
+                  _heroTop + _heroLeast + _heroGap + wordsHeight;
 
           if (centred) {
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: VaultSpace.page),
               child: Column(
                 children: [
-                  // Equal room above and below the words puts them in the
-                  // middle of the page, whatever is in the two halves.
+                  // The picture stands directly over the words and the two
+                  // are centred together in the room above the foot, so a
+                  // small badge never floats far above a short title.
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsets.only(
-                        top: _heroTop,
-                        bottom: VaultSpace.lg,
-                      ),
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        // Smaller if the words leave it less than its size.
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.topCenter,
-                          child: picture,
-                        ),
+                      padding: const EdgeInsets.only(top: _heroTop),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          // Smaller if the words leave it less than its size.
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: picture,
+                            ),
+                          ),
+                          const SizedBox(height: _heroGap),
+                          words,
+                        ],
                       ),
                     ),
                   ),
-                  // Twice the drop over the words lowers them by the drop:
-                  // each half gives up one.
-                  SizedBox(height: 2 * wordsDrop),
-                  words,
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: foot,
-                    ),
-                  ),
+                  foot,
                 ],
               ),
             );
@@ -242,7 +230,7 @@ class ResultScaffold extends StatelessWidget {
                 children: [
                   const SizedBox(width: double.infinity, height: _heroTop),
                   picture,
-                  SizedBox(height: VaultSpace.xl + wordsDrop),
+                  const SizedBox(height: _heroGap),
                   words,
                   const SizedBox(height: VaultSpace.xl),
                   if (supplement != null) ...[

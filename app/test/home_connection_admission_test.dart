@@ -127,8 +127,8 @@ void main() {
               find.text('This phone is connected to a network'),
               findsOneWidget,
             );
-            expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
-            expect(find.byType(VaultFloatingSheet), findsNothing);
+            expect(find.text(ScreenCopy.thisPhoneNow), findsOneWidget);
+            expect(find.byType(VaultFloatingSheet), findsOneWidget);
           }
           final panel = tester.widget<ConnectionSignalPanel>(
             find.byType(ConnectionSignalPanel),
