@@ -16,6 +16,10 @@ import 'package:vizor_vault/features/setup/screens/how_it_works_screen.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/vault_semantic_finders.dart';
+
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 
 void main() {
   testWidgets(
@@ -248,7 +252,6 @@ void main() {
         await rig.app.refreshInventory();
         await rig.app.addWallet();
         await rig.app.begin();
-        if (protection) await rig.app.inspectProtection();
         rig.vault.onEntry = () async => const VaultEntryCancelled();
         await tester.pumpWidget(
           MaterialApp(
@@ -257,10 +260,31 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.checklist);
+        expect(rig.app.setupIntroductionPending, isTrue);
+        expect(find.byType(HowItWorksScreen), findsOneWidget);
+        expect(find.text('Add more vaults'), findsOneWidget);
         if (protection) {
+          await tester.tap(vaultControl(VaultSemanticIds.setupHowContinue));
+          await tester.pumpAndSettle();
+          expect(rig.app.setupIntroductionPending, isFalse);
+          await checkPhoneThroughPreparation(tester);
+          expect(rig.app.stage, AppStage.protection);
+          expect(rig.app.setupMode, RecoveryMode.create);
           await tester.binding.handlePopRoute();
           await tester.pumpAndSettle();
           expect(rig.app.stage, AppStage.checklist);
+          expect(rig.app.setupIntroductionPending, isFalse);
+          expect(
+            vaultControl(VaultSemanticIds.setupCheckProtection),
+            findsOneWidget,
+          );
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(rig.app.stage, AppStage.checklist);
+          expect(rig.app.setupIntroductionPending, isTrue);
+          expect(find.byType(HowItWorksScreen), findsOneWidget);
+          expect(find.text('Add more vaults'), findsOneWidget);
         }
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();

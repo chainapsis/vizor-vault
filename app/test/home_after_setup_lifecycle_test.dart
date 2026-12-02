@@ -132,8 +132,10 @@ void main() {
       await rig.app.refreshInventory();
       await rig.app.begin();
       rig.app.continueSetupIntroduction();
-      await rig.app.inspectProtection();
       await host(t, rig.app);
+      expect(rig.app.stage, AppStage.checklist);
+      await checkPhoneThroughPreparation(t);
+      expect(rig.app.stage, AppStage.protection);
       rig.recovery.onLaunch = () async {
         rig.vault.state = VaultState.locked;
         rig.vault.profile = 'android-strongbox';
