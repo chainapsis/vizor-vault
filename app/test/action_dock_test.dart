@@ -146,8 +146,7 @@ void main() {
           await tester.pump();
         }
         expect(primary.hitTestable(), findsOneWidget);
-        final dock =
-            setup || const {'account', 'address', 'removal'}.contains(scenario)
+        final dock = setup || const {'account', 'removal'}.contains(scenario)
             ? find.byType(foundation.Dock)
             : find.byType(VaultActionDock);
         expect(
@@ -168,13 +167,10 @@ void main() {
                 ? 44
                 : const {
                     'account',
-                    'address',
                     'preparation',
                     'protection',
                   }.contains(scenario)
-                ? scenario == 'address'
-                      ? 54
-                      : 50
+                ? 50
                 : 56,
           ),
         );
