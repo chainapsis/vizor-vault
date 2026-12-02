@@ -748,7 +748,7 @@ logo176. Optional navigation context
 stays in the bar. Only a confirmed pre-approval refusal receives Nothing was signed.
 A signed/uncertain response, storage fault or phrase failure never inherits it.
 
-Support rows on the designed refusals belong to the measured Dock before the
+Optional support rows belong to the measured Dock before the
 corrective actions. Other refusals and inline diagnostic variants retain the
 existing StepScaffold, padded hero and unsigned-note pill. An unverified network
 does not establish the designed network-mismatch state. Preserve typed causes,
