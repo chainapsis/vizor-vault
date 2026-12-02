@@ -12,11 +12,13 @@ import android.media.AudioManager
 import android.media.SoundPool
 import android.os.Handler
 import android.os.Looper
+import android.view.Surface
 import io.flutter.FlutterInjector
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.lang.ref.WeakReference
 
 internal object HomePresentationRequest {
     fun isValid(arguments: Any?): Boolean {
@@ -55,6 +57,7 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
     }
 
     private val context = activity.applicationContext
+    private val owner = WeakReference(activity)
     private val main = Handler(Looper.getMainLooper())
     private val methods = MethodChannel(messenger, METHOD_CHANNEL)
     private val events = EventChannel(messenger, MOTION_CHANNEL)
@@ -158,7 +161,20 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
                     sink.error(UNAVAILABLE, UNAVAILABLE_MESSAGE, null)
                     return
                 }
-                sink.success(mapOf("version" to 1, "x" to x, "y" to y, "z" to z, "timestamp" to timestamp))
+                // Gyro axes use the device's natural orientation, even when the
+                // Activity is portrait-locked on a landscape-natural display.
+                val (screenX, screenY) = when (owner.get()?.window?.decorView?.display?.rotation) {
+                    Surface.ROTATION_0 -> x to y
+                    Surface.ROTATION_90 -> -y to x
+                    Surface.ROTATION_180 -> -x to -y
+                    Surface.ROTATION_270 -> y to -x
+                    else -> {
+                        stopMotion()
+                        sink.error(UNAVAILABLE, UNAVAILABLE_MESSAGE, null)
+                        return
+                    }
+                }
+                sink.success(mapOf("version" to 1, "x" to screenX, "y" to screenY, "z" to z, "timestamp" to timestamp))
             }
         }
         listener = current
