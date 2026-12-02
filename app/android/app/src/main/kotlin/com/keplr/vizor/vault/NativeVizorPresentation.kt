@@ -15,7 +15,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
-import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -784,46 +783,6 @@ internal fun nativeVizorPrimaryText(context: Context): ColorStateList {
         ),
         intArrayOf(style.secondary, style.onPrimaryPressed, style.onControl),
     )
-}
-
-/** The same CheckBox event/ACK contract, with the approved public C9 drawing. */
-internal class NativeVizorCheckbox(context: Context) : CheckBox(context) {
-    private val style = NativeVizorStyle(context)
-    private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val mark = requireNotNull(context.getDrawable(R.drawable.vault_icon_check)).mutate()
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-    init { buttonDrawable = null; buttonTintList = null; gravity = Gravity.CENTER_VERTICAL or Gravity.START; includeFontPadding = false }
-    override fun setChecked(checked: Boolean) {
-        val changed = isChecked != checked
-        super.setChecked(checked)
-        // There is no stateful button/background drawable to invalidate our drawing.
-        if (changed) invalidate()
-    }
-    override fun getCompoundPaddingLeft(): Int = super.getCompoundPaddingLeft() + if (layoutDirection == View.LAYOUT_DIRECTION_RTL) 0 else dp(34)
-    override fun getCompoundPaddingRight(): Int = super.getCompoundPaddingRight() + if (layoutDirection == View.LAYOUT_DIRECTION_RTL) dp(34) else 0
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val leading = kotlin.math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 22f, resources.displayMetrics)).toInt()
-        setLineSpacing(0f, 1f)
-        val paragraph = text as? android.text.Spanned
-        if (text.isNotEmpty() && paragraph?.getSpans(0, paragraph.length, android.text.style.LineHeightSpan.Standard::class.java)?.singleOrNull()?.height != leading) {
-            text = android.text.SpannableString(text.toString()).apply { setSpan(android.text.style.LineHeightSpan.Standard(leading), 0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
-        }
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-    }
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val x = (if (layoutDirection == View.LAYOUT_DIRECTION_RTL) width - paddingRight - dp(22) else paddingLeft).toFloat()
-        val y = (height - dp(22)) / 2f
-        val inset = if (isChecked) 0f else dp(1).toFloat()
-        boxPaint.style = if (isChecked) Paint.Style.FILL else Paint.Style.STROKE
-        boxPaint.strokeWidth = dp(2).toFloat(); boxPaint.color = if (isChecked) style.plum else style.heading
-        canvas.drawRoundRect(x + inset, y + inset, x + dp(22) - inset, y + dp(22) - inset, dp(6) - inset, dp(6) - inset, boxPaint)
-        if (isChecked) {
-            mark.setTint(if (AppAppearance.isDark(context)) style.ground else Color.WHITE)
-            mark.setBounds((x + dp(4)).toInt(), (y + dp(4)).toInt(), (x + dp(18)).toInt(), (y + dp(18)).toInt())
-            mark.draw(canvas)
-        }
-    }
 }
 
 // Nikita Vault UI lib/core/theme/vizor_palette.dart SHA-256 c60cad1e63f6960617d24dd43d361ba5c2fff629dc7a5c1719110df43d51ae3e
