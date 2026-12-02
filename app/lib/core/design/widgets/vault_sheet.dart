@@ -294,6 +294,60 @@ class VaultSheetContents extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final header = Padding(
+      padding: const EdgeInsetsDirectional.only(
+        start: VaultSheetTokens.side,
+        top: VaultSheetTokens.top,
+        end: VaultSheetTokens.side + VaultSheetTokens.titleClearance,
+      ),
+      child: Semantics(
+        header: true,
+        child: Text(
+          title,
+          textAlign: TextAlign.start,
+          style: VaultSheetTokens.title,
+        ),
+      ),
+    );
+    final body = DefaultTextStyle.merge(
+      style: const TextStyle(fontSize: 16, height: 22 / 16),
+      child: child,
+    );
+    Widget scrolling({required bool includeHeader}) => ScrollAffordance(
+      expand: false,
+      topFadeHeight: 20,
+      bottomFadeHeight: 28,
+      fadeColor: theme.scaffoldBackgroundColor,
+      builder: (scroll) => SingleChildScrollView(
+        controller: scroll,
+        padding: includeHeader
+            ? const EdgeInsets.only(bottom: VaultSheetTokens.bottom)
+            : const EdgeInsets.fromLTRB(
+                VaultSheetTokens.side,
+                VaultSheetTokens.titleGap,
+                VaultSheetTokens.side,
+                VaultSheetTokens.bottom,
+              ),
+        child: includeHeader
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  header,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      VaultSheetTokens.side,
+                      VaultSheetTokens.titleGap,
+                      VaultSheetTokens.side,
+                      0,
+                    ),
+                    child: body,
+                  ),
+                ],
+              )
+            : body,
+      ),
+    );
     return Theme(
       data: theme.copyWith(
         textTheme: theme.textTheme.copyWith(
@@ -303,95 +357,98 @@ class VaultSheetContents extends StatelessWidget {
           ),
         ),
       ),
-      child: Stack(
-        children: [
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsetsDirectional.only(
-                  start: VaultSheetTokens.side,
-                  top: VaultSheetTokens.top,
-                  end: VaultSheetTokens.side + VaultSheetTokens.titleClearance,
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final titlePainter =
+              TextPainter(
+                text: TextSpan(
+                  text: title,
+                  style: DefaultTextStyle.of(context).style
+                      .merge(VaultSheetTokens.title),
                 ),
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    title,
-                    textAlign: TextAlign.start,
-                    style: VaultSheetTokens.title,
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+              )..layout(
+                maxWidth: math.max(
+                  0,
+                  bounds.maxWidth -
+                      VaultSheetTokens.side * 2 -
+                      VaultSheetTokens.titleClearance,
+                ),
+              );
+          final headerHeight = VaultSheetTokens.top + titlePainter.height;
+          titlePainter.dispose();
+          // A keyboard can leave less room than the full-scaled title itself.
+          // Share the scroll in that viewport so every word remains reachable.
+          final scrollHeader =
+              !constrainBody &&
+              bounds.maxHeight <
+                  headerHeight +
+                      VaultSheetTokens.titleGap +
+                      VaultSheetTokens.closeSize;
+          return Stack(
+            children: [
+              if (scrollHeader)
+                scrolling(includeHeader: true)
+              else
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    header,
+                    Flexible(
+                      child: constrainBody
+                          ? Padding(
+                              padding: const EdgeInsets.only(
+                                top: VaultSheetTokens.titleGap,
+                              ),
+                              child: child,
+                            )
+                          : scrolling(includeHeader: false),
+                    ),
+                  ],
+                ),
+              PositionedDirectional(
+                top: VaultSheetTokens.closeTop,
+                end: VaultSheetTokens.closeEnd,
+                child: VaultIdentifiedSemantics(
+                  identifier: closeIdentifier,
+                  child: IconButton(
+                    key: closeKey,
+                    tooltip: closeLabel,
+                    onPressed: onClose,
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size.square(
+                        VaultSheetTokens.closeSize,
+                      ),
+                      maximumSize: const Size.square(
+                        VaultSheetTokens.closeSize,
+                      ),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: Container(
+                      key: const ValueKey('vault-sheet-close-circle'),
+                      width: VaultSheetTokens.closeVisualSize,
+                      height: VaultSheetTokens.closeVisualSize,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: const VaultIcon(
+                        VaultGlyph.close,
+                        size: VaultSheetTokens.closeGlyph,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              Flexible(
-                child: constrainBody
-                    ? Padding(
-                        padding: const EdgeInsets.only(
-                          top: VaultSheetTokens.titleGap,
-                        ),
-                        child: child,
-                      )
-                    : ScrollAffordance(
-                        expand: false,
-                        topFadeHeight: 20,
-                        bottomFadeHeight: 28,
-                        fadeColor: theme.scaffoldBackgroundColor,
-                        builder: (scroll) => SingleChildScrollView(
-                          controller: scroll,
-                          padding: const EdgeInsets.fromLTRB(
-                            VaultSheetTokens.side,
-                            VaultSheetTokens.titleGap,
-                            VaultSheetTokens.side,
-                            VaultSheetTokens.bottom,
-                          ),
-                          child: DefaultTextStyle.merge(
-                            style: const TextStyle(
-                              fontSize: 16,
-                              height: 22 / 16,
-                            ),
-                            child: child,
-                          ),
-                        ),
-                      ),
               ),
             ],
-          ),
-          PositionedDirectional(
-            top: VaultSheetTokens.closeTop,
-            end: VaultSheetTokens.closeEnd,
-            child: VaultIdentifiedSemantics(
-              identifier: closeIdentifier,
-              child: IconButton(
-                key: closeKey,
-                tooltip: closeLabel,
-                onPressed: onClose,
-                style: IconButton.styleFrom(
-                  backgroundColor: Colors.transparent,
-                  shape: const StadiumBorder(),
-                  minimumSize: const Size.square(VaultSheetTokens.closeSize),
-                  maximumSize: const Size.square(VaultSheetTokens.closeSize),
-                  padding: EdgeInsets.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                icon: Container(
-                  key: const ValueKey('vault-sheet-close-circle'),
-                  width: VaultSheetTokens.closeVisualSize,
-                  height: VaultSheetTokens.closeVisualSize,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    shape: BoxShape.circle,
-                  ),
-                  alignment: Alignment.center,
-                  child: const VaultIcon(
-                    VaultGlyph.close,
-                    size: VaultSheetTokens.closeGlyph,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
