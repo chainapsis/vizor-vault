@@ -3647,7 +3647,7 @@ enum IOSAppE2E {
   }
   static var usesWalletRoot: Bool {
     IOSSigningRoundE2E.enabled || IOSFlowMotionCaptureE2E.enabled || welcomeFlow ||
-      IOSCanonicalPairedE2E.isEnabled
+      IOSCanonicalPairedE2E.isEnabled || passphraseE2E
   }
 
   private static var fixtureNetworkActivation: ((Int, @escaping (Bool) -> Void) -> Void)?
