@@ -1,5 +1,7 @@
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/features/scanning/screens/unified_scan_screen.dart';
@@ -2162,10 +2164,15 @@ void main() {
         await tester.ensureVisible(ignore);
         await tester.pumpAndSettle();
         final oldIgnore = tester
-            .widget<TextButton>(
-              find.descendant(of: ignore, matching: find.byType(TextButton)),
+            .widget<VaultButton>(
+              vaultControlAncestor<VaultButton>(
+                VaultSemanticIds.homeIgnoreConnectionWarning,
+              ),
             )
             .onPressed!;
+        final oldClose = tester
+            .widget<ConnectionSignalPanel>(find.byType(ConnectionSignalPanel))
+            .onClose!;
         expect(app.homeConnectionBlocked, isTrue);
         app
           ..recoveryMessage = AppMessage.phraseInterrupted
@@ -2174,6 +2181,7 @@ void main() {
 
         // The retired connection sheet cannot admit risk or pop its successor.
         oldIgnore();
+        oldClose();
         await tester.pumpAndSettle();
         expect(app.homeConnectionBlocked, isTrue);
         expect(app.pendingHomeAttention, isNotNull);

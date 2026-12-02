@@ -151,18 +151,18 @@ void main() {
         biometricAvailable: true,
       );
     };
-    await tester.ensureVisible(unlockMethod);
+    await Scrollable.ensureVisible(tester.element(unlockMethod), alignment: .5);
     await tester.tap(unlockMethod);
     await tester.pumpAndSettle();
     expect(tester.widget<Semantics>(change).properties.enabled, isTrue);
     expect(tester.widget<Semantics>(biometrics).properties.enabled, isTrue);
     expect(find.text('Change password'), findsOneWidget);
-    await tester.ensureVisible(change);
+    await Scrollable.ensureVisible(tester.element(change), alignment: .5);
     await tester.tap(change);
     await tester.pumpAndSettle();
     expect(changeId, isNotNull);
     expect(find.text('Vault unlock credential changed.'), findsOneWidget);
-    await tester.ensureVisible(biometrics);
+    await Scrollable.ensureVisible(tester.element(biometrics), alignment: .5);
     await tester.tap(biometrics);
     await tester.pump();
     expect(biometricConfigurations, 1);
