@@ -253,109 +253,125 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 ),
               ),
       );
-      return ClipRSuperellipse(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: ColoredBox(
-          color: c.canvas,
+      return VaultFloatingSheet(
+        maxHeight: widget.maxHeight,
+        child: VaultSheetContents(
+          title: ScreenCopy.thisPhoneNow,
+          onClose: _close,
+          constrainBody: true,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ConnectionSignalPanel(
-                signal: online
-                    ? ConnectionSignal.active
-                    : clean
-                    ? ConnectionSignal.observedOff
-                    : ConnectionSignal.manual,
-                surface: c.canvas,
-                onClose: _close,
-              ),
               Flexible(
                 child: EdgeFade.whenScrollable(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(24, 22, 24, 16),
+                    padding: EdgeInsets.zero,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Swap(
-                          child: BalancedText(
-                            online
-                                ? 'This phone is connected to a network'
-                                : clean
-                                ? 'This phone is offline'
-                                : 'Check this phone',
-                            key: ValueKey((online, clean)),
-                            textAlign: TextAlign.center,
-                            style: context.type.title2.copyWith(color: c.ink),
+                        ConnectionSignalPanel(
+                          signal: online
+                              ? ConnectionSignal.active
+                              : clean
+                              ? ConnectionSignal.observedOff
+                              : ConnectionSignal.manual,
+                          surface: c.canvas,
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 22, 24, 16),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Swap(
+                                child: BalancedText(
+                                  online
+                                      ? 'This phone is connected to a network'
+                                      : clean
+                                      ? 'This phone is offline'
+                                      : 'Check this phone',
+                                  key: ValueKey((online, clean)),
+                                  textAlign: TextAlign.center,
+                                  style: context.type.title2.copyWith(
+                                    color: c.ink,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Swap(
+                                child: BalancedText(
+                                  online
+                                      ? 'Turn on Airplane mode before you sign.'
+                                      : clean
+                                      ? 'Nothing is on. You can sign now.'
+                                      : 'Confirm the settings this phone cannot read.',
+                                  key: ValueKey((online, clean)),
+                                  textAlign: TextAlign.center,
+                                  style: context.type.callout.copyWith(
+                                    color: c.inkSecondary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 22),
+                              if (!android) ConnectionPathNotice(observation),
+                              if (VaultMotion.reduced(context))
+                                facts
+                              else
+                                Shaker(trigger: _misses, child: facts),
+                              const SizedBox(height: 16),
+                              if (android) ...[
+                                if (active.contains(
+                                      ConnectionWarningCause.wifiOn,
+                                    ) ||
+                                    active.contains(
+                                      ConnectionWarningCause.bluetoothOn,
+                                    ))
+                                  foundation.VaultButton.secondary(
+                                    label: ShellCopy.openConnectionSettings,
+                                    onPressed: widget.connections.openSettings,
+                                  ),
+                                if (active.contains(
+                                  ConnectionWarningCause.locationServicesOn,
+                                )) ...[
+                                  const SizedBox(height: 8),
+                                  foundation.VaultButton.secondary(
+                                    label: ScreenCopy.openLocationSettings,
+                                    onPressed: () =>
+                                        widget.connections.openSettings(
+                                          target:
+                                              ConnectionSettingsTarget.location,
+                                        ),
+                                  ),
+                                ],
+                              ] else ...[
+                                BalancedText(
+                                  ScreenCopy.openControlCenterAdvice,
+                                  style: context.type.callout.copyWith(
+                                    color: c.inkSecondary,
+                                  ),
+                                ),
+                                if (active.contains(
+                                  ConnectionWarningCause.locationServicesOn,
+                                )) ...[
+                                  const SizedBox(height: 8),
+                                  BalancedText(
+                                    ScreenCopy.locationSettingsAdvice,
+                                    style: context.type.callout.copyWith(
+                                      color: c.inkSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                              if (widget.connections.settingsFailure
+                                  case final failure?)
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Text(controllerMessageText(failure)),
+                                ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Swap(
-                          child: BalancedText(
-                            online
-                                ? 'Turn on Airplane mode before you sign.'
-                                : clean
-                                ? 'Nothing is on. You can sign now.'
-                                : 'Confirm the settings this phone cannot read.',
-                            key: ValueKey((online, clean)),
-                            textAlign: TextAlign.center,
-                            style: context.type.callout.copyWith(
-                              color: c.inkSecondary,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 22),
-                        if (!android) ConnectionPathNotice(observation),
-                        if (VaultMotion.reduced(context))
-                          facts
-                        else
-                          Shaker(trigger: _misses, child: facts),
-                        const SizedBox(height: 16),
-                        if (android) ...[
-                          if (active.contains(ConnectionWarningCause.wifiOn) ||
-                              active.contains(
-                                ConnectionWarningCause.bluetoothOn,
-                              ))
-                            foundation.VaultButton.secondary(
-                              label: ShellCopy.openConnectionSettings,
-                              onPressed: widget.connections.openSettings,
-                            ),
-                          if (active.contains(
-                            ConnectionWarningCause.locationServicesOn,
-                          )) ...[
-                            const SizedBox(height: 8),
-                            foundation.VaultButton.secondary(
-                              label: ScreenCopy.openLocationSettings,
-                              onPressed: () => widget.connections.openSettings(
-                                target: ConnectionSettingsTarget.location,
-                              ),
-                            ),
-                          ],
-                        ] else ...[
-                          BalancedText(
-                            ScreenCopy.openControlCenterAdvice,
-                            style: context.type.callout.copyWith(
-                              color: c.inkSecondary,
-                            ),
-                          ),
-                          if (active.contains(
-                            ConnectionWarningCause.locationServicesOn,
-                          )) ...[
-                            const SizedBox(height: 8),
-                            BalancedText(
-                              ScreenCopy.locationSettingsAdvice,
-                              style: context.type.callout.copyWith(
-                                color: c.inkSecondary,
-                              ),
-                            ),
-                          ],
-                        ],
-                        if (widget.connections.settingsFailure
-                            case final failure?)
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(controllerMessageText(failure)),
-                          ),
                       ],
                     ),
                   ),

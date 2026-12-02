@@ -816,12 +816,12 @@ abstract final class ScreenCopy {
       "Lock Vizor Vault and unlock with that vault's PIN or password, then scan again.";
   static const lockVault = 'Lock Vizor Vault';
   static const refusalOpenSettings = 'Open settings';
-  static const howToUpdate = 'How to update';
-  static const updateRequestRefusal = 'Update Vizor Vault to read this request';
+  static const howToUpdate = 'How to check for updates';
+  static const updateRequestRefusal = "Vizor Vault can't read this request";
   static const iosUpdateRequestRefusalDetail =
-      "This request uses a format this version can't check. Update through the App Store.";
+      "This version of Vizor Vault doesn't support this request type. If Vizor Wallet was updated recently, check whether a newer Vizor Vault is available, then create a new request.";
   static const androidUpdateRequestRefusalDetail =
-      "This request uses a format this version can't check. Install the new APK from a USB drive or SD card.";
+      iosUpdateRequestRefusalDetail;
   static const oneTimeOffRefusal = 'One-time addresses are off';
   static const oneTimeOffRefusalDetail =
       'Turn them on in Settings › Experimental, then scan again.';
