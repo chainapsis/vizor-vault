@@ -433,9 +433,11 @@ design and keep their recovery presentation.
   unrelated acknowledgments across refresh, and clear an item's acknowledgment
   when it becomes observed so a later unknown requires a new check. Keep the
   three timed presentation categories without timing an unknown into success.
-  Settings keeps its native-only static hero and flat rows for unavailable
+  Settings keeps its native-only static hero and existing status rows for unavailable
   observations while applying the same observed/manual separation. Route-local
   checkboxes never dismiss a Home connection warning or grant native authority.
+  Both observed and manual groups preserve the established light-mode card
+  shadow; the current row renderer does not flatten its containing card.
   A missing protection profile keeps the existing immediate unconfirmed
   result, checks and disabled continuation, without the staged readiness
   animation used for the designed results.
@@ -542,7 +544,7 @@ even when every personal checkbox is checked.
   On iOS, separate **Vault checked** and **You check**. On Android, use
   **This phone now**. Keep the offline update guide under About, with
   platform-specific numbered instructions and a pinned **Done**.
-  Unknown observation details retain flat status cards and their static signal.
+  Unknown observation details retain their grouped status cards and static signal.
   Connection remediation keeps one modal owner while switching known observed
   content to the designed sheet and manual, checking or failed reads to the
   existing floating sheet. The latter uses a 120-point static signal and stops

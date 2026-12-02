@@ -76,10 +76,7 @@ class DeviceCheckGroups extends StatelessWidget {
         alignment: AlignmentDirectional.centerStart,
         child: SectionLabel(setup ? 'Vizor Vault checks' : 'Vault checked'),
       ),
-      GroupCard(
-        elevated: !currentUi,
-        children: [for (final fact in checks.observed) _fact(fact)],
-      ),
+      GroupCard(children: [for (final fact in checks.observed) _fact(fact)]),
     ],
     if (checks.manual.isNotEmpty) ...[
       if (checks.observed.isNotEmpty) SizedBox(height: groupGap),
@@ -88,7 +85,6 @@ class DeviceCheckGroups extends StatelessWidget {
         child: SectionLabel('You confirm'),
       ),
       GroupCard(
-        elevated: !currentUi,
         children: [
           for (final id in checks.manual)
             VaultIdentifiedSemantics(
