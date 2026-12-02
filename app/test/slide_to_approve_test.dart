@@ -246,6 +246,74 @@ void main() {
     expect(approvals, 1);
   });
 
+  testWidgets('current review large caption fits the narrow rounded track', (
+    tester,
+  ) async {
+    configureCaptureViewport(tester, compactLargeTextViewport);
+    for (final width in [126.0, 288.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: width,
+                child: SlideToApprove(
+                  binding: 'current-large-caption',
+                  foundationAppearance: true,
+                  currentReviewAppearance: true,
+                  onCompleted: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final track = tester.getRect(
+        find.byKey(const ValueKey('slide-to-approve-control')),
+      );
+      final clip = RRect.fromRectAndRadius(track, const Radius.circular(28));
+      final label = find.byKey(const ValueKey('slide-to-approve-label'));
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: label, matching: find.byType(RichText)).first,
+      );
+      expect(
+        visibleApprovalCaption(tester.widget<Text>(label)),
+        'Slide to sign',
+      );
+      expect(paragraph.text.style?.fontSize, 16);
+      expect(paragraph.textScaler.scale(16), 32);
+      expect(paragraph.didExceedMaxLines, isFalse);
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(
+          baseOffset: 0,
+          extentOffset: paragraph.text.toPlainText().length,
+        ),
+      );
+      expect(boxes, isNotEmpty);
+      for (final box in boxes) {
+        final rect = box.toRect().shift(paragraph.localToGlobal(Offset.zero));
+        for (final corner in [
+          rect.topLeft,
+          rect.topRight,
+          rect.bottomLeft,
+          rect.bottomRight,
+        ]) {
+          expect(
+            clip.contains(corner),
+            isTrue,
+            reason: 'Caption box $rect must fit track $track',
+          );
+        }
+      }
+      expect(
+        tester.getSize(find.byKey(const ValueKey('slide-to-approve-knob'))),
+        const Size.square(56),
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets(
     'foundation matches the source track and retains exact 95 percent admission',
     (tester) async {

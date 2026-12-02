@@ -248,6 +248,7 @@ class _SlideToApproveState extends State<SlideToApprove>
       context,
       availableWidth,
       _visibleLabel(context),
+      _knobDiameter,
     );
     return widget.foundationAppearance ? math.max(64.0, fitted) : fitted;
   }
@@ -1084,12 +1085,16 @@ class ReviewApprovalDock extends StatelessWidget {
   }
 }
 
-double _approvalTrackHeight(BuildContext context, double width, String label) {
+double _approvalTrackHeight(
+  BuildContext context,
+  double width,
+  String label,
+  double knobDiameter,
+) {
   final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
   final compactExtent = (VaultSizing.slider * scale)
       .clamp(VaultSizing.slider, 80)
       .toDouble();
-  const knobDiameter = VaultSizing.slider - 8;
   final minimum = math.max(
     math.max(
       compactExtent,
