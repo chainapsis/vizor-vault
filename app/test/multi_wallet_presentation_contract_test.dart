@@ -30,7 +30,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Unlock wallet'), findsNothing);
       expect(find.text('Wallet locked'), findsNothing);
-      expect(find.text('Enter this vault’s passcode'), findsNothing);
+      expect(find.text('Enter this vault’s PIN or password'), findsNothing);
       expect(find.text('Storage could not be checked'), findsOneWidget);
       expect(rig.app.hasLockedVault, isFalse);
     },
@@ -169,6 +169,119 @@ void main() {
     expect(tester.widget<Semantics>(biometrics).properties.toggled, isFalse);
     nativeFinish.complete();
     await tester.pumpAndSettle();
+    expect(tester.widget<Semantics>(biometrics).properties.toggled, isTrue);
+  });
+
+  testWidgets('failed unlock metadata keeps biometrics visible and retryable', (
+    tester,
+  ) async {
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    var failRead = true;
+    rig.vault
+      ..unlockSettings = const VaultUnlockSettings(
+        usesPassword: false,
+        biometricName: 'Fingerprint',
+        biometricEnabled: true,
+        biometricAvailable: true,
+      )
+      ..onReadUnlockSettings = () async {
+        if (failRead) throw StateError('Synthetic public metadata failure');
+        return rig.vault.unlockSettings;
+      };
+    await rig.app.refreshInventory();
+    rig.app.selectSection(AppSection.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final unlockMethod = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+    await Scrollable.ensureVisible(tester.element(unlockMethod), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(unlockMethod.hitTestable(), findsOneWidget);
+    await tester.tap(unlockMethod);
+    await tester.pumpAndSettle();
+
+    final biometrics = vaultControl(VaultSemanticIds.settingsBiometrics);
+    expect(biometrics, findsOneWidget);
+    expect(
+      find.descendant(
+        of: biometrics,
+        matching: find.text('Couldn’t load. Tap to retry.'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.widget<Semantics>(biometrics).properties.enabled, isTrue);
+    expect(tester.widget<Semantics>(biometrics).properties.toggled, isNull);
+    expect(rig.vault.unlockSettingsReads, greaterThanOrEqualTo(2));
+
+    failRead = false;
+    await tester.tap(biometrics);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: biometrics, matching: find.text('Fingerprint')),
+      findsOneWidget,
+    );
+    expect(tester.widget<Semantics>(biometrics).properties.enabled, isTrue);
+    expect(tester.widget<Semantics>(biometrics).properties.toggled, isTrue);
+  });
+
+  testWidgets('biometric change repeats an overlapping metadata read', (
+    tester,
+  ) async {
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    const disabled = VaultUnlockSettings(
+      usesPassword: false,
+      biometricName: 'Fingerprint',
+      biometricEnabled: false,
+      biometricAvailable: true,
+    );
+    const enabled = VaultUnlockSettings(
+      usesPassword: false,
+      biometricName: 'Fingerprint',
+      biometricEnabled: true,
+      biometricAvailable: true,
+    );
+    rig.vault.unlockSettings = disabled;
+    await rig.app.refreshInventory();
+    rig.app.selectSection(AppSection.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final initialRead = Completer<VaultUnlockSettings>();
+    rig.vault.onReadUnlockSettings = () async {
+      if (!initialRead.isCompleted) return initialRead.future;
+      return rig.vault.unlockSettings;
+    };
+    rig.vault.onConfigureBiometrics = () async {
+      rig.vault.unlockSettings = enabled;
+    };
+    final unlockMethod = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+    await Scrollable.ensureVisible(tester.element(unlockMethod), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(unlockMethod);
+    await tester.pump();
+
+    final biometrics = vaultControl(VaultSemanticIds.settingsBiometrics);
+    expect(tester.widget<Semantics>(biometrics).properties.toggled, isFalse);
+    await tester.tap(biometrics);
+    await tester.pump();
+    expect(rig.vault.unlockSettings, enabled);
+    final readsAfterConfigure = rig.vault.unlockSettingsReads;
+
+    initialRead.complete(disabled);
+    await tester.pumpAndSettle();
+
+    expect(rig.vault.unlockSettingsReads, readsAfterConfigure + 1);
     expect(tester.widget<Semantics>(biometrics).properties.toggled, isTrue);
   });
 }

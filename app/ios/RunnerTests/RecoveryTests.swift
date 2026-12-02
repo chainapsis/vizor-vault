@@ -2712,6 +2712,11 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(input.textContentType, .oneTimeCode)
       XCTAssertEqual(input.autocorrectionType, .no)
       XCTAssertEqual(input.spellCheckingType, .no)
+      XCTAssertEqual(input.smartQuotesType, .no)
+      XCTAssertEqual(input.smartDashesType, .no)
+      XCTAssertEqual(input.smartInsertDeleteType, .no)
+      XCTAssertEqual(input.autocapitalizationType, .none)
+      if #available(iOS 17.0, *) { XCTAssertEqual(input.inlinePredictionType, .no) }
       let keyboardTop = ui!.controller.view.bounds.height * 0.55
       let keyboardFrame = CGRect(x: 0, y: keyboardTop, width: ui!.controller.view.bounds.width,
                                  height: ui!.controller.view.bounds.height - keyboardTop)

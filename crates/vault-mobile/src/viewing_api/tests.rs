@@ -1,0 +1,939 @@
+use super::*;
+use vault_core::native_vault::{VaultDraft, WORD_COUNT};
+
+fn payload() -> Zeroizing<Vec<u8>> {
+    let mut words = Zeroizing::new([0u16; WORD_COUNT]);
+    words[23] = 102;
+    let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
+
+    Zeroizing::new(
+        draft
+            .complete_restore()
+            .unwrap()
+            .protected_payload()
+            .unwrap()
+            .to_vec(),
+    )
+}
+
+#[test]
+fn poisoned_viewing_cleanup_releases_hidden_and_base_owners_and_keeps_poison() {
+    for poisoned in ["viewing", "session", "draft"] {
+        let _global = crate::global_c_abi_test_guard();
+        let payload = payload();
+        crate::install_viewing_for_test(&payload);
+        open_hidden(
+            &payload,
+            b"public test passphrase",
+            b"public test passphrase",
+        );
+        let (base, identity, authorization) = {
+            let viewing = owner().lock().unwrap();
+            let hidden = viewing.active_hidden.as_ref().unwrap();
+            (
+                Arc::downgrade(viewing.base_ready.as_ref().unwrap()),
+                Arc::downgrade(&hidden.identity),
+                Arc::downgrade(&hidden.authorization),
+            )
+        };
+        let draft = if poisoned == "draft" {
+            vault_api::poison_with_draft_for_test()
+        } else {
+            let result = vault_api::vault_custody_create();
+            assert_eq!(result.status, VaultNativeStatus::Ok);
+            let panic = catch_unwind(|| {
+                if poisoned == "viewing" {
+                    let _owner = owner().lock().unwrap();
+                    panic!("test-only viewing poison");
+                } else {
+                    let _owner = OWNER.get().unwrap().lock().unwrap();
+                    panic!("test-only session poison");
+                }
+            });
+            assert!(panic.is_err());
+            result.lease
+        };
+        // These are terminal cleanup entry points, not normal recovery.
+        let status = match poisoned {
+            "viewing" => vault_viewing_invalidate(),
+            "session" => vault_passphrase_context_close_begin().status,
+            _ => vault_api::vault_custody_abort(draft),
+        };
+        assert_eq!(status, VaultNativeStatus::Internal);
+        assert_eq!(base.strong_count(), 0);
+        assert_eq!(identity.strong_count(), 0);
+        assert_eq!(authorization.strong_count(), 0);
+        vault_api::assert_draft_empty_for_test();
+        assert!(crate::ensure_custody_healthy().is_err());
+        assert_eq!(
+            crate::vault_phrase_reveal_begin().status,
+            VaultNativeStatus::Internal
+        );
+        assert_eq!(
+            crate::vault_native_cancel_handle(draft),
+            VaultNativeStatus::Internal
+        );
+    }
+}
+
+#[test]
+fn poisoned_worker_drops_release_claims_before_drain_accounting() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(
+        &payload,
+        b"public test passphrase",
+        b"public test passphrase",
+    );
+    let (claim, authorization, identity) = {
+        let mut viewing = owner().lock().unwrap();
+        let hidden = viewing.active_hidden.as_ref().unwrap();
+        let weak_auth = Arc::downgrade(&hidden.authorization);
+        let weak_identity = Arc::downgrade(&hidden.identity);
+        let claim = selected_authorization_claim(&viewing, viewing.generation).unwrap();
+        let worker =
+            round_api::arm_worker_for_test(&mut viewing, claim.identity_arc(), Some(claim));
+        (worker, weak_auth, weak_identity)
+    };
+    assert!(
+        catch_unwind(|| {
+            let _owner = owner().lock().unwrap();
+            panic!("test-only worker drain poison");
+        })
+        .is_err()
+    );
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Internal);
+    assert_eq!(cleanup_lock().round.worker_count(), 1);
+    assert!(authorization.strong_count() > 0);
+    drop(claim);
+    assert_eq!(cleanup_lock().round.worker_count(), 0);
+    assert_eq!(authorization.strong_count(), 0);
+    assert_eq!(identity.strong_count(), 0);
+    assert!(is_poisoned());
+}
+
+#[test]
+fn poisoned_export_drop_releases_identity_before_accounting() {
+    let _global = crate::global_c_abi_test_guard();
+    crate::install_viewing_for_test(&payload());
+    let snapshot = snapshot().unwrap();
+    let identity = Arc::downgrade(&snapshot.identity);
+    let claim = SelectedExportClaim {
+        viewing: Some(SelectedDisclosureClaim {
+            wallet_start_height: None,
+            snapshot,
+            network: selected_network(),
+            activation_epoch: network::activation_epoch(),
+        }),
+    };
+    owner().lock().unwrap().export_worker_claims = 1;
+    assert!(
+        catch_unwind(|| {
+            let _owner = owner().lock().unwrap();
+            panic!("test-only export drain poison");
+        })
+        .is_err()
+    );
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Internal);
+    assert_eq!(cleanup_lock().export_worker_claims, 1);
+    assert_eq!(identity.strong_count(), 1);
+    drop(claim);
+    assert_eq!(cleanup_lock().export_worker_claims, 0);
+    assert_eq!(identity.strong_count(), 0);
+    assert!(is_poisoned());
+}
+
+#[test]
+fn poisoned_draft_refuses_new_hidden_identity_before_cleanup() {
+    let _global = crate::global_c_abi_test_guard();
+    crate::install_viewing_for_test(&payload());
+    vault_api::poison_with_draft_for_test();
+    assert_eq!(
+        vault_passphrase_context_begin().status,
+        VaultNativeStatus::Internal
+    );
+}
+
+#[test]
+fn poisoned_draft_refuses_base_identity_reinstallation_after_cleanup() {
+    let _global = crate::global_c_abi_test_guard();
+    crate::install_viewing_for_test(&payload());
+    let draft = vault_api::poison_with_draft_for_test();
+    assert_eq!(
+        vault_api::vault_custody_abort(draft),
+        VaultNativeStatus::Internal
+    );
+    assert_eq!(
+        vault_viewing_install_begin().status,
+        VaultNativeStatus::Internal
+    );
+}
+
+#[test]
+fn poisoned_common_cancel_erases_attached_hidden_identity_and_draft() {
+    let _global = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(
+        &payload,
+        b"public test passphrase",
+        b"public test passphrase",
+    );
+    let (identity, authorization) = {
+        let viewing = owner().lock().unwrap();
+        let hidden = viewing.active_hidden.as_ref().unwrap();
+        (
+            Arc::downgrade(&hidden.identity),
+            Arc::downgrade(&hidden.authorization),
+        )
+    };
+    let token = vault_api::poison_with_draft_for_test();
+    assert_eq!(
+        crate::vault_native_cancel_handle(token),
+        VaultNativeStatus::Internal
+    );
+    assert_eq!(identity.strong_count(), 0);
+    assert_eq!(authorization.strong_count(), 0);
+    vault_api::assert_draft_empty_for_test();
+}
+
+fn random_payload() -> Zeroizing<Vec<u8>> {
+    let draft = VaultDraft::generate_for_network(NetworkId::Mainnet).unwrap();
+    let words = draft.word_indices().unwrap();
+
+    let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet).unwrap();
+    Zeroizing::new(
+        draft
+            .complete_restore()
+            .unwrap()
+            .protected_payload()
+            .unwrap()
+            .to_vec(),
+    )
+}
+
+fn submit(context: VaultNativeToken, first: &[u8], second: &[u8]) -> VaultNativeStatus {
+    // SAFETY: Test slices remain readable for this call.
+    unsafe {
+        vault_passphrase_context_submit(
+            context,
+            first.as_ptr(),
+            first.len(),
+            second.as_ptr(),
+            second.len(),
+        )
+    }
+}
+
+#[test]
+fn expired_passphrase_scope_retires_authorization_before_a_protected_read() {
+    let _serial = crate::global_c_abi_test_guard();
+    reset_for_test();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    let begun = vault_passphrase_context_begin();
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        submit(begun.context, b"public fixture", b"public fixture"),
+        VaultNativeStatus::Ok
+    );
+    {
+        let mut owner = healthy_lock().unwrap();
+        owner.pending_hidden.as_mut().unwrap().opened_at = Instant::now() - INSTALL_TIMEOUT;
+    }
+    let owner = healthy_lock().unwrap();
+    assert!(owner.pending_hidden.is_none());
+    assert!(owner.base_ready.is_some());
+    drop(owner);
+    assert_eq!(
+        submit(begun.context, b"a", b"a"),
+        VaultNativeStatus::ViewingStale
+    );
+    reset_for_test();
+}
+
+fn open_hidden(payload: &[u8], first: &[u8], second: &[u8]) -> VaultNativeToken {
+    let begun = vault_passphrase_context_begin();
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    assert_eq!(submit(begun.context, first, second), VaultNativeStatus::Ok);
+    // SAFETY: Test payload remains readable for this call.
+    assert_eq!(
+        unsafe {
+            vault_custody_passphrase_context_prepare(begun.context, payload.as_ptr(), payload.len())
+        },
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        vault_passphrase_context_commit(begun.context),
+        VaultNativeStatus::Ok
+    );
+    begun.context
+}
+
+#[test]
+fn hidden_signing_and_settings_cannot_encrypt_base_activity() {
+    use vault_core::multi_wallet::*;
+    let _serial = crate::global_c_abi_test_guard();
+    reset_for_test();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    let root = RootRecord::generate().unwrap();
+    let mut document = VaultDocument::empty(&root).unwrap();
+    let now = Clock {
+        boot: [1; 16],
+        milliseconds: 0,
+    };
+    let mut budget = AttemptBudget::fresh(root.store_id(), now);
+    let reserve = budget.begin(AttemptKind::Duplicate, now, &root).unwrap();
+    let readback = reserve.checkpoint().to_vec();
+    let mut attempt = budget.acknowledge_reserved(reserve, &readback).unwrap();
+    let mut words = [0; 24];
+    words[23] = 102;
+    let plain = WalletPlaintext::from_material(
+        VaultDraft::restore(&words)
+            .unwrap()
+            .complete_restore()
+            .unwrap(),
+        "public fixture",
+        1,
+    )
+    .unwrap();
+    let selected = document
+        .add_opened(
+            &Passcode::from_digits(b"123456").unwrap(),
+            plain,
+            &mut attempt,
+        )
+        .unwrap()
+        .into_parts()
+        .0;
+    budget.complete(attempt, now).unwrap();
+    let id = selected.selection().wallet_id();
+    healthy_lock().unwrap().wallet = Some(Arc::new(selected));
+    let session = wallet_selection::session().unwrap();
+    let base = wallet_selection::activity_cipher(&session, &id, &[1, 0], true).unwrap();
+    assert!(wallet_selection::activity_is_current(&session, &id).is_ok());
+    open_hidden(&payload, b"public extra word", b"public extra word");
+    assert!(wallet_selection::activity_is_current(&session, &id).is_err());
+    for kind in [3, 9] {
+        // Completed signing and settings remain base-log ineligible.
+        let event = [1, 1, kind, 0, 0, 0, 0, 0, 0, 0, 1];
+        assert!(wallet_selection::activity_cipher(&session, &id, &event, true).is_err());
+    }
+    assert!(wallet_selection::activity_cipher(&session, &id, &base, false).is_err());
+    let close = vault_passphrase_context_close_begin();
+    assert_eq!(close.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_passphrase_context_close_commit(close.close),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        wallet_selection::activity_cipher(&session, &id, &base, false)
+            .unwrap()
+            .as_slice(),
+        &[1, 0]
+    );
+    assert!(wallet_selection::activity_cipher(&session, &[0; 16], &[1, 0], true).is_err());
+    wallet_selection::lock();
+    assert!(wallet_selection::activity_cipher(&session, &id, &[1, 0], true).is_err());
+    reset_for_test();
+}
+
+// Observe selection under the mutex without constructing an admitted snapshot.
+fn assert_pending_base_selection(base: &ViewingSnapshot) -> u64 {
+    assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
+    let owner = owner().lock().unwrap();
+    assert_eq!(selected_origin(&owner), Some(SelectedOrigin::Base));
+    assert!(owner.base_ready.as_deref().unwrap().matches(&base.identity));
+    owner.generation
+}
+
+#[test]
+fn base_prepare_cancel_commit_and_invalidate_never_publish_stale_data() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    let first = vault_viewing_install_begin();
+    assert_eq!(first.status, VaultNativeStatus::Ok);
+    assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
+    {
+        let owner = owner().lock().unwrap();
+        assert!(owner.base_ready.is_none());
+        assert!(owner.active_hidden.is_none());
+    }
+    assert_eq!(
+        unsafe {
+            vault_custody_viewing_install_prepare(first.install, payload.as_ptr(), payload.len())
+        },
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(snapshot().err(), Some(VaultNativeStatus::Pending));
+    {
+        let owner = owner().lock().unwrap();
+        assert!(owner.base_ready.is_none());
+        assert!(owner.active_hidden.is_none());
+    }
+    assert_eq!(
+        vault_viewing_install_cancel(first.install),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        vault_viewing_install_commit(first.install),
+        VaultNativeStatus::ViewingStale
+    );
+    crate::install_viewing_for_test(payload.as_slice());
+    let ready = snapshot().unwrap();
+    assert_ne!(ready.generation, 0);
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_viewing_status(),
+        VaultNativeStatus::ViewingUnavailable
+    );
+    assert!(!with_publication_fence(ready.generation, |_owner, current| current).unwrap());
+}
+
+#[test]
+fn late_base_prepare_cannot_clear_or_stage_a_replacement_install() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    let first = vault_viewing_install_begin();
+    assert_eq!(first.status, VaultNativeStatus::Ok);
+    let stale_identity = Arc::new(
+        vault_api::selected_material(payload.as_slice())
+            .unwrap()
+            .into_process_viewing_identity()
+            .unwrap(),
+    );
+    assert_eq!(
+        vault_viewing_install_cancel(first.install),
+        VaultNativeStatus::Ok
+    );
+    let replacement = vault_viewing_install_begin();
+    assert_eq!(replacement.status, VaultNativeStatus::Ok);
+
+    assert_eq!(
+        stage_base_identity(first.install, stale_identity, Instant::now()),
+        VaultNativeStatus::ViewingStale
+    );
+    {
+        let owner = owner().lock().unwrap();
+        let pending = owner.pending.as_ref().unwrap();
+        assert_eq!(*pending.token, replacement.install.bytes);
+        assert!(pending.staged.is_none());
+    }
+    assert_eq!(
+        unsafe {
+            vault_custody_viewing_install_prepare(
+                replacement.install,
+                payload.as_ptr(),
+                payload.len(),
+            )
+        },
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        vault_viewing_install_commit(replacement.install),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn account_disclosure_does_not_borrow_hidden_spending_authorization() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(&payload);
+    open_hidden(&payload, b"hidden", b"hidden");
+    let owners = || {
+        let viewing = owner().lock().unwrap();
+        Arc::strong_count(&viewing.active_hidden.as_ref().unwrap().authorization)
+    };
+    assert_eq!(owners(), 1);
+    let intent = [0x79; 32];
+    let begun = unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    assert_eq!(owners(), 1);
+    let result = crate::vault_custody_export_finish(begun.lease);
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    unsafe { crate::vault_mobile_free(result.response) };
+    assert_eq!(owners(), 1);
+}
+
+#[test]
+fn hidden_failure_results_zero_every_field() {
+    let _guard = crate::global_c_abi_test_guard();
+    let begun = vault_passphrase_context_begin();
+    assert_eq!(begun.status, VaultNativeStatus::ViewingUnavailable);
+    assert_eq!(begun.context.bytes, [0; HANDLE_BYTES]);
+    let close = vault_passphrase_context_close_begin();
+    assert_eq!(close.status, VaultNativeStatus::ViewingStale);
+    assert_eq!(close.close.bytes, [0; HANDLE_BYTES]);
+    let status = vault_passphrase_context_status();
+    assert_eq!(status.status, VaultNativeStatus::ViewingUnavailable);
+    assert_eq!(status.kind, 0);
+}
+
+#[test]
+fn hidden_normalizes_retries_and_publishes_only_after_commit() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    let base = snapshot().unwrap();
+    let begun = vault_passphrase_context_begin();
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    let original_context = begun.context.bytes;
+    assert_eq!(assert_pending_base_selection(&base), base.generation);
+    assert_eq!(
+        submit(begun.context, b"Cafe\xcc\x81", b"typo"),
+        VaultNativeStatus::PassphraseMismatch
+    );
+    assert_eq!(
+        *owner()
+            .lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .token,
+        original_context
+    );
+    assert_eq!(
+        submit(begun.context, "Café".as_bytes(), b"Cafe\xcc\x81"),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        *owner()
+            .lock()
+            .unwrap()
+            .pending_hidden
+            .as_ref()
+            .unwrap()
+            .token,
+        original_context
+    );
+    assert_eq!(
+        unsafe {
+            vault_custody_passphrase_context_prepare(begun.context, payload.as_ptr(), payload.len())
+        },
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(assert_pending_base_selection(&base), base.generation);
+    assert_eq!(
+        vault_passphrase_context_commit(begun.context),
+        VaultNativeStatus::Ok
+    );
+    let hidden = snapshot().unwrap();
+    assert_ne!(hidden.generation, base.generation);
+    assert!(!hidden.identity.matches(&base.identity));
+    let state = vault_passphrase_context_status();
+    assert_eq!((state.status, state.kind), (VaultNativeStatus::Ok, 2));
+}
+
+#[test]
+fn hidden_input_failures_are_atomic_and_tokens_are_exact() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    let begun = vault_passphrase_context_begin();
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        submit(begun.context, &[0xff], &[0xff]),
+        VaultNativeStatus::InvalidInput
+    );
+    assert_eq!(
+        submit(begun.context, &vec![b'a'; 257], &vec![b'a'; 257]),
+        VaultNativeStatus::ResourceLimit
+    );
+    let raw_exact = vec![b'a'; 256];
+    assert_eq!(
+        submit(begun.context, &raw_exact, &raw_exact),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        vault_passphrase_context_cancel(begun.context),
+        VaultNativeStatus::Ok
+    );
+
+    let begun = vault_passphrase_context_begin();
+    let over = format!("{}ab", "\u{fdfa}".repeat(31));
+    assert_eq!(
+        submit(begun.context, over.as_bytes(), over.as_bytes()),
+        VaultNativeStatus::ResourceLimit
+    );
+    let exact = format!("{}a", "\u{fdfa}".repeat(31));
+    assert_eq!(
+        submit(begun.context, exact.as_bytes(), exact.as_bytes()),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        vault_passphrase_context_cancel(VaultNativeToken { bytes: [7; 32] }),
+        VaultNativeStatus::InvalidHandle
+    );
+    assert_eq!(
+        vault_passphrase_context_cancel(begun.context),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        vault_passphrase_context_commit(begun.context),
+        VaultNativeStatus::ViewingStale
+    );
+}
+
+#[test]
+fn hidden_prepare_rejects_a_different_valid_base_record() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    let base = snapshot().unwrap();
+    let begun = vault_passphrase_context_begin();
+    assert_eq!(
+        submit(begun.context, b"hidden", b"hidden"),
+        VaultNativeStatus::Ok
+    );
+    let other = random_payload();
+    assert_eq!(
+        unsafe {
+            vault_custody_passphrase_context_prepare(begun.context, other.as_ptr(), other.len())
+        },
+        VaultNativeStatus::BindingMismatch
+    );
+    assert_eq!(assert_pending_base_selection(&base), base.generation);
+    assert_eq!(
+        vault_passphrase_context_commit(begun.context),
+        VaultNativeStatus::Pending
+    );
+    assert_eq!(
+        vault_passphrase_context_cancel(begun.context),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn hidden_ready_waits_for_every_prepare_claim_to_retire() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    let base = snapshot().unwrap();
+    assert_ne!(base.generation, 0);
+    let begun = vault_passphrase_context_begin();
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        submit(begun.context, b"hidden", b"hidden"),
+        VaultNativeStatus::Ok
+    );
+    // Model a second accepted prepare holding its claim outside the lock.
+    // This is deterministic state/Arc coverage, not a thread-barrier test.
+    let second_prepare_claim = {
+        let owner = owner().lock().unwrap();
+        Arc::clone(
+            owner
+                .pending_hidden
+                .as_ref()
+                .unwrap()
+                .authorization
+                .as_ref()
+                .unwrap(),
+        )
+    };
+    assert_eq!(
+        unsafe {
+            vault_custody_passphrase_context_prepare(begun.context, payload.as_ptr(), payload.len())
+        },
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        vault_passphrase_context_commit(begun.context),
+        VaultNativeStatus::Pending
+    );
+    assert_eq!(assert_pending_base_selection(&base), base.generation);
+    {
+        let owner = owner().lock().unwrap();
+        let pending = owner.pending_hidden.as_ref().unwrap();
+        assert_eq!(*pending.token, begun.context.bytes);
+        assert!(pending.staged.is_some());
+    }
+    drop(second_prepare_claim);
+    assert_eq!(
+        vault_passphrase_context_commit(begun.context),
+        VaultNativeStatus::Ok
+    );
+    let ready = snapshot().unwrap();
+    assert_ne!(ready.generation, base.generation);
+    assert!(!ready.identity.matches(&base.identity));
+    assert_eq!(vault_passphrase_context_status().kind, 2);
+    drop(ready);
+    let close = vault_passphrase_context_close_begin();
+    assert_eq!(close.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_passphrase_context_close_commit(close.close),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn ordinary_hidden_snapshot_must_drain_before_close_or_invalidation() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    let base = snapshot().unwrap();
+    open_hidden(payload.as_slice(), b"hidden", b"hidden");
+    let held_snapshot = snapshot().unwrap();
+    assert_ne!(held_snapshot.generation, 0);
+    let close = vault_passphrase_context_close_begin();
+    assert_eq!(close.status, VaultNativeStatus::Ok);
+    assert_pending_base_selection(&base);
+    assert!(!with_publication_fence(held_snapshot.generation, |_owner, current| current).unwrap());
+    assert_eq!(
+        vault_passphrase_context_close_commit(close.close),
+        VaultNativeStatus::Pending
+    );
+    drop(held_snapshot);
+    assert_eq!(
+        vault_passphrase_context_close_commit(close.close),
+        VaultNativeStatus::Ok
+    );
+
+    open_hidden(payload.as_slice(), b"hidden", b"hidden");
+    let held_snapshot = snapshot().unwrap();
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Pending);
+    assert_eq!(
+        vault_viewing_status(),
+        VaultNativeStatus::ViewingUnavailable
+    );
+    assert!(!with_publication_fence(held_snapshot.generation, |_owner, current| current).unwrap());
+    drop(held_snapshot);
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn pending_cancel_preserves_base_request_but_global_close_cancels_it() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    let pending = vault_passphrase_context_begin();
+    assert_eq!(pending.status, VaultNativeStatus::Ok);
+    let address = crate::vault_address_scan_begin();
+    assert_eq!(address.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_passphrase_context_cancel(pending.context),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        crate::vault_native_cancel_handle(address.lease),
+        VaultNativeStatus::Ok
+    );
+
+    let pending = vault_passphrase_context_begin();
+    assert_eq!(pending.status, VaultNativeStatus::Ok);
+    let address = crate::vault_address_scan_begin();
+    assert_eq!(address.status, VaultNativeStatus::Ok);
+    let close = vault_passphrase_context_close_begin();
+    assert_eq!(close.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        crate::vault_native_cancel_handle(address.lease),
+        VaultNativeStatus::InvalidHandle
+    );
+    assert_eq!(
+        vault_passphrase_context_close_commit(close.close),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(vault_viewing_status(), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn base_request_may_start_while_opening_but_hidden_commit_keeps_its_token() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    let begun = vault_passphrase_context_begin();
+    assert_eq!(
+        submit(begun.context, b"hidden", b"hidden"),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        unsafe {
+            vault_custody_passphrase_context_prepare(begun.context, payload.as_ptr(), payload.len())
+        },
+        VaultNativeStatus::Ok
+    );
+    let address = crate::vault_address_scan_begin();
+    assert_eq!(address.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_passphrase_context_commit(begun.context),
+        VaultNativeStatus::Pending
+    );
+    assert_eq!(
+        crate::vault_native_cancel_handle(address.lease),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        vault_passphrase_context_commit(begun.context),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn pending_prepare_claim_must_drain_before_explicit_cancel_or_invalidation_complete() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+
+    let begun = vault_passphrase_context_begin();
+    assert_eq!(
+        submit(begun.context, b"hidden", b"hidden"),
+        VaultNativeStatus::Ok
+    );
+    let prepare_claim = {
+        let owner = owner().lock().unwrap();
+        Arc::clone(
+            owner
+                .pending_hidden
+                .as_ref()
+                .unwrap()
+                .authorization
+                .as_ref()
+                .unwrap(),
+        )
+    };
+    assert_eq!(
+        vault_passphrase_context_cancel(begun.context),
+        VaultNativeStatus::Pending
+    );
+    assert_eq!(
+        unsafe {
+            vault_custody_passphrase_context_prepare(begun.context, payload.as_ptr(), payload.len())
+        },
+        VaultNativeStatus::ViewingStale
+    );
+    drop(prepare_claim);
+    assert_eq!(
+        vault_passphrase_context_cancel(begun.context),
+        VaultNativeStatus::Ok
+    );
+
+    let closing = vault_passphrase_context_begin();
+    assert_eq!(
+        submit(closing.context, b"hidden", b"hidden"),
+        VaultNativeStatus::Ok
+    );
+    let prepare_claim = {
+        let owner = owner().lock().unwrap();
+        let pending = owner.pending_hidden.as_ref().unwrap();
+        Arc::clone(pending.authorization.as_ref().unwrap())
+    };
+    assert_eq!(
+        vault_passphrase_context_cancel(closing.context),
+        VaultNativeStatus::Pending
+    );
+    let close = vault_passphrase_context_close_begin();
+    assert_eq!(close.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_passphrase_context_cancel(closing.context),
+        VaultNativeStatus::InvalidHandle
+    );
+    assert_eq!(
+        vault_passphrase_context_close_commit(close.close),
+        VaultNativeStatus::Pending
+    );
+    drop(prepare_claim);
+    assert_eq!(
+        vault_passphrase_context_close_commit(close.close),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(vault_passphrase_context_status().kind, 1);
+
+    let invalidated = vault_passphrase_context_begin();
+    assert_eq!(
+        submit(invalidated.context, b"hidden", b"hidden"),
+        VaultNativeStatus::Ok
+    );
+    let prepare_claim = {
+        let owner = owner().lock().unwrap();
+        Arc::clone(
+            owner
+                .pending_hidden
+                .as_ref()
+                .unwrap()
+                .authorization
+                .as_ref()
+                .unwrap(),
+        )
+    };
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Pending);
+    drop(prepare_claim);
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Ok);
+}
+
+#[test]
+fn close_restores_base_before_claim_drain_and_fences_stale_publication() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    let base = snapshot().unwrap();
+    let context = open_hidden(payload.as_slice(), b"hidden", b"hidden");
+    let hidden = snapshot().unwrap();
+    let claim = authorization_claim(hidden.generation).unwrap();
+    assert!(claim.passphrase().is_some());
+    assert!(claim.matches_identity(&hidden.identity));
+    let address = crate::vault_address_scan_begin();
+    assert_eq!(address.status, VaultNativeStatus::Ok);
+    let closing = vault_passphrase_context_close_begin();
+    assert_eq!(closing.status, VaultNativeStatus::Ok);
+    assert_eq!(closing.close.bytes, context.bytes);
+    assert_eq!(
+        crate::vault_native_cancel_handle(address.lease),
+        VaultNativeStatus::InvalidHandle
+    );
+    assert_ne!(assert_pending_base_selection(&base), hidden.generation);
+    assert_eq!(
+        vault_passphrase_context_close_commit(closing.close),
+        VaultNativeStatus::Pending
+    );
+    assert!(!with_publication_fence(hidden.generation, |_owner, current| current).unwrap());
+    drop(claim);
+    assert_eq!(
+        vault_passphrase_context_close_commit(closing.close),
+        VaultNativeStatus::Pending
+    );
+    drop(hidden);
+    assert_eq!(
+        vault_passphrase_context_close_commit(closing.close),
+        VaultNativeStatus::Ok
+    );
+    let state = vault_passphrase_context_status();
+    assert_eq!((state.status, state.kind), (VaultNativeStatus::Ok, 1));
+
+    let replacement = vault_passphrase_context_begin();
+    assert_eq!(replacement.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        vault_passphrase_context_close_commit(closing.close),
+        VaultNativeStatus::ViewingStale
+    );
+    assert_eq!(
+        vault_passphrase_context_cancel(context),
+        VaultNativeStatus::InvalidHandle
+    );
+    assert_eq!(
+        vault_passphrase_context_commit(context),
+        VaultNativeStatus::InvalidHandle
+    );
+    assert_eq!(
+        vault_passphrase_context_cancel(replacement.context),
+        VaultNativeStatus::Ok
+    );
+}
+
+#[test]
+fn full_invalidation_waits_for_claim_drain() {
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    open_hidden(payload.as_slice(), b"hidden", b"hidden");
+    let claim = authorization_claim(snapshot().unwrap().generation).unwrap();
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Pending);
+    assert_eq!(
+        vault_viewing_status(),
+        VaultNativeStatus::ViewingUnavailable
+    );
+    drop(claim);
+    assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Ok);
+}

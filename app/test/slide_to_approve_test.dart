@@ -274,7 +274,7 @@ void main() {
         home: Scaffold(
           bottomNavigationBar: ReviewApprovalDock(
             binding: 'waiting-review',
-            progressLabel: 'Enter this vault’s passcode',
+            progressLabel: 'Enter this vault’s PIN or password',
             progressDescription: 'Approving shielding: 0.002 ZEC',
             enabled: false,
             onCompleted: () => fail('progress cannot approve'),
@@ -285,7 +285,7 @@ void main() {
     );
     expect(find.byType(SlideToApprove), findsNothing);
     expect(
-      find.text('Enter this vault’s passcode').hitTestable(),
+      find.text('Enter this vault’s PIN or password').hitTestable(),
       findsOneWidget,
     );
     expect(find.byType(CircularProgressIndicator), findsOneWidget);

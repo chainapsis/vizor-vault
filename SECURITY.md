@@ -42,8 +42,9 @@ for example by showing Vault a crafted signing request.
 
 ### High
 
-- Signing without the selected wallet's PIN, or a way around the PIN attempt
-  limit.
+- Signing or showing the recovery phrase without the selected vault's PIN or
+  password and any enrolled biometric check, or a way around the shared
+  attempt limit.
 - Signing a request that Vault must refuse: one it cannot fully verify, one
   that sends Sapling funds to another person's Sapling address, or one that
   adds funds to Orchard.
