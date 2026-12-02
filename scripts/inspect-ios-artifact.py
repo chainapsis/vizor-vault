@@ -253,7 +253,9 @@ def validate_info(info: dict, expected_bundle_identifier: str = PRODUCTION_BUNDL
     require(info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"], "Artifact is not an iPhoneOS application")
     require(isinstance(info.get("NSCameraUsageDescription"), str) and bool(info["NSCameraUsageDescription"]),
             "Camera purpose text is missing")
-    for key in ("NSFaceIDUsageDescription", "NSMicrophoneUsageDescription", "NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"):
+    require(isinstance(info.get("NSFaceIDUsageDescription"), str) and bool(info["NSFaceIDUsageDescription"]),
+            "Face ID purpose text is missing")
+    for key in ("NSMicrophoneUsageDescription", "NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"):
         require(key not in info, f"Unexpected privacy purpose key: {key}")
     require(info.get("UIFileSharingEnabled") is False, "File sharing must be explicitly disabled")
     require(info.get("LSSupportsOpeningDocumentsInPlace") is False,
@@ -270,7 +272,7 @@ def validate_info(info: dict, expected_bundle_identifier: str = PRODUCTION_BUNDL
         "xcodeBuild": info.get("DTXcodeBuild"),
         "sdkBuild": info.get("DTSDKBuild"),
         "sdkName": info.get("DTSDKName"),
-        "privacyPurposeKeys": ["NSCameraUsageDescription"],
+        "privacyPurposeKeys": ["NSCameraUsageDescription", "NSFaceIDUsageDescription"],
         "fileSharing": False,
         "openDocumentsInPlace": False,
         "urlHandlers": False,

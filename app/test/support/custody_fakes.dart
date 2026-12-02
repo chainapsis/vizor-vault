@@ -110,9 +110,14 @@ class MemoryVaultService implements VaultClient {
     biometricEnabled: false,
     biometricAvailable: true,
   );
+  Future<VaultUnlockSettings> Function()? onReadUnlockSettings;
+  int unlockSettingsReads = 0;
 
   @override
-  Future<VaultUnlockSettings> readUnlockSettings() async => unlockSettings;
+  Future<VaultUnlockSettings> readUnlockSettings() async {
+    unlockSettingsReads++;
+    return await onReadUnlockSettings?.call() ?? unlockSettings;
+  }
 
   @override
   Future<void> configureBiometrics() async => onConfigureBiometrics?.call();

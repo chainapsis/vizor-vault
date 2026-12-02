@@ -2,6 +2,9 @@ package com.keplr.vizor.vault
 
 import android.app.Activity
 import android.os.Looper
+import android.text.InputType
+import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -101,6 +104,82 @@ class WalletPasswordOverlayTest {
             assertTrue(input.isEnabled)
             input.setText("PublicPass2!")
             assertTrue(submit.isEnabled)
+        } finally {
+            overlay.close()
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun existingPasswordPurposesRequireTheCompletePasswordRulesBeforeAttempting() {
+        for (purpose in listOf(
+            WalletPasscodePurpose.UNLOCK,
+            WalletPasscodePurpose.DELETE,
+            WalletPasscodePurpose.REAUTHORIZE,
+            WalletPasscodePurpose.OLD_PASSCODE,
+        )) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+            val activity = controller.get()
+            val root = FrameLayout(activity)
+            activity.setContentView(root)
+            var attempts = 0
+            val overlay = WalletPasswordOverlay(
+                activity,
+                purpose,
+                attempt = { _, _ -> attempts += 1 },
+                cancelAccepted = { it(Result.success(Unit)) },
+                completed = {},
+            )
+            try {
+                overlay.present(root)
+                val input = descendants(overlay).filterIsInstance<EditText>().first()
+                val submit = descendants(overlay).filterIsInstance<Button>().single {
+                    it.text.toString() == "Continue"
+                }
+
+                input.setText("abcdefgh!")
+                assertFalse("$purpose must reject a password without a digit", submit.isEnabled)
+
+                submit.isEnabled = true
+                assertTrue(submit.performClick())
+                assertEquals("$purpose must reject malformed input before custody", 0, attempts)
+                assertFalse(submit.isEnabled)
+
+                input.setText("Public1!")
+                assertTrue("$purpose must accept a password satisfying all rules", submit.isEnabled)
+            } finally {
+                overlay.close()
+                shadowOf(Looper.getMainLooper()).idle()
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test fun passwordFieldsDisableLearningSuggestionsAutofillAndContentCapture() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val overlay = WalletPasswordOverlay(
+            activity,
+            WalletPasscodePurpose.SET,
+            attempt = { _, _ -> error("Not submitted") },
+            cancelAccepted = { it(Result.success(Unit)) },
+            completed = {},
+            showsSetupProgress = true,
+        )
+        try {
+            overlay.present(root)
+            val fields = descendants(overlay).filterIsInstance<EditText>()
+            assertEquals(2, fields.size)
+            fields.forEach { field ->
+                assertTrue(field.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+                assertTrue(field.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+                assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
+                    field.importantForAutofill)
+                assertEquals(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS,
+                    field.importantForContentCapture)
+            }
         } finally {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
