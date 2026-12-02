@@ -1490,12 +1490,8 @@ void main() {
           findsNothing,
         );
 
-        app.dismissRecoveryMessage();
-        await tester.pumpAndSettle();
-        expect(
-          find.text('Vault setup completed. Keep your secret passphrase safe.'),
-          findsNothing,
-        );
+        expect(app.pendingHomeAttention, isNull);
+        expect(app.recoveryMessage, AppMessage.setupCompleted);
       },
     );
 
