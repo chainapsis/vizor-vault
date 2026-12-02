@@ -1033,10 +1033,12 @@ class _HomeContentState extends State<HomeContent>
                               // home's cards and words are not drawn again
                               // with it.
                               child: RepaintBoundary(
-                                child: SceneView(
-                                  _scene,
-                                  cameraBuilder: _cameraAt,
-                                  autoTick: _shown && !_reduceMotion,
+                                child: TickerMode(
+                                  enabled: _shown && !_reduceMotion,
+                                  child: SceneView(
+                                    _scene,
+                                    cameraBuilder: _cameraAt,
+                                  ),
                                 ),
                               ),
                             ),
