@@ -3,9 +3,11 @@ package com.keplr.vizor.vault
 import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.ActivityInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorManager
+import android.view.Surface
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -109,6 +111,50 @@ class HomePresentationEffectsTest {
             current.onSensorChanged(sample)
             assertEquals(1, second.values.size)
             assertTrue(shadow.listeners.isEmpty())
+        } finally { helper.dispose(); activity.pause().stop().destroy() }
+    }
+
+    @Test fun gyroRatesFollowCurrentDisplayAxesEvenWhenActivityIsPortraitLocked() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup()
+        activity.get().requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        val helper = HomePresentationEffects(activity.get(), Messenger())
+        try {
+            val manager = activity.get().getSystemService(Context.SENSOR_SERVICE) as SensorManager
+            val sensorManager = shadowOf(manager)
+            sensorManager.addSensor(ShadowSensor.newInstance(Sensor.TYPE_GYROSCOPE))
+            val display = checkNotNull(activity.get().window.decorView.display)
+            helper.resume()
+            val sink = Sink()
+            helper.onListen(request, sink)
+            val listener = sensorManager.listeners.single()
+            // Natural-device vectors for a positive turn about screen-right and
+            // screen-up. On a landscape-natural device portrait uses 90 or 270.
+            val bases = listOf(
+                Triple(Surface.ROTATION_0, floatArrayOf(1f, 0f), floatArrayOf(0f, 1f)),
+                Triple(Surface.ROTATION_90, floatArrayOf(0f, -1f), floatArrayOf(1f, 0f)),
+                Triple(Surface.ROTATION_180, floatArrayOf(-1f, 0f), floatArrayOf(0f, -1f)),
+                Triple(Surface.ROTATION_270, floatArrayOf(0f, 1f), floatArrayOf(-1f, 0f)),
+            )
+            for ((rotation, right, up) in bases) {
+                shadowOf(display).setRotation(rotation)
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, activity.get().requestedOrientation)
+                for ((raw, expected) in listOf(right to (1.0 to 0.0), up to (0.0 to 1.0))) {
+                    val sample = ReflectionHelpers.callConstructor(SensorEvent::class.java,
+                        ClassParameter.from(Int::class.javaPrimitiveType, 3))
+                    sample.values[0] = raw[0]
+                    sample.values[1] = raw[1]
+                    sample.values[2] = 3f
+                    sample.timestamp = 2_000_000_000
+                    listener.onSensorChanged(sample)
+                    val value = sink.values.last() as Map<*, *>
+                    assertEquals(expected.first, value["x"] as Double, 0.0)
+                    assertEquals(expected.second, value["y"] as Double, 0.0)
+                    assertEquals(3.0, value["z"])
+                    assertEquals(2.0, value["timestamp"])
+                    assertEquals(setOf("version", "x", "y", "z", "timestamp"), value.keys)
+                }
+            }
+            assertEquals(8, sink.values.size)
         } finally { helper.dispose(); activity.pause().stop().destroy() }
     }
 
