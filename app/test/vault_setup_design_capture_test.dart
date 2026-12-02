@@ -132,10 +132,18 @@ void main() {
         }
         if (scene == 'protection-details') {
           // Readiness presents its check facts on the page.
-          expect(find.text('Vizor Vault checks'), findsOneWidget);
-          expect(find.text('Phone passcode'), findsOneWidget);
-          expect(find.text('Network & Bluetooth'), findsOneWidget);
-          expect(find.text('Location Services'), findsOneWidget);
+          // This fixture has no native public observations; all checks stay personal.
+          expect(find.text('Vizor Vault checks'), findsNothing);
+          expect(find.text('You confirm'), findsOneWidget);
+          for (final id in [
+            VaultSemanticIds.setupConfirmPhonePasscode,
+            VaultSemanticIds.setupConfirmAirplane,
+            VaultSemanticIds.setupConfirmWifi,
+            VaultSemanticIds.setupConfirmBluetooth,
+            VaultSemanticIds.setupConfirmLocation,
+          ]) {
+            expect(vaultControl(id), findsOneWidget);
+          }
           expect(find.text('Software observation'), findsNothing);
           expect(find.text('Primitive observed'), findsNothing);
         } else if (scene == 'phrase-support') {

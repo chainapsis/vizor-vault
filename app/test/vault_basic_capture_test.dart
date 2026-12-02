@@ -112,16 +112,7 @@ void main() {
             );
             await tester.pumpAndSettle();
             expect(find.text('Prepare this phone'), findsOneWidget);
-            for (final id in [
-              VaultSemanticIds.setupConfirmAirplane,
-              VaultSemanticIds.setupConfirmUpdate,
-              VaultSemanticIds.setupConfirmPaper,
-            ]) {
-              final item = vaultControl(id);
-              await tester.ensureVisible(item);
-              await tester.tap(item);
-              await tester.pumpAndSettle();
-            }
+            await confirmPreparationChecks(tester);
             final check = vaultControl(VaultSemanticIds.setupCheckProtection);
             await tester.ensureVisible(check);
             await tester.tap(check);

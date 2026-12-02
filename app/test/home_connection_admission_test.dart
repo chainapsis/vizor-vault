@@ -193,7 +193,7 @@ void main() {
   }
 
   for (final viewport in remainingScreenViewports) {
-    testWidgets('Android offline status panel ${viewport.name}', (
+    testWidgets('Android checked settings panel ${viewport.name}', (
       tester,
     ) async {
       final boundary = GlobalKey();
@@ -214,7 +214,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(offlineCheck);
       await tester.pumpAndSettle();
-      expect(find.text('This phone is offline'), findsOneWidget);
+      expect(find.text('Connection settings checked'), findsOneWidget);
       final airplane = tester.widget<StatusRow>(
         find.byWidgetPredicate(
           (widget) => widget is StatusRow && widget.label == 'Airplane mode',
