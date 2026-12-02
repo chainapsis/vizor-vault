@@ -93,8 +93,6 @@ final class NativeFailureInfo {
     _ => true,
   };
 
-  bool get protectedReadMayHaveOccurred => !deferred;
-
   static NativeFailure fromPlatform(
     PlatformException error,
     NativeOperation operation,
@@ -156,7 +154,7 @@ sealed class NativeOutcome<T> {
       final info = NativeFailureInfo(failure);
       if (info.deferred) return NativeDeferred(failure);
       if (info.cancelled) return NativeCancelled(failure);
-      return NativeFailed(failure, info.scope);
+      return NativeFailed(failure);
     }
   }
 }
@@ -177,7 +175,6 @@ final class NativeCancelled<T> extends NativeOutcome<T> {
 }
 
 final class NativeFailed<T> extends NativeOutcome<T> {
-  const NativeFailed(this.failure, this.scope);
+  const NativeFailed(this.failure);
   final NativeFailure failure;
-  final NativeFaultScope scope;
 }
