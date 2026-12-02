@@ -1350,11 +1350,16 @@ void main() {
         final value = rig(nativeReview: _nativeMigrationReview(fixture));
         await _reachReview(tester, value, walletName: 'Vault 1');
         if (board == 'R2') {
-          expect(find.text(heading), findsNothing);
+          expect(find.text(heading), findsOneWidget);
           expect(find.byType(AmountHero), findsNothing);
           final frozen = value.controller.review! as SharedRoundReviewReady;
           final hero = tester.widget<CurrentAmountHero>(
             find.byType(CurrentAmountHero),
+          );
+          expect(
+            tester.getRect(find.byType(CurrentAmountHero)).top -
+                tester.getRect(find.text(heading)).bottom,
+            12,
           );
           expect(
             hero.amount,
@@ -1852,7 +1857,7 @@ void main() {
             expect(controller.review, same(frozen));
             expect(service.approvals, isEmpty);
           } else if (!continued) {
-            expect(find.text(title), findsNothing);
+            expect(find.text(title), findsOneWidget);
             expect(find.byType(AmountHero), findsNothing);
             expect(find.text('Vault 1'), findsOneWidget);
             expect(
@@ -4433,7 +4438,7 @@ void main() {
       find.bySemanticsIdentifier(VaultSemanticIds.screenReview),
       findsOneWidget,
     );
-    expect(find.text('Move to Ironwood'), findsNothing);
+    expect(find.text('Move to Ironwood'), findsOneWidget);
     expect(
       tester.widget<CurrentAmountHero>(find.byType(CurrentAmountHero)).amount,
       '142.22500001',
