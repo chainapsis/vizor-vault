@@ -7417,10 +7417,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // are the Home witnesses after the explicit introduction dismissal.
         stage = "shared-spend visible Home account and actions"
         scrollFlutterToTop()
-        await { flutterNode(FlutterControlId.HOME_WALLET_NAME) != null }
-        flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString()
-            ?.takeUnless { it == "Hidden vault" }
-            ?.let { currentBaseWalletName = it }
+        awaitGeneratedBaseWalletName()
         if (restoreEntryPath) revealFlutter("Connect Vizor Wallet")
         awaitReachableHomeActions()
         await {
@@ -7503,15 +7500,25 @@ class RecoveryInstrumentation : Instrumentation() {
         error("Flutter action deadline exceeded")
     }
 
+    private fun awaitGeneratedBaseWalletName() {
+        await {
+            val name = flutterNode(FlutterControlId.HOME_WALLET_NAME)
+                ?.contentDescription?.toString() ?: return@await false
+            if (name == "Hidden vault") return@await true
+            if (name.isBlank() || name in setOf("Wallet", "Account 0") ||
+                name.matches(Regex("Vault [0-9]+"))) return@await false
+            currentBaseWalletName = name
+            true
+        }
+    }
+
     private fun awaitLockedHome() {
         await {
             val activity = currentActivity ?: error("Missing owned app activity")
             activity.lastInventoryState == VaultInventoryState.LOCKED && !activity.nativeVault.isBusy
         }
         awaitFlutterScreen(FlutterScreenId.HOME)
-        flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString()
-            ?.takeUnless { it == "Hidden vault" }
-            ?.let { currentBaseWalletName = it }
+        awaitGeneratedBaseWalletName()
         revealFlutter("Scan request")
         selectFixtureNetworkAfterWalletReady()
     }
