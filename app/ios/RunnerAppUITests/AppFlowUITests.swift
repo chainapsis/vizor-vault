@@ -81,7 +81,11 @@ final class AppFlowUITests: XCTestCase {
     ["testWelcomeEntryCopy", "testSuccessfulCreationModeRestartAndRestore",
      "testBasicRecoveryAccountAddressPhraseAndRetirementWithoutSigning",
      "testUnifiedScanAddressOwnershipAndUnknownCancellation",
-     "testPublicCreatedSeedPhraseGrid", "testPublicCreationProgressLight", "testPublicCreationProgressDark", "testPublicRecoveryDesign", "testReceiveAddressQRAndRotation",
+     "testPublicCreatedSeedPhraseGrid", "testPublicCreationProgressLight", "testPublicCreationProgressDark",
+     "testPublicPINSetupSegments", "testPublicPasswordSetupChoiceAndConfirmation",
+     "testPublicBiometricOptInSetup", "testPublicUnlockSetupLandscape",
+     "testPublicPasswordRestoreAndReauthorization",
+     "testPublicRecoveryDesign", "testReceiveAddressQRAndRotation",
      "testPublicSetupHomeThenConnectQR"]
       .contains { name.contains($0) }
   }
@@ -834,8 +838,17 @@ final class AppFlowUITests: XCTestCase {
         }
       }
     }
-    if name.contains("testPublicCreatedSeedPhraseGrid") || publicCreationProgressTheme != nil {
+    if name.contains("testPublicCreatedSeedPhraseGrid") ||
+        publicCreationProgressTheme != nil ||
+        name.contains("testPublicPINSetupSegments") ||
+        name.contains("testPublicPasswordSetupChoiceAndConfirmation") ||
+        name.contains("testPublicBiometricOptInSetup") ||
+        name.contains("testPublicUnlockSetupLandscape") ||
+        name.contains("testPublicPasswordRestoreAndReauthorization") {
       app.launchArguments += ["--vault-flow-motion-capture-e2e"]
+    }
+    if name.contains("testPublicBiometricOptInSetup") || name.contains("testPublicUnlockSetupLandscape") {
+      app.launchArguments += ["--vault-setup-biometrics-available-e2e"]
     }
     try prepareR3CreatedSelection()
     if name.contains("testSystemKeychainCreatedQuizAndColdPINOpen") {
@@ -1124,8 +1137,9 @@ final class AppFlowUITests: XCTestCase {
     wait(for: [completed.expectation], timeout: 10)
   }
 
-  private func recordDesignScreen(_ name: String) {
-    let screenshot = XCTAttachment(screenshot: app.screenshot())
+  private func recordDesignScreen(_ name: String, fullDisplay: Bool = false) {
+    let screenshot = XCTAttachment(screenshot: fullDisplay
+      ? XCUIScreen.main.screenshot() : app.screenshot())
     screenshot.name = name
     screenshot.lifetime = .keepAlways
     add(screenshot)
@@ -2309,6 +2323,15 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func enterSetupPIN(_ pin: String, capture: Bool = false) {
+    let pinMethod = element(identifier: "native.wallet.setup.method.pin")
+    if pinMethod.waitForExistence(timeout: 2) {
+      if capture {
+        assertSetupLockProgress()
+        recordDesignScreen("pilot-pin-method")
+      }
+      pinMethod.tap()
+      tap(identifier: "native.wallet.setup.method.continue")
+    }
     wait("Set a PIN")
     XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
@@ -2383,9 +2406,11 @@ final class AppFlowUITests: XCTestCase {
       "Approval identifier \(identifier) did not preserve expected copy: \(copy)"
     )
     XCTAssertTrue(slide.isEnabled && waitForStableAction(identifier: identifier))
-    slide.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+    // The knob has a fixed width even when the track expands on iPad.
+    let knobX = min(0.1, 28 / max(1, slide.frame.width))
+    slide.coordinate(withNormalizedOffset: CGVector(dx: knobX, dy: 0.5))
       .press(forDuration: 0.15, thenDragTo:
-        slide.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)))
+        slide.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
   }
 
   func testIOSIntakeFaultWrongAccount() throws {
@@ -4254,6 +4279,146 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "vault.native.recovery.word.24").exists)
   }
 
+  func testPublicPINSetupSegments() {
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    openSetupPreparation(entryIdentifier: "vault.setup.create")
+    runSetupReadinessCheck(expectedAction: "Create Wallet")
+    tap(identifier: "vault.setup.create")
+    enterSetupPIN("123456", capture: true)
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
+    recordDesignScreen("pilot-pin-backup")
+    tap(identifier: "vault.native.recovery.cancel")
+  }
+
+  func testPublicPasswordSetupChoiceAndConfirmation() throws {
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    openSetupPreparation(entryIdentifier: "vault.setup.create")
+    runSetupReadinessCheck(expectedAction: "Create Wallet")
+    tap(identifier: "vault.setup.create")
+    enterSetupPassword("Password1!", restoring: false)
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
+    recordDesignScreen("vault-password-backup")
+    tap(identifier: "vault.native.recovery.cancel")
+  }
+
+  func testPublicBiometricOptInSetup() {
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    openSetupPreparation(entryIdentifier: "vault.setup.create")
+    runSetupReadinessCheck(expectedAction: "Create Wallet")
+    tap(identifier: "vault.setup.create")
+    wait("How do you want to unlock Vizor Vault?")
+    let toggle = element(identifier: "native.wallet.setup.biometrics.switch")
+    XCTAssertTrue(toggle.isEnabled)
+    recordDesignScreen("vault-biometric-method-available")
+    toggle.tap()
+    recordDesignScreen("vault-biometric-method-opt-in")
+    tap(identifier: "native.wallet.setup.method.continue")
+    wait("Set a PIN")
+    enterFlowMotionPIN("123456")
+    wait("Confirm PIN")
+    enterFlowMotionPIN("123456")
+    wait(identifier: "native.wallet.setup.biometrics.use")
+    XCTAssertEqual(element(identifier: "native.wallet.setup.biometrics.use").label, "Use Face ID")
+    assertSetupLockProgress()
+    recordDesignScreen("vault-biometric-opt-in")
+    tap(identifier: "native.wallet.setup.biometrics.not_now")
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    tap(identifier: "vault.native.recovery.cancel")
+  }
+
+  func testPublicUnlockSetupLandscape() {
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
+    openSetupPreparation(entryIdentifier: "vault.setup.create")
+    runSetupReadinessCheck(expectedAction: "Create Wallet")
+    tap(identifier: "vault.setup.create")
+    wait("How do you want to unlock Vizor Vault?")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.app.frame.width > self.app.frame.height
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 5), .completed)
+    XCTAssertTrue(element(identifier: "native.wallet.setup.method.pin").isHittable)
+    XCTAssertTrue(element(identifier: "native.wallet.setup.method.password").isHittable)
+    let extraSecurity = element(identifier: "native.wallet.setup.biometrics.switch")
+    XCTAssertTrue(extraSecurity.isEnabled && extraSecurity.isHittable)
+    recordDesignScreen("vault-unlock-method-landscape", fullDisplay: true)
+    tap(identifier: "native.wallet.setup.method.password")
+    tap(identifier: "native.wallet.setup.method.continue")
+    wait("Set a password")
+    XCTAssertTrue(element(identifier: "native.wallet.password.input").isHittable)
+    XCTAssertTrue(element(identifier: "native.wallet.password.confirmation").isHittable)
+    recordDesignScreen("vault-password-landscape", fullDisplay: true)
+    XCUIDevice.shared.orientation = .portrait
+    tap(identifier: "native.wallet.pin.back")
+    tap(identifier: "native.wallet.pin.back")
+  }
+
+  func testPublicPasswordRestoreAndReauthorization() {
+    let password = "Password1!"
+    restoreFixture(captureDesign: true, deferFixtureNetworkSelection: true, setupPassword: password)
+    XCTAssertFalse(element("Name your vault").exists)
+    XCTAssertFalse(element(identifier: "vault.screen.account_export").exists)
+    openSettings()
+    wait("Unlock method, Password")
+    recordDesignScreen("vault-password-settings")
+    tap(identifier: "vault.settings.unlock_method")
+    wait("Change password")
+    recordDesignScreen("vault-password-settings-unlock-method")
+    tap(identifier: "vault.action.back")
+    wait(identifier: "vault.screen.settings")
+    tap(identifier: "vault.settings.lock_wallet")
+    wait("Choose how to unlock")
+    recordDesignScreen("vault-password-locked-method")
+    app.segmentedControls.buttons["Password"].tap()
+    wait("Enter a vault’s password")
+    recordDesignScreen("vault-password-unlock")
+    enterVaultPassword("WrongFixture2!")
+    wait("That password didn’t open a vault.")
+    enterVaultPassword(password)
+    waitForLockedHome(selectFixtureNetwork: false)
+    openSettings()
+    tap(identifier: "vault.phrase.entry")
+    slideToApprove(identifier: "vault.phrase.approve")
+    wait("Enter your password")
+    recordDesignScreen("vault-password-reauthorize")
+    enterVaultPassword(password)
+    waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your Secret Passphrase")
+    tap(identifier: "vault.native.phrase.close")
+  }
+
+  private func enterSetupPassword(_ password: String, restoring: Bool) {
+    let name = restoring ? "vault-restore-password" : "vault-password"
+    wait("How do you want to unlock Vizor Vault?")
+    assertSetupLockProgress()
+    recordDesignScreen("\(name)-method")
+    tap(identifier: "native.wallet.setup.method.password")
+    tap(identifier: "native.wallet.setup.method.continue")
+    wait("Set a password")
+    assertSetupLockProgress()
+    let first = element(identifier: "native.wallet.password.input")
+    let confirmation = element(identifier: "native.wallet.password.confirmation")
+    first.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    recordDesignScreen("\(name)-set", fullDisplay: true)
+    first.typeText(password)
+    confirmation.tap(); confirmation.typeText(password)
+    recordDesignScreen("\(name)-complete")
+    tap(identifier: "native.wallet.password.continue")
+  }
+
+  private func assertSetupLockProgress() {
+    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 2 of 3: Lock")
+  }
+
+  private func enterVaultPassword(_ password: String) {
+    let field = element(identifier: "native.wallet.password.input")
+    field.tap()
+    field.typeText(password)
+    tap(identifier: "native.wallet.password.continue")
+  }
+
   private func failAfterConcealingUnverifiedPhrase() {
     XCUIDevice.shared.press(.home)
     let backgrounded = app.wait(for: .runningBackground, timeout: 10) ||
@@ -5646,7 +5811,8 @@ final class AppFlowUITests: XCTestCase {
     captureDesign: Bool = false,
     exerciseChecksumRestart: Bool = false,
     deferFixtureNetworkSelection: Bool = false,
-    readinessCaptureName: String? = nil
+    readinessCaptureName: String? = nil,
+    setupPassword: String? = nil
   ) {
     openSetupPreparation(entryIdentifier: "vault.setup.restore")
     if captureDesign { recordDesignScreen("restore-prepare") }
@@ -5654,7 +5820,8 @@ final class AppFlowUITests: XCTestCase {
     if let readinessCaptureName { recordDesignScreen(readinessCaptureName) }
     if captureDesign { recordDesignScreen("restore-readiness") }
     tap(identifier: "vault.setup.restore")
-    enterSetupPIN("123456", capture: captureDesign)
+    if let setupPassword { enterSetupPassword(setupPassword, restoring: true) }
+    else { enterSetupPIN("123456", capture: captureDesign) }
     wait("Enter your secret passphrase")
     if captureDesign {
       let progress = element(identifier: "vault.native.setup.progress")

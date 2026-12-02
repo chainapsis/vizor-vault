@@ -689,6 +689,77 @@ private final class RetirementTestPresenter: UIViewController {
 }
 
 final class VaultTests: XCTestCase {
+  func testBiometricPolicyAvailabilityClassifiesOnlyKnownNonStorageFailures() {
+    func error(_ code: LAError.Code, domain: String = LAError.errorDomain) -> NSError {
+      NSError(domain: domain, code: code.rawValue)
+    }
+
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+      error(.biometryNotEnrolled), current: true), .retireEnrollment)
+    for code: LAError.Code in [.appCancel, .systemCancel, .userCancel, .authenticationFailed] {
+      XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+        error(code), current: true), .cancelled)
+    }
+    for code: LAError.Code in [.biometryLockout, .notInteractive] {
+      XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+        error(code), current: true), .unavailable)
+    }
+    for code: LAError.Code in [.biometryNotAvailable, .passcodeNotSet, .invalidContext] {
+      XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+        error(code), current: true), .storage)
+    }
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+      error(.biometryNotEnrolled, domain: "unexpected"), current: true), .storage)
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(nil, current: true), .storage)
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+      error(.invalidContext), current: false), .cancelled)
+
+    for code: LAError.Code in [.appCancel, .systemCancel, .userCancel, .authenticationFailed] {
+      XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+        error(code), current: true), .cancelled)
+    }
+    for code: LAError.Code in [
+      .biometryNotEnrolled, .biometryNotAvailable, .passcodeNotSet,
+      .biometryLockout, .notInteractive,
+    ] {
+      XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+        error(code), current: true), .unavailable)
+    }
+    XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+      error(.invalidContext), current: true), .storage)
+    XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+      error(.biometryNotEnrolled, domain: "unexpected"), current: true), .storage)
+    XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+      nil, current: true), .storage)
+    XCTAssertEqual(IOSVaultBiometrics.enrollmentPolicyDisposition(
+      error(.invalidContext), current: false), .cancelled)
+  }
+
+  func testMissingBiometricPolicyDomainStateBlocksTheExactStorageOwner() throws {
+    let failure: IOSVaultFailure
+    do {
+      _ = try IOSVaultBiometrics.validatedPolicyDomainState(nil)
+      XCTFail("Missing policy domain state was accepted")
+      return
+    } catch {
+      failure = try XCTUnwrap(error as? IOSVaultFailure)
+    }
+    XCTAssertEqual(failure, .storage)
+    XCTAssertThrowsError(try IOSVaultBiometrics.validatedPolicyDomainState(Data())) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    let use = try owner.acquireUse()
+    XCTAssertNil(NativeBridge.settleWalletAttemptOwnership(
+      .failure(failure), owner: owner, use: use, retainOwnershipWhen: nil))
+    XCTAssertTrue(gate.hasCleanupFault)
+    XCTAssertThrowsError(try gate.reserveOwner()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+  }
+
   private func walletAdditionMetadata(origin: UInt8) throws -> Data {
     try IOSWalletAdditionMetadata(
       origin: origin, setupMonth: "2026-11", walletStart: .none).bytes
@@ -2180,6 +2251,211 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(reply?.message, "Custody cleanup was not confirmed.")
     XCTAssertNil(reply?.details)
     XCTAssertEqual(inspections, 0)
+  }
+
+  func testBiometricSettingsFailureMappingLatchesOnlyStorageCleanupFailure() throws {
+    func response(
+      _ configured: Result<Void, IOSVaultFailure>
+    ) throws -> (Any, IOSVaultStorageGate) {
+      let gate = IOSVaultStorageGate()
+      let owner = try gate.reserveOwner()
+      let use = try owner.acquireUse()
+      let value = NativeBridge.biometricSettingsResponse(configured, settingsUse: use)
+      use.close()
+      owner.close()
+      return (value, gate)
+    }
+
+    let (cancelled, cancelledGate) = try response(.failure(.cancelled))
+    XCTAssertEqual((cancelled as? [String: Any])?["status"] as? String, "cancelled")
+    XCTAssertFalse(cancelledGate.hasCleanupFault)
+    let cancelledRemoval = try cancelledGate.reserveRemoval()
+    cancelledRemoval.close()
+
+    let (unavailable, unavailableGate) = try response(.failure(.unavailable))
+    XCTAssertEqual((unavailable as? FlutterError)?.code, "vault_unavailable")
+    XCTAssertFalse(unavailableGate.hasCleanupFault)
+    let unavailableRemoval = try unavailableGate.reserveRemoval()
+    unavailableRemoval.close()
+
+    XCTAssertEqual(
+      (NativeBridge.biometricSettingsResponse(.failure(.storage)) as? FlutterError)?.code,
+      "vault_storage",
+      "The first-factor owner already latches its storage failure before this reply")
+
+    let (storage, storageGate) = try response(.failure(.storage))
+    XCTAssertEqual((storage as? FlutterError)?.code, "vault_storage")
+    XCTAssertTrue(storageGate.hasCleanupFault)
+    XCTAssertThrowsError(try storageGate.reserveRemoval()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+  }
+
+  func testBiometricSettingsKeepsTheSuccessfulCredentialAttemptsOriginalDeadline() throws {
+    var now: TimeInterval = 10
+    let lifetime = NativeBridge.WalletAuthorizationDeadline(now: { now })
+
+    lifetime.beginCredentialAttempt()
+    XCTAssertEqual(lifetime.successfulAttemptDeadline, 130)
+
+    // A mismatch may be retried; only the attempt that eventually succeeds is
+    // carried forward to confirmation and LocalAuthentication.
+    now = 40
+    lifetime.beginCredentialAttempt()
+    let successful = lifetime.successfulAttemptDeadline
+    XCTAssertEqual(successful, 160)
+
+    now = 159.999
+    XCTAssertTrue(lifetime.isCurrent(try XCTUnwrap(successful)))
+    now = 160
+    XCTAssertFalse(lifetime.isCurrent(try XCTUnwrap(successful)))
+  }
+
+  func testBiometricSettingsCloseRevokesTheOriginalAuthorization() throws {
+    let now: TimeInterval = 20
+    let lifetime = NativeBridge.WalletAuthorizationDeadline(now: { now })
+    lifetime.beginCredentialAttempt()
+    let deadline = try XCTUnwrap(lifetime.successfulAttemptDeadline)
+    XCTAssertTrue(lifetime.isCurrent(deadline))
+    lifetime.close()
+    XCTAssertFalse(lifetime.isCurrent(deadline))
+    XCTAssertNil(lifetime.successfulAttemptDeadline)
+  }
+
+  func testExpiredBiometricEnableRetiresExactIdentityBeforeReply() throws {
+    var bytes = Data([IOSWalletCredentialMethod.password.rawValue])
+    bytes.append(contentsOf: (48..<64).map(UInt8.init))
+    let identity = try bytes.withUnsafeBytes {
+      try IOSWalletCredentialIdentity($0.bindMemory(to: UInt8.self))
+    }
+    var retired: [IOSWalletCredentialIdentity] = []
+
+    let current = NativeBridge.settleExpiredBiometricEnable(
+      .success(()), identity: identity, current: true,
+      retire: { retired.append($0) })
+    XCTAssertNil(current.failure)
+    XCTAssertTrue(retired.isEmpty)
+
+    let expired = NativeBridge.settleExpiredBiometricEnable(
+      .success(()), identity: identity, current: false,
+      retire: { retired.append($0) })
+    XCTAssertEqual(expired.failure, .cancelled)
+    XCTAssertEqual(retired, [identity])
+
+    let cleanupFailed = NativeBridge.settleExpiredBiometricEnable(
+      .success(()), identity: identity, current: false,
+      retire: { _ in throw IOSVaultFailure.storage })
+    XCTAssertEqual(cleanupFailed.failure, .storage)
+  }
+
+  func testWalletAttemptOwnershipTransferClosesOrFaultsTheExactLease() throws {
+    func scope() throws -> (
+      IOSVaultStorageGate, IOSVaultStorageGate.Owner, IOSVaultStorageGate.Use
+    ) {
+      let gate = IOSVaultStorageGate()
+      let owner = try gate.reserveOwner()
+      return (gate, owner, try owner.acquireUse())
+    }
+    let success = IOSWalletAttemptResult(
+      outcome: .ok, delayMilliseconds: 0, continuation: Data())
+
+    var (gate, owner, use) = try scope()
+    XCTAssertNil(NativeBridge.settleWalletAttemptOwnership(
+      .failure(.cancelled), owner: owner, use: use, retainOwnershipWhen: nil))
+    XCTAssertFalse(gate.hasCleanupFault)
+    try gate.reserveRemoval().close()
+
+    (gate, owner, use) = try scope()
+    XCTAssertNil(NativeBridge.settleWalletAttemptOwnership(
+      .success(success), owner: owner, use: use, retainOwnershipWhen: nil))
+    XCTAssertFalse(gate.hasCleanupFault)
+    try gate.reserveRemoval().close()
+
+    (gate, owner, use) = try scope()
+    XCTAssertNil(NativeBridge.settleWalletAttemptOwnership(
+      .failure(.storage), owner: owner, use: use, retainOwnershipWhen: nil))
+    XCTAssertTrue(gate.hasCleanupFault)
+    XCTAssertThrowsError(try gate.reserveRemoval()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+
+    (gate, owner, use) = try scope()
+    let retained = try XCTUnwrap(NativeBridge.settleWalletAttemptOwnership(
+      .success(success), owner: owner, use: use, retainOwnershipWhen: { _ in true }))
+    XCTAssertTrue(retained.0 === owner)
+    XCTAssertTrue(retained.1 === use)
+    XCTAssertThrowsError(try gate.reserveRemoval()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .busy)
+    }
+    retained.1.close()
+    retained.0.close()
+    try gate.reserveRemoval().close()
+  }
+
+  func testRecoveryCancelBiometricRetirementFailureFaultsOwnerAndEveryReply() throws {
+    var identityBytes = Data([IOSWalletCredentialMethod.pin.rawValue])
+    identityBytes.append(contentsOf: (32..<48).map(UInt8.init))
+    let identity = try identityBytes.withUnsafeBytes {
+      try IOSWalletCredentialIdentity($0.bindMemory(to: UInt8.self))
+    }
+    let gate = IOSVaultStorageGate()
+    let owner = try gate.reserveOwner()
+    let worker = DispatchQueue(label: "recovery-biometric-cleanup-failure")
+    let entered = expectation(description: "draft addition entered")
+    let release = DispatchSemaphore(value: 0)
+    let terminal = expectation(description: "terminal storage failure")
+    let cancelled = expectation(description: "cancel cleanup storage failure")
+    var retirements: [IOSWalletCredentialIdentity] = []
+    let committer = IOSMultiWalletRecoveryCommitter(
+      storageOwner: owner,
+      worker: worker,
+      presentPIN: { _, _, _ in throw IOSVaultFailure.inactive },
+      prepareStore: {
+        entered.fulfill()
+        XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+        throw IOSVaultFailure.cancelled
+      },
+      addDraft: { _, _, _, _ in throw IOSVaultFailure.invalidInput },
+      cleanupLock: {},
+      stagedBiometricIdentity: identity,
+      retireBiometricEnrollment: {
+        retirements.append($0)
+        throw IOSVaultFailure.storage
+      })
+    var token = VaultNativeToken()
+    withUnsafeMutableBytes(of: &token) { $0[0] = 1 }
+
+    onMain {
+      XCTAssertTrue(committer.completeRestoredDraft(
+        token: token, deadline: IOSMonotonicClock.now() + 30
+      ) { result in
+        XCTAssertEqual(result.failure, .storage)
+        terminal.fulfill()
+      })
+    }
+    wait(for: [entered], timeout: 8)
+    onMain {
+      committer.cancelRecovery { result in
+        XCTAssertEqual(result.failure, .storage)
+        cancelled.fulfill()
+      }
+    }
+    release.signal()
+    wait(for: [terminal, cancelled], timeout: 8)
+    let repeatedCancel = expectation(description: "closed cleanup remains storage failure")
+    onMain {
+      committer.cancelRecovery { result in
+        XCTAssertEqual(result.failure, .storage)
+        repeatedCancel.fulfill()
+      }
+    }
+    wait(for: [repeatedCancel], timeout: 2)
+    XCTAssertEqual(retirements, [identity])
+    XCTAssertTrue(gate.hasCleanupFault)
+    XCTAssertThrowsError(try gate.reserveRemoval()) {
+      XCTAssertEqual($0 as? IOSVaultFailure, .storage)
+    }
+    owner.close()
   }
 
   func testInventoryCleanupFaultWinsAtDeliveryAfterObservationAdmission() throws {
@@ -7820,7 +8096,8 @@ final class VaultTests: XCTestCase {
     }
     let pin = IOSWalletPIN()
     [UInt8(6), 5, 4, 3, 2, 1].forEach { XCTAssertTrue(pin.append($0)) }
-    let authorization = try store.perform(kind: .add, pin: pin, current: { true })
+    let authorization = try store.authorizeDraftPIN(
+      pin, interactiveSetup: true, current: { true })
     XCTAssertEqual(authorization.outcome, .ok,
       "Launch consumption must preserve kind-6 authority until cancellation or completion")
     try store.releasePending(authorization.continuation)

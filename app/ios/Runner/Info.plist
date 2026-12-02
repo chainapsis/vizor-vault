@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan QR requests for offline transaction review.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Confirm protected Vizor Vault actions after your vault credential.</string>
 	<key>UIFileSharingEnabled</key>
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

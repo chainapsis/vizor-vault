@@ -2,7 +2,7 @@ import CoreText
 import UIKit
 
 enum IOSVaultIcon: String, CaseIterable {
-  case back, check, close, info, lock, shield, warning
+  case back, check, close, eye, info, lock, shield, warning
   case priorityHigh = "priority_high"
   case warningCircle = "warning_circle"
   case chevronRight = "chevron_right"
@@ -1144,14 +1144,27 @@ final class IOSRecoveryTitleBar: UIStackView {
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
 }
 
+// BEGIN generated setup progress
+enum SetupProgressModel {
+  static let segmentCount = 3
+  static let lockIndex = 1
+  static let backupIndex = 2
+  static let unlockMethod: CGFloat = 0.25
+  static let setPin: CGFloat = 0.5
+  static let confirmPin: CGFloat = 0.75
+  static let setPassword: CGFloat = 0.6
+  static let biometrics: CGFloat = 1.0
+}
+// END generated setup progress
+
 final class IOSNativeSetupProgress: UIView {
   enum Step {
     case lock, backup
 
     var index: Int {
       switch self {
-      case .lock: return 1
-      case .backup: return 2
+      case .lock: return SetupProgressModel.lockIndex
+      case .backup: return SetupProgressModel.backupIndex
       }
     }
 
@@ -1173,9 +1186,9 @@ final class IOSNativeSetupProgress: UIView {
 
   override var intrinsicContentSize: CGSize { CGSize(width: 148, height: 44) }
 
-  init(step: Step, restoring: Bool = false) {
+  init(step: Step) {
     self.step = step
-    count = Step.backup.index + 1
+    count = SetupProgressModel.segmentCount
     super.init(frame: .zero)
     backgroundColor = .clear
     contentMode = .redraw

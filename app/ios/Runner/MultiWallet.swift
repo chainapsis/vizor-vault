@@ -955,16 +955,59 @@ final class IOSWalletRootStore {
   }
 }
 
-/// Fixed six-byte ASCII storage. UIKit renders only bullets, never the digits.
+enum IOSWalletCredentialMethod: UInt8, Equatable {
+  case pin = 1
+  case password = 2
+}
+
+/// Bounded native credential storage. UIKit renders only bullets for PINs and
+/// clears the secure password field before this owner is transferred.
 final class IOSWalletPIN {
-  static let count = 6
-  private let bytes = IOSWalletBytes(count: count)
+  static let pinCount = 6
+  static let count = pinCount
+  static let passwordMinimum = 8
+  static let passwordMaximum = 64
+  let method: IOSWalletCredentialMethod
+  private let bytes = IOSWalletBytes(count: passwordMaximum)
   private(set) var length = 0
-  var isComplete: Bool { length == Self.count }
+  var isComplete: Bool {
+    switch method {
+    case .pin: return length == Self.pinCount
+    case .password: return length >= Self.passwordMinimum && length <= Self.passwordMaximum
+    }
+  }
+
+  init(method: IOSWalletCredentialMethod = .pin) { self.method = method }
+
   func append(_ digit: UInt8) -> Bool {
-    guard length < Self.count, digit < 10 else { return false }
+    guard method == .pin, length < Self.pinCount, digit < 10 else { return false }
     bytes.pointer[length] = 48 + digit
     length += 1
+    return true
+  }
+
+  func setPassword(_ value: String) -> Bool {
+    guard method == .password else { return false }
+    var candidate = Array(value.utf8)
+    defer {
+      candidate.withUnsafeMutableBytes {
+        _ = memset_s($0.baseAddress, $0.count, 0, $0.count)
+      }
+    }
+    guard candidate.count >= Self.passwordMinimum,
+          candidate.count <= Self.passwordMaximum,
+          candidate.allSatisfy({ (0x21...0x7e).contains($0) }),
+          candidate.contains(where: { (65...90).contains($0) || (97...122).contains($0) }),
+          candidate.contains(where: { (48...57).contains($0) }),
+          candidate.contains(where: {
+            !((48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0))
+          }) else { return false }
+    erase()
+    candidate.withUnsafeBytes { source in
+      guard let base = source.baseAddress else { return }
+      bytes.pointer.update(from: base.assumingMemoryBound(to: UInt8.self), count: candidate.count)
+    }
+    length = candidate.count
     return true
   }
   func removeLast() {
@@ -973,14 +1016,14 @@ final class IOSWalletPIN {
     bytes.pointer[length] = 0
   }
   func matches(_ other: IOSWalletPIN) -> Bool {
-    guard isComplete, other.isComplete else { return false }
+    guard method == other.method, isComplete, other.isComplete, length == other.length else { return false }
     var difference: UInt8 = 0
-    for index in 0..<Self.count { difference |= bytes.pointer[index] ^ other.bytes.pointer[index] }
+    for index in 0..<length { difference |= bytes.pointer[index] ^ other.bytes.pointer[index] }
     return difference == 0
   }
   func withBytes<T>(_ body: (UnsafeBufferPointer<UInt8>) throws -> T) rethrows -> T {
     precondition(isComplete)
-    return try bytes.withBytes(body)
+    return try body(UnsafeBufferPointer(start: bytes.pointer, count: length))
   }
   func erase() { bytes.erase(); length = 0 }
   deinit { erase() }
@@ -991,6 +1034,36 @@ struct IOSWalletAttemptResult {
   let delayMilliseconds: UInt64
   /// Nonzero only after old-PIN authorization for a change.
   let continuation: Data
+  let credentialIdentity: IOSWalletCredentialIdentity?
+  let biometricEnrollmentRetired: Bool
+
+  init(
+    outcome: IOSWalletOutcome,
+    delayMilliseconds: UInt64,
+    continuation: Data,
+    credentialIdentity: IOSWalletCredentialIdentity? = nil,
+    biometricEnrollmentRetired: Bool = false
+  ) {
+    self.outcome = outcome
+    self.delayMilliseconds = delayMilliseconds
+    self.continuation = continuation
+    self.credentialIdentity = credentialIdentity
+    self.biometricEnrollmentRetired = biometricEnrollmentRetired
+  }
+}
+
+struct IOSWalletCredentialIdentity: Equatable {
+  let method: IOSWalletCredentialMethod
+  let walletID: Data
+
+  init(_ bytes: UnsafeBufferPointer<UInt8>) throws {
+    guard bytes.count == 17,
+          let method = IOSWalletCredentialMethod(rawValue: bytes[0]) else {
+      throw IOSVaultFailure.storage
+    }
+    self.method = method
+    walletID = Data(bytes: bytes.baseAddress!.advanced(by: 1), count: 16)
+  }
 }
 
 enum IOSWalletDraftAdditionError: Error, Equatable {
@@ -1005,17 +1078,53 @@ final class IOSMultiWalletStore {
   let files: IOSWalletFiles
   let roots: IOSWalletRootStore
   private let clock: () throws -> Data
+  private let monotonicNow: () -> TimeInterval
+  private let authenticateBiometricEnrollment:
+    (IOSWalletCredentialIdentity, @escaping () -> Bool) throws -> Bool
+  private let bindBiometricEnrollment: (
+    IOSVaultBiometrics.PendingEnrollment, IOSWalletCredentialIdentity, () -> Bool
+  ) throws -> Void
+  private let retireBiometricEnrollment: (IOSWalletCredentialIdentity) throws -> Void
+
+  static func resultHasRequiredCredentialIdentity(
+    outcome: IOSWalletOutcome,
+    identity: IOSWalletCredentialIdentity?,
+    identityRequired: Bool
+  ) -> Bool {
+    outcome != .ok || !identityRequired || identity != nil
+  }
   private let ackDeadline: TimeInterval = 120
   private let rootInspectionLock = NSRecursiveLock()
+  #if DEBUG
+  var testAfterSetupDocumentCommit: (() -> Void)?
+  #endif
 
   init(
     files: IOSWalletFiles = .forApp(),
     roots: IOSWalletRootStore = IOSWalletRootStore(),
-    clock: @escaping () throws -> Data = IOSWalletNative.clock
+    clock: @escaping () throws -> Data = IOSWalletNative.clock,
+    monotonicNow: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+    authenticateBiometricEnrollment: @escaping (
+      IOSWalletCredentialIdentity, @escaping () -> Bool
+    ) throws -> Bool = {
+      try IOSVaultBiometrics.shared.authenticateIfEnabled($0, current: $1)
+    },
+    bindBiometricEnrollment: @escaping (
+      IOSVaultBiometrics.PendingEnrollment, IOSWalletCredentialIdentity, () -> Bool
+    ) throws -> Void = {
+      try IOSVaultBiometrics.shared.bind($0, to: $1, current: $2)
+    },
+    retireBiometricEnrollment: @escaping (IOSWalletCredentialIdentity) throws -> Void = {
+      try IOSVaultBiometrics.shared.retire($0)
+    }
   ) {
     self.files = files
     self.roots = roots
     self.clock = clock
+    self.monotonicNow = monotonicNow
+    self.authenticateBiometricEnrollment = authenticateBiometricEnrollment
+    self.bindBiometricEnrollment = bindBiometricEnrollment
+    self.retireBiometricEnrollment = retireBiometricEnrollment
   }
 
   private func acknowledge(
@@ -1231,6 +1340,8 @@ final class IOSMultiWalletStore {
       let initial = try authenticatedOperationSnapshot(observed, root: root)
       let reservationClock = try clock()
       let kindField = Data([kind.rawValue])
+      let operationDeadline = monotonicNow() + ackDeadline
+      let operationCurrent = { current() && self.monotonicNow() < operationDeadline }
       let reserved = try IOSWalletNative.call(
         2, root: root, document: document, counter: initial.counter ?? Data(),
         clock: reservationClock, token: continuation, kind: kindField)
@@ -1240,7 +1351,7 @@ final class IOSMultiWalletStore {
       }
       if reserveOutcome == .delayed, !reserved.counter.isEmpty {
         // Missing-counter recovery is itself durable before the delay is shown.
-        _ = try files.checkpoint(initial, bytes: reserved.counter, current: current)
+        _ = try files.checkpoint(initial, bytes: reserved.counter, current: operationCurrent)
         return IOSWalletAttemptResult(outcome: .delayed,
           delayMilliseconds: reserved.waitMs, continuation: Data())
       }
@@ -1250,8 +1361,9 @@ final class IOSMultiWalletStore {
           delayMilliseconds: reserved.waitMs, continuation: reserved.token)
       }
       pendingToken = reserved.token
-      let reservedSnapshot = try files.checkpoint(initial, bytes: reserved.counter, current: current)
-      guard current() else { throw IOSVaultFailure.cancelled }
+      let reservedSnapshot = try files.checkpoint(
+        initial, bytes: reserved.counter, current: operationCurrent)
+      guard operationCurrent() else { throw IOSVaultFailure.cancelled }
       let prepared = try pin.withBytes { pinBytes in
         try IOSWalletNative.call(
           3, root: root, document: document, counter: reservedSnapshot.counter ?? Data(),
@@ -1267,11 +1379,49 @@ final class IOSMultiWalletStore {
       if prepared.document != reservedSnapshot.document {
         releaseExpectedDocument = reservedSnapshot.document
       }
+      var authenticatedIdentity: IOSWalletCredentialIdentity?
+      var biometricEnrollmentRetired = false
+      var commitSnapshot = reservedSnapshot
+      if kind != .newPasscode, prepared.extraCount != 0 {
+        guard prepared.extraCount == 17 else { throw IOSVaultFailure.storage }
+        let identity = try prepared.withExtra(IOSWalletCredentialIdentity.init)
+        commitSnapshot = try files.checkpoint(
+          reservedSnapshot, bytes: prepared.counter, current: operationCurrent)
+        biometricEnrollmentRetired = try authenticateBiometricEnrollment(identity, operationCurrent)
+        authenticatedIdentity = identity
+      }
+      if kind == .delete, prepared.document != reservedSnapshot.document,
+         authenticatedIdentity == nil {
+        throw IOSVaultFailure.storage
+      }
       let committed = try files.commit(
-        reservedSnapshot, document: prepared.document, counter: prepared.counter, current: current)
-      let result = try acknowledge(committed, token: prepared.token, current: current)
+        commitSnapshot, document: prepared.document, counter: prepared.counter,
+        current: operationCurrent)
+      // Keep the factor until the removal document is durable, but require its
+      // exact cleanup before Rust can publish a successful removal ACK.
+      if kind == .delete, let authenticatedIdentity {
+        do {
+          try retireBiometricEnrollment(authenticatedIdentity)
+        } catch {
+          throw (error as? IOSVaultFailure) ?? IOSVaultFailure.storage
+        }
+      }
+      let result = try acknowledge(
+        committed, token: prepared.token, current: operationCurrent)
       pendingToken.removeAll(keepingCapacity: false)
-      return result
+      guard Self.resultHasRequiredCredentialIdentity(
+        outcome: result.outcome, identity: authenticatedIdentity,
+        identityRequired: kind != .newPasscode
+      ) else {
+        // A successful ACK has already published native authorization. Revoke it
+        // best-effort, while the caller's storage owner blocks every later use.
+        try? lockUntilSettled()
+        throw IOSVaultFailure.storage
+      }
+      return IOSWalletAttemptResult(
+        outcome: result.outcome, delayMilliseconds: result.delayMilliseconds,
+        continuation: result.continuation,
+        biometricEnrollmentRetired: biometricEnrollmentRetired)
       }
     } catch {
       try releaseNonRecoveryPending(
@@ -1298,14 +1448,17 @@ final class IOSMultiWalletStore {
       throw IOSVaultFailure.custodyMissing
     }
     var pendingToken = Data()
+    var releaseExpectedDocument: Data?
     do {
       return try roots.withFreshRoot { root in
         guard current(), try selectionSession() == selectedSession else {
           throw IOSVaultFailure.cancelled
         }
         let initial = try authenticatedOperationSnapshot(observed, root: root)
+        let operationDeadline = monotonicNow() + ackDeadline
         let selectedCurrent = {
-          current() && (try? self.selectionSession()) == selectedSession
+          current() && self.monotonicNow() < operationDeadline &&
+            (try? self.selectionSession()) == selectedSession
         }
         let reserved = try intent.withUnsafeBytes { intentBytes in
           try IOSWalletNative.call(
@@ -1347,23 +1500,48 @@ final class IOSMultiWalletStore {
               prepared.document.count == IOSWalletFiles.documentBytes,
               prepared.hasToken else { throw IOSVaultFailure.storage }
         pendingToken = prepared.token
+        if prepared.document != reservedSnapshot.document {
+          releaseExpectedDocument = reservedSnapshot.document
+        }
+        let identity: IOSWalletCredentialIdentity?
+        var biometricEnrollmentRetired = false
+        var commitSnapshot = reservedSnapshot
+        if prepared.extraCount == 0 {
+          identity = nil
+        } else {
+          guard prepared.extraCount == 17 else { throw IOSVaultFailure.storage }
+          identity = try prepared.withExtra(IOSWalletCredentialIdentity.init)
+          commitSnapshot = try files.checkpoint(
+            reservedSnapshot, bytes: prepared.counter, current: selectedCurrent)
+          biometricEnrollmentRetired = try authenticateBiometricEnrollment(
+            identity!, selectedCurrent)
+        }
         let committed = try files.commit(
-          reservedSnapshot, document: prepared.document,
+          commitSnapshot, document: prepared.document,
           counter: prepared.counter, current: selectedCurrent)
         let result = try acknowledge(
           committed, token: prepared.token, current: selectedCurrent)
         pendingToken.removeAll(keepingCapacity: false)
+        guard Self.resultHasRequiredCredentialIdentity(
+          outcome: result.outcome, identity: identity, identityRequired: true
+        ) else {
+          try? lockUntilSettled()
+          throw IOSVaultFailure.storage
+        }
         guard result.outcome != .ok ||
                 (result.continuation.count == 32 &&
                  result.continuation.contains(where: { $0 != 0 })) else {
           throw IOSVaultFailure.storage
         }
-        return result
+        return IOSWalletAttemptResult(
+          outcome: result.outcome, delayMilliseconds: result.delayMilliseconds,
+          continuation: result.continuation, credentialIdentity: identity,
+          biometricEnrollmentRetired: biometricEnrollmentRetired)
       }
     } catch {
       try releaseNonRecoveryPending(
         after: error, token: pendingToken,
-        expectedUnchangedDocument: nil)
+        expectedUnchangedDocument: releaseExpectedDocument)
     }
   }
 
@@ -1454,7 +1632,10 @@ final class IOSMultiWalletStore {
         let authorization = try acknowledge(
           authorizationReceipt, token: authorized.token, current: current)
         pendingToken.removeAll(keepingCapacity: false)
-        return authorization
+        return IOSWalletAttemptResult(
+          outcome: authorization.outcome,
+          delayMilliseconds: authorization.delayMilliseconds,
+          continuation: authorization.continuation)
       }
     } catch {
       if !pendingToken.isEmpty {
@@ -1466,7 +1647,9 @@ final class IOSMultiWalletStore {
 
   func commitAuthorizedDraft(
     authorization: Data, draftToken: VaultNativeToken, answers: IOSVaultAnswers,
-    metadata: Data, current: @escaping () -> Bool
+    metadata: Data,
+    biometricEnrollment: IOSVaultBiometrics.PendingEnrollment? = nil,
+    current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard current() else { throw IOSVaultFailure.cancelled }
     _ = try IOSWalletAdditionMetadata(metadata)
@@ -1478,6 +1661,8 @@ final class IOSMultiWalletStore {
     let observed = try files.operationSnapshot()
     var pendingToken = authorization
     var releaseExpectedDocument: Data?
+    var boundBiometricIdentity: IOSWalletCredentialIdentity?
+    var documentMayHavePublished = false
     do {
       return try roots.withFreshRoot { root in
         guard current() else { throw IOSVaultFailure.cancelled }
@@ -1504,24 +1689,79 @@ final class IOSMultiWalletStore {
         if staged.document != authorizedDocument {
           releaseExpectedDocument = authorizedDocument
         }
+        let identity: IOSWalletCredentialIdentity?
+        if staged.extraCount == 0 {
+          identity = nil
+        } else {
+          guard staged.extraCount == 17 else { throw IOSVaultFailure.storage }
+          identity = try staged.withExtra(IOSWalletCredentialIdentity.init)
+        }
+        if let biometricEnrollment {
+          guard let identity else { throw IOSVaultFailure.storage }
+          do {
+            try bindBiometricEnrollment(biometricEnrollment, identity, current)
+            boundBiometricIdentity = identity
+          } catch {
+            do { try retireBiometricEnrollment(identity) }
+            catch { throw IOSVaultFailure.storage }
+            throw (error as? IOSVaultFailure) ?? IOSVaultFailure.storage
+          }
+        }
+        guard current() else {
+          if let identity = boundBiometricIdentity {
+            try retireBiometricEnrollment(identity)
+            boundBiometricIdentity = nil
+          }
+          throw IOSVaultFailure.cancelled
+        }
         let committed: IOSWalletFiles.CommitReceipt
         do {
           committed = try files.commit(
             authorizedSnapshot, document: staged.document, counter: staged.counter,
             current: current)
         } catch IOSWalletCommitFailure.noDocumentWrite {
+          if let identity = boundBiometricIdentity {
+            try retireBiometricEnrollment(identity)
+            boundBiometricIdentity = nil
+          }
           try classifyDraftPrecommitStorage(expected: authorizedSnapshot, root: root)
+        } catch {
+          // A non-noDocumentWrite failure cannot prove that the occupied
+          // document was not published. Preserve its already-bound factor.
+          documentMayHavePublished = true
+          throw error
         }
+        documentMayHavePublished = true
+        releaseExpectedDocument = nil
+        #if DEBUG
+        testAfterSetupDocumentCommit?()
+        #endif
         let result = try acknowledge(committed, token: staged.token, current: current)
         pendingToken.removeAll(keepingCapacity: false)
-        return result
+        // The occupied document is already durable. Every terminal ACK result
+        // transfers the factor; only a proved no-write path may retire it.
+        boundBiometricIdentity = nil
+        return IOSWalletAttemptResult(
+          outcome: result.outcome, delayMilliseconds: result.delayMilliseconds,
+          continuation: result.continuation, credentialIdentity: identity)
       }
     } catch {
-      guard !pendingToken.isEmpty else { throw error }
-      do { try releasePending(
-        pendingToken, expectedUnchangedDocument: releaseExpectedDocument) }
-      catch { throw (error as? IOSVaultFailure) ?? .storage }
-      throw error
+      let primaryFailure = error
+      var cleanupFailed = false
+      if let boundBiometricIdentity, !documentMayHavePublished {
+        do { try retireBiometricEnrollment(boundBiometricIdentity) }
+        catch { cleanupFailed = true }
+      }
+      if !pendingToken.isEmpty {
+        do {
+          try releasePending(
+            pendingToken, expectedUnchangedDocument: releaseExpectedDocument)
+        } catch {
+          cleanupFailed = true
+        }
+      }
+      if cleanupFailed { throw IOSVaultFailure.storage }
+      throw primaryFailure
     }
   }
 
@@ -1611,6 +1851,15 @@ final class IOSMultiWalletStore {
       throw reply.outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
     }
     return try reply.withExtra { try IOSWalletSelectionSession(Data($0)) }
+  }
+
+  func selectedCredentialIdentity() throws -> IOSWalletCredentialIdentity {
+    let reply = try IOSWalletNative.call(22)
+    defer { reply.close() }
+    guard reply.outcome == IOSWalletOutcome.ok.rawValue, reply.extraCount == 17 else {
+      throw reply.outcome == IOSWalletOutcome.stale.rawValue ? IOSVaultFailure.cancelled : .storage
+    }
+    return try reply.withExtra(IOSWalletCredentialIdentity.init)
   }
 
   func selectedWalletSummary(session: IOSWalletSelectionSession) throws -> (number: Int, count: Int) {
