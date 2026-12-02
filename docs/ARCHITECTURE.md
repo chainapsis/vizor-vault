@@ -153,20 +153,21 @@ controller phases, native publication fences and lifecycle cleanup still apply.
 
 ### Coordination Source Map
 
-Follow a signing round through intake, signing, response and retirement. The
-parent modules keep the shared owners and types; the private operation modules
-use those same owners. Explicit re-exports preserve callers' existing entry
-points.
+Follow a signing round through intake, signing, response and retirement.
+`SessionOwner` remains in the crate root and `ViewingOwner` remains in the
+viewing API parent. The private operation modules use those same owners;
+explicit re-exports preserve callers' existing entry points.
 
 | Source | Responsibility |
 | --- | --- |
+| [`vault-mobile/src/lib.rs`](../crates/vault-mobile/src/lib.rs) | Process-wide `OWNER`, `SessionOwner` and `SessionState`, excluding concurrent private operations |
 | [`round_api.rs`](../crates/vault-mobile/src/round_api.rs) | Round tokens, snapshots, phases, runtime, work ledger, claims and shared rollback guards |
 | [`round_api/intake.rs`](../crates/vault-mobile/src/round_api/intake.rs) | Bounded scan admission/reassembly, camera stop, hidden acknowledgement and intake cancellation |
 | [`round_api/signing.rs`](../crates/vault-mobile/src/round_api/signing.rs) | Preparation, immutable review, approval, authorization rollback and signing completion |
 | [`round_api/response.rs`](../crates/vault-mobile/src/round_api/response.rs) | Response redisplay/frames, delivery loss, concealment and terminal cancellation |
 | [`round_api/retirement.rs`](../crates/vault-mobile/src/round_api/retirement.rs) | Exact retirement transactions, detached-payload release and final worker-drain fences |
 | [`viewing_api.rs`](../crates/vault-mobile/src/viewing_api.rs) | The `VIEWING` singleton, selected identity, shared claims/fences, invalidation, cleanup and C result types |
-| [`viewing_api/installation.rs`](../crates/vault-mobile/src/viewing_api/installation.rs) | Prepare, commit, cancel and observe the base viewing identity |
+| [`viewing_api/installation.rs`](../crates/vault-mobile/src/viewing_api/installation.rs) | Prepare, commit and cancel base installation; report current selected-viewing readiness, including hidden contexts |
 | [`viewing_api/passphrase_context.rs`](../crates/vault-mobile/src/viewing_api/passphrase_context.rs) | Prepare, publish, cancel and close a temporary hidden context |
 | [`viewing_api/network.rs`](../crates/vault-mobile/src/viewing_api/network.rs), [`wallet_selection.rs`](../crates/vault-mobile/src/viewing_api/wallet_selection.rs) | Existing network activation and selected-wallet operations under the viewing owner |
 
@@ -197,9 +198,11 @@ checks that the normal library rejects a fixture-only raw-material command.
 This distinction follows [Rust's test organization](https://doc.rust-lang.org/book/ch11-03-test-organization.html).
 
 Plain `VaultMaterial` round-completion methods are available only to unit tests
-or the explicit `test-authorization` feature. Product signing uses the
-authorized variants with the freshly retrieved identity; their implementation
-is in [`native_vault.rs`](../crates/vault-core/src/native_vault.rs).
+or the explicit `test-authorization` feature. Product signing passes its current
+native authorization identity to the authorized variants. They derive a fresh
+signing context from the protected material and compare its identity with that
+authorization claim before completion. Their implementation is in
+[`native_vault.rs`](../crates/vault-core/src/native_vault.rs).
 
 ### Future Account Selection — Design Boundary
 
