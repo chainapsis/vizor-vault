@@ -1034,25 +1034,28 @@ void main() {
         );
         expect(controller.responseFailureCode, code);
         expect(find.text(ScreenCopy.failureCode(code)), findsNothing);
-        await tester.ensureVisible(
-          vaultControl(VaultSemanticIds.reviewSupportDetails),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
-        await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(
-          find.text(ScreenCopy.failureCode(code)),
-          120,
-          scrollable: find.byType(Scrollable).last,
-        );
-        expect(
-          find.text(ScreenCopy.failureCode(code)).hitTestable(),
-          findsOneWidget,
-        );
-        expect(
-          find.textContaining('Update Vizor Vault'),
-          code == 'unsupported_version' ? findsOneWidget : findsNothing,
-        );
+        if (designed) {
+          expect(
+            vaultControl(VaultSemanticIds.reviewSupportDetails),
+            findsNothing,
+          );
+        } else {
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.reviewSupportDetails),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
+          await tester.pumpAndSettle();
+          await tester.scrollUntilVisible(
+            find.text(ScreenCopy.failureCode(code)),
+            120,
+            scrollable: find.byType(Scrollable).last,
+          );
+          expect(
+            find.text(ScreenCopy.failureCode(code)).hitTestable(),
+            findsOneWidget,
+          );
+        }
         expect(service.approvals, isEmpty);
       },
     );

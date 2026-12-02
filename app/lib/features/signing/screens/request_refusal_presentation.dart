@@ -21,6 +21,7 @@ typedef RequestRefusalPresentation = ({
   ResultTone tone,
   String? detail,
   RefusalAction? action,
+  bool showSupport,
 });
 
 RequestRefusalPresentation _refusal(
@@ -28,7 +29,14 @@ RequestRefusalPresentation _refusal(
   ResultTone tone, {
   String? detail,
   RefusalAction? action,
-}) => (title: title, tone: tone, detail: detail, action: action);
+  bool showSupport = true,
+}) => (
+  title: title,
+  tone: tone,
+  detail: detail,
+  action: action,
+  showSupport: showSupport,
+);
 
 RequestRefusalPresentation? requestRefusalPresentation(
   ControllerMessage? message, {
@@ -41,10 +49,12 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.danger,
     detail: ScreenCopy.otherWalletRefusalDetail,
     action: RefusalAction.lock,
+    showSupport: false,
   ),
   ControllerMessageCode.signingNetworkUnverified => _refusal(
     ScreenCopy.wrongNetwork,
     ResultTone.danger,
+    showSupport: false,
   ),
   ControllerMessageCode.unifiedScanNetworkMismatch => _refusal(
     ScreenCopy.wrongNetwork,
@@ -57,6 +67,7 @@ RequestRefusalPresentation? requestRefusalPresentation(
           )
         : null,
     action: RefusalAction.scanAgain,
+    showSupport: false,
   ),
   ControllerMessageCode.unsupportedRequestVersion => _refusal(
     ScreenCopy.updateRequestRefusal,
@@ -65,12 +76,14 @@ RequestRefusalPresentation? requestRefusalPresentation(
         ? ScreenCopy.iosUpdateRequestRefusalDetail
         : ScreenCopy.androidUpdateRequestRefusalDetail,
     action: RefusalAction.update,
+    showSupport: false,
   ),
   ControllerMessageCode.oneTimeAddressVerificationDisabled => _refusal(
     ScreenCopy.oneTimeOffRefusal,
     ResultTone.warn,
     detail: ScreenCopy.oneTimeOffRefusalDetail,
     action: RefusalAction.settings,
+    showSupport: false,
   ),
   ControllerMessageCode.requestMalformed => _refusal(
     ScreenCopy.unreadableQrRefusal,
@@ -159,7 +172,9 @@ class RequestRefusalPage extends StatelessWidget {
     final primary = action == RefusalAction.update
         ? onUpdate ?? () => _showUpdateGuide(context)
         : onPrimary;
-    final supportRow = onOpenSupport != null
+    final supportRow = !presentation.showSupport
+        ? null
+        : onOpenSupport != null
         ? VaultListRow(
             label: ScreenCopy.detailsForSupport,
             semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
@@ -180,7 +195,6 @@ class RequestRefusalPage extends StatelessWidget {
       hero: action == RefusalAction.update
           ? const VaultLogoMetal(size: 176)
           : ResultBadge(tone: presentation.tone),
-      wordsDrop: action == RefusalAction.update ? 50 : 0,
       title: presentation.title,
       detail: detail ?? '',
       assurance: ScreenCopy.nothingWasSigned,
@@ -239,17 +253,17 @@ class RequestRefusalPage extends StatelessWidget {
       subtitle: detail,
       content: [
         const UnsignedRequestNote(),
-        if (onOpenSupport != null)
+        if (presentation.showSupport && onOpenSupport != null)
           VaultListRow(
             label: ScreenCopy.detailsForSupport,
             semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
             onTap: onOpenSupport,
           )
-        else if (support case final details?)
+        else if (presentation.showSupport && support != null)
           VaultDetailsRow(
             label: ScreenCopy.detailsForSupport,
             semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            child: details,
+            child: support!,
           ),
       ],
       actions: [

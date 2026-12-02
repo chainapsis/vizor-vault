@@ -425,7 +425,7 @@ void main() {
             viewport: viewport,
             primaryControls: [
               ScreenCopy.backToHome,
-              ScreenCopy.detailsForSupport,
+              if (!designed) ScreenCopy.detailsForSupport,
               if (code == 'invalid_input' || code == 'network_mismatch')
                 ScreenCopy.scanAgain,
               if (code == 'binding_mismatch') ScreenCopy.lockVault,
@@ -440,31 +440,36 @@ void main() {
             },
           );
           await capture('');
-          if (viewport.textScale > 1) {
-            final support = find.bySemanticsIdentifier(
-              VaultSemanticIds.reviewSupportDetails,
-            );
-            await tester.ensureVisible(support);
-            await tester.pumpAndSettle();
-            expect(support.hitTestable(), findsOneWidget);
-            await capture('-end');
-          }
           final support = find.bySemanticsIdentifier(
             VaultSemanticIds.reviewSupportDetails,
           );
           expect(find.text(ShellCopy.supportCode(code)), findsNothing);
-          await tester.ensureVisible(support);
-          await tester.pumpAndSettle();
-          await tester.tap(support);
-          await tester.pumpAndSettle();
-          await tester.ensureVisible(find.text(ShellCopy.supportCode(code)));
-          expect(
-            find.text(ShellCopy.supportCode(code)).hitTestable(),
-            findsOneWidget,
-          );
-          await tester.tap(find.byTooltip('Close').last);
-          await tester.pumpAndSettle();
-          expect(find.text(ShellCopy.supportCode(code)), findsNothing);
+          if (designed) {
+            expect(support, findsNothing);
+            expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
+          } else {
+            if (viewport.textScale > 1) {
+              final support = find.bySemanticsIdentifier(
+                VaultSemanticIds.reviewSupportDetails,
+              );
+              await tester.ensureVisible(support);
+              await tester.pumpAndSettle();
+              expect(support.hitTestable(), findsOneWidget);
+              await capture('-end');
+            }
+            await tester.ensureVisible(support);
+            await tester.pumpAndSettle();
+            await tester.tap(support);
+            await tester.pumpAndSettle();
+            await tester.ensureVisible(find.text(ShellCopy.supportCode(code)));
+            expect(
+              find.text(ShellCopy.supportCode(code)).hitTestable(),
+              findsOneWidget,
+            );
+            await tester.tap(find.byTooltip('Close').last);
+            await tester.pumpAndSettle();
+            expect(find.text(ShellCopy.supportCode(code)), findsNothing);
+          }
           final action = find.bySemanticsIdentifier(
             VaultSemanticIds.actionRetry,
           );
