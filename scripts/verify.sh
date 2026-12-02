@@ -21,6 +21,12 @@ if [[ "$lane" == android || "$lane" == all ]]; then
     printf 'Android JVM tests require JDK 21 or newer (found %s). Set JAVA_HOME to that JDK.\n' "${task_java_major:-unknown}" >&2
     exit 1
   fi
+  task_jdk_home="$(printf '%s\n' "$task_java_settings" | awk '$1 == "java.home" && $2 == "=" { sub(/^[[:space:]]*java\.home[[:space:]]*=[[:space:]]*/, ""); print; exit }')"
+  if [[ -z "$task_jdk_home" || ! -x "$task_jdk_home/bin/javac" ]] ||
+      ! "$task_jdk_home/bin/javac" -version >/dev/null 2>&1; then
+    echo "Android verification requires JDK 21 or newer including working javac tools. Set JAVA_HOME to that JDK." >&2
+    exit 1
+  fi
 fi
 if [[ "$lane" == ios-tests || "$lane" == all ]]; then
   : "${VAULT_IOS_TEST_DESTINATION:?Set an explicit platform=iOS Simulator,id=<simulator UDID> destination.}"

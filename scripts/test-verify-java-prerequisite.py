@@ -4,6 +4,7 @@
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -39,13 +40,16 @@ class JavaPrerequisiteTests(unittest.TestCase):
         path.write_text(text)
         path.chmod(0o755)
 
-    def java(self, version, *, home=True):
+    def java(self, version, *, home=True, compiler=True):
         directory = self.root / "jdk home" if home else self.bin.parent
         path = directory / "bin/java"
+        settings = f"    java.home = {directory}\n    java.specification.version = {version}\n"
         self.executable(
             path,
-            f"#!/bin/sh\nprintf '    java.specification.version = {version}\\n' >&2\n",
+            f"#!/bin/sh\nprintf %s {shlex.quote(settings)} >&2\n",
         )
+        if compiler:
+            self.executable(directory / "bin/javac", "#!/bin/sh\nexit 0\n")
         if home:
             self.env["JAVA_HOME"] = str(directory)
 
@@ -91,6 +95,21 @@ class JavaPrerequisiteTests(unittest.TestCase):
         result = self.run_lane("android")
         self.assertEqual(result.returncode, 1)
         self.assertIn("JDK 21", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_runtime_only_image_stops_before_build_work(self):
+        self.java("21", compiler=False)
+        result = self.run_lane("android")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("javac", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_broken_compiler_stops_before_build_work(self):
+        self.java("21")
+        self.executable(Path(self.env["JAVA_HOME"]) / "bin/javac", "#!/bin/sh\nexit 7\n")
+        result = self.run_lane("android")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("javac", result.stderr)
         self.assertFalse(self.marker.exists())
 
     def test_non_android_lanes_do_not_require_java(self):
