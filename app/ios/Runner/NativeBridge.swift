@@ -1734,7 +1734,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     _ ticket: UInt64,
     selectedSession: IOSWalletSelectionSession
   ) -> Bool {
-    guard lifecycleGate.ticketIfActive() != nil else { return false }
     multiWalletMutationLock.lock()
     defer { multiWalletMutationLock.unlock() }
     return multiWalletMutationEpoch == ticket &&
@@ -1750,7 +1749,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func selectedAuthorizationDidCancelPhrase(from presenter: UIViewController) {
-    guard let phrase = presenter as? IOSPhraseViewController,
+    guard lifecycleGate.ticketIfActive() != nil,
+          let phrase = presenter as? IOSPhraseViewController,
           phrasePresenter === phrase else { return }
     phrase.selectedPINCancelledByUser()
   }
