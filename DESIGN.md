@@ -247,12 +247,8 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
-  Special reviews (vote, Orchard and Sapling moves to Ironwood, Sapling
-  consolidation and shielding) use the canonical review: the kind's title in
-  the bar, the figure alone with its unit below, the kind as a Type row among
-  the facts and the text details link. Movement between pools uses PoolTag
-  chips: the pool sign and name on the sunken fill, the transparent pool on
-  the warning tint. Their responses use the canonical QR layout.
+  Special reviews use the canonical review. PoolTag shows a pool's sign and
+  name on the sunken fill, and the transparent pool on the warning tint.
   Other native-only review types retain their centered figures, grouped cards
   and card-style details entry. Their existing body heading has 12 points
   below it; active connection warnings and request context retain their
@@ -768,8 +764,7 @@ does not establish the designed network-mismatch state. Preserve typed causes,
 support sanitization, corrective actions and route/lifecycle ownership.
 
 Native-only storage, recovery guidance, phrase consent, capacity and confirmed
-removal use the shared page chrome: the 24-point page gutter and the default
-58-point navigation slot. Capacity keeps its title/body and Done callback without an
+removal use the shared page chrome. Capacity keeps its title/body and Done callback without an
 invented result badge. Removal keeps its no-action close/reopen terminal.
 VaultStatusBlock retains its status title, 10-point body gap and 16/24 secondary
 body; VaultStatusPanel limits the status block to 310 points and uses VaultSurface
