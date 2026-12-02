@@ -14,6 +14,22 @@ enum IOSHomePresentationRequest {
   }
 }
 
+/// Device gyro axes match the Home camera only in portrait.
+struct IOSHomeMotionProjection {
+  private var suppressed = false
+
+  mutating func event(x: Double, y: Double, z: Double, timestamp: Double,
+                      orientation: UIInterfaceOrientation?) -> [String: Any]? {
+    guard orientation == .portrait else {
+      guard !suppressed else { return nil }
+      suppressed = true
+      return ["version": 1, "reset": true]
+    }
+    suppressed = false
+    return ["version": 1, "x": x, "y": y, "z": z, "timestamp": timestamp]
+  }
+}
+
 /// Install-wide, non-secret presentation state, independent of vault storage.
 final class IOSHomeConnectBannerPreferences {
   static let key = "vault_ui_connect_banner_seen"
@@ -55,6 +71,8 @@ final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandl
   private let banner = IOSHomeConnectBannerPreferences()
   private var motionChannel: FlutterEventChannel?
   private var sink: FlutterEventSink?
+  private weak var registrar: FlutterPluginRegistrar?
+  private var motionProjection = IOSHomeMotionProjection()
   private var generation: UInt64 = 0
   private var sound: AVAudioPlayer?
   private var hapticEngine: CHHapticEngine?
@@ -64,6 +82,7 @@ final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandl
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let instance = HomePresentationEffects()
+    instance.registrar = registrar
     let methods = FlutterMethodChannel(name: methodChannelName, binaryMessenger: registrar.messenger())
     let events = FlutterEventChannel(name: motionChannelName, binaryMessenger: registrar.messenger())
     instance.motionChannel = events
@@ -135,7 +154,13 @@ final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandl
           sink(self.unavailable())
           return
         }
-        sink(["version": 1, "x": sample.0, "y": sample.1, "z": sample.2, "timestamp": sample.3])
+        // Registration can precede view attachment. Resolve the exact current
+        // Flutter owner on main without retaining a controller or choosing a scene.
+        let orientation = self.registrar?.viewController?.viewIfLoaded?.window?.windowScene?.interfaceOrientation
+        if let event = self.motionProjection.event(x: sample.0, y: sample.1, z: sample.2,
+                                                  timestamp: sample.3, orientation: orientation) {
+          sink(event)
+        }
       }
     }
     return nil
@@ -151,6 +176,7 @@ final class HomePresentationEffects: NSObject, FlutterPlugin, FlutterStreamHandl
   private func stopMotion() {
     generation &+= 1
     sink = nil
+    motionProjection = IOSHomeMotionProjection()
     motion.stopGyroUpdates()
   }
 

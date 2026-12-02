@@ -80,6 +80,104 @@ Flutter platform channels may launch native recovery/authentication UI and excha
 
 StrongBox originated as an agent-proposed Android Keystore option. It is not a confirmed product requirement. The custody policy must be selected from measured platform capabilities and the threat model before mobile custody implementation claims. Android StrongBox/TEE and iOS Keychain/Secure Enclave APIs do not have interchangeable algorithms or assurances; neither is assumed to perform Zcash signing.
 
+## Coordination Ownership
+
+The validator and immutable prepared/approved signing objects remain the
+transaction authority. The surrounding owners coordinate presentation,
+selection, authorization, publication and cleanup; none can substitute a host
+summary or a Flutter handle for a validated request.
+
+```mermaid
+flowchart TD
+  App[AppController private presentation lease] --> Flow[Request controller]
+  Flow --> Native[Native channel and lifecycle admission]
+  Native --> Scan[Bounded camera scan]
+  Scan --> Hidden[Capture stopped and rendered-hidden ACK]
+  Hidden --> Core[Selected viewing identity and immutable core validation]
+  Core --> Review[Verified review and deliberate approval]
+  Review --> Auth[Native vault credential and optional biometrics]
+  Auth --> Grant[One-use intent-bound read grant]
+  Grant --> Sign[Fresh identity check and signing]
+  Sign --> Response[Native response publication fence]
+  Response --> Retained[Retained response and accepted continuation prefix]
+  Retained -->|next round or verified replay| Scan
+  Retained -->|Done or terminal exit| Retire[Revoke, hide, acknowledge and drain]
+  Native -->|background, Lock or selection replacement| Retire
+  Retire --> Release[Release exact native and presentation owners]
+  Response -. successful base-vault event .-> Log[Bounded Security log observer]
+```
+
+| Concern | Owner | Required completion boundary |
+| --- | --- | --- |
+| Route and private presentation | Flutter `AppController` presentation lease | Exact child cleanup; a retained response settles presentation but still owns its native session |
+| Timed/Untimed display projection | Native captured policy and Dart `QrPresentationBudget` | Original absolute monotonic deadline; later samples may tighten it, never renew it |
+| Camera handoff | Platform scan owner | Actual capture stop and rendered-hidden acknowledgement |
+| Selected vault/network/hidden context | Rust `ViewingOwner` | Full identity and generation match |
+| Live request and signing phase | Rust `SessionOwner` | Exact immutable prepared request, approval and one-use completion |
+| Accepted prefix, closing marker and worker drain | `RoundRuntime` within `ViewingOwner` | Exact lineage, retirement intent and all counted payloads released |
+| Credential presentation | Native credential flow; iOS `IOSSelectedWalletAuthorizationPresenter` | Current selected session and mutation fence; revoked successes release their pending grant |
+| Custody retrieval | Existing native store/coordinator and Rust read grant | Exact intent, fresh derivation and core revalidation |
+| Response display | Native response owner | Current lease, captured lifetime and exact hidden cleanup |
+| Activity history | Platform Security log observer and existing event-source policy | Base-selection eligibility at admission and completion, then current-session checks on worker and delivery |
+
+`ViewingOwner` and `SessionOwner` remain distinct. Viewing identity and accepted
+continuation authority outlive an individual request, while the process-wide
+session owner excludes concurrent signing, phrase, address, export and scan
+operations. Code that needs both locks takes Viewing before Session. Validation,
+signing and detached payload destruction occur outside these locks.
+
+`RoundWorkLedger` centralizes counted work and sticky accounting faults.
+`RoundDrainClaim` releases its count only after the worker's payload,
+authorization and identity have been dropped. A retirement captures its exact
+closing marker under the owner locks, releases detached payloads after unlocking,
+and uses a `RoundRetirementReceipt` for the final drain fence. Request loss may
+retain an accepted prefix as `DeliveryLost`; terminal cancellation retires the
+logical operation. A stale receipt cannot complete a replacement or escalated
+closing marker. Poison cleanup preserves outstanding counts and faults rather
+than reporting a false drain.
+
+The channel bridges retain platform lifecycle and presentation admission. The
+iOS authorization presenter owns selected-wallet credential presentation and
+pending-grant cleanup; it does not read custody or consume a read grant. The
+Android and iOS Security log observers own result wrapping and read/signal
+routing, and reuse their existing event-source policies. Logging remains a
+bounded, best-effort observation and cannot authorize or delay signing. Its
+encrypted per-vault sidecar contains only fixed event kinds and times, and
+excludes hidden-context activity.
+
+`QrPresentationBudget` couples a native lifetime sample with its local absolute
+deadline. Request adoption, active display and retained response each hold a
+snapshot. Moving between them preserves the captured deadline, including time
+spent behind a privacy cover. This value grants no native authority; existing
+controller phases, native publication fences and lifecycle cleanup still apply.
+
+### Future Account Selection — Design Boundary
+
+Every current vault derives ZIP-32 account 0. Five vault slots represent
+different seeds, not multiple accounts under one seed. No account selector,
+dormant account parameter or generalized account framework is implemented.
+
+If another account is admitted later, selection belongs to the native/Rust
+viewing identity and its generation. Flutter displays that verified selection.
+Account switching must retire outstanding grants, requests, retained responses
+and continuation lineage before publishing the replacement context.
+
+| Boundary | Changes required together for another account |
+| --- | --- |
+| Derivation and admission | Update `ACCOUNT_INDEX`, `AccountId::ZERO` and nonzero-index refusals in `vault-core/src/lib.rs`, governance validation's account check, and `native_vault.rs` derivation/context restrictions as an explicit policy change |
+| Review, signing and read grants | Bind the selected account and commitment through the immutable request, operation intent and fresh derivation; reject stale cross-account callbacks and grants |
+| Retained response and continuation | Compare the full selected identity and generation; never adopt another account's prefix or response |
+| Account QR and address verification | Export the acknowledged selected account and verify ownership with its derived keys |
+| Settings | Separate vault credential/biometric/metadata operations from account selection and public presentation |
+| Security log | Keep the current per-vault kind/time sidecar unless a product decision explicitly approves account context and any required schema change |
+
+Account QR name metadata (key 21, proposed 1–20 characters and 64-byte cap,
+omitted for hidden vaults) and created/restored birthday handling (key 22,
+retained for created vaults and removed for restored vaults together with the
+restore birthday screen) are deferred changes. This ownership design makes no
+wire, export or setup-screen change. Narrowing fixture-only privileged
+completion APIs is also a separate change from coordination ownership.
+
 ## Scope of Verification Guarantees
 
 | Category | What the offline signer verifies | What the offline signer cannot verify |
