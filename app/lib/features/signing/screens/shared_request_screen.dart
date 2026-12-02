@@ -1159,6 +1159,18 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               ),
                                             ),
                                         ] else if (showingReview) ...[
+                                          if (currentPresentation &&
+                                              fidelityReview) ...[
+                                            Semantics(
+                                              header: true,
+                                              child: Text(
+                                                pageTitle,
+                                                textAlign: TextAlign.center,
+                                                style: context.type.title,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 12),
+                                          ],
                                           if (votingRound != null &&
                                               roundReview != null) ...[
                                             BalancedText(
