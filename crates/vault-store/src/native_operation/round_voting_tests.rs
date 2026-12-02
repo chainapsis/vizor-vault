@@ -146,10 +146,17 @@ fn voting_round_rejects_an_unobserved_review_binding() {
     let request = request(f);
     let policy = SpendPolicy::provisional(request.network());
     let prepared = identity
-        .prepare_signing_round_zero(policy, request, limits())
+        .prepare_signing_round_zero(policy, request.clone(), limits())
         .unwrap();
-    let mut wrong = prepared.review().binding();
-    wrong.0[0] ^= 1;
+    let wrong = identity
+        .prepare_signing_round_zero(
+            policy,
+            crate::test_support::different_round_request(&request),
+            limits(),
+        )
+        .unwrap()
+        .review()
+        .binding();
     assert!(matches!(
         prepared.approve(wrong),
         Err(SigningRoundApprovalError::BindingMismatch)
@@ -169,7 +176,7 @@ fn voting_round_revalidates_every_member_before_the_first_signature() {
         let mut prepared = identity
             .prepare_signing_round_zero(policy, request.clone(), limits())
             .unwrap();
-        prepared.state.members[changed].invalidate_review_hash_for_test();
+        prepared.revalidation_failure = Some(changed);
         let binding = prepared.review().binding();
         let operation = prepared.approve(binding).unwrap();
         let lease = *operation.lease_bytes();
@@ -194,7 +201,8 @@ fn voting_round_prefix_byte_limit_accepts_exact_and_rejects_one_less() {
     let prepared = identity
         .prepare_signing_round_zero(policy, request.clone(), limits())
         .unwrap();
-    let bytes = prepared.state.candidate.canonical_cbor().len();
+    let (_, _, candidate, _, _, _) = prepared.state.into_parts();
+    let bytes = candidate.canonical_cbor().len();
     for (bound, pass) in [(bytes, true), (bytes - 1, false)] {
         let limits = SigningRoundLimits::new(64, 4096, 64, bound, 256 * 1024, 64).unwrap();
         let result = identity.prepare_signing_round_zero(policy, request.clone(), limits);

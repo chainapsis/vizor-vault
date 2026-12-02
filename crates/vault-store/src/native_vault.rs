@@ -12,15 +12,17 @@ use zcash_address::unified::{Encoding, Fvk, Ufvk};
 use zcash_protocol::consensus::Parameters as _;
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::spend::SaplingKeyScope;
 use crate::{
     FullViewingKey, native_operation::CompletedSigningRound,
     native_operation::ComputedSigningPrefix, native_operation::NativeSigningRoundOperation,
     native_operation::PreparedSigningRound, native_operation::SigningRoundFinishError,
-    native_operation::SigningRoundLimits, native_operation::SigningRoundPrepareError,
     transparent_inputs::TransparentChildId,
 };
 use vault_core::{
-    NetworkId, signing_account::SigningAccountContext, spend::SaplingKeyScope,
+    NetworkId,
+    signing_account::SigningAccountContext,
+    signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError},
     transparent_inputs::TransparentAccountContext,
 };
 
@@ -294,7 +296,7 @@ impl FreshVaultSigningContext {
                 let index = transparent::keys::NonHardenedChildIndex::from_index(child.child_index)
                     .ok_or(VaultError::DerivationFailed)?;
                 let mut key = account
-                    .derive_secret_key(child.scope.key_scope(), index)
+                    .derive_secret_key(crate::transparent_inputs::key_scope(child.scope), index)
                     .map_err(|_| VaultError::DerivationFailed)?;
                 let matches =
                     secp256k1::PublicKey::from_secret_key(&key).serialize() == child.pubkey;
@@ -471,7 +473,7 @@ impl VaultProcessViewingIdentity {
     /// This grants no signing or prefix-publication authority.
     pub fn prepare_signing_round_zero(
         &self,
-        policy: crate::spend::SpendPolicy,
+        policy: vault_core::spend::SpendPolicy,
         request: vault_protocol::signing_round::SigningRoundRequest,
         limits: SigningRoundLimits,
     ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
@@ -485,7 +487,7 @@ impl VaultProcessViewingIdentity {
     /// recreate or import continuation authority.
     pub fn prepare_signing_round_continuation(
         &self,
-        policy: crate::spend::SpendPolicy,
+        policy: vault_core::spend::SpendPolicy,
         request: vault_protocol::signing_round::SigningRoundRequest,
         prior: std::sync::Arc<ComputedSigningPrefix>,
         limits: SigningRoundLimits,
@@ -870,7 +872,7 @@ impl VaultMaterial {
             network: exported.network,
             account_index: exported.account_index,
             account_commitment: exported.account_commitment,
-            orchard_fvk: account.orchard_fvk.to_bytes(),
+            orchard_fvk: account.orchard_fvk_bytes(),
             sapling_dfvk: account.sapling_dfvk().to_bytes(),
             seed_fingerprint: *exported.seed_fingerprint.as_bytes(),
             transparent_account_pubkey,
@@ -1038,9 +1040,78 @@ pub fn english_word(index: u16) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    fn verify_fixture_response(
+        export: &AccountExport,
+        request: &vault_protocol::SigningRequest,
+        validated: &vault_core::spend::ValidatedSpend,
+        response: &vault_protocol::SigningResponse,
+        proof_keys: &[vault_protocol::ScopedSaplingProofKey],
+    ) -> Result<(), vault_core::signing_round_verification::SigningRoundVerificationError> {
+        use vault_core::signing_round_verification::{SigningRoundLimits, prepare_round_zero};
+        use vault_protocol::{
+            ReviewHash,
+            logical_manifest::{
+                LogicalManifestChild, LogicalManifestRound, LogicalOperationId,
+                LogicalSigningManifest,
+            },
+            signing_round::{
+                AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild,
+                SigningRoundResponse, SigningRoundResponseItem,
+            },
+        };
+        assert_eq!(&response.request_id, validated.request_id());
+        assert_eq!(response.account_commitment, validated.account_commitment());
+        assert_eq!(&response.request_digest, validated.request_digest());
+        assert_eq!(&response.review_hash, validated.review_hash());
+        let manifest = LogicalSigningManifest::new(
+            LogicalOperationId::new([0x96; 32]),
+            request.network,
+            request.account_commitment,
+            vec![LogicalManifestChild::new(
+                0,
+                request.request_id,
+                request.request_digest,
+            )],
+            vec![LogicalManifestRound::new(0, 0, 1)],
+            vec![],
+        )
+        .unwrap();
+        let round = SigningRoundRequest::round_zero(
+            manifest,
+            vec![SigningRoundRequestChild::new(0, request.clone())],
+        )
+        .unwrap();
+        let context = SigningAccountContext::from_account_export(export).unwrap();
+        let prepared = prepare_round_zero(
+            &context,
+            vault_core::spend::SpendPolicy::provisional(request.network),
+            round.clone(),
+            SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap(),
+        )
+        .unwrap();
+        let response = SigningRoundResponse::new_with_sapling_proof_keys(
+            &round,
+            ReviewHash::new(*prepared.review().binding().as_bytes()),
+            AcceptedPrefixDigest::new(prepared.projected_prefix_digest()),
+            vec![SigningRoundResponseItem::new(response.signatures.clone())],
+            proof_keys
+                .iter()
+                .map(|key| {
+                    vault_protocol::ScopedSaplingProofKey::from_bytes(key.scope(), key.key_bytes())
+                        .unwrap()
+                })
+                .collect(),
+        )
+        .unwrap()
+        .encode_sensitive()
+        .unwrap();
+        prepared.verify_response(&response).map(|_| ())
+    }
+
     #[test]
     fn prepared_operation_signs_owned_sapling_without_inserting_proof_keys() {
-        use vault_core::{spend, spend::ReviewPool, spend::SpendPolicy, spend::SpendScope};
+        use crate::spend;
+        use vault_core::spend::{ReviewPool, SpendPolicy, SpendScope};
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/sapling-owned-migration");
         for (network, label) in [
@@ -1079,7 +1150,13 @@ mod tests {
                 let mut context = FreshVaultSigningContext::from_material(material, None).unwrap();
                 let member =
                     spend::revalidate_bundle_member_with_context(validated, &context).unwrap();
-                let scopes = member.validated().sapling_scopes().unwrap();
+                let scopes: BTreeSet<_> = member
+                    .validated()
+                    .sapling_scopes()
+                    .unwrap()
+                    .into_iter()
+                    .map(SaplingKeyScope::from)
+                    .collect();
                 assert_eq!(
                     scopes,
                     BTreeSet::from([if scope == "external" {
@@ -1120,10 +1197,15 @@ mod tests {
                     signed.signatures,
                 )
                 .unwrap();
-                spend::verify_spend_response(&validated, &response).unwrap();
+                let proof_keys = keys.into_sapling_proof_keys(&account).unwrap();
+                verify_fixture_response(&export, &request, &validated, &response, &proof_keys)
+                    .unwrap();
                 let mut wrong = response.clone();
                 wrong.signatures[0].signature[0] ^= 1;
-                assert!(spend::verify_spend_response(&validated, &wrong).is_err());
+                assert!(
+                    verify_fixture_response(&export, &request, &validated, &wrong, &proof_keys)
+                        .is_err()
+                );
                 // The single/flat signer stays closed even after native round
                 // members gain Sapling signatures.
                 let test_seed = confirmed_for_network(&synthetic_words(), network)
@@ -1131,7 +1213,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(
                     spend::sign_fixture_member(validated, test_seed.as_slice()).unwrap_err(),
-                    spend::SpendError::WrongRequestProfile
+                    vault_core::spend::SpendError::WrongRequestProfile
                 );
             }
         }
@@ -1447,21 +1529,21 @@ mod tests {
                 .default_address(UnifiedAddressRequest::AllAvailableKeys)
                 .unwrap();
             assert_eq!(
-                crate::address_check::verify_address(
+                vault_core::address_check::verify_address(
                     &parsed,
                     &Address::Unified(all_receivers).encode(&params),
                     |_| true
                 )
                 .unwrap()
                 .verdict(),
-                crate::address_check::AddressVerdict::OwnedReceive
+                vault_core::address_check::AddressVerdict::OwnedReceive
             );
             let orchard_only = parsed.orchard_receive_address([0; 11]);
             assert_eq!(
-                crate::address_check::verify_address(&parsed, &orchard_only, |_| true)
+                vault_core::address_check::verify_address(&parsed, &orchard_only, |_| true)
                     .unwrap()
                     .verdict(),
-                crate::address_check::AddressVerdict::OwnedReceive
+                vault_core::address_check::AddressVerdict::OwnedReceive
             );
             let restored = confirmed_for_network(&words, network)
                 .into_signing_account_context()
@@ -1545,7 +1627,7 @@ mod tests {
                 view.signing_account().account_context().sapling_dfvk(),
                 &expected
             );
-            let mut context = view.signing_account().account_context().clone();
+            let context = view.signing_account().account_context().clone();
             let fresh = FreshVaultSigningContext::from_material(
                 confirmed_for_network(&synthetic_words(), network),
                 None,
@@ -1563,9 +1645,18 @@ mod tests {
             // Fresh identity comparison must still reject that substitution.
             let mut changed = expected.to_bytes();
             changed[96] ^= 1;
-            context.sapling_dfvk =
-                sapling::zip32::DiversifiableFullViewingKey::from_bytes(&changed).unwrap();
-            assert!(!fresh.verify_account(&context));
+            let changed_ufvk = Ufvk::try_from_items(vec![
+                Fvk::Orchard(context.orchard_fvk_bytes()),
+                Fvk::Sapling(changed),
+                Fvk::P2pkh(context.transparent_account_pubkey()),
+            ])
+            .unwrap()
+            .encode(&crate::network_params(network).network_type());
+            let commitment =
+                vault_protocol::compute_account_commitment(network, 0, &changed_ufvk).unwrap();
+            let changed_context =
+                crate::AccountContext::from_ufvk(network, &changed_ufvk, commitment).unwrap();
+            assert!(!fresh.verify_account(&changed_context));
             derived.push(expected.to_bytes());
         }
         assert_ne!(derived[0], derived[1]);
@@ -1908,16 +1999,16 @@ mod tests {
         let testnet_account = testnet.into_review_context().unwrap();
         let mainnet_address = mainnet_account.orchard_receive_address([0; 11]);
         assert_eq!(
-            crate::address_check::verify_address(&mainnet_account, &mainnet_address, |_| true)
+            vault_core::address_check::verify_address(&mainnet_account, &mainnet_address, |_| true)
                 .unwrap()
                 .verdict(),
-            crate::address_check::AddressVerdict::OwnedReceive
+            vault_core::address_check::AddressVerdict::OwnedReceive
         );
         assert_eq!(
-            crate::address_check::verify_address(&testnet_account, &mainnet_address, |_| true)
+            vault_core::address_check::verify_address(&testnet_account, &mainnet_address, |_| true)
                 .unwrap()
                 .verdict(),
-            crate::address_check::AddressVerdict::WrongNetwork
+            vault_core::address_check::AddressVerdict::WrongNetwork
         );
     }
 
@@ -1960,7 +2051,7 @@ mod tests {
         let vault = confirmed(&words);
         let export = vault.account_export().unwrap();
         let context = confirmed(&words).into_signing_account_context().unwrap();
-        let hash = crate::signing_account::compute_tex_context_commitment(
+        let hash = vault_core::signing_account::compute_tex_context_commitment(
             export.network,
             export.account_index,
             export.account_commitment,
@@ -1982,7 +2073,7 @@ mod tests {
         let vault = confirmed(&synthetic_words());
         let before = vault.account_export().unwrap();
         let context = vault.process_viewing_identity().unwrap();
-        let _ = crate::signing_account::compute_tex_context_commitment(
+        let _ = vault_core::signing_account::compute_tex_context_commitment(
             before.network,
             before.account_index,
             before.account_commitment,

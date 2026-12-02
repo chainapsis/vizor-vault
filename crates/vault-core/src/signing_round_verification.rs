@@ -1278,3 +1278,140 @@ mod budget_tests {
         assert!(!terminal_transparent_change_index_unusual(&output, true));
     }
 }
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+    use vault_protocol::{NetworkId, RequestId, logical_manifest::LogicalManifestRound};
+    #[test]
+    fn future_round_parents_require_current_verified_ownership() {
+        use crate::spend::OutputRole;
+        use crate::{
+            transparent_inputs::ReviewedTransparentOutput,
+            transparent_inputs::TransparentOutputClassification,
+        };
+        use crate::{
+            verified_graph::RetainedGraphFacts, verified_graph::RetainedShieldedOutput,
+            verified_graph::RetainedTransparentOutput,
+        };
+        use vault_protocol::{
+            AccountCommitment, PoolId, RequestDigest,
+            logical_manifest::{LogicalManifestChild, LogicalManifestEdge, LogicalOperationId},
+        };
+        let account = AccountCommitment([3; 32]);
+        let children = vec![
+            LogicalManifestChild::new(0, RequestId::new([1; 32]), RequestDigest::new([2; 32])),
+            LogicalManifestChild::new(1, RequestId::new([4; 32]), RequestDigest::new([5; 32])),
+        ];
+        let make_manifest = |pool| {
+            LogicalSigningManifest::new(
+                LogicalOperationId::new([9; 32]),
+                NetworkId::Testnet,
+                account,
+                children.clone(),
+                vec![
+                    LogicalManifestRound::new(0, 0, 1),
+                    LogicalManifestRound::new(1, 1, 2),
+                ],
+                vec![LogicalManifestEdge::new(0, pool, 0, 1, pool, 0)],
+            )
+            .unwrap()
+        };
+        let mut facts = RetainedGraphFacts {
+            operation_id: LogicalOperationId::new([9; 32]),
+            manifest_digest: make_manifest(PoolId::Transparent).digest(),
+            network: NetworkId::Testnet,
+            account_commitment: account,
+            next_ordinal: 1,
+            shielded_inputs: vec![],
+            shielded_outputs: vec![],
+            transparent_inputs: vec![],
+            transparent_outputs: vec![RetainedTransparentOutput {
+                ordinal: 0,
+                parent_effect_hash: [7; 32],
+                fact: ReviewedTransparentOutput {
+                    action_index: 0,
+                    value_zat: 50,
+                    script_pubkey: vec![0x51],
+                    classification: TransparentOutputClassification::External,
+                },
+            }],
+            consumed_outputs: vec![],
+        };
+        let transparent = make_manifest(PoolId::Transparent);
+        assert_eq!(
+            reject_unproven_future_transparent_parents(
+                &transparent,
+                &transparent.rounds()[0],
+                &facts
+            ),
+            Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
+        );
+        facts.transparent_outputs[0].fact.classification =
+            TransparentOutputClassification::OwnedExternal {
+                pubkey: [2; 33],
+                child_index: 0,
+            };
+        assert!(
+            reject_unproven_future_transparent_parents(
+                &transparent,
+                &transparent.rounds()[0],
+                &facts
+            )
+            .is_ok()
+        );
+
+        let orchard = make_manifest(PoolId::Orchard);
+        facts.transparent_outputs.clear();
+        facts.shielded_outputs.push(RetainedShieldedOutput {
+            ordinal: 0,
+            pool: PoolId::Orchard,
+            action_index: 0,
+            value_zat: 50,
+            receiver: Some([8; 43]),
+            role: Some(OutputRole::ExternalPayment),
+            note_commitment: [6; 32],
+        });
+        assert_eq!(
+            reject_unproven_future_transparent_parents(&orchard, &orchard.rounds()[0], &facts),
+            Err(SigningRoundPrepareError::Graph)
+        );
+        facts.shielded_outputs[0].role = Some(OutputRole::OwnedExternalPayment);
+        assert!(
+            reject_unproven_future_transparent_parents(&orchard, &orchard.rounds()[0], &facts)
+                .is_ok()
+        );
+    }
+}
+
+#[cfg(test)]
+mod mapping_tests {
+    use super::*;
+    #[test]
+    fn signing_round_preserves_resource_classification() {
+        for error in [
+            SpendError::ResourceBytes("bounded test".into()),
+            SpendError::ResourceCollections,
+            SpendError::ResourceActions,
+            SpendError::ResourceSignatures,
+            SpendError::ResourceReviewItems,
+            SpendError::ResourceReviewBytes,
+            SpendError::ResourceAddress,
+        ] {
+            assert_eq!(
+                map_member_prepare_error(MemberError::Spend(error)),
+                SigningRoundPrepareError::ResourceLimit
+            );
+        }
+        for error in [
+            PrefixError::EncodingBound,
+            PrefixError::GrowthOverflow,
+            PrefixError::Graph(GraphCheckError::GrowthOverflow),
+        ] {
+            assert_eq!(
+                map_prefix_prepare_error(error),
+                SigningRoundPrepareError::ResourceLimit
+            );
+        }
+    }
+}

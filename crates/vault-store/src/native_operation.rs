@@ -36,23 +36,11 @@ use vault_core::{
     signing_round_verification::{SigningMemberReview, SigningRoundLimits},
 };
 use vault_core::{
-    signing_round_verification::SigningRoundLimitError,
-    signing_round_verification::SigningRoundMemberChangeIndexReview,
-    signing_round_verification::SigningRoundPoolReview,
     signing_round_verification::SigningRoundPrepareError,
     signing_round_verification::SigningRoundProjectionError,
     signing_round_verification::SigningRoundResponseProjection,
     signing_round_verification::SigningRoundReview,
     signing_round_verification::SigningRoundReviewBinding,
-    signing_round_verification::SigningRoundVerifiedIntermediate,
-};
-#[cfg(test)]
-use vault_core::{
-    signing_round_verification::map_member_prepare_error,
-    signing_round_verification::map_prefix_prepare_error,
-    signing_round_verification::member_resource_bytes,
-    signing_round_verification::reject_unproven_future_transparent_parents,
-    signing_round_verification::skip_next_prepare_future_parent_guard_for_test,
 };
 use vault_protocol::logical_manifest::LogicalSigningManifest;
 
@@ -79,22 +67,44 @@ pub struct ComputedSigningPrefix {
 }
 
 impl ComputedSigningPrefix {
+    #[cfg(test)]
+    fn coordinates_for_test(&self) -> (u32, u32) {
+        let mut decoder = minicbor::Decoder::new(self.state.canonical_cbor());
+        match decoder.array().unwrap().unwrap() {
+            12 => {
+                for _ in 0..4 {
+                    decoder.skip().unwrap();
+                }
+            }
+            9 => {
+                for _ in 0..2 {
+                    decoder.skip().unwrap();
+                }
+            }
+            _ => panic!("unexpected computed prefix schema"),
+        }
+        (decoder.u32().unwrap(), decoder.u32().unwrap())
+    }
     pub fn digest(&self) -> [u8; 32] {
         self.state.digest()
     }
     #[cfg(test)]
     pub(crate) fn accepted_round_index(&self) -> u32 {
-        self.state.inner.accepted_round_index()
+        self.coordinates_for_test().0
     }
     #[cfg(test)]
     pub(crate) fn next_ordinal(&self) -> u32 {
-        self.state.inner.next_ordinal()
+        self.coordinates_for_test().1
     }
 }
 
 pub struct PreparedSigningRound {
     state: ValidatedRound,
     limits: SigningRoundLimits,
+    #[cfg(test)]
+    request: SigningRoundRequest,
+    #[cfg(test)]
+    revalidation_failure: Option<usize>,
     identity: VaultViewingIdentityBinding,
     prior: Option<Arc<ComputedSigningPrefix>>,
 }
@@ -248,6 +258,10 @@ impl NativeSigningRoundOperation {
             identity,
             prior: native_prior,
             limits: _,
+            #[cfg(test)]
+                request: _,
+            #[cfg(test)]
+            revalidation_failure,
         } = self.prepared;
         let (request, members, prepared_candidate, prior, prepared_review, limits) =
             state.into_parts();
@@ -263,7 +277,7 @@ impl NativeSigningRoundOperation {
         fresh
             .try_reserve_exact(members.len())
             .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        for member in members {
+        for (_ordinal, member) in members.into_iter().enumerate() {
             fresh.push(
                 crate::signing_member::revalidate(
                     member,
@@ -274,6 +288,10 @@ impl NativeSigningRoundOperation {
                     map_member_finish_error(error, SigningRoundFinishError::Revalidation)
                 })?,
             );
+            #[cfg(test)]
+            if revalidation_failure == Some(_ordinal) {
+                return Err(SigningRoundFinishError::Revalidation);
+            }
         }
         #[cfg(test)]
         if SIGNING_ROUND_FINISH_RESOURCE_FAULT.with(|fault| fault.replace(false)) {
@@ -477,10 +495,16 @@ pub(crate) fn prepare_signing_round_zero(
     request: SigningRoundRequest,
     limits: SigningRoundLimits,
 ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
+    #[cfg(test)]
+    let test_request = request.clone();
     let state = prepare_round(identity.signing_account(), policy, request, None, limits)?;
     Ok(PreparedSigningRound {
         state,
         limits,
+        #[cfg(test)]
+        request: test_request,
+        #[cfg(test)]
+        revalidation_failure: None,
         identity: identity.binding(),
         prior: None,
     })
@@ -493,6 +517,8 @@ pub(crate) fn prepare_signing_round_continuation(
     prior: Arc<ComputedSigningPrefix>,
     limits: SigningRoundLimits,
 ) -> Result<PreparedSigningRound, SigningRoundPrepareError> {
+    #[cfg(test)]
+    let test_request = request.clone();
     let state = prepare_round(
         identity.signing_account(),
         policy,
@@ -503,6 +529,10 @@ pub(crate) fn prepare_signing_round_continuation(
     Ok(PreparedSigningRound {
         state,
         limits,
+        #[cfg(test)]
+        request: test_request,
+        #[cfg(test)]
+        revalidation_failure: None,
         identity: identity.binding(),
         prior: Some(prior),
     })
@@ -551,11 +581,11 @@ mod round_voting_tests;
 mod tests {
     use super::*;
     use crate::native_vault::process_viewing_identity_from_raw_seed_for_test;
-    use vault_core::verified_graph::tests::load_fixture;
+    use crate::test_support::load_fixture;
+    use vault_core::signing_round_verification::SigningRoundPoolReview;
     use vault_core::{spend::SpendError, spend::SpendPolicy};
-    use vault_core::{verified_graph::GraphCheckError, verified_graph::prefix::PrefixError};
     use vault_protocol::{
-        NetworkId, RequestId,
+        NetworkId,
         logical_manifest::{LogicalManifestRound, LogicalOperationId, LogicalSigningManifest},
         signing_round::{AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild},
     };
@@ -568,10 +598,7 @@ mod tests {
         name: &str,
         nodes: usize,
         edges: usize,
-    ) -> (
-        crate::verified_graph::tests::LoadedFixture,
-        SigningRoundRequest,
-    ) {
+    ) -> (crate::test_support::LoadedFixture, SigningRoundRequest) {
         let fixture = load_fixture(name, nodes, edges);
         let children = fixture
             .requests
@@ -599,10 +626,7 @@ mod tests {
         nodes: usize,
         edges: usize,
         partitions: &[(u32, u32)],
-    ) -> (
-        crate::verified_graph::tests::LoadedFixture,
-        LogicalSigningManifest,
-    ) {
+    ) -> (crate::test_support::LoadedFixture, LogicalSigningManifest) {
         let fixture = load_fixture(name, nodes, edges);
         let manifest = LogicalSigningManifest::new(
             fixture.manifest.operation_id(),
@@ -621,7 +645,7 @@ mod tests {
     }
 
     fn request_for_round(
-        fixture: &crate::verified_graph::tests::LoadedFixture,
+        fixture: &crate::test_support::LoadedFixture,
         manifest: &LogicalSigningManifest,
         round_index: usize,
         prior: Option<&ComputedSigningPrefix>,
@@ -649,54 +673,36 @@ mod tests {
     }
 
     fn prepared_prefix_for_graph_test(prepared: PreparedSigningRound) -> ComputedSigningPrefix {
-        let PreparedSigningRound { state, prior, .. } = prepared;
-        let manifest = prior.map_or_else(
-            || {
-                Arc::new(
-                    state
-                        .request
-                        .manifest()
-                        .expect("round zero manifest")
-                        .clone(),
-                )
-            },
-            |prior| Arc::clone(&prior.state.manifest),
-        );
+        let (request, _, candidate, prior, _, _) = prepared.state.into_parts();
+        let (candidate, manifest) = candidate.into_prefix(request, prior).unwrap();
         ComputedSigningPrefix {
-            state: Arc::new(RoundPrefixState {
-                inner: state.candidate,
-                manifest,
-            }),
+            state: Arc::new(candidate),
+            manifest,
         }
     }
 
     fn assert_shared_prepared_equivalent(
         native: &PreparedSigningRound,
-        pure: &crate::signing_round_verification::PreparedCustodyFreeRound,
+        pure: &vault_core::signing_round_verification::PreparedCustodyFreeRound,
     ) {
         assert_eq!(native.review(), pure.review());
         assert_eq!(
-            native.state.candidate.canonical_cbor(),
-            pure.state.candidate.canonical_cbor()
+            native.projected_prefix_digest(),
+            pure.projected_prefix_digest()
         );
         assert_eq!(
             native.response_projection(400).unwrap(),
             pure.response_projection(400).unwrap()
         );
         assert_eq!(native.final_round(), pure.final_round());
-        let native_members = native
-            .state
-            .members
-            .iter()
-            .map(|member| (member.review(), member.required_signatures().to_vec()))
-            .collect::<Vec<_>>();
-        let pure_members = pure
-            .state
-            .members
-            .iter()
-            .map(|member| (member.review(), member.required_signatures().to_vec()))
-            .collect::<Vec<_>>();
-        assert_eq!(native_members, pure_members);
+        assert_eq!(
+            native.member_reviews().collect::<Vec<_>>(),
+            pure.member_reviews().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            native.state.member_review_hashes().collect::<Vec<_>>(),
+            pure.member_review_hashes().collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -708,7 +714,7 @@ mod tests {
         let native = identity
             .prepare_signing_round_zero(policy, request.clone(), round_limits())
             .unwrap();
-        let pure = crate::signing_round_verification::prepare_round_zero(
+        let pure = vault_core::signing_round_verification::prepare_round_zero(
             identity.signing_account(),
             policy,
             request,
@@ -729,7 +735,7 @@ mod tests {
         let native_prepared = identity
             .prepare_signing_round_zero(policy, first_request.clone(), round_limits())
             .unwrap();
-        let pure_prepared = crate::signing_round_verification::prepare_round_zero(
+        let pure_prepared = vault_core::signing_round_verification::prepare_round_zero(
             identity.signing_account(),
             policy,
             first_request,
@@ -739,11 +745,37 @@ mod tests {
         assert_shared_prepared_equivalent(&native_prepared, &pure_prepared);
 
         let native_prefix = Arc::new(prepared_prefix_for_graph_test(native_prepared));
-        let pure_prefix = Arc::new(
-            crate::signing_round_verification::CustodyFreeVerifiedPrefix {
-                state: Arc::clone(&native_prefix.state),
-            },
-        );
+        let first_request = request_for_round(&fixture, &manifest, 0, None);
+        let items = first_request
+            .children()
+            .iter()
+            .map(|child| {
+                let validated = identity
+                    .signing_account()
+                    .validate_member(
+                        policy,
+                        child.request(),
+                        vault_core::spend::SpendScope::Single,
+                    )
+                    .unwrap();
+                let response = crate::spend::sign_fixture_member(validated, &[0; 32]).unwrap();
+                SigningRoundResponseItem::new(response.signatures.clone())
+            })
+            .collect();
+        let response = SigningRoundResponse::new(
+            &first_request,
+            ReviewHash::new(*pure_prepared.review().binding().as_bytes()),
+            AcceptedPrefixDigest::new(pure_prepared.projected_prefix_digest()),
+            items,
+        )
+        .unwrap()
+        .encode()
+        .unwrap();
+        let (_, verified_prefix) = pure_prepared
+            .verify_response(&response)
+            .unwrap()
+            .into_parts();
+        let pure_prefix = Arc::new(verified_prefix);
         let second = request_for_round(&fixture, &manifest, 1, Some(&native_prefix));
         let native = identity
             .prepare_signing_round_continuation(
@@ -753,7 +785,7 @@ mod tests {
                 round_limits(),
             )
             .unwrap();
-        let pure = crate::signing_round_verification::prepare_round_continuation(
+        let pure = vault_core::signing_round_verification::prepare_round_continuation(
             identity.signing_account(),
             policy,
             second,
@@ -789,21 +821,6 @@ mod tests {
 
     #[test]
     fn signing_round_preserves_resource_classification() {
-        let resource_errors = [
-            SpendError::ResourceBytes("bounded test".to_owned()),
-            SpendError::ResourceCollections,
-            SpendError::ResourceActions,
-            SpendError::ResourceSignatures,
-            SpendError::ResourceReviewItems,
-            SpendError::ResourceReviewBytes,
-            SpendError::ResourceAddress,
-        ];
-        for error in resource_errors {
-            assert_eq!(
-                map_member_prepare_error(MemberError::Spend(error)),
-                SigningRoundPrepareError::ResourceLimit
-            );
-        }
         for error in [SpendError::ResourceReviewBytes, SpendError::ResourceAddress] {
             assert_eq!(
                 map_member_finish_error(
@@ -814,21 +831,7 @@ mod tests {
             );
         }
         assert_eq!(
-            map_aggregate_finish_error(map_prefix_prepare_error(PrefixError::EncodingBound)),
-            SigningRoundFinishError::ResourceLimit
-        );
-        assert_eq!(
-            map_aggregate_finish_error(map_prefix_prepare_error(PrefixError::GrowthOverflow)),
-            SigningRoundFinishError::ResourceLimit
-        );
-        assert_eq!(
-            map_prefix_prepare_error(PrefixError::Graph(GraphCheckError::GrowthOverflow)),
-            SigningRoundPrepareError::ResourceLimit
-        );
-        assert_eq!(
-            map_aggregate_finish_error(map_prefix_prepare_error(PrefixError::Graph(
-                GraphCheckError::GrowthOverflow
-            ))),
+            map_aggregate_finish_error(SigningRoundPrepareError::ResourceLimit),
             SigningRoundFinishError::ResourceLimit
         );
         assert_eq!(
@@ -934,10 +937,7 @@ mod tests {
             );
             let candidate = prepared_prefix_for_graph_test(prepared);
             if let Some(prior) = &accepted {
-                assert!(Arc::ptr_eq(
-                    &prior.state.manifest,
-                    &candidate.state.manifest
-                ));
+                assert!(Arc::ptr_eq(&prior.manifest, &candidate.manifest));
             }
             assert_eq!(candidate.accepted_round_index(), round_index as u32);
             assert_eq!(candidate.next_ordinal(), partitions[round_index].1);
@@ -989,7 +989,7 @@ mod tests {
             .unwrap();
         let prior = Arc::new(prepared_prefix_for_graph_test(prepared));
         let prior_digest = prior.digest();
-        let prior_canonical = prior.state.inner.canonical_cbor().to_vec();
+        let prior_canonical = prior.state.canonical_cbor().to_vec();
         let correct = request_for_round(&fixture, &manifest, 1, Some(&prior));
 
         let rejected = [
@@ -1045,7 +1045,7 @@ mod tests {
                 Err(SigningRoundPrepareError::Binding)
             ));
             assert_eq!(prior.digest(), prior_digest);
-            assert_eq!(prior.state.inner.canonical_cbor(), prior_canonical);
+            assert_eq!(prior.state.canonical_cbor(), prior_canonical);
         }
 
         let prepared = identity
@@ -1053,7 +1053,7 @@ mod tests {
             .unwrap();
         assert!(Arc::ptr_eq(prepared.prior.as_ref().unwrap(), &prior));
         assert_eq!(prior.digest(), prior_digest);
-        assert_eq!(prior.state.inner.canonical_cbor(), prior_canonical);
+        assert_eq!(prior.state.canonical_cbor(), prior_canonical);
     }
 
     #[test]
@@ -1105,27 +1105,18 @@ mod tests {
                 round_limits(),
             )
             .unwrap();
-        let members = prepared.state.members.len();
-        let facts = prepared.state.members.iter().fold(0usize, |sum, member| {
-            let crate::signing_member::ValidatedSigningMember::Payment(member) = member else {
-                panic!("payment fixture");
-            };
-            let verified = member.verified_facts();
-            sum + verified.shielded_inputs().len()
-                + verified.shielded_outputs().len()
-                + verified.transparent_inputs().len()
-                + verified.transparent_outputs().len()
-        });
-        let signatures = prepared
-            .state
-            .members
+        let (_, validated, candidate, _, review, _) = prepared.state.into_parts();
+        let members = validated.len();
+        let facts = validated
+            .iter()
+            .map(|member| member.fact_count().unwrap())
+            .sum::<usize>();
+        let signatures = validated
             .iter()
             .map(|member| member.required_signatures().len())
             .sum::<usize>();
-        let prefix_bytes = prepared.state.candidate.canonical_cbor().len();
-        let aggregate_review_bytes = prepared
-            .state
-            .members
+        let prefix_bytes = candidate.canonical_cbor().len();
+        let aggregate_review_bytes = validated
             .iter()
             .try_fold(prefix_bytes, |total, member| {
                 total
@@ -1142,13 +1133,15 @@ mod tests {
                         value.checked_add(member.required_signatures().len().checked_mul(5)?)
                     })
             })
-            .and_then(|value| value.checked_add(prepared.state.review.pools().len() * 49))
-            .and_then(|value| {
-                value.checked_add(prepared.state.review.verified_intermediates().len() * 17)
-            })
+            .and_then(|value| value.checked_add(review.pools().len() * 49))
+            .and_then(|value| value.checked_add(review.verified_intermediates().len() * 17))
             .unwrap();
-        let review_bytes =
-            aggregate_review_bytes.max(member_resource_bytes(&prepared.state.members).unwrap());
+        let review_bytes = aggregate_review_bytes.max(
+            validated
+                .iter()
+                .map(|member| member.resource_bytes().unwrap())
+                .sum(),
+        );
         let exact = || {
             SigningRoundLimits::new(
                 members,
@@ -1248,111 +1241,19 @@ mod tests {
                 round_limits(),
             )
             .unwrap();
-        let mut wrong = prepared.review().binding();
-        wrong.0[0] ^= 1;
+        let (_, different) = fixture_round("consolidation", 3, 2);
+        let wrong = identity
+            .prepare_signing_round_zero(
+                SpendPolicy::provisional(NetworkId::Testnet),
+                different,
+                round_limits(),
+            )
+            .unwrap()
+            .review()
+            .binding();
         assert!(matches!(
             prepared.approve(wrong),
             Err(SigningRoundApprovalError::BindingMismatch)
         ));
-    }
-
-    #[test]
-    fn future_round_parents_require_current_verified_ownership() {
-        use vault_core::spend::OutputRole;
-        use vault_core::{
-            transparent_inputs::ReviewedTransparentOutput,
-            transparent_inputs::TransparentOutputClassification,
-        };
-        use vault_core::{
-            verified_graph::RetainedGraphFacts, verified_graph::RetainedShieldedOutput,
-            verified_graph::RetainedTransparentOutput,
-        };
-        use vault_protocol::{
-            AccountCommitment, PoolId, RequestDigest,
-            logical_manifest::{LogicalManifestChild, LogicalManifestEdge, LogicalOperationId},
-        };
-        let account = AccountCommitment([3; 32]);
-        let children = vec![
-            LogicalManifestChild::new(0, RequestId::new([1; 32]), RequestDigest::new([2; 32])),
-            LogicalManifestChild::new(1, RequestId::new([4; 32]), RequestDigest::new([5; 32])),
-        ];
-        let make_manifest = |pool| {
-            LogicalSigningManifest::new(
-                LogicalOperationId::new([9; 32]),
-                NetworkId::Testnet,
-                account,
-                children.clone(),
-                vec![
-                    LogicalManifestRound::new(0, 0, 1),
-                    LogicalManifestRound::new(1, 1, 2),
-                ],
-                vec![LogicalManifestEdge::new(0, pool, 0, 1, pool, 0)],
-            )
-            .unwrap()
-        };
-        let mut facts = RetainedGraphFacts {
-            operation_id: LogicalOperationId::new([9; 32]),
-            manifest_digest: make_manifest(PoolId::Transparent).digest(),
-            network: NetworkId::Testnet,
-            account_commitment: account,
-            next_ordinal: 1,
-            shielded_inputs: vec![],
-            shielded_outputs: vec![],
-            transparent_inputs: vec![],
-            transparent_outputs: vec![RetainedTransparentOutput {
-                ordinal: 0,
-                parent_effect_hash: [7; 32],
-                fact: ReviewedTransparentOutput {
-                    action_index: 0,
-                    value_zat: 50,
-                    script_pubkey: vec![0x51],
-                    classification: TransparentOutputClassification::External,
-                },
-            }],
-            consumed_outputs: vec![],
-        };
-        let transparent = make_manifest(PoolId::Transparent);
-        assert_eq!(
-            reject_unproven_future_transparent_parents(
-                &transparent,
-                &transparent.rounds()[0],
-                &facts
-            ),
-            Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
-        );
-        facts.transparent_outputs[0].fact.classification =
-            TransparentOutputClassification::OwnedExternal {
-                pubkey: [2; 33],
-                child_index: 0,
-            };
-        assert!(
-            reject_unproven_future_transparent_parents(
-                &transparent,
-                &transparent.rounds()[0],
-                &facts
-            )
-            .is_ok()
-        );
-
-        let orchard = make_manifest(PoolId::Orchard);
-        facts.transparent_outputs.clear();
-        facts.shielded_outputs.push(RetainedShieldedOutput {
-            ordinal: 0,
-            pool: PoolId::Orchard,
-            action_index: 0,
-            value_zat: 50,
-            receiver: Some([8; 43]),
-            role: Some(OutputRole::ExternalPayment),
-            note_commitment: [6; 32],
-        });
-        assert_eq!(
-            reject_unproven_future_transparent_parents(&orchard, &orchard.rounds()[0], &facts),
-            Err(SigningRoundPrepareError::Graph)
-        );
-        facts.shielded_outputs[0].role = Some(OutputRole::OwnedExternalPayment);
-        assert!(
-            reject_unproven_future_transparent_parents(&orchard, &orchard.rounds()[0], &facts)
-                .is_ok()
-        );
     }
 }

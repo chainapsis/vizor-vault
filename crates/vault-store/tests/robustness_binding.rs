@@ -1,4 +1,4 @@
-#![cfg(all(feature = "native-vault", feature = "test-authorization"))]
+#![cfg(feature = "test-authorization")]
 //! Existing public signing-round corpus; no real wallet or native custody.
 use proptest::prelude::*;
 use std::{

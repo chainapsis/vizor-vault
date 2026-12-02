@@ -816,7 +816,7 @@ pub(crate) mod tests {
             panic!("account export");
         };
         assert!(AccountContext::from_account_export(&export).is_ok());
-        let account = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[0; 32]).unwrap();
+        let account = AccountContext::from_account_export(&export).unwrap();
         assert_eq!(account.network(), NetworkId::Testnet);
         assert_eq!(account.account_commitment(), export.account_commitment);
 

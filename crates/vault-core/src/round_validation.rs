@@ -432,3 +432,202 @@ mod tests {
         assert_eq!(retained.digest(), digest);
     }
 }
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use crate::governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key};
+    use vault_protocol::{
+        Message, RequestId, UrMessageType,
+        logical_manifest::{
+            LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
+        },
+        signing_round::SigningRoundRequestChild,
+    };
+    mod fixtures {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-support/governance/governance_fixture.rs"
+        ));
+    }
+    mod support {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-support/governance/governance.rs"
+        ));
+    }
+    fn voting_request(f: &fixtures::Fixture) -> SigningRoundRequest {
+        let account = fixtures::account(f);
+        let children: Vec<_> = (0..f.pczts.len())
+            .map(|index| {
+                let mut id = [0x59; 32];
+                id[0] = index as u8;
+                SigningRoundRequestChild::new(
+                    index as u32,
+                    SigningRequest::new(
+                        RequestId::new(id),
+                        account.account_export().network,
+                        account.account_export().account_commitment,
+                        fixtures::decorate(f, index),
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect();
+        let manifest = LogicalSigningManifest::new(
+            LogicalOperationId::new([0x54; 32]),
+            account.account_export().network,
+            account.account_export().account_commitment,
+            children
+                .iter()
+                .map(|child| {
+                    LogicalManifestChild::new(
+                        child.global_ordinal(),
+                        child.request().request_id,
+                        child.request().request_digest,
+                    )
+                })
+                .collect(),
+            vec![LogicalManifestRound::new(0, 0, children.len() as u32)],
+            vec![],
+        )
+        .unwrap();
+        SigningRoundRequest::round_zero(manifest, children).unwrap()
+    }
+
+    fn limits() -> SigningRoundLimits {
+        SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+    }
+
+    #[test]
+    fn every_voting_member_rejects_a_changed_review_before_native_signing() {
+        for fixture in &fixtures::FIXTURES {
+            assert_eq!(fixture.signatures.len(), fixture.pczts.len());
+            let context = fixtures::account(fixture);
+            let request = voting_request(fixture);
+            for changed in 0..request.children().len() {
+                let mut prepared = prepare(
+                    &context,
+                    SpendPolicy::provisional(request.network()),
+                    request.clone(),
+                    None,
+                    limits(),
+                )
+                .unwrap();
+                prepared.state.members[changed]
+                    .inner
+                    .invalidate_review_hash_for_test();
+                let (_, members, _, _, _, _) = prepared.into_parts();
+                for (index, member) in members.into_iter().enumerate() {
+                    let result = member.revalidate_exact(&context);
+                    assert_eq!(result.is_err(), index == changed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn payment_member_and_facades_preserve_exact_private_review_data() {
+        let Message::AccountExport(export)=Message::decode_for_ur_type(UrMessageType::Account.as_str(),include_bytes!("../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/account-export.cbor")).unwrap() else { panic!("account export") };
+        let context = SigningAccountContext::from_account_export(&export).unwrap();
+        let request=SigningRoundRequest::decode(include_bytes!("../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor")).unwrap();
+        let policy = SpendPolicy::provisional(request.network());
+        let native = prepare(&context, policy, request.clone(), None, limits()).unwrap();
+        let pure = crate::signing_round_verification::prepare_round_zero(
+            &context,
+            policy,
+            request.clone(),
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(
+            native.state.candidate.canonical_cbor(),
+            pure.state.candidate.canonical_cbor()
+        );
+        assert_eq!(
+            native.state.members[0].required_signatures(),
+            pure.state.members[0].required_signatures()
+        );
+        let mut changed = prepare(&context, policy, request, None, limits()).unwrap();
+        changed.state.members[0]
+            .inner
+            .invalidate_review_hash_for_test();
+        let (_, mut members, _, _, _, _) = changed.into_parts();
+        assert!(members.remove(0).revalidate_exact(&context).is_err());
+    }
+
+    #[test]
+    fn candidate_recomputation_rechecks_an_unproven_future_parent() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../fixtures/transparent-tex-operations/linked-ordinary-shielded-parent-testnet",
+        );
+        let descriptor: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("manifest.json")).unwrap()).unwrap();
+        let file = descriptor["files"]["request.cbor"]["path"]
+            .as_str()
+            .unwrap_or("request.cbor");
+        let Message::SigningRoundRequest(linked) = Message::decode_for_ur_type(
+            UrMessageType::RoundRequest.as_str(),
+            &std::fs::read(root.join(file)).unwrap(),
+        )
+        .unwrap() else {
+            panic!("round request")
+        };
+        let original = linked.manifest().unwrap();
+        let edge = &original.edges()[0];
+        let manifest = LogicalSigningManifest::new(
+            original.operation_id(),
+            original.network(),
+            original.account_commitment(),
+            original.children().to_vec(),
+            vec![
+                LogicalManifestRound::new(0, 0, 1),
+                LogicalManifestRound::new(1, 1, 2),
+            ],
+            vec![vault_protocol::logical_manifest::LogicalManifestEdge::new(
+                0,
+                vault_protocol::PoolId::Transparent,
+                edge.parent_output_index(),
+                1,
+                vault_protocol::PoolId::Transparent,
+                edge.child_input_index(),
+            )],
+        )
+        .unwrap();
+        let request =
+            SigningRoundRequest::round_zero(manifest, vec![linked.children()[0].clone()]).unwrap();
+        let export = crate::public_test_contexts::export(request.network(), "native-payment");
+        let context = SigningAccountContext::from_account_export(&export).unwrap();
+        crate::signing_round_verification::skip_next_prepare_future_parent_guard_for_test();
+        let prepared = prepare(
+            &context,
+            SpendPolicy::provisional(request.network()),
+            request,
+            None,
+            limits(),
+        )
+        .unwrap();
+        let (request, members, _, prior, _, limits) = prepared.into_parts();
+        let fresh: Vec<_> = members
+            .into_iter()
+            .map(|member| member.revalidate_exact(&context).unwrap())
+            .collect();
+        let refs: Vec<_> = fresh
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (i as u32, m))
+            .collect();
+        let manifest = request.manifest().unwrap();
+        assert!(matches!(
+            recompute_candidate_review(
+                &request,
+                manifest,
+                &manifest.rounds()[0],
+                prior.as_deref(),
+                &refs,
+                &limits
+            ),
+            Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
+        ));
+    }
+}

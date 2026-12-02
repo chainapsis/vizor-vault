@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_with::{As, Same};
 use std::collections::BTreeMap;
 #[cfg(test)]
-use transparent::keys::{AccountPrivKey, NonHardenedChildIndex, TransparentKeyScope};
+use transparent::keys::{AccountPrivKey, NonHardenedChildIndex};
 use vault_core::{
     AccountContext,
     transparent_inputs::{
@@ -22,35 +22,38 @@ pub(crate) struct TransparentChildId {
     pub(crate) pubkey: [u8; 33],
 }
 
-impl TransparentAccountContext {
-    /// Verifies that this retained public context belongs to the freshly
-    /// selected O+T account before any member in a group is signed.
-    #[cfg(test)]
-    pub(crate) fn verify_selected_seed(
-        &self,
-        ordinary: &AccountContext,
-        seed: &[u8],
-    ) -> Result<(), TransparentInputError> {
-        if ordinary.network() != self.network
-            || ordinary.account_commitment() != self.account_commitment
-        {
-            return Err(TransparentInputError::AccountMismatch);
-        }
-        derive_matching_spending_key(ordinary, seed)
-            .map_err(|_| TransparentInputError::SeedMismatch)?;
-        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
-            .ok_or(TransparentInputError::SeedMismatch)?;
-        if fingerprint != self.seed_fingerprint {
-            return Err(TransparentInputError::SeedMismatch);
-        }
-        let account_privkey =
-            AccountPrivKey::from_seed(&network_params(self.network), seed, zip32::AccountId::ZERO)
-                .map_err(|_| TransparentInputError::SeedMismatch)?;
-        if account_privkey.to_account_pubkey() != self.account_pubkey {
-            return Err(TransparentInputError::SeedMismatch);
-        }
-        Ok(())
+/// Verifies that this retained public context belongs to the freshly
+/// selected O+T account before any member in a group is signed.
+#[cfg(test)]
+pub(crate) fn verify_selected_seed(
+    context: &TransparentAccountContext,
+    ordinary: &AccountContext,
+    seed: &[u8],
+) -> Result<(), TransparentInputError> {
+    if ordinary.network() != context.network()
+        || ordinary.account_commitment() != context.account_commitment()
+    {
+        return Err(TransparentInputError::AccountMismatch);
     }
+    derive_matching_spending_key(ordinary, seed)
+        .map_err(|_| TransparentInputError::SeedMismatch)?;
+    let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
+        .ok_or(TransparentInputError::SeedMismatch)?;
+    if fingerprint.to_bytes() != context.seed_fingerprint() {
+        return Err(TransparentInputError::SeedMismatch);
+    }
+    let account_privkey = AccountPrivKey::from_seed(
+        &network_params(context.network()),
+        seed,
+        zip32::AccountId::ZERO,
+    )
+    .map_err(|_| TransparentInputError::SeedMismatch)?;
+    if account_privkey.to_account_pubkey().serialize().as_slice()
+        != context.serialized_account_pubkey()
+    {
+        return Err(TransparentInputError::SeedMismatch);
+    }
+    Ok(())
 }
 
 /// Revalidates and signs the exact reviewed transparent input set.
@@ -72,7 +75,7 @@ pub(crate) fn sign_transparent_inputs(
     if fresh != reviewed {
         return Err(TransparentInputError::ReviewBinding);
     }
-    context.verify_selected_seed(ordinary, seed)?;
+    verify_selected_seed(context, ordinary, seed)?;
     if reviewed.is_empty() {
         return Ok(Vec::new());
     }
@@ -91,7 +94,7 @@ pub(crate) fn sign_transparent_inputs(
             TransparentInputError::InvalidDerivation(input.action_index as usize),
         )?;
         let mut key = account_privkey
-            .derive_secret_key(input.scope.key_scope(), child_index)
+            .derive_secret_key(key_scope(input.scope), child_index)
             .map_err(|_| TransparentInputError::SeedMismatch)?;
         let signed = signer.sign_transparent(input.action_index as usize, &key);
         // SecretKey is Copy without Drop, so erase this copy explicitly.
@@ -262,7 +265,87 @@ struct Zip32Wire {
 fn transparent_wire(pczt: &Pczt) -> Result<TransparentBundleWire, TransparentInputError> {
     let bytes = postcard::to_allocvec(pczt.transparent())
         .map_err(|error| TransparentInputError::Pczt(format!("transparent encoding: {error}")))?;
-    #[serde(rename = "postcard")]
-    _postcard::from_bytes(&bytes)
+    postcard::from_bytes(&bytes)
         .map_err(|error| TransparentInputError::Pczt(format!("transparent decoding: {error}")))
+}
+
+pub(crate) fn key_scope(scope: TransparentInputScope) -> transparent::keys::TransparentKeyScope {
+    use transparent::keys::TransparentKeyScope;
+    match scope {
+        TransparentInputScope::External => TransparentKeyScope::EXTERNAL,
+        TransparentInputScope::Internal => TransparentKeyScope::INTERNAL,
+        TransparentInputScope::Ephemeral => TransparentKeyScope::EPHEMERAL,
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+pub(crate) fn with_public_fixture_internal_change_output(
+    pczt: &pczt::Pczt,
+    context: &vault_core::transparent_inputs::TransparentAccountContext,
+    child_index: u32,
+) -> Vec<u8> {
+    use transparent::{
+        address::TransparentAddress,
+        keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
+    };
+    use zcash_protocol::consensus::{NetworkConstants as _, Parameters as _};
+    use zcash_script::script::Evaluable;
+    let child = NonHardenedChildIndex::from_index(child_index).unwrap();
+    let pubkey = AccountPubKey::deserialize(&context.serialized_account_pubkey())
+        .unwrap()
+        .derive_address_pubkey(TransparentKeyScope::INTERNAL, child)
+        .unwrap()
+        .serialize();
+    let script =
+        TransparentAddress::from_pubkey(&secp256k1::PublicKey::from_slice(&pubkey).unwrap())
+            .script()
+            .to_bytes();
+    let mut bundle = transparent_wire(pczt).unwrap();
+    let output_wire = &mut bundle._outputs[0];
+    output_wire._script_pubkey = script;
+    output_wire._bip32_derivation.clear();
+    output_wire._bip32_derivation.insert(
+        pubkey,
+        Zip32Wire {
+            _seed_fingerprint: context.seed_fingerprint(),
+            _derivation_path: vec![
+                44 | (1 << 31),
+                crate::network_params(context.network())
+                    .network_type()
+                    .coin_type()
+                    | (1 << 31),
+                1 << 31,
+                1,
+                child_index,
+            ],
+        },
+    );
+    let replacement = postcard::to_allocvec(&bundle).unwrap();
+    let mut bytes = pczt.clone().serialize().unwrap();
+    let start = 9 + postcard::to_allocvec(pczt.global()).unwrap().len();
+    let original = postcard::to_allocvec(pczt.transparent()).unwrap();
+    assert_eq!(bytes[start - 1], 1);
+    bytes.splice(start..start + original.len(), replacement);
+    bytes
+}
+
+#[cfg(test)]
+pub(crate) fn with_public_fixture_transparent_input(
+    pczt: &Pczt,
+    template: &Pczt,
+    value_zat: u64,
+) -> Vec<u8> {
+    let mut bundle = transparent_wire(template).unwrap();
+    bundle.inputs.truncate(1);
+    bundle._outputs.clear();
+    bundle.inputs[0]._value = value_zat;
+    let bundle = postcard::to_allocvec(&bundle).unwrap();
+    let mut bytes = pczt.clone().serialize().unwrap();
+    let start = 8 + postcard::to_allocvec(pczt.global()).unwrap().len();
+    assert_eq!(bytes[start], 0);
+    bytes.splice(start..start + 1, std::iter::once(1).chain(bundle));
+    bytes
 }

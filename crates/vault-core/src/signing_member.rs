@@ -198,14 +198,6 @@ pub(crate) enum SigningMemberRef<'a> {
     Payment(&'a ValidatedSpend),
     VotingDelegation(&'a ValidatedVotingDelegation),
 }
-impl SigningMemberRef<'_> {
-    pub(crate) fn required_signatures(&self) -> &[SignatureLocation] {
-        match self {
-            Self::Payment(value) => value.required_signatures(),
-            Self::VotingDelegation(value) => value.required_signatures(),
-        }
-    }
-}
 impl<'a> From<&'a ValidatedSigningMember> for SigningMemberRef<'a> {
     fn from(value: &'a ValidatedSigningMember) -> Self {
         match value {

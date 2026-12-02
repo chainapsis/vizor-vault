@@ -3,11 +3,11 @@ use std::collections::BTreeSet;
 use orchard::keys::SpendAuthorizingKey;
 use pczt::{Pczt, roles::signer::Signer};
 use vault_core::spend::{ReviewPool, SignatureLocation, SpendError, ValidatedSpend};
-use vault_protocol::{
-    ActionSignature, PoolId, RequestDigest, RequestId, ReviewHash, SigningResponse,
-};
+use vault_protocol::{ActionSignature, PoolId};
+#[cfg(test)]
+use vault_protocol::{RequestDigest, RequestId, ReviewHash, SigningResponse};
 
-use crate::transparent_inputs::{TransparentChildId, sign_transparent_inputs_prepared};
+use crate::transparent_inputs::sign_transparent_inputs_prepared;
 #[cfg(test)]
 use crate::{derive_matching_spending_key, transparent_inputs::sign_transparent_inputs};
 
@@ -27,7 +27,7 @@ pub(crate) fn sign_fixture_member(
     {
         return Err(SpendError::WrongRequestProfile);
     }
-    revalidate_validated_spend(&validated)?;
+    let validated = validated.revalidate_exact()?;
     let signed = sign_revalidated_spend(validated, seed)?;
     SigningResponse::new(
         signed.request_id,
@@ -136,7 +136,7 @@ fn finish_revalidated_spend(
     validated: ValidatedSpend,
     pczt: Pczt,
     ask: &SpendAuthorizingKey,
-    transparent_signatures: Vec<crate::transparent_inputs::TransparentInputSignature>,
+    transparent_signatures: Vec<vault_core::transparent_inputs::TransparentInputSignature>,
     sapling_signatures: Vec<ActionSignature>,
 ) -> Result<SignedSpend, SpendError> {
     let other_required: Vec<_> = validated
@@ -246,4 +246,73 @@ pub(crate) fn shielded_action_signature(
         action_index: location.action_index,
         signature,
     })
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+pub(crate) fn validate_fixture_member(
+    policy: vault_core::spend::SpendPolicy,
+    request: &vault_protocol::SigningRequest,
+    account: &vault_core::AccountContext,
+    scope: vault_core::spend::SpendScope,
+) -> Result<ValidatedSpend, SpendError> {
+    for label in [
+        "payment",
+        "foreign-payment",
+        "address",
+        "foreign-address",
+        "passphrase-base",
+        "passphrase-hidden",
+        "native-payment",
+    ] {
+        let export = crate::public_test_contexts::export(account.network(), label);
+        if export.account_commitment == account.account_commitment() {
+            return vault_core::signing_account::SigningAccountContext::from_account_export(
+                &export,
+            )
+            .map_err(|error| SpendError::TransparentInput(error.to_string()))?
+            .validate_member(policy, request, scope);
+        }
+    }
+    Err(SpendError::TransparentInput(
+        "fixture requires a complete account export".to_owned(),
+    ))
+}
+
+#[cfg(test)]
+pub(crate) struct RevalidatedBundleMember {
+    validated: ValidatedSpend,
+}
+#[cfg(test)]
+impl RevalidatedBundleMember {
+    pub(crate) fn validated(&self) -> &ValidatedSpend {
+        &self.validated
+    }
+}
+#[cfg(test)]
+pub(crate) fn revalidate_bundle_member_with_context(
+    validated: ValidatedSpend,
+    context: &crate::native_vault::FreshVaultSigningContext,
+) -> Result<RevalidatedBundleMember, SpendError> {
+    let fresh = validated.revalidate_exact()?;
+    if !context.verify_account(fresh.account_context()) {
+        return Err(SpendError::SeedMismatch);
+    }
+    if let Some(transparent) = fresh.transparent_context()
+        && !context.verify_transparent_context(transparent)
+    {
+        return Err(SpendError::SeedMismatch);
+    }
+    Ok(RevalidatedBundleMember { validated: fresh })
+}
+
+#[cfg(test)]
+pub(crate) fn sign_revalidated_bundle_member_with_keys(
+    member: RevalidatedBundleMember,
+    keys: &crate::native_vault::PreparedOperationSigningKeys,
+) -> Result<SignedSpend, SpendError> {
+    observe_bundle_sign();
+    sign_revalidated_spend_prepared(member.validated, keys)
 }

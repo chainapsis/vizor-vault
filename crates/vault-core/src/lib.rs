@@ -30,7 +30,6 @@ pub mod round_validation;
 mod signing_member;
 pub mod signing_round_verification;
 
-use orchard::keys::SpendingKey;
 use orchard::{
     keys::{FullViewingKey, Scope},
     pczt::VerifyError,
@@ -40,8 +39,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Fvk, Receiver, Ufvk};
-#[cfg(any(test, feature = "test-authorization"))]
-use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_protocol::{
@@ -49,8 +46,6 @@ use zcash_protocol::{
     memo::{Memo, MemoBytes},
 };
 use zeroize::Zeroizing;
-#[cfg(any(test, feature = "test-authorization"))]
-use zip32::AccountId;
 
 pub use vault_protocol::{
     AccountCommitment, ActionSignature, NetworkId, PoolId, RequestDigest, RequestId, ReviewHash,
@@ -416,3 +411,10 @@ mod tests {
         assert_ne!(first.request_digest, second.request_digest);
     }
 }
+
+#[cfg(test)]
+extern crate self as vault_core;
+
+#[cfg(test)]
+#[path = "../../test-support/public_test_contexts.rs"]
+mod public_test_contexts;

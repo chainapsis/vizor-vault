@@ -1,4 +1,15 @@
-fn derive_sapling_dfvk(
+#[cfg(test)]
+use crate::network_params;
+use crate::{coin_type, sapling_key_slot};
+#[cfg(test)]
+use orchard::keys::FullViewingKey;
+use orchard::keys::SpendingKey;
+#[cfg(test)]
+use vault_core::AccountContext;
+use vault_core::{Error, NetworkId};
+use zip32::AccountId;
+
+pub(crate) fn derive_sapling_dfvk(
     network: NetworkId,
     seed: &[u8],
 ) -> Result<sapling::zip32::DiversifiableFullViewingKey, Error> {
@@ -11,7 +22,7 @@ fn derive_sapling_dfvk(
     Ok(key.as_ref().to_diversifiable_full_viewing_key())
 }
 
-fn derive_spending_key(network: NetworkId, seed: &[u8]) -> Result<SpendingKey, Error> {
+pub(crate) fn derive_spending_key(network: NetworkId, seed: &[u8]) -> Result<SpendingKey, Error> {
     SpendingKey::from_zip32_seed(seed, coin_type(network), AccountId::ZERO)
         .map_err(|e| Error::KeyDerivation(format!("{e:?}")))
 }
@@ -22,6 +33,7 @@ mod receive_issuance_tests {
     use super::*;
     use orchard::{
         keys::PreparedIncomingViewingKey,
+        keys::Scope,
         note::{ExtractedNoteCommitment, NoteVersion, Nullifier, RandomSeed, Rho},
         note_encryption::{CompactAction, OrchardDomain, OrchardNoteEncryption},
         value::NoteValue,
@@ -34,23 +46,40 @@ mod receive_issuance_tests {
             let original = crate::synthetic_account::account_context(network, &[11; 64]).unwrap();
             let restored = crate::synthetic_account::account_context(network, &[11; 64]).unwrap();
             let foreign = crate::synthetic_account::account_context(network, &[12; 64]).unwrap();
-            let ivk =
-                PreparedIncomingViewingKey::new(&restored.orchard_fvk.to_ivk(Scope::External));
-            let foreign_ivk =
-                PreparedIncomingViewingKey::new(&foreign.orchard_fvk.to_ivk(Scope::External));
+            let ivk = PreparedIncomingViewingKey::new(
+                &FullViewingKey::from_bytes(&restored.orchard_fvk_bytes())
+                    .unwrap()
+                    .to_ivk(Scope::External),
+            );
+            let foreign_ivk = PreparedIncomingViewingKey::new(
+                &FullViewingKey::from_bytes(&foreign.orchard_fvk_bytes())
+                    .unwrap()
+                    .to_ivk(Scope::External),
+            );
             let indices = [[0x37; 11], [0xa2; 11]];
             let addresses = indices.map(|index| original.orchard_receive_address(index));
             assert_ne!(addresses[0], addresses[1]);
             for (address, index) in addresses.iter().zip(indices) {
-                let result = address_check::verify_address(&restored, address, |_| true).unwrap();
+                let result =
+                    vault_core::address_check::verify_address(&restored, address, |_| true)
+                        .unwrap();
                 assert_eq!(
                     result.verdict(),
-                    address_check::AddressVerdict::OwnedReceive
+                    vault_core::address_check::AddressVerdict::OwnedReceive
                 );
-                let recipient = original
-                    .orchard_fvk
+                let recipient = FullViewingKey::from_bytes(&original.orchard_fvk_bytes())
+                    .unwrap()
                     .address_at(zip32::DiversifierIndex::from(index), Scope::External);
-                assert_eq!(orchard_only_address(network, &recipient), *address);
+                use zcash_address::unified::{Address, Encoding, Receiver};
+                use zcash_protocol::consensus::Parameters as _;
+                assert_eq!(
+                    Address::try_from_items(vec![Receiver::Orchard(
+                        recipient.to_raw_address_bytes()
+                    )])
+                    .unwrap()
+                    .encode(&network_params(network).network_type()),
+                    *address
+                );
                 let nullifier = Nullifier::from_bytes(&[1; 32]).unwrap();
                 let rho = Rho::from_bytes(&nullifier.to_bytes()).unwrap();
                 let rseed = (1u8..25)
@@ -84,8 +113,7 @@ mod receive_issuance_tests {
     }
 }
 
-#[cfg(any(test, feature = "test-authorization"))]
-fn validate_seed(seed: &[u8]) -> Result<(), Error> {
+pub(crate) fn validate_seed(seed: &[u8]) -> Result<(), Error> {
     if !(32..=252).contains(&seed.len()) {
         return Err(Error::InvalidSeedLength);
     }
@@ -93,12 +121,12 @@ fn validate_seed(seed: &[u8]) -> Result<(), Error> {
 }
 
 #[cfg(test)]
-fn derive_matching_spending_key(
+pub(crate) fn derive_matching_spending_key(
     account: &AccountContext,
     seed: &[u8],
 ) -> Result<SpendingKey, Error> {
-    let sk = derive_spending_key(account.network, seed)?;
-    if FullViewingKey::from(&sk) != account.orchard_fvk {
+    let sk = derive_spending_key(account.network(), seed)?;
+    if FullViewingKey::from(&sk).to_bytes() != account.orchard_fvk_bytes() {
         return Err(Error::SeedDoesNotMatchAccount);
     }
     verify_matching_transparent_account_key(account, seed)?;
@@ -106,13 +134,13 @@ fn derive_matching_spending_key(
 }
 
 #[cfg(test)]
-fn verify_matching_transparent_account_key(
+pub(crate) fn verify_matching_transparent_account_key(
     account: &AccountContext,
     seed: &[u8],
 ) -> Result<(), Error> {
-    let expected = account.transparent_account_pubkey;
+    let expected = account.transparent_account_pubkey();
     let actual: [u8; 65] = transparent::keys::AccountPrivKey::from_seed(
-        &network_params(account.network),
+        &network_params(account.network()),
         seed,
         AccountId::ZERO,
     )

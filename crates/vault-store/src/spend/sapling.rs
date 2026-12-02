@@ -137,3 +137,193 @@ pub(super) fn sign_prepared(
         .finish();
     Ok((signed, signatures))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spend::{revalidate_bundle_member_with_context, validate_fixture_member};
+    use pczt::roles::{signer::Signer, verifier::Verifier};
+    use vault_core::{
+        AccountContext, NetworkId,
+        spend::{SpendPolicy, SpendScope},
+    };
+    use vault_protocol::{RequestId, SigningRequest};
+    use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
+    use zeroize::Zeroizing;
+
+    fn transaction_effect_hash(pczt: Pczt) -> [u8; 32] {
+        let effects = pczt.into_effects().unwrap();
+        let parts = effects.digest(TxIdDigester);
+        *to_txid(effects.version(), effects.consensus_branch_id(), &parts).as_ref()
+    }
+
+    // Public deterministic test input, never a production randomness source.
+    struct FixtureRng;
+
+    impl getrandom::rand_core::TryRng for FixtureRng {
+        type Error = core::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Ok(u32::from_le_bytes([0x5a; 4]))
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Ok(u64::from_le_bytes([0x5a; 8]))
+        }
+
+        fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
+            bytes.fill(0x5a);
+            Ok(())
+        }
+    }
+
+    impl getrandom::rand_core::TryCryptoRng for FixtureRng {}
+
+    fn sign_fixture_with_key(
+        pczt: Pczt,
+        sighash: [u8; 32],
+        ask: &sapling::keys::SpendAuthorizingKey,
+    ) -> Pczt {
+        pczt::roles::low_level_signer::Signer::new(pczt)
+            .sign_sapling_with::<SpendError, _>(|_, bundle, _| {
+                for spend in bundle.spends_mut() {
+                    spend.sign(sighash, ask, FixtureRng).unwrap();
+                    spend
+                        .rk()
+                        .verify(&sighash, spend.spend_auth_sig().as_ref().unwrap())
+                        .unwrap();
+                }
+                Ok(())
+            })
+            .unwrap()
+            .finish()
+    }
+
+    #[test]
+    fn signing_changes_only_sapling_signatures_and_requires_the_prepared_scope() {
+        use crate::native_vault::{FreshVaultSigningContext, VaultDraft};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/sapling-owned-migration");
+        let mut words = [0; 24];
+        words[23] = 102;
+        for (network, label) in [
+            (NetworkId::Mainnet, "mainnet"),
+            (NetworkId::Testnet, "testnet"),
+        ] {
+            for scope in ["external", "internal"] {
+                let material = VaultDraft::restore_for_network(&words, network)
+                    .unwrap()
+                    .complete_restore()
+                    .unwrap();
+                let export = material.account_export().unwrap();
+                let account = AccountContext::from_account_export(&export).unwrap();
+                let bytes =
+                    std::fs::read(root.join(format!("{label}-{scope}/signer.pczt"))).unwrap();
+                let request = SigningRequest::new(
+                    RequestId::new([0x7b; 32]),
+                    network,
+                    export.account_commitment,
+                    bytes.clone(),
+                )
+                .unwrap();
+                let validated = validate_fixture_member(
+                    SpendPolicy::provisional(network),
+                    &request,
+                    &account,
+                    SpendScope::Single,
+                )
+                .unwrap();
+                let mut fresh = FreshVaultSigningContext::from_material(material, None).unwrap();
+                let member = revalidate_bundle_member_with_context(validated, &fresh).unwrap();
+                let keys = fresh
+                    .prepare_signing_keys(
+                        BTreeSet::new(),
+                        member
+                            .validated()
+                            .sapling_scopes()
+                            .unwrap()
+                            .into_iter()
+                            .map(SaplingKeyScope::from)
+                            .collect(),
+                    )
+                    .unwrap();
+                let mut original = Pczt::parse(&bytes).unwrap();
+                original.resolve_fields().unwrap();
+                let exact = original.clone().serialize().unwrap();
+                let seed =
+                    Zeroizing::new(bip39::Mnemonic::from_entropy(&[0; 32]).unwrap().to_seed(""));
+                let baseline = zcash_keys::keys::sapling::spending_key(
+                    seed.as_slice(),
+                    crate::coin_type(network),
+                    zip32::AccountId::ZERO,
+                );
+                let (baseline, key_scope) = match scope {
+                    "external" => (baseline.expsk, SaplingKeyScope::External),
+                    "internal" => (baseline.derive_internal().expsk, SaplingKeyScope::Internal),
+                    _ => unreachable!(),
+                };
+                let slotted = keys.sapling_expanded_key(key_scope).unwrap();
+                assert_eq!(slotted.as_ref().to_bytes(), baseline.to_bytes());
+                let baseline_signed = sign_fixture_with_key(
+                    original.clone(),
+                    member.validated().review().shielded_sighash,
+                    &baseline.ask,
+                );
+                let slotted_signed = sign_fixture_with_key(
+                    original.clone(),
+                    member.validated().review().shielded_sighash,
+                    &slotted.as_ref().ask,
+                );
+                assert_eq!(
+                    baseline_signed.serialize().unwrap(),
+                    slotted_signed.serialize().unwrap(),
+                    "slot ownership preserves exact signatures with the same test randomness"
+                );
+                let (signed, signatures) =
+                    sign_prepared(original, member.validated(), &keys).unwrap();
+                assert_eq!(signatures.len(), 1);
+                assert_eq!(
+                    Signer::new(signed.clone()).unwrap().shielded_sighash(),
+                    member.validated().review().shielded_sighash
+                );
+                assert_eq!(
+                    transaction_effect_hash(signed.clone()),
+                    member.validated().review().effect_hash
+                );
+                let checked = Verifier::new(signed)
+                    .with_sapling::<(), _>(|bundle| {
+                        assert!(bundle.spends()[0].proof_generation_key().is_none());
+                        assert!(bundle.spends()[0].spend_auth_sig().is_some());
+                        Ok(())
+                    })
+                    .unwrap()
+                    .finish();
+                let stripped = pczt::roles::redactor::Redactor::new(checked)
+                    .redact_sapling_with(|mut bundle| {
+                        bundle.redact_spends(|mut spend| spend.clear_spend_auth_sig());
+                    })
+                    .finish();
+                assert_eq!(
+                    stripped.serialize().unwrap(),
+                    exact,
+                    "no note field or proof key was inserted/redacted"
+                );
+
+                let material = VaultDraft::restore_for_network(&words, network)
+                    .unwrap()
+                    .complete_restore()
+                    .unwrap();
+                let mut fresh = FreshVaultSigningContext::from_material(material, None).unwrap();
+                let missing = fresh
+                    .prepare_signing_keys(BTreeSet::new(), BTreeSet::new())
+                    .unwrap();
+                assert_eq!(
+                    sign_prepared(Pczt::parse(&bytes).unwrap(), member.validated(), &missing)
+                        .err()
+                        .unwrap(),
+                    SpendError::SeedMismatch
+                );
+            }
+        }
+    }
+}
