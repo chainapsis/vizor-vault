@@ -125,6 +125,8 @@ EXPECTED_DEPENDENCIES = {
         "/System/Library/Frameworks/LocalAuthentication.framework/LocalAuthentication",
         # PresentationPreferences hashes its local, vault-bound alias records.
         "/System/Library/Frameworks/CryptoKit.framework/CryptoKit",
+        # Native recovery button tracking uses AttributeContainer.kern.
+        "/System/Library/Frameworks/SwiftUI.framework/SwiftUI",
         "/System/Library/Frameworks/Security.framework/Security",
         "/System/Library/Frameworks/UIKit.framework/UIKit",
         "/usr/lib/libc++.1.dylib",

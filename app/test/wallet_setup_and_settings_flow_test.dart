@@ -162,7 +162,7 @@ void main() {
         await tap(mark);
       }
       await tap(VaultSemanticIds.setupCheckProtection);
-      expect(find.text('Vault checks'), findsOneWidget);
+      expect(find.text('Vizor Vault checks'), findsOneWidget);
       expect(find.text('You confirmed'), findsOneWidget);
       expect(find.text('Readiness check result'), findsNothing);
       await shot('readiness');
@@ -183,6 +183,9 @@ void main() {
       expect(controller.accountDisplayName.customLabel, isNull);
       expect(find.text('Scan request'), findsOneWidget);
       expect(find.text('Connect Vizor Wallet'), findsOneWidget);
+      // The first Home enters after its bounded 700 ms lock wait.
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
       expect(find.text('My address'), findsOneWidget);
       expect(find.text('Account 0'), findsNothing);
       expect(find.text('Zcash mainnet'), findsNothing);
