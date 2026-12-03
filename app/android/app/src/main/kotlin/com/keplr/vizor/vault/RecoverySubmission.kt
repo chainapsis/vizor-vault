@@ -13,6 +13,10 @@ internal class AndroidRecoverySubmission(
     private var closed: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
     private var delivered = false
+    // A committed result may arrive while cancellation joins queued cleanup.
+    // Keep the actual outcome even when its ordinary UI callback is revoked.
+    var terminalOutcome: Result<Unit>? = null
+        private set
 
     fun submit(
         passcode: ByteArray,
@@ -25,6 +29,7 @@ internal class AndroidRecoverySubmission(
         var early: Result<ByteArray?>? = null
         fun deliver(result: Result<ByteArray?>) {
             result.getOrNull()?.fill(0)
+            if (terminalOutcome == null) terminalOutcome = result.map { Unit }
             if (closing || delivered) return
             delivered = true
             ownsCustody = false

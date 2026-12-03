@@ -538,7 +538,6 @@ class MainActivitySecretLockTest {
         }
         try {
             flow.present()
-            assertTrue(descendants(content).none { it is WalletCredentialChoiceOverlay })
             val pin = descendants(content).filterIsInstance<WalletPasscodeOverlay>().single()
             descendants(pin).filterIsInstance<android.widget.Button>()
                 .single { it.text.toString() == "1" }.performClick()
@@ -552,7 +551,6 @@ class MainActivitySecretLockTest {
             assertEquals(0, completions)
             assertEquals(0, enteredPIN.count)
             assertNull(pin.parent)
-            assertTrue(descendants(content).none { it is WalletCredentialChoiceOverlay })
             val password = descendants(content).filterIsInstance<WalletPasswordOverlay>().single()
             val input = descendants(password).filterIsInstance<EditText>().single()
             input.setText("PublicPass1!")
@@ -563,7 +561,6 @@ class MainActivitySecretLockTest {
             assertEquals(0, completions)
             assertEquals(0, input.text.length)
             assertNull(password.parent)
-            assertTrue(descendants(content).none { it is WalletCredentialChoiceOverlay })
             assertEquals(1, descendants(content).filterIsInstance<WalletPasscodeOverlay>().size)
             assertEquals(0, completions)
         } finally {
@@ -597,7 +594,7 @@ class MainActivitySecretLockTest {
             try {
                 reopened.present()
                 assertEquals(1, descendants(content).filterIsInstance<WalletPasscodeOverlay>().size)
-                assertTrue(descendants(content).none { it is WalletPasswordOverlay || it is WalletCredentialChoiceOverlay })
+                assertTrue(descendants(content).none { it is WalletPasswordOverlay })
             } finally { reopened.close(); drain() }
             assertEquals(2, completions)
         } finally { first.close(); drain() }
@@ -645,7 +642,6 @@ class MainActivitySecretLockTest {
             descendants(pin).filterIsInstance<android.widget.Button>()
                 .single { it.text.toString() == "Use a password" }.performClick()
             assertEquals(content, pin.parent)
-            assertTrue(descendants(content).none { it is WalletCredentialChoiceOverlay })
             // Finish preparation, then deliberately leave the read queued behind a stalled worker.
             f.scheduler.workers.removeFirst()()
             while (f.scheduler.mains.isNotEmpty()) f.scheduler.mains.removeFirst()()

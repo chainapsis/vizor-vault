@@ -20,12 +20,7 @@ internal data class RecoveryLaunch(
         fun isCreation(mode: AndroidRecoverySession.Mode): Boolean =
             mode == AndroidRecoverySession.Mode.CREATE
 
-        fun completed(result: Result<Unit>): Map<String, Any>? = when {
-            result.isSuccess -> mapOf("version" to 1, "status" to "completed")
-            (result.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED ->
-                mapOf("version" to 1, "status" to "cancelled")
-            else -> null
-        }
+
     }
 }
 

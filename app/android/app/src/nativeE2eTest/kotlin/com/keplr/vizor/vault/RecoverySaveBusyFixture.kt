@@ -42,9 +42,7 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
             fun action() = overlay().findViewById<Button>(R.id.vault_native_recovery_primary)
             await { owned.hasWindowFocus() && owned.lastInventoryState == VaultInventoryState.EMPTY }
             main { if (restore) owned.beginRestore() else owned.beginCreate() }
-            await { views().any { it is WalletCredentialChoiceOverlay && it.isShown } }
-            main { check(views().filterIsInstance<WalletCredentialChoiceOverlay>().single()
-                .findViewById<Button>(R.id.vault_native_recovery_primary).performClick()) }
+            SetupLockUi(actor).select()
             for (title in listOf("Set a PIN", "Confirm PIN")) {
                 await { views().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == title } }
                 main {

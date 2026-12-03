@@ -40,20 +40,17 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
                     val currentOwner = activity.get()
                     val kind = SecurityLogSource.event(
                         call.method, call.arguments, value, previous, metadataChanged,
-                        eligibleAtStart = initial != null || call.method == "launchRecovery",
+                        eligibleAtStart = initial != null,
                     )
                     val current = if (kind == null || currentOwner == null) null
                     else if (call.method == "finishSharedSpend") {
                         initial?.let { AndroidSecurityLogTicket(it.walletId.copyOf(), it.session) }
-                    } else if (call.method == "launchRecovery" && initial == null) {
-                        currentOwner.captureSecurityLogTicket()
                     } else {
                         SecurityLogSource.completionSession(call.method, initial?.session, value)
                             ?.let { currentOwner.captureSecurityLogTicket(it) }
                     }
                     if (kind != null && current != null &&
-                        (initial?.walletId?.contentEquals(current.walletId) == true ||
-                            (call.method == "launchRecovery" && initial == null))) {
+                        initial?.walletId?.contentEquals(current.walletId) == true) {
                         log.record(current.walletId, kind, current.session) {
                             activity.get()?.securityLogWorkerCurrent(current) == true
                         }

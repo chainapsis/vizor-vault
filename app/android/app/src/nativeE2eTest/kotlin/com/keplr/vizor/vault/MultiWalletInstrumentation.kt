@@ -402,9 +402,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             clickFlutter("vault.setup.check_protection")
             awaitCondition("h1-readiness-result-ready") { flutterNode(entry)?.isEnabled == true }
             clickFlutter(entry)
-            awaitCondition("h1-ordinary-native-recovery") {
-                descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay && it.isShown }
-            }
+            awaitCondition("h1-public-setup-lock") { SetupLockUi(this).isVisible() }
         }
         fun checkDuplicateBeforeWords() {
             // The opened wallet has the exact Rust authority Settings transfers.
@@ -483,6 +481,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     !activity.recoveryCustodyBusy()
             }
             onMain { activity.presentRecovery(mode, AndroidVaultProfile.TEE) { result = it } }
+            SetupLockUi(this).select()
             awaitCondition(step) {
                 result?.exceptionOrNull()?.let { throw it }
                 hasTitle(activity.getString(R.string.native_wallet_set))
@@ -966,6 +965,11 @@ class MultiWalletInstrumentation : Instrumentation() {
     }
 
     private fun enterSetAndConfirmPasscode(activity: E2EMainActivity) {
+        val lock = SetupLockUi(this)
+        awaitCondition("setup-lock-or-native-credential") {
+            lock.isVisible() || descendants(activity.window.decorView).any { it is WalletPasscodeOverlay && it.isShown }
+        }
+        if (lock.isVisible()) lock.select()
         runOnMainSync {
             check(descendants(activity.window.decorView).none {
                 it is NativeSecretWordCell || it.id == R.id.vault_native_recovery_word_input ||
@@ -1591,10 +1595,19 @@ class MultiWalletInstrumentation : Instrumentation() {
                     step = "recovery-entry-unpermitted-activity-call"
                     val entry = java.util.concurrent.atomic.AtomicReference<Result<Unit>?>(null)
                     runOnMainSync {
-                        activity.presentRecovery(
-                            AndroidRecoverySession.Mode.RESTORE,
-                            AndroidVaultProfile.TEE
-                        ) { entry.set(it) }
+                        // Direct admission/refusal coverage; this is not a UI-completion actor.
+                        activity.admitSetupFlow(SetupFlowRequest("ab".repeat(32), launch = RecoveryLaunch(
+                            AndroidRecoverySession.Mode.RESTORE, AndroidVaultProfile.TEE)),
+                            object : io.flutter.plugin.common.MethodChannel.Result {
+                                override fun success(value: Any?) { error("Foreign store admitted setup") }
+                                override fun error(code: String, message: String?, details: Any?) {
+                                    val failure = VaultFailureCode.entries.singleOrNull {
+                                        "vault_${it.name.lowercase(java.util.Locale.ROOT)}" == code
+                                    } ?: VaultFailureCode.NATIVE
+                                    entry.set(Result.failure(VaultFailure(failure)))
+                                }
+                                override fun notImplemented() { error("Missing setup admission") }
+                            })
                     }
                     // This Activity has a different fixture store, so its
                     // unavailable inventory cannot authorize or retire this source.
