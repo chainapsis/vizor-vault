@@ -5340,6 +5340,13 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "native.wallet.pin.back")
     wait("Removal cancelled. This vault is still on this phone.")
     wait(identifier: "vault.retirement.approve")
+    // Retrying consent creates a fresh credential operation; Back must settle
+    // its own cancelled receipt without a protected read or removal.
+    slideToApprove(identifier: "vault.retirement.approve")
+    wait(identifier: "native.wallet.pin.back")
+    tap(identifier: "native.wallet.pin.back")
+    wait("Removal cancelled. This vault is still on this phone.")
+    wait(identifier: "vault.retirement.approve")
     tap(identifier: "vault.retirement.keep")
     reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
     tap(identifier: "vault.phrase.entry"); slideToApprove(identifier: "vault.phrase.approve")
@@ -5374,8 +5381,8 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     let retirementCases = try JSONSerialization.data(withJSONObject: ["schema": "vault.ios-retirement-app.v1", "syntheticOnly": true,
-      "cases": ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval",
-        "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]], options: [.sortedKeys])
+      "cases": ["flutterConsent", "keepBeforeApproval", "credentialBack", "credentialBackRetry", "corruptVault",
+        "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "noProtectedReadDuringRemoval"]], options: [.sortedKeys])
     let retirementRecord = XCTAttachment(data: retirementCases, uniformTypeIdentifier: "public.json")
     retirementRecord.name = "app-retirement-cases.json"; retirementRecord.lifetime = .keepAlways; add(retirementRecord)
   }

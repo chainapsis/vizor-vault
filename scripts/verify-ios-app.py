@@ -161,8 +161,8 @@ def verify_retirement_receipts(receipts, observations):
 def verify_retirement_cases(value):
     if not isinstance(value, dict) or set(value) != {"schema", "syntheticOnly", "cases"} or \
             value["schema"] != "vault.ios-retirement-app.v1" or value["syntheticOnly"] is not True or \
-            value["cases"] != ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]:
-        raise RuntimeError("Missing complete iOS native/Flutter retirement UI evidence")
+            value["cases"] != ["flutterConsent", "keepBeforeApproval", "credentialBack", "credentialBackRetry", "corruptVault", "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "noProtectedReadDuringRemoval"]:
+        raise RuntimeError("Missing live Flutter-consent/native-credential retirement UI evidence")
 
 
 def main():
@@ -311,7 +311,7 @@ def main():
                            "typed storage fault has no public retry; distinct device-fault and phrase-exposure guidance survives background and Back"]
     report["retirementCases"] = str((current / "retirement-cases.json").relative_to(ROOT))
     report["retirementCaptureSha256"] = hashlib.sha256(retirement_pixels).hexdigest()
-    report["verified"] += ["native final checkbox, healthy cancellation and actual Home/background/return before confirmation preserve exact fixture and marker bytes",
+    report["verified"] += ["Flutter removal consent and Keep before approval; native credential Back and retry produce two exact cancelled receipts with unchanged fixture and marker bytes",
                            "corrupt and healthy native retirement produce exact receipts and fresh empty observations without protected reads",
                            "actual Flutter clears established and semantic fault state only after removal and restores a fresh vault in the same engine"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
