@@ -635,6 +635,26 @@ void main() {
         ('vault_cancelled', 'cancelled'),
         ('vault_expired', 'expired'),
         ('vault_denied', 'denied'),
+        (
+          'vault_biometric_policy_changed_face_id',
+          'biometric_policy_changed_face_id',
+        ),
+        (
+          'vault_biometric_policy_changed_touch_id',
+          'biometric_policy_changed_touch_id',
+        ),
+        (
+          'vault_biometric_policy_changed_optic_id',
+          'biometric_policy_changed_optic_id',
+        ),
+        (
+          'vault_biometric_policy_changed_fingerprint',
+          'biometric_policy_changed_fingerprint',
+        ),
+        (
+          'vault_biometric_policy_changed_biometrics',
+          'biometric_policy_changed_biometrics',
+        ),
         ('vault_unavailable', 'unavailable'),
         ('vault_missing', 'missing'),
         ('vault_corrupt', 'corrupt'),
@@ -674,6 +694,18 @@ void main() {
           ),
         );
         await expectLater(service.start(_id), _failure(expected));
+        if (expected.startsWith('biometric_policy_changed_')) {
+          await expectLater(
+            service.finish(
+              _id,
+              SharedRoundBinding.fromNative({
+                'reviewId': _handle,
+                'binding': _handle,
+              }),
+            ),
+            _failure(expected),
+          );
+        }
         if (expected == 'one_time_address_verification_disabled') {
           await expectLater(
             service.acknowledgeRoundScanHidden(_id, _handle),

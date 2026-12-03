@@ -14,6 +14,7 @@ import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/copy/shell_copy.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/grouped.dart';
@@ -67,6 +68,27 @@ class _AccountScreenState extends State<AccountScreen> {
       _density = 0;
     }
     if (display == null) {
+      if (controller.accountBiometricPolicyChanged) {
+        return StepScaffold(
+          title: ShellCopy.notice,
+          onBack: controller.closeAccountReveal,
+          content: [
+            Semantics(
+              liveRegion: true,
+              child: Note(AppCopy.message(controller.accountMessage!)),
+            ),
+          ],
+          actions: [
+            foundation.VaultButton(
+              identifier: VaultSemanticIds.actionClose,
+              label: ScreenCopy.close,
+              onPressed: controller.accountBusy
+                  ? null
+                  : controller.closeAccountReveal,
+            ),
+          ],
+        );
+      }
       return ConnectWalletPage(controller: controller);
     }
     final offersCoarserDensity = display.coarserFrames.isNotEmpty;

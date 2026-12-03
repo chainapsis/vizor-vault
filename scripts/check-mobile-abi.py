@@ -65,6 +65,42 @@ def decode_account_export(data):
     return fields, offsets
 
 
+def wallet_packet(fields):
+    assert len(fields) == 8
+    packet = bytearray()
+    for field in fields:
+        assert len(field) <= 4096
+        packet.extend(len(field).to_bytes(4, "big"))
+        packet.extend(field)
+    assert len(packet) <= 4096
+    return packet
+
+
+def wallet_reply(packet):
+    assert 56 <= len(packet) <= 4096
+    outcome = int.from_bytes(packet[:4], "big")
+    assert outcome in range(9)
+    reply = {"outcome": outcome, "wait": int.from_bytes(packet[4:12], "big"),
+             "token": packet[12:44]}
+    offset = 44
+    for field in ("counter", "document", "extra"):
+        assert offset + 4 <= len(packet)
+        length = int.from_bytes(packet[offset:offset + 4], "big")
+        offset += 4
+        assert offset + length <= len(packet)
+        reply[field] = packet[offset:offset + length]
+        offset += length
+    assert offset == len(packet)
+    assert len(reply["counter"]) in (0, 128)
+    assert len(reply["document"]) in (0, 1652)
+    return reply
+
+
+def check_account_verification_reply(reply):
+    assert reply == {"outcome": 0, "wait": 0, "token": bytes(32),
+                     "counter": b"", "document": b"", "extra": b""}
+
+
 class Buffer(ctypes.Structure):
     _fields_ = [("data", ctypes.POINTER(ctypes.c_uint8)), ("len", ctypes.c_size_t)]
 
@@ -186,6 +222,8 @@ def main():
         assert retired not in public_symbols and not hasattr(library, retired), retired
     library.vault_mobile_call.argtypes = [ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
     library.vault_mobile_call.restype = Buffer
+    library.vault_wallet_call.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]
+    library.vault_wallet_call.restype = FinishResult
     library.vault_mobile_free.argtypes = [Buffer]
     library.vault_mobile_free.restype = None
     library.vault_qr_lifetime_policy.argtypes = []
@@ -521,11 +559,116 @@ def main():
     for operation in ("review", "scanframe", "cancel", "sign", "authorize", "seed", "recover"):
         assert call({"op": operation}) == {"ok": False, "error": "invalid_json"}
 
+    def wallet_call(command, *, root=b"", document=b"", counter=b"", pin=b"",
+                    material=b"", clock=b"", token=b"", kind=b""):
+        packet = wallet_packet((root, document, counter, pin, material, clock, token, kind))
+        try:
+            source = (ctypes.c_uint8 * len(packet)).from_buffer(packet)
+            status, reply = take(library.vault_wallet_call(command, source, len(packet)))
+            assert status == 0
+            return wallet_reply(reply)
+        finally:
+            packet[:] = bytes(len(packet))
+
+    # Real native selected-wallet setup, using the same public restored seed.
+    # The host fixture models durable checkpoint/readback in owned memory; it
+    # makes no claim about OS storage or production filesystem persistence.
+    wallet_clock = bytes([0xD1]) * 16 + bytes(8)
+    wallet_pin = bytearray(b"012345")
+    root_reply = wallet_call(0)
+    assert root_reply["outcome"] == 0 and len(root_reply["extra"]) == 64
+    wallet_root = bytearray(root_reply["extra"])
+    empty = wallet_call(1, root=wallet_root)
+    assert empty["outcome"] == 0 and len(empty["document"]) == 1652
+    wallet_document = bytearray(empty["document"])
+    wallet_counter = bytearray()
+
+    def persist_wallet_reply(reply):
+        assert len(reply["counter"]) == 128 and len(reply["document"]) == 1652
+        wallet_document[:] = reply["document"]
+        wallet_counter[:] = reply["counter"]
+        assert bytes(wallet_document) == reply["document"]
+        assert bytes(wallet_counter) == reply["counter"]
+
+    # The earlier viewing-only fixture is still live. Native setup must refuse
+    # to replace it implicitly; retire it explicitly without changing networks.
+    blocked_wallet = wallet_call(2, root=wallet_root, document=wallet_document,
+                                clock=wallet_clock, kind=b"\x06")
+    assert blocked_wallet["outcome"] == 6 and not any(blocked_wallet["token"]), (
+        "live-view setup refusal: outcome=" + str(blocked_wallet["outcome"]) +
+        " wait=" + str(blocked_wallet["wait"]) +
+        " checkpointBytes=" + str(len(blocked_wallet["counter"])))
+    assert not blocked_wallet["counter"] and not blocked_wallet["document"] and not blocked_wallet["extra"]
+    assert library.vault_viewing_invalidate() == 0
+    assert library.vault_viewing_status() == 14
+    network_after_retirement = library.vault_network_state()
+    assert (network_after_retirement.status, network_after_retirement.network, network_after_retirement.epoch) == (
+        selected_network.status, selected_network.network, selected_network.epoch,
+    )
+    reserved_wallet = wallet_call(2, root=wallet_root, document=wallet_document,
+                                 clock=wallet_clock, kind=b"\x06")
+    assert reserved_wallet["outcome"] == 0 and any(reserved_wallet["token"]), (
+        "selected-wallet setup reservation: outcome=" + str(reserved_wallet["outcome"]) +
+        " wait=" + str(reserved_wallet["wait"]) +
+        " checkpointBytes=" + str(len(reserved_wallet["counter"])))
+    assert len(reserved_wallet["counter"]) == 128
+    wallet_counter[:] = reserved_wallet["counter"]
+    checked_wallet = wallet_call(3, root=wallet_root, document=wallet_document,
+                                counter=bytes(wallet_counter), pin=wallet_pin,
+                                clock=wallet_clock, token=reserved_wallet["token"])
+    assert checked_wallet["outcome"] == 7 and any(checked_wallet["token"])
+    persist_wallet_reply(checked_wallet)
+    checked_ack = wallet_call(4, document=bytes(wallet_document), counter=bytes(wallet_counter),
+                              token=checked_wallet["token"])
+    assert checked_ack["outcome"] == 0 and any(checked_ack["token"])
+    setup_draft = secret_call(library.vault_custody_restore, word_bytes)
+    assert setup_draft.status == 0
+    staged_wallet = wallet_call(14, root=wallet_root, document=wallet_document,
+                               counter=wallet_counter, material=bytes(setup_draft.lease.bytes),
+                               token=checked_ack["token"],
+                               kind=b"\x02" + b"2026-11" + bytes(5))
+    assert staged_wallet["outcome"] == 7 and any(staged_wallet["token"])
+    assert len(staged_wallet["extra"]) == 17
+    persist_wallet_reply(staged_wallet)
+    setup_ack = wallet_call(4, document=bytes(wallet_document), counter=bytes(wallet_counter),
+                            token=staged_wallet["token"])
+    assert setup_ack["outcome"] == 0 and not any(setup_ack["token"])
+    selected_identity = wallet_call(22)
+    assert selected_identity["outcome"] == 0
+    assert selected_identity["extra"] == staged_wallet["extra"]
+    assert library.vault_viewing_status() == 0
+    assert library.vault_network_state().network == selected_network.network
+
     def export_once():
         reserved = secret_call(library.vault_custody_export_begin, export_intent, 1)
         assert reserved.status == 0 and bytes(reserved.lease.bytes) != bytes(32)
         assert (reserved.lifetime_kind, reserved.remaining_ms) == (2, 0)
         try:
+            assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
+            selected_session = wallet_call(15)
+            assert selected_session["outcome"] == 0 and len(selected_session["extra"]) == 8
+            attempt = wallet_call(2, root=wallet_root, document=wallet_document,
+                                  counter=wallet_counter, material=bytes(reserved.lease.bytes),
+                                  clock=wallet_clock, token=selected_session["extra"], kind=b"\x08")
+            assert attempt["outcome"] == 0 and any(attempt["token"])
+            assert len(attempt["counter"]) == 128
+            wallet_counter[:] = attempt["counter"]
+            prepared = wallet_call(3, root=wallet_root, document=wallet_document,
+                                   counter=bytes(wallet_counter), pin=wallet_pin,
+                                   clock=wallet_clock, token=attempt["token"])
+            assert prepared["outcome"] == 7 and any(prepared["token"])
+            assert prepared["document"] == bytes(wallet_document)
+            assert prepared["extra"] == selected_identity["extra"]
+            persist_wallet_reply(prepared)
+            verified = wallet_call(4, document=bytes(wallet_document), counter=bytes(wallet_counter),
+                                   token=prepared["token"])
+            check_account_verification_reply(verified)
+            for token in (prepared["token"], verified["token"]):
+                denied = wallet_call(5, root=wallet_root, document=wallet_document, kind=token)
+                assert denied["outcome"] == 6 and not denied["extra"]
+            replay = wallet_call(4, document=bytes(wallet_document), counter=bytes(wallet_counter),
+                                 token=prepared["token"])
+            assert replay["outcome"] == 6 and not replay["extra"]
             result = take(library.vault_custody_export_finish(reserved.lease))
             assert take(library.vault_custody_export_finish(reserved.lease)) == (6, b"")
             return result
@@ -552,6 +695,10 @@ def main():
         assert library.vault_viewing_status() == 0
         assert export_once() == (0, expected_mobile_export)
         corrupted[:] = bytes(len(corrupted))
+    wallet_pin[:] = bytes(len(wallet_pin))
+    wallet_root[:] = bytes(len(wallet_root))
+    wallet_document[:] = bytes(len(wallet_document))
+    wallet_counter[:] = bytes(len(wallet_counter))
     assert library.vault_viewing_invalidate() == 0
     draft = secret_call(library.vault_custody_restore, word_bytes).lease
     assert take(library.vault_custody_complete_creation(draft)) == (3, b"")
@@ -713,7 +860,9 @@ def main():
         "checks": ["retired flat exports absent and JSON commands rejected", "shared reset preserves live round",
                    "selected network and exact epoch", "24-word checksum/range/length",
                    "draft exclusion and exact challenge generations", "all 24 choices and cumulative misses with explicit retry",
-                   "canonical exact account export", "corrupt protected payload rejected",
+                   "canonical exact account export after selected credential kind8 zero ACK",
+                   "account finish-before-auth, read-grant reuse and ACK replay rejected",
+                   "corrupt protected payload rejected",
                    "viewing install staged/cancelled/stale boundary", "round foreign/stale intake exclusion",
                    "camera stop then hidden ACK before review", "round exact binding and one-use finish",
                    "bounded response metadata and native mutable frames with paired free"],

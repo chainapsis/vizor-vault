@@ -1,6 +1,7 @@
 import '../../../core/wallet/wallet_selection_controller.dart';
 import '../native/security_log_client.dart';
 import 'security_log_screen.dart';
+import 'vault_signing_settings_screen.dart';
 
 // Layout adapted from Nikita's lib/features/settings/settings_screen.dart and
 // settings_widgets.dart. Values and actions come from Vault's selected wallet.
@@ -60,8 +61,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       widget.connectionState ?? controller.connections;
   late final Future<AppVersionMetadata?> _version = AppVersionClient().read();
   bool _pushing = false;
-  ({int epoch, Object token})? _unlockRead;
-  ({int epoch, VaultUnlockSettings? value, bool failed})? _unlockSettings;
+  ({int epoch, int revision, Object token})? _unlockRead;
+  ({int epoch, int revision, VaultUnlockSettings? value, bool failed})?
+  _unlockSettings;
+
+  ({int epoch, int revision, Object token})? _signingRead;
+  ({int epoch, int revision, VaultSigningSettings? value, bool failed})?
+  _signingSettings;
 
   List<SecurityLogEvent>? _securityEvents;
   ({int epoch, String session})? _securityBinding;
@@ -153,12 +159,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   VaultUnlockSettings? get _currentUnlockSettings =>
-      _unlockSettings?.epoch == controller.walletPresentationEpoch
+      _unlockSettings?.epoch == controller.walletPresentationEpoch &&
+          _unlockSettings?.revision == controller.walletSecuritySettingsRevision
       ? _unlockSettings?.value
       : null;
 
   bool get _unlockSettingsReadFailed =>
       _unlockSettings?.epoch == controller.walletPresentationEpoch &&
+      _unlockSettings?.revision == controller.walletSecuritySettingsRevision &&
       _unlockSettings?.failed == true;
 
   @override
@@ -175,6 +183,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       oldWidget.controller.removeListener(_loadUnlockSettingsWhenAvailable);
       _unlockRead = null;
       _unlockSettings = null;
+      _signingRead = null;
+      _signingSettings = null;
       controller.addListener(_loadUnlockSettingsWhenAvailable);
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
     }
@@ -220,20 +230,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _loadUnlockSettingsWhenAvailable() {
     unawaited(_loadSecurityLog());
+    _loadSigningSettingsWhenAvailable();
     if (!controller.canManageWalletSecurity) {
       _unlockRead = null;
       return;
     }
     final epoch = controller.walletPresentationEpoch;
-    if (_unlockRead?.epoch == epoch) return;
-    final read = (epoch: epoch, token: Object());
+    final revision = controller.walletSecuritySettingsRevision;
+    if (_unlockRead?.epoch == epoch && _unlockRead?.revision == revision) {
+      return;
+    }
+    final read = (epoch: epoch, revision: revision, token: Object());
     _unlockRead = read;
     unawaited(_readUnlockSettings(controller, read));
   }
 
   Future<void> _readUnlockSettings(
     AppController owner,
-    ({int epoch, Object token}) read,
+    ({int epoch, int revision, Object token}) read,
   ) async {
     VaultUnlockSettings? value;
     try {
@@ -245,6 +259,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(
         () => _unlockSettings = (
           epoch: read.epoch,
+          revision: read.revision,
           value: value,
           failed: value == null,
         ),
@@ -252,13 +267,88 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _openUnlockMethod() => _push(
-    _UnlockMethodSettings(
-      controller: controller,
-      initial: _currentUnlockSettings,
-      initialReadFailed: _unlockSettingsReadFailed,
-    ),
-  );
+  VaultSigningSettings? get _currentSigningSettings =>
+      _signingSettings?.epoch == controller.walletPresentationEpoch &&
+          _signingSettings?.revision ==
+              controller.walletSecuritySettingsRevision
+      ? _signingSettings?.value
+      : null;
+
+  bool get _signingSettingsReadFailed =>
+      _signingSettings?.epoch == controller.walletPresentationEpoch &&
+      _signingSettings?.revision == controller.walletSecuritySettingsRevision &&
+      _signingSettings?.failed == true;
+
+  void _loadSigningSettingsWhenAvailable() {
+    if (!controller.canManageWalletSecurity) {
+      _signingRead = null;
+      return;
+    }
+    final epoch = controller.walletPresentationEpoch;
+    final revision = controller.walletSecuritySettingsRevision;
+    if (_signingRead?.epoch == epoch && _signingRead?.revision == revision) {
+      return;
+    }
+    final read = (epoch: epoch, revision: revision, token: Object());
+    _signingRead = read;
+    final owner = controller;
+    unawaited(() async {
+      final settings = await owner.readVaultSigningSettings();
+      if (mounted && _signingRead == read) {
+        setState(
+          () => _signingSettings = (
+            epoch: epoch,
+            revision: revision,
+            value: settings,
+            failed: settings == null,
+          ),
+        );
+      }
+    }());
+  }
+
+  Future<void> _openSigningSettings() async {
+    final epoch = controller.walletPresentationEpoch;
+    await _push(
+      VaultSigningSettingsScreen(
+        controller: controller,
+        initial: _currentSigningSettings,
+        initialReadFailed: _signingSettingsReadFailed,
+        onChanged: (settings) {
+          if (!mounted || epoch != controller.walletPresentationEpoch) return;
+          final revision = controller.walletSecuritySettingsRevision;
+          _signingRead = (epoch: epoch, revision: revision, token: Object());
+          setState(
+            () => _signingSettings = (
+              epoch: epoch,
+              revision: revision,
+              value: settings,
+              failed: settings == null,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openUnlockMethod() async {
+    final epoch = controller.walletPresentationEpoch;
+    await _push(
+      _UnlockMethodSettings(
+        controller: controller,
+        initial: _currentUnlockSettings,
+        initialReadFailed: _unlockSettingsReadFailed,
+      ),
+    );
+    if (!mounted ||
+        epoch != controller.walletPresentationEpoch ||
+        !controller.canManageWalletSecurity) {
+      return;
+    }
+    _unlockRead = null;
+    _signingRead = null;
+    _loadUnlockSettingsWhenAvailable();
+  }
 
   Future<void> _push(Widget screen) async {
     if (!mounted || _pushing || controller.busy) return;
@@ -432,6 +522,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ? () => unawaited(_openUnlockMethod())
                         : null,
                   ),
+                  if (!controller.hasPassphraseWallet)
+                    _SettingsLayout(
+                      current: false,
+                      child: _Row(
+                        icon: VaultIcons.sign,
+                        title: 'Ask before signing',
+                        value:
+                            _currentSigningSettings?.policyLabel ??
+                            (_signingSettingsReadFailed
+                                ? ShellCopy.couldnTLoadTapToRetry
+                                : ShellCopy.loading),
+                        valueMaxWidth: 96,
+                        identifier: VaultSemanticIds.settingsSigning,
+                        onPressed: controller.canManageWalletSecurity
+                            ? () => unawaited(_openSigningSettings())
+                            : null,
+                      ),
+                    ),
                   if (!controller.hasPassphraseWallet)
                     _Row(
                       icon: VaultIcons.history,
@@ -740,6 +848,7 @@ class _Row extends StatelessWidget {
     this.identifier,
     this.icon,
     this.value,
+    this.valueMaxWidth = 132,
     this.iconColor,
     this.titleColor,
     this.pressedTitleColor,
@@ -754,6 +863,7 @@ class _Row extends StatelessWidget {
   final String? identifier;
   final IconData? icon;
   final String? value;
+  final double valueMaxWidth;
   final Color? iconColor;
   final Color? titleColor;
   final Color? pressedTitleColor;
@@ -772,6 +882,7 @@ class _Row extends StatelessWidget {
         identifier: identifier,
         icon: icon,
         value: value,
+        valueMaxWidth: valueMaxWidth,
         iconColor: iconColor,
         titleColor: titleColor,
         pressedTitleColor: pressedTitleColor,
@@ -866,7 +977,7 @@ class _Row extends StatelessWidget {
                 if (text == null) return label;
                 final markWidth = valueMark == null ? 0.0 : 26.0;
                 final naturalValue = widthOf(text, valueStyle) + markWidth;
-                final valueWidth = naturalValue.clamp(0.0, 132.0);
+                final valueWidth = naturalValue.clamp(0.0, valueMaxWidth);
                 final titleWidth = box.maxWidth - valueWidth - 12;
                 final largestWord = title
                     .split(RegExp(r'\s+'))
@@ -911,7 +1022,7 @@ class _Row extends StatelessWidget {
                     Expanded(child: label),
                     const SizedBox(width: 12),
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 132),
+                      constraints: BoxConstraints(maxWidth: valueMaxWidth),
                       child: valueView(),
                     ),
                   ],
@@ -1522,6 +1633,7 @@ class _CurrentSettingsRow extends StatelessWidget {
     this.identifier,
     this.icon,
     this.value,
+    this.valueMaxWidth = 132,
     this.iconColor,
     this.titleColor,
     this.pressedTitleColor,
@@ -1534,6 +1646,7 @@ class _CurrentSettingsRow extends StatelessWidget {
   final String? identifier;
   final IconData? icon;
   final String? value;
+  final double valueMaxWidth;
   final Color? iconColor;
   final Color? titleColor;
   final Color? pressedTitleColor;
@@ -1585,7 +1698,7 @@ class _CurrentSettingsRow extends StatelessWidget {
                 bounds.maxWidth - (icon == null ? 0 : 40) - (chevron ? 30 : 0);
             final text = value;
             final naturalValue = text == null ? 0.0 : widthOf(text, valueStyle);
-            final valueWidth = naturalValue.clamp(0.0, 132.0);
+            final valueWidth = naturalValue.clamp(0.0, valueMaxWidth);
             final largestWord = title
                 .split(RegExp(r'\s+'))
                 .map((word) => widthOf(word, titleStyle))
@@ -1617,7 +1730,7 @@ class _CurrentSettingsRow extends StatelessWidget {
                       Expanded(child: label),
                       const SizedBox(width: 12),
                       ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 132),
+                        constraints: BoxConstraints(maxWidth: valueMaxWidth),
                         child: fact,
                       ),
                     ],

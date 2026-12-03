@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import '../../../core/native/custody_fault.dart';
+import '../../../core/native/biometric_policy_change.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/review/native_signing_round_review.dart';
@@ -10,6 +11,7 @@ import '../../../core/qr/qr_lifetime.dart';
 import '../../../core/review/spend_review.dart';
 
 const _stableErrorCodes = {
+  ...biometricPolicyChangeCodes,
   'inactive',
   'busy',
   'cancelled',

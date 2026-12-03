@@ -1509,6 +1509,7 @@ String? _visibleRoundLabel(SharedRequestController controller) {
 }
 
 Widget? _supportDetails(SharedRequestController controller) {
+  if (isBiometricPolicyChangeControllerMessage(controller.message)) return null;
   final boundary = controller.responseFailureBoundary;
   final code = controller.responseFailureCode;
   final diagnostic = controller.supportDiagnostic;
@@ -1536,6 +1537,7 @@ Widget? _supportDetails(SharedRequestController controller) {
 }
 
 bool _needsNewPreparation(SharedRequestController controller) =>
+    isBiometricPolicyChangeControllerMessage(controller.message) ||
     {
       SharedRequestController.wrongNetworkMessage,
       SharedRequestController.bindingMismatchMessage,

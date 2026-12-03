@@ -217,6 +217,32 @@ final class VaultUnlockSettings {
   String get credentialLabel => usesPassword ? 'Password' : 'PIN';
 }
 
+enum VaultSigningPolicy { credential, credentialThenBiometrics }
+
+enum VaultSigningConfigurationOutcome { configured, cancelled }
+
+final class VaultSigningSettings {
+  const VaultSigningSettings({
+    required this.usesPassword,
+    required this.biometricName,
+    required this.biometricEnabled,
+    required this.biometricAvailable,
+    required this.policy,
+  });
+
+  final bool usesPassword;
+  final String biometricName;
+  final bool biometricEnabled;
+  final bool biometricAvailable;
+  final VaultSigningPolicy policy;
+
+  String get credentialLabel => usesPassword ? 'Password' : 'PIN';
+
+  String get policyLabel => policy == VaultSigningPolicy.credential
+      ? credentialLabel
+      : '$credentialLabel, then $biometricName';
+}
+
 abstract interface class VaultClient {
   Future<void> verifyNetwork();
   Future<VaultInventory> inventory();
@@ -228,6 +254,10 @@ abstract interface class VaultClient {
   Future<PasscodeChangeOutcome> cancelPasscodeChange(String id);
   Future<VaultUnlockSettings> readUnlockSettings();
   Future<void> configureBiometrics();
+  Future<VaultSigningSettings> readSigningSettings();
+  Future<VaultSigningConfigurationOutcome> configureSigningSettings(
+    VaultSigningPolicy policy,
+  );
   Future<void> acknowledgeSetupInterruption();
 }
 
@@ -406,6 +436,85 @@ class PlatformVaultClient implements VaultClient {
       throw NativeFailureInfo.fromPlatform(error, NativeOperation.passphrase);
     } catch (_) {
       throw const NativeFailure('invalid_biometric_configuration_result');
+    }
+  }
+
+  @override
+  Future<VaultSigningSettings> readSigningSettings() async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'readVaultSigningSettings',
+      );
+      if (result
+          case {
+            'version': final int version,
+            'method': final String method,
+            'biometricName': final String name,
+            'biometricEnabled': final bool enabled,
+            'biometricAvailable': final bool available,
+            'policy': final String policy,
+          }
+          when version == 1 &&
+              result.length == 6 &&
+              const {'pin', 'password'}.contains(method) &&
+              const {
+                'Face ID',
+                'Touch ID',
+                'Optic ID',
+                'Fingerprint',
+                'Biometrics',
+              }.contains(name)) {
+        return VaultSigningSettings(
+          usesPassword: method == 'password',
+          biometricName: name,
+          biometricEnabled: enabled,
+          biometricAvailable: available,
+          policy: switch (policy) {
+            'credential' => VaultSigningPolicy.credential,
+            'credentialThenBiometrics' =>
+              VaultSigningPolicy.credentialThenBiometrics,
+            _ => throw const NativeFailure('invalid_vault_signing_settings'),
+          },
+        );
+      }
+      throw const NativeFailure('invalid_vault_signing_settings');
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (error) {
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.passphrase);
+    } catch (_) {
+      throw const NativeFailure('invalid_vault_signing_settings');
+    }
+  }
+
+  @override
+  Future<VaultSigningConfigurationOutcome> configureSigningSettings(
+    VaultSigningPolicy policy,
+  ) async {
+    try {
+      final result = await _channel.invokeMapMethod<String, dynamic>(
+        'configureVaultSigningSettings',
+        {'version': 1, 'policy': policy.name},
+      );
+      if (result == null ||
+          result.length != 2 ||
+          result['version'] is! int ||
+          result['version'] != 1) {
+        throw const NativeFailure('invalid_vault_signing_configuration_result');
+      }
+      return switch (result['status']) {
+        'configured' => VaultSigningConfigurationOutcome.configured,
+        'cancelled' => VaultSigningConfigurationOutcome.cancelled,
+        _ => throw const NativeFailure(
+          'invalid_vault_signing_configuration_result',
+        ),
+      };
+    } on NativeFailure {
+      rethrow;
+    } on PlatformException catch (error) {
+      throw NativeFailureInfo.fromPlatform(error, NativeOperation.passphrase);
+    } catch (_) {
+      throw const NativeFailure('invalid_vault_signing_configuration_result');
     }
   }
 

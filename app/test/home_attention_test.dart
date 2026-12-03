@@ -167,8 +167,13 @@ void main() {
       await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
       expect(find.text('Code: unsupported_request'), findsOneWidget);
-      await tester.tap(find.byTooltip('Close').last);
+      expect(find.byType(ResultSupportContents), findsOneWidget);
+      final scanFailure = app.pendingHomeAttention!.occurrence;
+      await tester.tap(find.text(ScreenCopy.close));
       await tester.pumpAndSettle();
+      expect(find.text('Code: unsupported_request'), findsNothing);
+      expect(app.pendingHomeAttention!.occurrence, same(scanFailure));
+      expect(app.pendingHomeAttention!.kind, HomeAttentionKind.scanFailure);
       await tester.tap(find.byTooltip('Close').last);
       await tester.pumpAndSettle();
       expect(find.text('Secret passphrase may be exposed'), findsOneWidget);

@@ -452,6 +452,7 @@ fn account_disclosure_does_not_borrow_hidden_spending_authorization() {
     let begun = unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
     assert_eq!(begun.status, VaultNativeStatus::Ok);
     assert_eq!(owners(), 1);
+    crate::export_api::authorize_account_for_test(begun.lease);
     let result = crate::vault_custody_export_finish(begun.lease);
     assert_eq!(result.status, VaultNativeStatus::Ok);
     unsafe { crate::vault_mobile_free(result.response) };

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/features/wallet/screens/multi_wallet_screen.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -284,5 +285,39 @@ void main() {
 
     expect(rig.vault.unlockSettingsReads, readsAfterConfigure + 1);
     expect(tester.widget<Semantics>(biometrics).properties.toggled, isTrue);
+  });
+  testWidgets('returning from Unlock method reloads the Settings credential', (
+    tester,
+  ) async {
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    rig.app.selectSection(AppSection.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final unlock = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+    await Scrollable.ensureVisible(tester.element(unlock), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(unlock);
+    await tester.pumpAndSettle();
+    final reads = rig.vault.unlockSettingsReads;
+    rig.vault.unlockSettings = const VaultUnlockSettings(
+      usesPassword: true,
+      biometricName: 'Face ID',
+      biometricEnabled: true,
+      biometricAvailable: true,
+    );
+    await tester.tap(find.byType(BackChevron));
+    await tester.pumpAndSettle();
+    expect(rig.vault.unlockSettingsReads, reads + 1);
+    expect(
+      find.descendant(of: unlock, matching: find.text('Password')),
+      findsOneWidget,
+    );
   });
 }

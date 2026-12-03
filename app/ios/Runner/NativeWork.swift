@@ -180,6 +180,8 @@ final class IOSBiometricSettingsOperation {
     case idle, preparing
     case waitingForConfirmation(Bool), confirming(Bool), configuring(Bool)
     case waitingForResult(Bool, Result<Void, IOSVaultFailure>)
+    case waitingForPolicyUpdate, updatingPolicy
+    case waitingForPolicyResult(Result<Void, IOSVaultFailure>)
     case retiring, closed
   }
 
@@ -193,6 +195,7 @@ final class IOSBiometricSettingsOperation {
   private let worker: DispatchQueue
   private let provider: IOSBiometricSettingsProvider
   private let authorization: Authorization
+  private let signingPolicyUpdate: ((@escaping () -> Bool) throws -> Void)?
   private let releaseAuthorization: (Data) throws -> Void
   private var expiration: DispatchWorkItem?
   private weak var departingCredential: IOSWalletPINViewController?
@@ -215,6 +218,7 @@ final class IOSBiometricSettingsOperation {
        provider: IOSBiometricSettingsProvider,
        selectionIsCurrent: @escaping () -> Bool,
        foregroundAdmission: @escaping () -> Bool,
+       signingPolicyUpdate: ((@escaping () -> Bool) throws -> Void)? = nil,
        authorization: Data, releaseAuthorization: @escaping (Data) throws -> Void) {
     self.owner = owner; self.use = use; self.identity = identity
     self.lifetime = lifetime; self.deadline = deadline
@@ -225,6 +229,7 @@ final class IOSBiometricSettingsOperation {
     self.worker = worker; self.provider = provider
     self.selectionIsCurrent = selectionIsCurrent
     self.foregroundAdmission = foregroundAdmission
+    self.signingPolicyUpdate = signingPolicyUpdate
     self.authorization = Authorization(authorization)
     self.releaseAuthorization = releaseAuthorization
   }
@@ -265,7 +270,8 @@ final class IOSBiometricSettingsOperation {
         guard self.use.isCurrent else { throw IOSVaultFailure.cancelled }
         try self.authorization.release(using: self.releaseAuthorization)
         guard self.isCurrent else { throw IOSVaultFailure.cancelled }
-        prepared = .success(try self.provider.isEnabled(self.identity))
+        prepared = .success(self.signingPolicyUpdate == nil
+          ? try self.provider.isEnabled(self.identity) : false)
       } catch { prepared = .failure((error as? IOSVaultFailure) ?? .storage) }
       DispatchQueue.main.async { self.prepared(prepared) }
     }
@@ -277,7 +283,7 @@ final class IOSBiometricSettingsOperation {
     switch result {
     case .failure(let failure): finish(.failure(failure))
     case .success(let enabled):
-      phase = .waitingForConfirmation(enabled)
+      phase = signingPolicyUpdate == nil ? .waitingForConfirmation(enabled) : .waitingForPolicyUpdate
       resume()
     }
   }
@@ -326,8 +332,45 @@ final class IOSBiometricSettingsOperation {
     switch phase {
     case .waitingForConfirmation(let enabled): showConfirmation(enabled: enabled)
     case .waitingForResult(let enabled, let configured): settle(configured, wasEnabled: enabled)
+    case .waitingForPolicyUpdate: updateSigningPolicy()
+    case .waitingForPolicyResult(let result): settleSigningPolicy(result)
     default: break
     }
+  }
+
+  private func updateSigningPolicy() {
+    guard case .waitingForPolicyUpdate = phase,
+          let signingPolicyUpdate, let presenter else { revoke(); return }
+    if let presented = presenter.presentedViewController {
+      if presented === departingCredential { return }
+      revoke(); return
+    }
+    phase = .updatingPolicy
+    worker.async {
+      let updated: Result<Void, IOSVaultFailure>
+      do {
+        try self.lifetime.commit(self.deadline) {
+          guard self.isCurrent else { throw IOSVaultFailure.cancelled }
+          try signingPolicyUpdate({ self.isCurrent })
+          guard self.isCurrent else { throw IOSVaultFailure.cancelled }
+        }
+        updated = .success(())
+      } catch { updated = .failure((error as? IOSVaultFailure) ?? .storage) }
+      DispatchQueue.main.async {
+        guard case .updatingPolicy = self.phase else { return }
+        self.phase = .waitingForPolicyResult(updated)
+        if !self.isCurrent { self.settleSigningPolicy(updated) }
+        else { self.resume() }
+      }
+    }
+  }
+
+  private func settleSigningPolicy(_ result: Result<Void, IOSVaultFailure>) {
+    guard case .waitingForPolicyResult = phase else { return }
+    // A policy write never owns a new enrollment. Late cancellation cannot
+    // retire the existing enrolled factor; storage uncertainty still blocks.
+    if case .failure(.storage) = result { finish(result) }
+    else { finish(isCurrent ? result : .failure(.cancelled)) }
   }
 
   private func showConfirmation(enabled: Bool) {
@@ -389,10 +432,12 @@ final class IOSBiometricSettingsOperation {
     precondition(Thread.isMainThread)
     lifetime.close()
     switch phase {
-    case .waitingForConfirmation, .confirming: finish(.failure(.cancelled))
+    case .waitingForConfirmation, .confirming, .waitingForPolicyUpdate:
+      finish(.failure(.cancelled))
     case .waitingForResult(let enabled, let configured): settle(configured, wasEnabled: enabled)
+    case .waitingForPolicyResult(let result): settleSigningPolicy(result)
     // Accepted work must settle before its storage owner can be released.
-    case .idle, .preparing, .configuring, .retiring, .closed: break
+    case .idle, .preparing, .configuring, .updatingPolicy, .retiring, .closed: break
     }
   }
 

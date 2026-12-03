@@ -63,6 +63,8 @@ private class ManualVaultScheduler : VaultScheduler {
 private class TestWalletPasscodePresenter : WalletPasscodePresenter {
     private var attempt: ((ByteArray, (Result<ByteArray?>) -> Unit) -> Unit)? = null
     private var completed: ((Result<ByteArray?>) -> Unit)? = null
+    var automaticAccount = true
+    val presentations = mutableListOf<WalletPinAuthorizationDetail>()
 
     override fun present(
         authorizationDetail: WalletPinAuthorizationDetail,
@@ -71,6 +73,8 @@ private class TestWalletPasscodePresenter : WalletPasscodePresenter {
     ): AutoCloseable {
         this.attempt = attempt
         this.completed = completed
+        presentations += authorizationDetail
+        if (authorizationDetail == WalletPinAuthorizationDetail.Account && automaticAccount) submit()
         return AutoCloseable {
             this.attempt = null
             this.completed = null
@@ -100,6 +104,8 @@ private class TestWalletPasscodePresenter : WalletPasscodePresenter {
 }
 
 private class TestWalletBiometricPresenter : WalletBiometricPresenter {
+    var policy = WalletSigningPolicy.CREDENTIAL
+    override fun captureSigningAuthorization() = WalletSigningAuthorization(null, policy)
     private var completed: ((AndroidVaultBiometrics.Outcome) -> Unit)? = null
     override fun isConfigured(binding: WalletCredentialBinding) = true
     override fun present(
@@ -378,6 +384,9 @@ class VaultCoordinatorTest {
         val sessions = SyntheticVaultSessions()
         val passcodePresenter = TestWalletPasscodePresenter()
         val biometricPresenter = TestWalletBiometricPresenter()
+        var accountCredentialComparisons = 0
+        var accountAuthorizationCommits = 0
+        var roundAuthorization: VaultSelectedRead? = null
         var walletCredentialAction: VaultCredentialAction? = null
         var walletCredentialActionFactory: ((Int, ByteArray, ByteArray) -> VaultProtectedRead)? = null
         val admission = AndroidRustAdmission()
@@ -392,6 +401,31 @@ class VaultCoordinatorTest {
                 check(exact === owner)
                 val base = store.coordinatorFixture()
                 object : VaultProtectedStore by base {
+                    override fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization {
+                        check(lease.contentEquals(sessions.exportTokens.last()))
+                        return object : VaultSelectedAuthorization {
+                            override fun prepareWithCredential(
+                                credential: ByteArray,
+                                lifetime: AndroidVaultLifetime,
+                                ticket: AndroidVaultLifetime.Ticket,
+                            ): VaultCredentialAttempt {
+                                lifetime.requireActive(ticket)
+                                accountCredentialComparisons++
+                                return object : VaultCredentialAttempt {
+                                    override val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, ByteArray(16) { 3 })
+                                    override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                                        lifetime.requireActive(ticket)
+                                        accountAuthorizationCommits++
+                                        return ByteArray(0)
+                                    }
+                                    override fun close() = binding.close()
+                                }
+                            }
+                            override fun close() = Unit
+                        }
+                    }
+                    override fun prepareRoundSigning(lease: ByteArray, terminal: ByteArray, onPublished: () -> Unit): VaultProtectedRead =
+                        roundAuthorization ?: base.prepareRoundSigning(lease, terminal, onPublished)
                     override fun prepareCreation(
                         profile: AndroidVaultProfile,
                         passcode: ByteArray
@@ -1025,7 +1059,7 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
     }
 
-    @Test fun accountExportUsesViewingLeaseWithoutProtectedReadOrCredentialHandoff() {
+    @Test fun accountExportRequiresCredentialVerificationWithoutProtectedRead() {
         val f = fixture()
         f.existingVault()
         val readsBefore = f.keys.loads
@@ -1056,6 +1090,53 @@ class VaultCoordinatorTest {
         assertTrue(f.native.exportTokenReferences.single().all { it == 0.toByte() })
         assertEquals(0, f.sessions.resets)
         assertFalse(f.coordinator.isBusy)
+    }
+
+    @Test fun accountDisclosureWaitsForCredentialThenTheCapturedBiometricPolicy() {
+        val f = fixture(); f.existingVault()
+        f.passcodePresenter.automaticAccount = false
+        f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportAccount("09".repeat(32)) { result = it }
+        f.scheduler.drain()
+        assertTrue(f.passcodePresenter.pending)
+        assertEquals(0, f.accountCredentialComparisons)
+        assertEquals(0, f.native.exports)
+        f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL
+        f.passcodePresenter.submit(); f.scheduler.drain()
+        assertTrue(f.biometricPresenter.pending)
+        assertEquals(1, f.accountCredentialComparisons)
+        assertEquals(0, f.accountAuthorizationCommits)
+        assertEquals(0, f.native.exports)
+        f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+        f.scheduler.drain()
+        assertTrue(result!!.isSuccess)
+        assertEquals(1, f.accountAuthorizationCommits)
+        assertEquals(1, f.native.exports)
+    }
+
+    @Test fun cancelledAccountCredentialNeverFinishesOrRendersTheExport() {
+        val f = fixture(); f.existingVault()
+        f.passcodePresenter.automaticAccount = false
+        var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+        f.coordinator.exportAccount("09".repeat(32)) { result = it }
+        f.scheduler.drain()
+        f.passcodePresenter.fail(VaultFailureCode.CANCELLED, cancelledByUser = true)
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.CANCELLED, (result!!.exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, f.accountAuthorizationCommits)
+        assertEquals(0, f.native.exports)
+        assertTrue(f.sessions.pairingRenderedCopies.isEmpty())
+        assertEquals(1, f.sessions.cancelledExports.size)
+    }
+
+    @Test fun receiveAddressDoesNotAcquireTheAccountCredentialGate() {
+        val f = fixture(); f.existingVault()
+        f.passcodePresenter.automaticAccount = false
+        f.coordinator.exportAccount("09".repeat(32), AndroidAccountExportKind.RECEIVE_ADDRESS) {}
+        f.scheduler.drain()
+        assertTrue(f.passcodePresenter.presentations.isEmpty())
+        assertEquals(0, f.accountCredentialComparisons)
     }
 
     @Test fun accountDisclosureRejectsAdmissionReplacementBeforeFinishOrDuringRender() {
@@ -1245,6 +1326,124 @@ class VaultCoordinatorTest {
         assertEquals(0, f.native.exports)
         assertTrue(f.sessions.pairingRenderedCopies.isEmpty())
         assertFalse(f.coordinator.isBusy)
+    }
+
+    private fun credentialRoundRead(onCommit: () -> Unit): VaultSelectedRead = object : VaultSelectedRead {
+        override val cipher: Cipher get() = error("Selected authorization has no OS cipher")
+        override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No generic read")
+        override fun finishWithPasscode(passcode: ByteArray, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): ByteArray = error("No bypass of prepared credential")
+        override fun prepareWithCredential(credential: ByteArray, lifetime: AndroidVaultLifetime,
+            ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt {
+            lifetime.requireActive(ticket)
+            return object : VaultCredentialAttempt {
+                override val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, ByteArray(16) { 3 })
+                override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                    lifetime.requireActive(ticket)
+                    onCommit()
+                    return ByteArray(72) { 5 }
+                }
+                override fun close() = binding.close()
+            }
+        }
+        override fun close() = Unit
+    }
+
+    @Test fun roundSigningUsesItsCapturedPolicyAndNeverCommitsBeforeRequiredBiometrics() {
+        for (policy in WalletSigningPolicy.entries) {
+            val f = fixture(); f.existingVault()
+            var commits = 0
+            f.roundAuthorization = credentialRoundRead { commits++ }
+            f.biometricPresenter.policy = policy
+            val results = mutableListOf<Result<ByteArray>>()
+            f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
+                ByteArray(32) { 9 }, f.scheduler.now() + 120_000, completion = results::add)
+            f.scheduler.drain()
+            assertTrue(f.passcodePresenter.pending)
+            assertEquals(0, commits)
+            f.biometricPresenter.policy = if (policy == WalletSigningPolicy.CREDENTIAL)
+                WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS else WalletSigningPolicy.CREDENTIAL
+            f.passcodePresenter.submit(); f.scheduler.drain()
+            if (policy == WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS) {
+                assertTrue(results.isEmpty())
+                assertEquals(0, commits)
+                assertTrue(f.biometricPresenter.pending)
+                f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+                f.scheduler.drain()
+            } else assertFalse(f.biometricPresenter.pending)
+            assertEquals(1, commits)
+            assertEquals(72, results.single().getOrThrow().size)
+        }
+    }
+
+    @Test fun accountBiometricCancellationCannotDowngradeOrPublish() {
+        for (outcome in listOf(AndroidVaultBiometrics.Outcome.CANCELLED,
+            AndroidVaultBiometrics.Outcome.NOT_CONFIGURED, AndroidVaultBiometrics.Outcome.INVALIDATED)) {
+            val f = fixture(); f.existingVault()
+            f.passcodePresenter.automaticAccount = false
+            f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS
+            var result: Result<Pair<ByteArray?, AndroidQrLifetime>>? = null
+            f.coordinator.exportAccount("09".repeat(32)) { result = it }
+            f.scheduler.drain(); f.passcodePresenter.submit(); f.scheduler.drain()
+            f.biometricPresenter.complete(outcome); f.scheduler.drain()
+            assertTrue(result!!.isFailure)
+            assertEquals(when (outcome) {
+                AndroidVaultBiometrics.Outcome.NOT_CONFIGURED -> VaultFailureCode.STORAGE
+                AndroidVaultBiometrics.Outcome.INVALIDATED -> VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS
+                else -> VaultFailureCode.CANCELLED
+            }, (result!!.exceptionOrNull() as VaultFailure).code)
+            assertEquals(0, f.accountAuthorizationCommits)
+            assertEquals(0, f.native.exports)
+            assertTrue(f.sessions.pairingRenderedCopies.isEmpty())
+            assertEquals(1, f.sessions.cancelledExports.size)
+            assertFalse(f.coordinator.isBusy)
+            assertFalse(f.passcodePresenter.pending)
+            assertFalse(f.biometricPresenter.pending)
+            if (outcome == AndroidVaultBiometrics.Outcome.INVALIDATED) {
+                // Confirmed marker retirement defines the next admission's policy.
+                f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL
+                result = null
+                f.coordinator.exportAccount("0a".repeat(32)) { result = it }
+                f.scheduler.drain()
+                assertTrue(f.passcodePresenter.pending)
+                assertEquals(0, f.native.exports)
+                f.passcodePresenter.submit(); f.scheduler.drain()
+                assertTrue(result!!.isSuccess)
+                assertEquals(1, f.accountAuthorizationCommits)
+                assertEquals(1, f.native.exports)
+                assertFalse(f.biometricPresenter.pending)
+                f.coordinator.discardResponse { assertTrue(it.isSuccess) }
+                f.scheduler.drain()
+            }
+        }
+    }
+
+    @Test fun invalidatedCapturedPolicyEndsSigningAndOnlyAFreshCredentialActionCanProceed() {
+        val f = fixture(); f.existingVault()
+        var commits = 0
+        f.roundAuthorization = credentialRoundRead { commits++ }
+        f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS
+        val results = mutableListOf<Result<ByteArray>>()
+        fun start() = f.coordinator.finishRound("ab".repeat(32), ByteArray(32) { 7 }, ByteArray(32) { 8 },
+            ByteArray(32) { 9 }, f.scheduler.now() + 120_000, completion = results::add)
+        start(); f.scheduler.drain(); f.passcodePresenter.submit(); f.scheduler.drain()
+        f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.INVALIDATED); f.scheduler.drain()
+        assertEquals(VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
+            (results.single().exceptionOrNull() as VaultFailure).code)
+        assertEquals(0, commits)
+        assertEquals(0, f.native.roundFinishes)
+        assertFalse(f.coordinator.isBusy)
+        assertFalse(f.passcodePresenter.pending)
+        assertFalse(f.biometricPresenter.pending)
+        assertTrue(f.native.roundTerminations.isEmpty())
+        assertArrayEquals(ByteArray(32) { 8 }, f.native.roundConceals.single())
+        // The real marker-retirement/absence mapping is tested in WalletSigningPolicyTest.
+        f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL
+        start(); f.scheduler.drain(); f.passcodePresenter.submit(); f.scheduler.drain()
+        assertEquals(1, commits)
+        assertTrue(results.last().isSuccess)
+        assertFalse(f.biometricPresenter.pending)
     }
 
     @Test fun roundSigningReleasesProtectedReadWithoutRetiringPublishedResponse() {
