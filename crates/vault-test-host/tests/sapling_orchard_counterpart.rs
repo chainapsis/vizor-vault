@@ -13,7 +13,9 @@ use serde_json::{Value, json};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
     signing_account::SigningAccountContext,
-    signing_round_verification::{SigningRoundLimits, prepare_round_zero},
+    signing_round_verification::{
+        SigningRoundLimits, SigningRoundPrepareError, prepare_round_zero,
+    },
     spend::{
         InputAuthorization, ReviewPool, SpendError, SpendMemoKind, SpendPolicy, SpendScope,
         ValidatedSpend,
@@ -56,8 +58,13 @@ fn orchard_notes(
     fvk: &FullViewingKey,
     scope: Scope,
     count: usize,
+    ironwood: bool,
 ) -> Vec<(orchard::Note, orchard::tree::MerklePath)> {
-    let version = orchard::bundle::BundleVersion::orchard_v3();
+    let version = if ironwood {
+        orchard::bundle::BundleVersion::ironwood_v3()
+    } else {
+        orchard::bundle::BundleVersion::orchard_v3()
+    };
     let mut funding = orchard::builder::Builder::new(
         orchard::builder::BundleType::DEFAULT,
         version,
@@ -66,15 +73,27 @@ fn orchard_notes(
     )
     .unwrap();
     for index in 0..count {
-        funding
-            .add_change_output(
-                fvk.clone(),
-                None,
-                fvk.address_at(71 + index as u32, scope),
-                orchard::value::NoteValue::from_raw(INPUT),
-                MemoBytes::empty().into_bytes(),
-            )
-            .unwrap();
+        let recipient = fvk.address_at(71 + index as u32, scope);
+        if ironwood {
+            funding
+                .add_output(
+                    None,
+                    recipient,
+                    orchard::value::NoteValue::from_raw(INPUT),
+                    MemoBytes::empty().into_bytes(),
+                )
+                .unwrap();
+        } else {
+            funding
+                .add_change_output(
+                    fvk.clone(),
+                    None,
+                    recipient,
+                    orchard::value::NoteValue::from_raw(INPUT),
+                    MemoBytes::empty().into_bytes(),
+                )
+                .unwrap();
+        }
     }
     let (bundle, metadata) = funding
         .build::<i64>(&mut StdRng::from_seed([0x91; 32]))
@@ -83,11 +102,20 @@ fn orchard_notes(
     let notes: Vec<_> = (0..count)
         .map(|index| {
             let action = &bundle.actions()[metadata.output_action_index(index).unwrap()];
-            zcash_note_encryption::try_note_decryption(
-                &orchard::note_encryption::OrchardDomain::for_action(action),
-                &fvk.to_ivk(scope).prepare(),
-                action,
-            )
+            let incoming = fvk.to_ivk(scope).prepare();
+            if ironwood {
+                zcash_note_encryption::try_note_decryption(
+                    &orchard::note_encryption::IronwoodDomain::for_action(action),
+                    &incoming,
+                    action,
+                )
+            } else {
+                zcash_note_encryption::try_note_decryption(
+                    &orchard::note_encryption::OrchardDomain::for_action(action),
+                    &incoming,
+                    action,
+                )
+            }
             .unwrap()
             .0
         })
@@ -123,6 +151,9 @@ enum Layout {
     Substitution,
     ExtraZero,
     DummyPadding,
+    Inflow,
+    IronwoodComplete,
+    IronwoodOpaque,
 }
 
 fn build(scope: Scope, substitution: bool) -> Pczt {
@@ -168,9 +199,18 @@ fn build_scenario(
         .witness_at_checkpoint_depth(0.into(), 0)
         .unwrap()
         .unwrap();
-    let notes = orchard_notes(&input_fvk, scope, positive_inputs);
+    let ironwood = matches!(layout, Layout::IronwoodComplete | Layout::IronwoodOpaque);
+    let notes = orchard_notes(&input_fvk, scope, positive_inputs, ironwood);
     let orchard_anchor = notes[0].1.root(notes[0].0.commitment().into());
-    let zero_change = matches!(layout, Layout::Substitution | Layout::ExtraZero);
+    let zero_change = matches!(
+        layout,
+        Layout::Substitution | Layout::ExtraZero | Layout::Inflow
+    );
+    let inflow = if matches!(layout, Layout::Inflow) {
+        INPUT / 2
+    } else {
+        0
+    };
     let dummy_padding = matches!(layout, Layout::DummyPadding);
     let orchard_actions = (positive_inputs
         + if dummy_padding {
@@ -187,8 +227,8 @@ fn build_scenario(
         target.into(),
         BuildConfig::Standard {
             sapling_anchor: with_sapling.then(|| spath.root(leaf).into()),
-            orchard_anchor: Some(orchard_anchor),
-            ironwood_anchor: None,
+            orchard_anchor: (!ironwood).then_some(orchard_anchor),
+            ironwood_anchor: ironwood.then_some(orchard_anchor),
             orchard_padding: BundlePadding::DEFAULT,
             ironwood_padding: BundlePadding::DEFAULT,
         },
@@ -205,16 +245,22 @@ fn build_scenario(
                 .add_sapling_output::<StandardFeeRule>(
                     None,
                     recipient,
-                    Zatoshis::from_u64(if index == 0 { INPUT - fee } else { 0 }).unwrap(),
+                    Zatoshis::from_u64(if index == 0 { INPUT - fee - inflow } else { 0 }).unwrap(),
                     MemoBytes::empty(),
                 )
                 .unwrap();
         }
     }
     for (note, path) in notes {
-        builder
-            .add_orchard_spend::<StandardFeeRule>(input_fvk.clone(), note, path)
-            .unwrap();
+        if ironwood {
+            builder
+                .add_ironwood_spend::<StandardFeeRule>(input_fvk.clone(), note, path)
+                .unwrap();
+        } else {
+            builder
+                .add_orchard_spend::<StandardFeeRule>(input_fvk.clone(), note, path)
+                .unwrap();
+        }
     }
     if dummy_padding {
         builder
@@ -223,13 +269,24 @@ fn build_scenario(
                 Zatoshis::from_u64(total - if with_sapling { 0 } else { fee }).unwrap(),
             )
             .unwrap();
+    } else if ironwood {
+        for (index, amount) in [total, 0].into_iter().enumerate() {
+            builder
+                .add_ironwood_output::<StandardFeeRule>(
+                    None,
+                    viewing_key().address_at(72 + index as u32, Scope::External),
+                    Zatoshis::from_u64(amount).unwrap(),
+                    MemoBytes::empty(),
+                )
+                .unwrap();
+        }
     } else {
         builder
             .add_orchard_change_output::<StandardFeeRule>(
                 viewing_key(),
                 None,
                 viewing_key().address_at(72u32, Scope::External),
-                Zatoshis::from_u64(total - if with_sapling { 0 } else { fee }).unwrap(),
+                Zatoshis::from_u64(total + inflow - if with_sapling { 0 } else { fee }).unwrap(),
                 MemoBytes::empty(),
             )
             .unwrap();
@@ -249,7 +306,18 @@ fn build_scenario(
         .build_for_pczt(StdRng::from_seed([0x93; 32]), &StandardFeeRule::Zip317)
         .unwrap();
     let created = Creator::build_from_parts(built.pczt_parts).unwrap();
-    let created = if dummy_padding {
+    let created = if ironwood {
+        let mut w = wire(&created);
+        for action in w["ironwood"]["actions"].as_array_mut().unwrap() {
+            action["output"]["enc_ciphertext"] =
+                if action["output"]["value"] == 0 && matches!(layout, Layout::IronwoodOpaque) {
+                    json!({"Encrypted": vec![0x42u8; 580]})
+                } else {
+                    json!({"MemoPlaintext": [246]})
+                };
+        }
+        parse(w)
+    } else if dummy_padding {
         let mut w = wire(&created);
         for action in w["orchard"]["actions"].as_array_mut().unwrap() {
             if action["spend"]["value"] == INPUT {
@@ -261,7 +329,15 @@ fn build_scenario(
         created
     };
     let finalized = IoFinalizer::new(created).finalize_io().unwrap();
-    if dummy_padding {
+    if ironwood {
+        let mut w = wire(&finalized);
+        for action in w["ironwood"]["actions"].as_array_mut().unwrap() {
+            if action["output"]["value"] != 0 || matches!(layout, Layout::IronwoodComplete) {
+                action["output"]["enc_ciphertext"] = json!({"MemoPlaintext": [246]});
+            }
+        }
+        parse(w)
+    } else if dummy_padding {
         // IO finalization expands MemoPlaintext before signing its real dummy.
         // Restore only the equivalent known plaintext representation. The
         // dummy's actual signature is checked against this result below.
@@ -641,9 +717,12 @@ fn recoverable_nonempty_encrypted_counterpart_is_refused() {
     let mut memo = [0; 512];
     memo[..9].copy_from_slice(b"synthetic");
     let pczt = encrypted_memo(&build(Scope::External, false), memo);
-    assert!(
-        validate(&pczt).is_err(),
-        "known recoverable nonempty candidate cannot enter opaque exception"
+    assert_commitment_reason(
+        &pczt,
+        &custom_reason(format!(
+            "action {}: nonempty recovered Sapling counterpart memo",
+            candidate(&pczt)
+        )),
     );
 }
 
@@ -696,15 +775,12 @@ fn equal_counts_cannot_substitute_another_actions_positive_input() {
         }
     }
     assert_eq!((positives, opaque), (1, 1));
-    assert!(
-        validate(&parse(w)).is_err(),
-        "opaque and qualifying-input counts are both one, but Actions differ"
-    );
+    assert_padding_refusal(&parse(w));
 }
 
 #[test]
 fn internal_counterpart_never_receives_external_exception() {
-    assert!(validate(&opaque(&build(Scope::Internal, false))).is_err());
+    assert_padding_refusal(&opaque(&build(Scope::Internal, false)));
 }
 
 #[test]
@@ -724,7 +800,7 @@ fn present_user_address_does_not_receive_opaque_exception() {
         .encode(&Network::TestNetwork);
     let mut w = wire(&pczt);
     w["orchard"]["actions"][index]["output"]["user_address"] = json!(encoded);
-    assert!(validate(&parse(w)).is_err());
+    assert_padding_refusal(&parse(w));
 }
 
 #[test]
@@ -734,16 +810,21 @@ fn malformed_or_missing_explicit_fields_cannot_be_recovery_failure_success() {
     for field in ["recipient", "value", "rseed"] {
         let mut w = wire(&pczt);
         w["orchard"]["actions"][index]["output"][field] = Value::Null;
-        assert!(
-            validate(&parse(w)).is_err(),
-            "missing explicit output {field}"
-        );
+        let expected = if field == "rseed" {
+            custom_reason(format!(
+                "action {index}: invalid note commitment: `rseed` missing for `nullifier` verification"
+            ))
+        } else {
+            "invalid Sapling note facts".to_owned()
+        };
+        assert_commitment_reason(&parse(w), &expected);
     }
     let mut w = wire(&pczt);
     w["orchard"]["actions"][index]["output"]["enc_ciphertext"] =
         json!({"Encrypted": vec![0x42u8; 579]});
     assert!(
-        validate(&parse(w)).is_err(),
+        matches!(validate(&parse(w)), Err(SpendError::Parse(reason))
+            if reason.starts_with("signer:") && reason.contains("InvalidEncCiphertext")),
         "malformed encrypted output length"
     );
 }
@@ -812,10 +893,7 @@ fn mixed_qualifying_and_nonpositive_opaque_actions_are_refused_within_bounds() {
         }
     }
     assert_eq!((qualifying, ineligible), (1, 1));
-    assert!(
-        validate(&parse(w)).is_err(),
-        "every opaque Action must qualify independently"
-    );
+    assert_padding_refusal(&parse(w));
 }
 
 #[test]
@@ -857,7 +935,10 @@ fn already_signed_positive_input_cannot_receive_counterpart_exception() {
     assert!(
         matches!(validate(&signed), Err(SpendError::InvalidCommitment(reason)) if reason.contains("owned spend already signed"))
     );
-    assert_refused_before_native_approval(signed);
+    assert_refused_before_native_approval(
+        signed,
+        &custom_reason(format!("action {index}: owned spend already signed")),
+    );
 }
 
 #[test]
@@ -1014,10 +1095,10 @@ fn valid_signed_zero_dummy_remains_ordinary_without_sapling_but_never_qualifies_
         Layout::DummyPadding,
     );
     verify_signed_dummy(&with_sapling);
-    assert!(
-        validate(&with_sapling).is_err(),
-        "valid dummy signature grants no positive Required External exception"
-    );
+    // These genuine builder dummies use their own receiver, so the selected
+    // account's Sapling padding-ownership check refuses them before the
+    // counterpart predicate. Do not claim this isolates the value check.
+    assert_commitment_reason(&with_sapling, "invalid Sapling note facts");
 }
 
 #[test]
@@ -1061,7 +1142,7 @@ fn genuinely_foreign_positive_input_cannot_qualify_for_selected_account_exceptio
             Ok(())
         })
         .unwrap();
-    assert!(validate(&original).is_err());
+    assert_commitment_reason(&original, "invalid Sapling note facts");
 }
 
 #[test]
@@ -1079,8 +1160,23 @@ fn one_time_descriptor_is_not_accepted_on_an_orchard_counterpart() {
     ));
 }
 
-fn assert_refused_before_native_approval(pczt: Pczt) {
-    assert!(validate(&pczt).is_err());
+fn custom_reason(message: String) -> String {
+    format!("Custom({message:?})")
+}
+
+fn assert_commitment_reason(pczt: &Pczt, expected_reason: &str) {
+    assert_eq!(
+        validate(pczt).err().unwrap(),
+        SpendError::InvalidCommitment(expected_reason.to_owned())
+    );
+}
+
+fn assert_refused_before_native_approval(pczt: Pczt, expected_reason: &str) {
+    assert_commitment_reason(&pczt, expected_reason);
+    assert_native_prepare_refusal(&pczt, SigningRoundPrepareError::Binding);
+}
+
+fn assert_native_prepare_refusal(pczt: &Pczt, expected: SigningRoundPrepareError) {
     let mut words = [0; 24];
     words[23] = 102;
     let material = VaultDraft::restore_for_network(&words, NetworkId::Testnet)
@@ -1088,24 +1184,25 @@ fn assert_refused_before_native_approval(pczt: Pczt) {
         .complete_restore()
         .unwrap();
     let identity = material.process_viewing_identity().unwrap();
-    let (_, child) = request(&pczt);
-    assert!(
+    let (_, child) = request(pczt);
+    assert_eq!(
         identity
             .prepare_signing_round_zero(
                 SpendPolicy::provisional(NetworkId::Testnet),
                 round_request(child),
                 limits()
             )
-            .is_err(),
+            .err(),
+        Some(expected),
         "invalid request cannot produce a native approval/signing operation"
     );
 }
 
 #[test]
-fn changed_receiver_nullifier_commitment_value_commitment_or_flags_refuse_before_signing() {
+fn changed_nullifier_commitments_or_flags_refuse_before_signing() {
     let original = opaque(&build(Scope::External, false));
     let index = candidate(&original);
-    for field in ["nullifier", "cmx", "cv_net", "flags", "pool", "nonzero"] {
+    for field in ["nullifier", "cmx", "cv_net", "flags"] {
         let mut w = wire(&original);
         match field {
             "nullifier" => {
@@ -1146,18 +1243,23 @@ fn changed_receiver_nullifier_commitment_value_commitment_or_flags_refuse_before
                 w["orchard"]["actions"][index]["cv_net"] = other;
             }
             "flags" => {
-                w["orchard"]["flags"] = json!(7);
-            }
-            "pool" => {
-                w["ironwood"] = w["orchard"].clone();
-                w["orchard"]["actions"] = json!([]);
-            }
-            "nonzero" => {
-                w["orchard"]["actions"][index]["output"]["value"] = json!(1);
+                // An upstream-valid flag encoding that is not Vault's required
+                // spends-and-outputs Orchard policy, rather than a pool swap.
+                w["orchard"]["flags"] = json!(1);
             }
             _ => unreachable!(),
         }
-        assert_refused_before_native_approval(parse(w));
+        let expected = match field {
+            "nullifier" | "cmx" => custom_reason(format!(
+                "action {index}: invalid note commitment: output note doesn't match `cmx`"
+            )),
+            "cv_net" => custom_reason(format!(
+                "action {index}: invalid cv_net: `cv_net` doesn't match the note values and `rcv`"
+            )),
+            "flags" => custom_reason("non-canonical pool flags".to_owned()),
+            _ => unreachable!(),
+        };
+        assert_refused_before_native_approval(parse(w), &expected);
     }
 }
 
@@ -1201,11 +1303,14 @@ fn separately_owned_receiver_with_consistent_cmx_still_violates_same_action_rest
                 .output()
                 .verify_note_commitment(action.spend())
                 .unwrap();
-            assert!(bundle.verify_cross_address_restriction().is_err());
+            assert!(matches!(
+                bundle.verify_cross_address_restriction(),
+                Err(orchard::pczt::VerifyError::DisallowedCrossAddressTransfer)
+            ));
             Ok(())
         })
         .unwrap();
-    assert_refused_before_native_approval(changed);
+    assert_refused_before_native_approval(changed, "Verify(DisallowedCrossAddressTransfer)");
 }
 
 #[test]
@@ -1241,5 +1346,197 @@ fn forged_owned_input_signature_cannot_reach_native_approval() {
             Ok(())
         })
         .unwrap();
-    assert_refused_before_native_approval(forged);
+    assert_refused_before_native_approval(
+        forged,
+        &custom_reason(format!("action {index}: owned spend already signed")),
+    );
+}
+
+fn complete_orchard_review(original: &Pczt) -> Pczt {
+    let mut w = wire(original);
+    for action in w["orchard"]["actions"].as_array_mut().unwrap() {
+        action["output"]["enc_ciphertext"] = json!({"MemoPlaintext": [246]});
+    }
+    parse(w)
+}
+
+fn assert_pool_commitments_and_inputs(original: &Pczt, ironwood: bool) {
+    let sighash = pczt::roles::signer::Signer::new(original.clone())
+        .unwrap()
+        .shielded_sighash();
+    let verify = |bundle: &orchard::pczt::Bundle| {
+        assert_eq!(bundle.flag_byte(), if ironwood { 7 } else { 3 });
+        bundle.verify_cross_address_restriction().unwrap();
+        for action in bundle.actions() {
+            action.verify_cv_net().unwrap();
+            action
+                .output()
+                .verify_note_commitment(action.spend())
+                .unwrap();
+            assert!(action.spend().dummy_sk().is_none());
+            if action.spend().spend_auth_sig().is_some() {
+                assert_eq!(action.spend().value().unwrap().inner(), 0);
+                action.spend().verify_nullifier(None).unwrap();
+                action.spend().verify_rk(None).unwrap();
+                action
+                    .spend()
+                    .rk()
+                    .verify(&sighash, action.spend().spend_auth_sig().as_ref().unwrap())
+                    .unwrap();
+            } else {
+                action
+                    .spend()
+                    .verify_nullifier(Some(&viewing_key()))
+                    .unwrap();
+                action.spend().verify_rk(Some(&viewing_key())).unwrap();
+            }
+        }
+        Ok(())
+    };
+    if ironwood {
+        Verifier::new(original.clone())
+            .with_ironwood::<String, _>(verify)
+            .unwrap();
+    } else {
+        Verifier::new(original.clone())
+            .with_orchard::<String, _>(verify)
+            .unwrap();
+    }
+}
+
+fn assert_padding_refusal(pczt: &Pczt) {
+    assert_eq!(
+        validate(pczt).err().unwrap(),
+        SpendError::InvalidCommitment("incomplete Sapling padding review".to_owned())
+    );
+    assert_native_prepare_refusal(pczt, SigningRoundPrepareError::Binding);
+}
+
+#[test]
+fn owned_non_dummy_zero_required_external_input_cannot_qualify() {
+    let original = build(Scope::External, true);
+    let control = complete_orchard_review(&original);
+    let w = wire(&control);
+    let index = w["orchard"]["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|action| action["spend"]["value"] == 0 && action["output"]["value"] == 0)
+        .unwrap();
+    assert_pool_commitments_and_inputs(&control, false);
+    Verifier::new(control.clone())
+        .with_orchard::<String, _>(|bundle| {
+            let action = &bundle.actions()[index];
+            assert_eq!(action.spend().value().unwrap().inner(), 0);
+            assert!(action.spend().spend_auth_sig().is_none());
+            assert!(action.spend().dummy_sk().is_none());
+            assert_eq!(
+                viewing_key().scope_for_address(&action.spend().recipient().unwrap()),
+                Some(Scope::External)
+            );
+            assert!(
+                viewing_key()
+                    .scope_for_address(&action.output().recipient().unwrap())
+                    .is_some()
+            );
+            assert!(action.output().user_address().is_none());
+            Ok(())
+        })
+        .unwrap();
+    let admitted =
+        validate(&control).expect("complete zero Required control is a valid ordinary review");
+    assert!(
+        admitted
+            .review()
+            .inputs
+            .iter()
+            .any(|input| input.pool == ReviewPool::Orchard
+                && input.action_index == index as u32
+                && input.value_zat == 0
+                && input.authorization == InputAuthorization::Required)
+    );
+    let mut w = wire(&control);
+    w["orchard"]["actions"][index]["output"]["enc_ciphertext"] =
+        json!({"Encrypted": vec![0x42u8; 580]});
+    let opaque = parse(w);
+    assert_pool_commitments_and_inputs(&opaque, false);
+    assert_padding_refusal(&opaque);
+}
+
+#[test]
+fn orchard_inflow_precedes_unqualified_opaque_counterpart_refusal() {
+    let original = build_scenario(Scope::External, 1, true, viewing_key(), Layout::Inflow);
+    let control = complete_orchard_review(&original);
+    assert_pool_commitments_and_inputs(&control, false);
+    assert_eq!(validate(&control).err().unwrap(), SpendError::OrchardInflow);
+    let mut w = wire(&control);
+    let actions = w["orchard"]["actions"].as_array_mut().unwrap();
+    let input_total: u64 = actions
+        .iter()
+        .map(|action| action["spend"]["value"].as_u64().unwrap())
+        .sum();
+    let output_total: u64 = actions
+        .iter()
+        .map(|action| action["output"]["value"].as_u64().unwrap())
+        .sum();
+    assert_eq!(output_total - input_total, INPUT / 2);
+    let index = actions
+        .iter()
+        .position(|action| action["spend"]["value"] == 0 && action["output"]["value"] == 0)
+        .unwrap();
+    actions[index]["output"]["enc_ciphertext"] = json!({"Encrypted": vec![0x42u8; 580]});
+    let combined = parse(w);
+    assert_pool_commitments_and_inputs(&combined, false);
+    assert_eq!(
+        validate(&combined).err().unwrap(),
+        SpendError::OrchardInflow
+    );
+    assert_native_prepare_refusal(&combined, SigningRoundPrepareError::OrchardInflow);
+}
+
+#[test]
+fn nonzero_owned_output_with_valid_commitments_requires_ordinary_memo_review() {
+    let original = build(Scope::External, false);
+    let control = complete_orchard_review(&original);
+    assert_pool_commitments_and_inputs(&control, false);
+    validate(&control).expect("nonzero owned output with complete review is valid");
+    let mut w = wire(&control);
+    let index = w["orchard"]["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|action| action["output"]["value"] == INPUT)
+        .unwrap();
+    w["orchard"]["actions"][index]["output"]["enc_ciphertext"] =
+        json!({"Encrypted": vec![0x42u8; 580]});
+    let nonzero = parse(w);
+    assert_pool_commitments_and_inputs(&nonzero, false);
+    assert_refused_before_native_approval(
+        nonzero,
+        &custom_reason(format!("action {index}: missing memo plaintext")),
+    );
+}
+
+#[test]
+fn opaque_ironwood_zero_with_valid_v3_commitments_and_flags_is_refused() {
+    let control = build_scenario(
+        Scope::External,
+        1,
+        true,
+        viewing_key(),
+        Layout::IronwoodComplete,
+    );
+    assert_pool_commitments_and_inputs(&control, true);
+    let admitted =
+        validate(&control).expect("complete owned Ironwood zero-output control is valid");
+    assert!(admitted.review().opaque_zero_outputs.is_empty());
+    let opaque = build_scenario(
+        Scope::External,
+        1,
+        true,
+        viewing_key(),
+        Layout::IronwoodOpaque,
+    );
+    assert_pool_commitments_and_inputs(&opaque, true);
+    assert_padding_refusal(&opaque);
 }
