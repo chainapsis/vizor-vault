@@ -200,58 +200,49 @@ void main() {
     },
   );
 
-  for (final restore in [false, true]) {
-    testWidgets(
-      '${restore ? 'restore Continue' : 'Save'} busy action is disabled and announced',
-      (tester) async {
-        final semantics = tester.ensureSemantics();
-        try {
-          var accepted = 0;
-          final action = restore
-              ? SetupCommitAction.restore(
-                  busy: true,
-                  onPressed: () => accepted++,
-                )
-              : SetupCommitAction.save(busy: true, onPressed: () => accepted++);
-          await mount(
-            tester,
-            Scaffold(
-              body: Center(child: SizedBox(width: 272, child: action)),
-            ),
-          );
-          final label = restore ? 'Continue' : 'Save vault';
-          final busy = find.byWidgetPredicate(
-            (widget) =>
-                widget is Semantics &&
-                widget.properties.value == 'Protecting your vault',
-          );
-          final data = tester.getSemantics(busy).getSemanticsData();
-          expect(data.label, label);
-          expect(data.value, 'Protecting your vault');
-          expect(data.flagsCollection.isEnabled, Tristate.isFalse);
-          expect(data.flagsCollection.isLiveRegion, isTrue);
-          expect(data.hasAction(SemanticsAction.tap), isFalse);
-          await tester.tap(find.text(label));
-          expect(accepted, 0);
-          expect(find.byType(VaultButton), findsNothing);
+  testWidgets('Save busy action is disabled and announced', (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      var accepted = 0;
+      final action = SetupCommitAction.save(
+        busy: true,
+        onPressed: () => accepted++,
+      );
+      await mount(
+        tester,
+        Scaffold(
+          body: Center(child: SizedBox(width: 272, child: action)),
+        ),
+      );
+      const label = 'Save vault';
+      final busy = find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.value == 'Protecting your vault',
+      );
+      final data = tester.getSemantics(busy).getSemanticsData();
+      expect(data.label, label);
+      expect(data.value, 'Protecting your vault');
+      expect(data.flagsCollection.isEnabled, Tristate.isFalse);
+      expect(data.flagsCollection.isLiveRegion, isTrue);
+      expect(data.hasAction(SemanticsAction.tap), isFalse);
+      await tester.tap(find.text(label));
+      expect(accepted, 0);
+      expect(find.byType(VaultButton), findsNothing);
 
-          final idle = restore
-              ? const SetupCommitAction.restore(busy: false, onPressed: null)
-              : const SetupCommitAction.save(busy: false, onPressed: null);
-          await mount(
-            tester,
-            Scaffold(
-              body: Center(child: SizedBox(width: 272, child: idle)),
-            ),
-          );
-          expect(tester.widget<VaultButton>(button(label)).onPressed, isNull);
-          expect(find.byType(CircularProgressIndicator), findsNothing);
-        } finally {
-          semantics.dispose();
-        }
-      },
-    );
-  }
+      const idle = SetupCommitAction.save(busy: false, onPressed: null);
+      await mount(
+        tester,
+        Scaffold(
+          body: Center(child: SizedBox(width: 272, child: idle)),
+        ),
+      );
+      expect(tester.widget<VaultButton>(button(label)).onPressed, isNull);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    } finally {
+      semantics.dispose();
+    }
+  });
 
   for (final (name, screen, action) in <(String, Widget, String)>[
     (

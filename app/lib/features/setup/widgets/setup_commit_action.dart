@@ -9,17 +9,11 @@ class SetupCommitAction extends StatelessWidget {
     super.key,
     required this.busy,
     required this.onPressed,
-  }) : _label = 'Save vault';
-
-  const SetupCommitAction.restore({
-    super.key,
-    required this.busy,
-    required this.onPressed,
-  }) : _label = 'Continue';
+  });
 
   final bool busy;
   final VoidCallback? onPressed;
-  final String _label;
+  static const _label = 'Save vault';
 
   @override
   Widget build(BuildContext context) {
