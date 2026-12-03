@@ -9,12 +9,10 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use vault_core::{
-    governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
-    native_operation::NativeSigningRoundLimits,
-    native_vault::{VaultDraft, VaultMaterial},
-    signing_account::SigningAccountContext,
-    signing_round_verification::{self as rounds, SigningPurpose},
-    spend::SpendPolicy,
+    governance::GovernanceContext, governance::PaddingOpening, governance::RealNoteOpening,
+    governance::context_key, signing_account::SigningAccountContext,
+    signing_round_verification as rounds, signing_round_verification::SigningPurpose,
+    signing_round_verification::SigningRoundLimits, spend::SpendPolicy,
 };
 use vault_protocol::{
     Message, UrFragmentEncoder, UrMessageType,
@@ -22,22 +20,23 @@ use vault_protocol::{
         SigningRoundRequest, SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
     },
 };
+use vault_store::{native_vault::VaultDraft, native_vault::VaultMaterial};
 
 use crate::{
     native_producer_corpus::validate_captured_account_identity,
     signing_round_verification_fixture::CapturedSigningRoundVerification,
 };
 
-#[path = "../../vault-core/tests/support/governance_fixture.rs"]
+#[path = "../../test-support/governance/governance_fixture.rs"]
 mod fixtures;
-#[path = "../../vault-core/tests/support/governance_recoverable_fixture.rs"]
+#[path = "../../test-support/governance/governance_recoverable_fixture.rs"]
 mod recoverable;
-#[path = "../../vault-core/tests/support/governance.rs"]
+#[path = "../../test-support/governance/governance.rs"]
 mod support;
 
 pub const CASES: [(&str, usize); 2] = [("voting-single", 4), ("voting-multi", 6)];
-fn limits() -> NativeSigningRoundLimits {
-    NativeSigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
+fn limits() -> SigningRoundLimits {
+    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
 }
 
 fn fixture(case: &str) -> Result<&'static fixtures::Fixture> {

@@ -22,11 +22,7 @@ use zcash_protocol::{
 use zcash_script::script::Evaluable;
 use zeroize::Zeroize;
 
-#[cfg(test)]
-use crate::derive_matching_spending_key;
 use crate::{AccountContext, network_params};
-#[cfg(test)]
-use transparent::keys::AccountPrivKey;
 
 const SIGHASH_ALL: u8 = 1;
 const ACCOUNT_INDEX: u32 = 0;
@@ -90,35 +86,6 @@ impl TransparentAccountContext {
     pub fn serialized_account_pubkey(&self) -> [u8; 65] {
         fixed_account_pubkey_encoding(self.account_pubkey.serialize())
     }
-
-    /// Verifies that this retained public context belongs to the freshly
-    /// selected O+T account before any member in a group is signed.
-    #[cfg(test)]
-    pub(crate) fn verify_selected_seed(
-        &self,
-        ordinary: &AccountContext,
-        seed: &[u8],
-    ) -> Result<(), TransparentInputError> {
-        if ordinary.network() != self.network
-            || ordinary.account_commitment() != self.account_commitment
-        {
-            return Err(TransparentInputError::AccountMismatch);
-        }
-        derive_matching_spending_key(ordinary, seed)
-            .map_err(|_| TransparentInputError::SeedMismatch)?;
-        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
-            .ok_or(TransparentInputError::SeedMismatch)?;
-        if fingerprint != self.seed_fingerprint {
-            return Err(TransparentInputError::SeedMismatch);
-        }
-        let account_privkey =
-            AccountPrivKey::from_seed(&network_params(self.network), seed, zip32::AccountId::ZERO)
-                .map_err(|_| TransparentInputError::SeedMismatch)?;
-        if account_privkey.to_account_pubkey() != self.account_pubkey {
-            return Err(TransparentInputError::SeedMismatch);
-        }
-        Ok(())
-    }
 }
 
 /// Supported BIP-44 transparent address scopes.
@@ -127,14 +94,6 @@ pub enum TransparentInputScope {
     External,
     Internal,
     Ephemeral,
-}
-
-#[cfg(feature = "native-vault")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct TransparentChildId {
-    pub(crate) scope: TransparentInputScope,
-    pub(crate) child_index: u32,
-    pub(crate) pubkey: [u8; 33],
 }
 
 impl TransparentInputScope {
@@ -457,138 +416,6 @@ fn validate_owned_path(
     Ok((scope, child_index, derived_bytes))
 }
 
-/// Revalidates and signs the exact reviewed transparent input set.
-#[cfg(test)]
-pub(crate) fn sign_transparent_inputs(
-    network: NetworkId,
-    pczt: &Pczt,
-    context: &TransparentAccountContext,
-    ordinary: &AccountContext,
-    reviewed: &[ReviewedTransparentInput],
-    seed: &[u8],
-) -> Result<Vec<TransparentInputSignature>, TransparentInputError> {
-    if ordinary.network() != context.network()
-        || ordinary.account_commitment() != context.account_commitment()
-    {
-        return Err(TransparentInputError::AccountMismatch);
-    }
-    let fresh = validate_transparent_inputs(network, pczt, context, reviewed.len())?;
-    if fresh != reviewed {
-        return Err(TransparentInputError::ReviewBinding);
-    }
-    context.verify_selected_seed(ordinary, seed)?;
-    if reviewed.is_empty() {
-        return Ok(Vec::new());
-    }
-    let account_privkey =
-        AccountPrivKey::from_seed(&network_params(network), seed, zip32::AccountId::ZERO)
-            .map_err(|_| TransparentInputError::SeedMismatch)?;
-
-    let mut resolved = pczt.clone();
-    resolved
-        .resolve_fields()
-        .map_err(|error| TransparentInputError::Pczt(format!("field resolution: {error}")))?;
-    let mut signer = Signer::new(resolved)
-        .map_err(|error| TransparentInputError::Pczt(format!("signer: {error:?}")))?;
-    for input in reviewed {
-        let child_index = NonHardenedChildIndex::from_index(input.child_index).ok_or(
-            TransparentInputError::InvalidDerivation(input.action_index as usize),
-        )?;
-        let mut key = account_privkey
-            .derive_secret_key(input.scope.key_scope(), child_index)
-            .map_err(|_| TransparentInputError::SeedMismatch)?;
-        let signed = signer.sign_transparent(input.action_index as usize, &key);
-        // SecretKey is Copy without Drop, so erase this copy explicitly.
-        key.non_secure_erase();
-        signed.map_err(|error| TransparentInputError::Signing(format!("{error:?}")))?;
-    }
-    let signed = transparent_wire(&signer.finish())?;
-    let mut signatures = Vec::with_capacity(reviewed.len());
-    for input in reviewed {
-        let encoded = signed
-            .inputs
-            .get(input.action_index as usize)
-            .and_then(|value| value.partial_signatures.get(&input.pubkey))
-            .ok_or(TransparentInputError::MissingSignature(input.action_index))?;
-        let (&sighash_type, der) = encoded
-            .split_last()
-            .ok_or(TransparentInputError::MissingSignature(input.action_index))?;
-        if sighash_type != input.sighash_type {
-            return Err(TransparentInputError::SignatureSighash(input.action_index));
-        }
-        let signature = secp256k1::ecdsa::Signature::from_der(der)
-            .map_err(|_| TransparentInputError::InvalidSignature(input.action_index))?
-            .serialize_compact();
-        signatures.push(TransparentInputSignature {
-            action_index: input.action_index,
-            signature,
-        });
-    }
-    Ok(signatures)
-}
-
-#[cfg(feature = "native-vault")]
-pub(crate) fn sign_transparent_inputs_prepared(
-    network: NetworkId,
-    pczt: &Pczt,
-    context: &TransparentAccountContext,
-    ordinary: &AccountContext,
-    reviewed: &[ReviewedTransparentInput],
-    keys: &crate::native_vault::PreparedOperationSigningKeys,
-) -> Result<Vec<TransparentInputSignature>, TransparentInputError> {
-    if ordinary.network() != context.network()
-        || ordinary.account_commitment() != context.account_commitment()
-    {
-        return Err(TransparentInputError::AccountMismatch);
-    }
-    let fresh = validate_transparent_inputs(network, pczt, context, reviewed.len())?;
-    if fresh != reviewed {
-        return Err(TransparentInputError::ReviewBinding);
-    }
-    let mut resolved = pczt.clone();
-    resolved
-        .resolve_fields()
-        .map_err(|error| TransparentInputError::Pczt(format!("field resolution: {error}")))?;
-    let mut signer = Signer::new(resolved)
-        .map_err(|error| TransparentInputError::Pczt(format!("signer: {error:?}")))?;
-    for input in reviewed {
-        let mut key = keys
-            .transparent_secret_key(&TransparentChildId {
-                scope: input.scope,
-                child_index: input.child_index,
-                pubkey: input.pubkey,
-            })
-            .map_err(|_| TransparentInputError::SeedMismatch)?;
-        let signed = signer.sign_transparent(input.action_index as usize, &key);
-        // SecretKey is Copy without Drop, so erase this copy explicitly.
-        key.non_secure_erase();
-        signed.map_err(|error| TransparentInputError::Signing(format!("{error:?}")))?;
-    }
-    let signed = transparent_wire(&signer.finish())?;
-    let mut signatures = Vec::with_capacity(reviewed.len());
-    for input in reviewed {
-        let encoded = signed
-            .inputs
-            .get(input.action_index as usize)
-            .and_then(|value| value.partial_signatures.get(&input.pubkey))
-            .ok_or(TransparentInputError::MissingSignature(input.action_index))?;
-        let (&sighash_type, der) = encoded
-            .split_last()
-            .ok_or(TransparentInputError::MissingSignature(input.action_index))?;
-        if sighash_type != input.sighash_type {
-            return Err(TransparentInputError::SignatureSighash(input.action_index));
-        }
-        let signature = secp256k1::ecdsa::Signature::from_der(der)
-            .map_err(|_| TransparentInputError::InvalidSignature(input.action_index))?
-            .serialize_compact();
-        signatures.push(TransparentInputSignature {
-            action_index: input.action_index,
-            signature,
-        });
-    }
-    Ok(signatures)
-}
-
 /// Verifies one compact response signature against validator-retained input
 /// facts. The facts remain descriptive outside the owning validated member;
 /// callers cannot use this helper to authorize a different request.
@@ -738,68 +565,6 @@ pub enum TransparentInputError {
     InvalidSignature(u32),
 }
 
-#[cfg(all(test, feature = "native-vault"))]
-pub(crate) fn with_public_fixture_transparent_input(
-    pczt: &Pczt,
-    template: &Pczt,
-    value_zat: u64,
-) -> Vec<u8> {
-    let mut bundle = transparent_wire(template).unwrap();
-    bundle.inputs.truncate(1);
-    bundle._outputs.clear();
-    bundle.inputs[0].value = value_zat;
-    let bundle = postcard::to_allocvec(&bundle).unwrap();
-    let mut bytes = pczt.clone().serialize().unwrap();
-    let start = 8 + postcard::to_allocvec(pczt.global()).unwrap().len();
-    // The v2 bundle is absent in the original Ironwood-only public fixture.
-    assert_eq!(bytes[start], 0);
-    bytes.splice(start..start + 1, std::iter::once(1).chain(bundle));
-    bytes
-}
-
-#[cfg(all(test, feature = "native-vault"))]
-pub(crate) fn with_public_fixture_internal_change_output(
-    pczt: &Pczt,
-    context: &TransparentAccountContext,
-    child_index: u32,
-) -> Vec<u8> {
-    let mut bundle = transparent_wire(pczt).unwrap();
-    assert_eq!(bundle._outputs.len(), 1);
-    let child = NonHardenedChildIndex::from_index(child_index).unwrap();
-    let pubkey = context
-        .account_pubkey
-        .derive_address_pubkey(TransparentKeyScope::INTERNAL, child)
-        .unwrap()
-        .serialize();
-    let script =
-        TransparentAddress::from_pubkey(&secp256k1::PublicKey::from_slice(&pubkey).unwrap())
-            .script()
-            .to_bytes();
-    let output = &mut bundle._outputs[0];
-    output.script_pubkey = script;
-    output.bip32_derivation.clear();
-    output.bip32_derivation.insert(
-        pubkey,
-        Zip32Wire {
-            seed_fingerprint: context.seed_fingerprint(),
-            derivation_path: vec![
-                44 | HARDENED,
-                network_params(context.network()).network_type().coin_type() | HARDENED,
-                ACCOUNT_INDEX | HARDENED,
-                1,
-                child_index,
-            ],
-        },
-    );
-    let replacement = postcard::to_allocvec(&bundle).unwrap();
-    let mut bytes = pczt.clone().serialize().unwrap();
-    let start = 9 + postcard::to_allocvec(pczt.global()).unwrap().len();
-    let original = postcard::to_allocvec(pczt.transparent()).unwrap();
-    assert_eq!(bytes[start - 1], 1);
-    bytes.splice(start..start + original.len(), replacement);
-    bytes
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -819,7 +584,6 @@ mod tests {
         assert_eq!(fixed_account_pubkey_encoding(vec![0x5a; 65]), [0x5a; 65]);
     }
 
-    #[cfg(feature = "native-vault")]
     use pczt::roles::redactor::Redactor;
 
     thread_local! {
@@ -835,32 +599,18 @@ mod tests {
         });
     }
 
-    #[cfg(feature = "native-vault")]
     const PAYMENT: &[u8] = include_bytes!("../../../fixtures/pczt-validation/tex-payment.pczt");
-    #[cfg(feature = "native-vault")]
     const FUNDING: &[u8] = include_bytes!("../../../fixtures/pczt-validation/tex-funding.pczt");
 
-    #[cfg(feature = "native-vault")]
     fn fixture() -> (NetworkId, Pczt, AccountContext, TransparentAccountContext) {
-        use crate::native_vault::VaultDraft;
-        use zeroize::Zeroizing;
-
-        let draft =
-            VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Testnet)
-                .unwrap();
-        let words = draft.word_indices().unwrap();
-
-        let draft = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Testnet).unwrap();
-        let export = draft.complete_restore().unwrap().account_export().unwrap();
+        let export = crate::public_test_contexts::export(NetworkId::Testnet, "native-payment");
         let signing =
             crate::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
-        let ordinary = signing.account_context().clone();
-        let context = signing.transparent_context().clone();
         (
             export.network,
             Pczt::parse(PAYMENT).unwrap(),
-            ordinary,
-            context,
+            signing.account_context().clone(),
+            signing.transparent_context().clone(),
         )
     }
 
@@ -877,7 +627,6 @@ mod tests {
         SIGNATURE_DROPS.with(|counts| assert_eq!(counts.get(), (2, 0)));
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn validates_owned_ephemeral_payment_input() {
         let (network, pczt, _, context) = fixture();
@@ -891,7 +640,6 @@ mod tests {
         assert_ne!(reviewed[0].sighash, [0; 32]);
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn rejects_unpaired_seed_fingerprint_and_missing_derivation() {
         let (network, pczt, ordinary, context) = fixture();
@@ -918,7 +666,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn enforces_input_resource_limit() {
         let (network, pczt, _, context) = fixture();
@@ -931,7 +678,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn rejects_input_lock_requirements_absent_from_the_product_review() {
         let (network, pczt, _, context) = fixture();
@@ -960,7 +706,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "native-vault")]
     #[test]
     fn marks_only_verified_internal_or_ephemeral_outputs_as_change() {
         let (network, payment, _, context) = fixture();
@@ -1012,108 +757,5 @@ mod tests {
         assert_eq!(scope, TransparentInputScope::Ephemeral);
         assert_eq!(derived_index, child_index);
         assert_eq!(derived_pubkey, pubkey);
-    }
-
-    #[cfg(feature = "native-vault")]
-    #[test]
-    fn high_internal_change_index_warns_and_still_signs_once() {
-        let (network, payment, ordinary, context) = fixture();
-        let pczt = Pczt::parse(&with_public_fixture_internal_change_output(
-            &payment, &context, 1_001,
-        ))
-        .unwrap();
-        let outputs = classify_transparent_outputs(network, &pczt, &context, 1).unwrap();
-        assert_eq!(outputs.len(), 1);
-        assert!(crate::spend::transparent_change_index_unusual(&outputs[0]));
-
-        let reviewed = validate_transparent_inputs(network, &pczt, &context, 1).unwrap();
-        let seed = bip39::Mnemonic::from_entropy(&[0_u8; 32])
-            .unwrap()
-            .to_seed_normalized("");
-        let signatures =
-            sign_transparent_inputs(network, &pczt, &context, &ordinary, &reviewed, &seed).unwrap();
-        assert_eq!(signatures.len(), 1);
-    }
-
-    #[cfg(feature = "native-vault")]
-    #[test]
-    fn selected_seed_verification_covers_both_networks_and_rejects_a_foreign_t_context() {
-        use crate::native_vault::VaultDraft;
-        use zeroize::Zeroizing;
-
-        let seed = bip39::Mnemonic::from_entropy(&[0u8; 32])
-            .unwrap()
-            .to_seed_normalized("");
-        let foreign_seed = bip39::Mnemonic::from_entropy(&[1u8; 32])
-            .unwrap()
-            .to_seed_normalized("");
-        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            let vault =
-                VaultDraft::from_entropy_for_network(Zeroizing::new([0u8; 32]), network).unwrap();
-            let words = vault.word_indices().unwrap();
-
-            let vault = VaultDraft::restore_for_network(words.as_slice(), network).unwrap();
-            let vault = vault.complete_restore().unwrap();
-            let account = vault.account_export().unwrap();
-            let ordinary = AccountContext::from_account_export(&account).unwrap();
-            let context = TransparentAccountContext::new(
-                &ordinary,
-                account.account_index,
-                *account.seed_fingerprint.as_bytes(),
-                ordinary.transparent_account_pubkey(),
-            )
-            .unwrap();
-            context.verify_selected_seed(&ordinary, &seed).unwrap();
-
-            let foreign_vault =
-                VaultDraft::from_entropy_for_network(Zeroizing::new([1u8; 32]), network).unwrap();
-            let foreign_words = foreign_vault.word_indices().unwrap();
-            let foreign_vault = VaultDraft::restore_for_network(foreign_words.as_slice(), network)
-                .unwrap()
-                .complete_restore()
-                .unwrap();
-            let foreign_account = foreign_vault.account_export().unwrap();
-            let foreign_ordinary = AccountContext::from_account_export(&foreign_account).unwrap();
-            let substituted = TransparentAccountContext::new(
-                &ordinary,
-                account.account_index,
-                *foreign_account.seed_fingerprint.as_bytes(),
-                foreign_ordinary.transparent_account_pubkey(),
-            )
-            .unwrap();
-            assert_eq!(
-                substituted.account_commitment(),
-                ordinary.account_commitment()
-            );
-            assert_eq!(
-                substituted.verify_selected_seed(&ordinary, &seed),
-                Err(TransparentInputError::SeedMismatch)
-            );
-            assert_eq!(
-                context.verify_selected_seed(&ordinary, &foreign_seed),
-                Err(TransparentInputError::SeedMismatch)
-            );
-        }
-    }
-
-    #[cfg(feature = "native-vault")]
-    #[test]
-    fn signs_reviewed_input_as_verified_compact_ecdsa() {
-        let (network, pczt, ordinary, context) = fixture();
-        let reviewed = validate_transparent_inputs(network, &pczt, &context, 1).unwrap();
-        let seed = bip39::Mnemonic::from_entropy(&[0; 32])
-            .unwrap()
-            .to_seed_normalized("");
-        let signatures =
-            sign_transparent_inputs(network, &pczt, &context, &ordinary, &reviewed, &seed).unwrap();
-
-        assert_eq!(signatures.len(), 1);
-        assert_eq!(signatures.capacity(), reviewed.len());
-        assert_eq!(signatures[0].action_index, 0);
-        let signature =
-            secp256k1::ecdsa::Signature::from_compact(&signatures[0].signature).unwrap();
-        let message = secp256k1::Message::from_digest(reviewed[0].sighash);
-        let pubkey = secp256k1::PublicKey::from_slice(&reviewed[0].pubkey).unwrap();
-        secp256k1::ecdsa::verify(&signature, message, &pubkey).unwrap();
     }
 }

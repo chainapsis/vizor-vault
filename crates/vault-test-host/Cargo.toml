@@ -53,8 +53,10 @@ secrecy = "0.8"
 serde = { version = "1", features = ["derive"] }
 # Fixture manifests, reports and JSON outputs. serde-rs; MIT OR Apache-2.0.
 serde_json = "1"
-# The signer core under test, with the native and synthetic authorization surfaces. This workspace.
-vault-core = { path = "../vault-core", features = ["native-vault", "test-authorization"] }
+# Custody-free transaction validation under test. This workspace.
+vault-core = { path = "../vault-core" }
+# Native custody, storage and secret signing. This workspace.
+vault-store = { path = "../vault-store", features = ["test-authorization"] }
 # QR wire messages and UR transport under test. This workspace.
 vault-protocol = { path = "../vault-protocol" }
 # Fixture digests and manifest hashes. RustCrypto; MIT OR Apache-2.0.

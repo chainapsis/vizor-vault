@@ -16,7 +16,8 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::{NetworkId, native_vault::VaultMaterial};
+use crate::native_vault::VaultMaterial;
+use vault_core::NetworkId;
 
 pub const SLOT_COUNT: usize = 5;
 pub const ROOT_RECORD_BYTES: usize = 64;

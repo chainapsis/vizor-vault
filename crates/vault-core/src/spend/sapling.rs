@@ -21,6 +21,17 @@ impl SaplingKeyScope {
 }
 
 impl ValidatedSpend {
+    pub fn sapling_scopes(
+        &self,
+    ) -> Result<BTreeSet<vault_protocol::SaplingProofKeyScope>, SpendError> {
+        self.sapling_key_scopes().map(|scopes| {
+            scopes
+                .into_iter()
+                .map(SaplingKeyScope::wire_scope)
+                .collect()
+        })
+    }
+
     pub(crate) fn verify_sapling_proof_keys(
         &self,
         keys: &[vault_protocol::ScopedSaplingProofKey],
@@ -38,7 +49,7 @@ impl ValidatedSpend {
         }
         Ok(())
     }
-    pub(crate) fn sapling_scopes(&self) -> Result<BTreeSet<SaplingKeyScope>, SpendError> {
+    pub(crate) fn sapling_key_scopes(&self) -> Result<BTreeSet<SaplingKeyScope>, SpendError> {
         self.verified_facts
             .shielded_inputs
             .iter()
@@ -64,7 +75,7 @@ fn fact_scope(
 fn checked_proof_key(
     expected: &sapling::keys::FullViewingKey,
     raw: &[u8; 64],
-) -> Result<SaplingKeySlot<sapling::ProofGenerationKey>, SpendError> {
+) -> Result<SaplingKeySlot, SpendError> {
     use pasta_curves::group::ff::PrimeField;
     if raw[..32] != expected.vk.ak.to_bytes() {
         return Err(SpendError::ReviewBinding);
@@ -89,87 +100,6 @@ impl From<pczt::sapling::ParseError> for SpendError {
     fn from(_: pczt::sapling::ParseError) -> Self {
         SpendError::Parse("invalid Sapling signing bundle".to_owned())
     }
-}
-
-#[cfg(feature = "native-vault")]
-pub(super) fn sign_prepared(
-    pczt: Pczt,
-    validated: &ValidatedSpend,
-    keys: &crate::native_vault::PreparedOperationSigningKeys,
-) -> Result<(Pczt, Vec<ActionSignature>), SpendError> {
-    let scopes = validated.sapling_scopes()?;
-    if scopes.is_empty() {
-        return Ok((pczt, Vec::new()));
-    }
-    // Reconstruct at most one dependency object per required scope per member;
-    // ZIP 32 derivation happened once in the fresh round's preparation phase.
-    let external = scopes
-        .contains(&SaplingKeyScope::External)
-        .then(|| keys.sapling_expanded_key(SaplingKeyScope::External))
-        .transpose()
-        .map_err(|_| SpendError::SeedMismatch)?;
-    let internal = scopes
-        .contains(&SaplingKeyScope::Internal)
-        .then(|| keys.sapling_expanded_key(SaplingKeyScope::Internal))
-        .transpose()
-        .map_err(|_| SpendError::SeedMismatch)?;
-    let internal_fvk = validated.account.sapling_dfvk().to_internal_fvk();
-    let mut signatures = Vec::with_capacity(validated.required_signatures().len());
-    let signed = pczt::roles::low_level_signer::Signer::new(pczt)
-        .sign_sapling_with::<SpendError, _>(|_, bundle, _| {
-            for fact in validated
-                .verified_facts
-                .shielded_inputs
-                .iter()
-                .filter(|fact| fact.pool == ReviewPool::Sapling)
-            {
-                let (key, expected) = match fact_scope(validated, fact)? {
-                    SaplingKeyScope::External => {
-                        (external.as_ref(), validated.account.sapling_dfvk().fvk())
-                    }
-                    SaplingKeyScope::Internal => (internal.as_ref(), &internal_fvk),
-                };
-                let key = key.ok_or(SpendError::SeedMismatch)?.as_ref();
-                if sapling::keys::FullViewingKey::from_expanded_spending_key(key) != *expected {
-                    return Err(SpendError::SeedMismatch);
-                }
-                let spend = bundle
-                    .spends_mut()
-                    .get_mut(fact.action_index as usize)
-                    .ok_or(SpendError::ReviewBinding)?;
-                if spend.proof_generation_key().is_some() || spend.spend_auth_sig().is_some() {
-                    return Err(SpendError::ReviewBinding);
-                }
-                // The fresh all-member FVK validation barrier ran before keys
-                // were prepared. This existing primitive checks the original
-                // randomized key; it does not need PGK insertion or redaction.
-                spend
-                    .sign(
-                        validated.review.shielded_sighash,
-                        &key.ask,
-                        getrandom::rand_core::UnwrapErr(getrandom::SysRng),
-                    )
-                    .map_err(|_| SpendError::Signing("Sapling spend signing failed".to_owned()))?;
-                let signature = spend
-                    .spend_auth_sig()
-                    .as_ref()
-                    .ok_or(SpendError::ReviewBinding)?;
-                spend
-                    .rk()
-                    .verify(&validated.review.shielded_sighash, signature)
-                    .map_err(|_| {
-                        SpendError::Signing("Sapling signature verification failed".to_owned())
-                    })?;
-                signatures.push(ActionSignature {
-                    pool: PoolId::Sapling,
-                    action_index: fact.action_index,
-                    signature: (*signature).into(),
-                });
-            }
-            Ok(())
-        })?
-        .finish();
-    Ok((signed, signatures))
 }
 
 pub(super) fn scope_for_address(
@@ -506,175 +436,6 @@ mod orchard_balance_tests {
                 require_no_orchard_inflow(input, output),
                 Err(SpendError::OrchardInflow)
             ));
-        }
-    }
-}
-
-#[cfg(all(test, feature = "native-vault"))]
-mod tests {
-    use super::*;
-
-    // Public deterministic test input, never a production randomness source.
-    struct FixtureRng;
-
-    impl getrandom::rand_core::TryRng for FixtureRng {
-        type Error = core::convert::Infallible;
-
-        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-            Ok(u32::from_le_bytes([0x5a; 4]))
-        }
-
-        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-            Ok(u64::from_le_bytes([0x5a; 8]))
-        }
-
-        fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
-            bytes.fill(0x5a);
-            Ok(())
-        }
-    }
-
-    impl getrandom::rand_core::TryCryptoRng for FixtureRng {}
-
-    fn sign_fixture_with_key(
-        pczt: Pczt,
-        sighash: [u8; 32],
-        ask: &sapling::keys::SpendAuthorizingKey,
-    ) -> Pczt {
-        pczt::roles::low_level_signer::Signer::new(pczt)
-            .sign_sapling_with::<SpendError, _>(|_, bundle, _| {
-                for spend in bundle.spends_mut() {
-                    spend.sign(sighash, ask, FixtureRng).unwrap();
-                    spend
-                        .rk()
-                        .verify(&sighash, spend.spend_auth_sig().as_ref().unwrap())
-                        .unwrap();
-                }
-                Ok(())
-            })
-            .unwrap()
-            .finish()
-    }
-
-    #[test]
-    fn signing_changes_only_sapling_signatures_and_requires_the_prepared_scope() {
-        use crate::native_vault::{FreshVaultSigningContext, VaultDraft};
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/sapling-owned-migration");
-        let mut words = [0; 24];
-        words[23] = 102;
-        for (network, label) in [
-            (NetworkId::Mainnet, "mainnet"),
-            (NetworkId::Testnet, "testnet"),
-        ] {
-            for scope in ["external", "internal"] {
-                let material = VaultDraft::restore_for_network(&words, network)
-                    .unwrap()
-                    .complete_restore()
-                    .unwrap();
-                let export = material.account_export().unwrap();
-                let account = AccountContext::from_account_export(&export).unwrap();
-                let bytes =
-                    std::fs::read(root.join(format!("{label}-{scope}/signer.pczt"))).unwrap();
-                let request = SigningRequest::new(
-                    RequestId::new([0x7b; 32]),
-                    network,
-                    export.account_commitment,
-                    bytes.clone(),
-                )
-                .unwrap();
-                let validated = validate_fixture_member(
-                    SpendPolicy::provisional(network),
-                    &request,
-                    &account,
-                    SpendScope::Single,
-                )
-                .unwrap();
-                let mut fresh = FreshVaultSigningContext::from_material(material, None).unwrap();
-                let member = revalidate_bundle_member_with_context(validated, &fresh).unwrap();
-                let keys = fresh
-                    .prepare_signing_keys(
-                        BTreeSet::new(),
-                        member.validated().sapling_scopes().unwrap(),
-                    )
-                    .unwrap();
-                let mut original = Pczt::parse(&bytes).unwrap();
-                original.resolve_fields().unwrap();
-                let exact = original.clone().serialize().unwrap();
-                let seed =
-                    Zeroizing::new(bip39::Mnemonic::from_entropy(&[0; 32]).unwrap().to_seed(""));
-                let baseline = zcash_keys::keys::sapling::spending_key(
-                    seed.as_slice(),
-                    crate::coin_type(network),
-                    zip32::AccountId::ZERO,
-                );
-                let (baseline, key_scope) = match scope {
-                    "external" => (baseline.expsk, SaplingKeyScope::External),
-                    "internal" => (baseline.derive_internal().expsk, SaplingKeyScope::Internal),
-                    _ => unreachable!(),
-                };
-                let slotted = keys.sapling_expanded_key(key_scope).unwrap();
-                assert_eq!(slotted.as_ref().to_bytes(), baseline.to_bytes());
-                let baseline_signed = sign_fixture_with_key(
-                    original.clone(),
-                    member.validated().review.shielded_sighash,
-                    &baseline.ask,
-                );
-                let slotted_signed = sign_fixture_with_key(
-                    original.clone(),
-                    member.validated().review.shielded_sighash,
-                    &slotted.as_ref().ask,
-                );
-                assert_eq!(
-                    baseline_signed.serialize().unwrap(),
-                    slotted_signed.serialize().unwrap(),
-                    "slot ownership preserves exact signatures with the same test randomness"
-                );
-                let (signed, signatures) =
-                    sign_prepared(original, member.validated(), &keys).unwrap();
-                assert_eq!(signatures.len(), 1);
-                assert_eq!(
-                    Signer::new(signed.clone()).unwrap().shielded_sighash(),
-                    member.validated().review.shielded_sighash
-                );
-                assert_eq!(
-                    transaction_effect_hash(signed.clone()).unwrap(),
-                    member.validated().review.effect_hash
-                );
-                let checked = Verifier::new(signed)
-                    .with_sapling::<(), _>(|bundle| {
-                        assert!(bundle.spends()[0].proof_generation_key().is_none());
-                        assert!(bundle.spends()[0].spend_auth_sig().is_some());
-                        Ok(())
-                    })
-                    .unwrap()
-                    .finish();
-                let stripped = pczt::roles::redactor::Redactor::new(checked)
-                    .redact_sapling_with(|mut bundle| {
-                        bundle.redact_spends(|mut spend| spend.clear_spend_auth_sig());
-                    })
-                    .finish();
-                assert_eq!(
-                    stripped.serialize().unwrap(),
-                    exact,
-                    "no note field or proof key was inserted/redacted"
-                );
-
-                let material = VaultDraft::restore_for_network(&words, network)
-                    .unwrap()
-                    .complete_restore()
-                    .unwrap();
-                let mut fresh = FreshVaultSigningContext::from_material(material, None).unwrap();
-                let missing = fresh
-                    .prepare_signing_keys(BTreeSet::new(), BTreeSet::new())
-                    .unwrap();
-                assert_eq!(
-                    sign_prepared(Pczt::parse(&bytes).unwrap(), member.validated(), &missing)
-                        .err()
-                        .unwrap(),
-                    SpendError::SeedMismatch
-                );
-            }
         }
     }
 }

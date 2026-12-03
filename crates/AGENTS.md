@@ -79,8 +79,10 @@ dependency update, protocol change or broader key access.
 
 ## Source map
 
-- `vault-core/`: transaction validation, immutable review/signing and custody
-  domain rules. `vault-protocol/`: bounded QR framing and request/response binding.
+- `vault-core/`: custody-free transaction validation, immutable reviews and
+  response verification. `vault-store/`: custody, storage, native authorization
+  and secret signing. Store depends on core; core never depends on store.
+  `vault-protocol/`: bounded QR framing and request/response binding.
 - `vault-mobile/src/lib.rs`: C ABI entry points and the process-wide
   `SessionOwner`. `viewing_api.rs` owns `VIEWING`, selection and cleanup.
 - `vault-mobile/src/round_api.rs`: shared round types, runtime, ledger and guards.

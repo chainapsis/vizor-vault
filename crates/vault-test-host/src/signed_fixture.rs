@@ -6,13 +6,11 @@ use crate::{
     round_fixture::{limits, single_request},
 };
 use anyhow::{Context, Result, ensure};
-use vault_core::{
-    native_vault::VaultDraft,
-    spend::{SpendPolicy, SpendReview},
-};
+use vault_core::{spend::SpendPolicy, spend::SpendReview};
 use vault_protocol::{
     AccountExport, Message, NetworkId, RequestId, SigningRequest, SigningResponse,
 };
+use vault_store::native_vault::VaultDraft;
 
 pub struct SignedFixture {
     pub account_export: AccountExport,

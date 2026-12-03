@@ -5,8 +5,8 @@ use std::{fs, path::Path};
 use anyhow::{Context, Result, ensure};
 use qrcode::{Color, EcLevel, QrCode, render::svg};
 use serde_json::json;
-use vault_core::native_vault::{VaultDraft, VaultMaterial};
 use vault_protocol::{AccountExport, Message, NetworkId, UrFragmentEncoder, UrMessageType};
+use vault_store::native_vault::{VaultDraft, VaultMaterial};
 
 const REQUEST: &[u8] = include_bytes!(
     "../../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood/rounds/000-request.cbor"

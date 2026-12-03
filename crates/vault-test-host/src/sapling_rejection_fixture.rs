@@ -196,12 +196,14 @@ mod tests {
     use super::*;
     use serde_json::json;
     use vault_core::{
-        AccountContext,
-        native_vault::{VaultDraft, VaultMaterial, VaultProcessViewingIdentity},
-        signing_account::SigningAccountContext,
-        spend::{SpendError, SpendPolicy},
+        AccountContext, signing_account::SigningAccountContext, spend::SpendError,
+        spend::SpendPolicy,
     };
     use vault_protocol::{NetworkId, RequestId, SigningRequest};
+    use vault_store::{
+        native_vault::VaultDraft, native_vault::VaultMaterial,
+        native_vault::VaultProcessViewingIdentity,
+    };
 
     fn vault_material() -> VaultMaterial {
         let mut words = [0_u16; 24];

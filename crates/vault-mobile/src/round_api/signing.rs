@@ -87,7 +87,7 @@ impl Drop for ExactPhaseGuard {
 pub fn prepare_round_zero(
     request: SigningRoundRequest,
     policy: SpendPolicy,
-    limits: NativeSigningRoundLimits,
+    limits: SigningRoundLimits,
 ) -> Result<RoundBegin, VaultNativeStatus> {
     prepare_round(request, policy, limits, PrepareMode::RoundZero)
 }
@@ -97,7 +97,7 @@ pub fn prepare_round_zero(
 pub fn prepare_continuation(
     request: SigningRoundRequest,
     policy: SpendPolicy,
-    limits: NativeSigningRoundLimits,
+    limits: SigningRoundLimits,
 ) -> Result<RoundBegin, VaultNativeStatus> {
     prepare_round(request, policy, limits, PrepareMode::Continuation)
 }
@@ -105,7 +105,7 @@ pub fn prepare_continuation(
 fn prepare_round(
     request: SigningRoundRequest,
     policy: SpendPolicy,
-    limits: NativeSigningRoundLimits,
+    limits: SigningRoundLimits,
     mode: PrepareMode,
 ) -> Result<RoundBegin, VaultNativeStatus> {
     let handle = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
@@ -253,7 +253,7 @@ fn prepare_round(
 pub(super) struct PreparationWork {
     pub(super) request: SigningRoundRequest,
     pub(super) policy: crate::branch_admission::RoundAdmission,
-    pub(super) limits: NativeSigningRoundLimits,
+    pub(super) limits: SigningRoundLimits,
     pub(super) request_identity: RoundRequestIdentity,
     pub(super) handle: [u8; HANDLE_BYTES],
     pub(super) request_retire: [u8; HANDLE_BYTES],
@@ -830,10 +830,10 @@ pub fn approve(
     };
     let mut phase_guard = ExactPhaseGuard::new(GuardedPhase::Approving(reservation), claim);
     let operation = prepared.approve(observed).map_err(|error| match error {
-        vault_core::native_operation::SigningRoundApprovalError::BindingMismatch => {
+        vault_store::native_operation::SigningRoundApprovalError::BindingMismatch => {
             VaultNativeStatus::BindingMismatch
         }
-        vault_core::native_operation::SigningRoundApprovalError::EntropyUnavailable => {
+        vault_store::native_operation::SigningRoundApprovalError::EntropyUnavailable => {
             VaultNativeStatus::Unavailable
         }
     });
@@ -1068,10 +1068,10 @@ pub fn finish(
         ),
     }
     .map_err(|error| match error {
-        vault_core::native_vault::VaultSigningRoundFinishError::Material(_) => {
+        vault_store::native_vault::VaultSigningRoundFinishError::Material(_) => {
             VaultNativeStatus::SigningFailed
         }
-        vault_core::native_vault::VaultSigningRoundFinishError::Round(error) => map_finish(error),
+        vault_store::native_vault::VaultSigningRoundFinishError::Round(error) => map_finish(error),
     })?;
     #[cfg(test)]
     let completed = match COMPLETED_RESPONSE_OVERRIDE.with(|value| value.take()) {

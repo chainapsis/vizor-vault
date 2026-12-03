@@ -2,9 +2,10 @@
 
 use super::*;
 use std::sync::Arc;
-use vault_core::{
-    native_vault::{PAYLOAD_BYTES, VaultError, VaultProcessViewingIdentity},
-    passphrase::{MAX_RAW_PASSPHRASE_BYTES, NativePassphrase},
+use vault_store::{
+    native_vault::PAYLOAD_BYTES, native_vault::VaultError,
+    native_vault::VaultProcessViewingIdentity, passphrase::MAX_RAW_PASSPHRASE_BYTES,
+    passphrase::NativePassphrase,
 };
 
 mod installation;
@@ -147,7 +148,7 @@ enum ClosingKind {
 
 #[derive(Default)]
 pub(super) struct ViewingOwner {
-    wallet: Option<Arc<vault_core::multi_wallet::SelectedWallet>>,
+    wallet: Option<Arc<vault_store::multi_wallet::SelectedWallet>>,
     /// The full identity published with `wallet`; unlike `base_ready`, legacy
     /// install calls cannot replace this selected-wallet binding.
     wallet_identity: Option<Arc<VaultProcessViewingIdentity>>,

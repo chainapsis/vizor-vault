@@ -76,18 +76,18 @@ mod tests {
     #[test]
     fn one_time_policy_preserves_one_canonical_context_across_networks_and_hidden_identities() {
         let _guard = crate::lock_process_owner_for_test();
-        let mut words = [0; vault_core::native_vault::WORD_COUNT];
+        let mut words = [0; vault_store::native_vault::WORD_COUNT];
         words[23] = 102;
         for network in [
             vault_protocol::NetworkId::Mainnet,
             vault_protocol::NetworkId::Testnet,
         ] {
             let material =
-                vault_core::native_vault::VaultDraft::restore_for_network(&words, network)
+                vault_store::native_vault::VaultDraft::restore_for_network(&words, network)
                     .unwrap()
                     .complete_restore()
                     .unwrap();
-            let passphrase = vault_core::passphrase::NativePassphrase::from_utf8(
+            let passphrase = vault_store::passphrase::NativePassphrase::from_utf8(
                 zeroize::Zeroizing::new(b"D9 public fixture".to_vec()),
             )
             .unwrap();

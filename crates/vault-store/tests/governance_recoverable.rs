@@ -1,29 +1,30 @@
-#![cfg(feature = "native-vault")]
-
 use std::{fs, path::Path};
 
 use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use vault_core::{
-    governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
-    native_operation::{NativeSigningRoundLimits, SigningRoundFinishError},
-    native_vault::{VaultDraft, VaultMaterial, VaultSigningRoundFinishError, VerifiedVaultCustody},
-    signing_account::SigningAccountContext,
-    signing_round_verification::{self as rounds, SigningPurpose},
-    spend::SpendPolicy,
+    governance::GovernanceContext, governance::PaddingOpening, governance::RealNoteOpening,
+    governance::context_key, signing_account::SigningAccountContext,
+    signing_round_verification as rounds, signing_round_verification::SigningPurpose,
+    signing_round_verification::SigningRoundLimits, spend::SpendPolicy,
 };
 use vault_protocol::{Message, NetworkId, UrMessageType};
+use vault_store::{
+    native_operation::SigningRoundFinishError, native_vault::VaultDraft,
+    native_vault::VaultMaterial, native_vault::VaultSigningRoundFinishError,
+    native_vault::VerifiedVaultCustody,
+};
 
-#[path = "support/governance_fixture.rs"]
+#[path = "../../test-support/governance/governance_fixture.rs"]
 mod fixtures;
-#[path = "support/governance_recoverable_fixture.rs"]
+#[path = "../../test-support/governance/governance_recoverable_fixture.rs"]
 mod recoverable;
-#[path = "support/governance.rs"]
+#[path = "../../test-support/governance/governance.rs"]
 mod support;
 
-fn limits() -> NativeSigningRoundLimits {
-    NativeSigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
+fn limits() -> SigningRoundLimits {
+    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
 }
 
 /// Restores the canonical Mainnet record and derives `network` from it, as the app does.

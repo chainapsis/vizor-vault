@@ -15,11 +15,9 @@ use transparent::{
     keys::{NonHardenedChildIndex, TransparentKeyScope},
 };
 use vault_core::{
-    SupportedConsensusBranch,
-    native_operation::NativeSigningRoundLimits,
-    native_vault::VaultDraft,
-    signing_round_verification::SigningRoundPrepareError,
-    spend::{SpendError, SpendPolicy, SpendScope},
+    SupportedConsensusBranch, signing_round_verification::SigningRoundLimits,
+    signing_round_verification::SigningRoundPrepareError, spend::SpendError, spend::SpendPolicy,
+    spend::SpendScope,
 };
 use vault_protocol::{
     NetworkId, RequestId, SigningRequest,
@@ -28,6 +26,7 @@ use vault_protocol::{
     },
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
+use vault_store::native_vault::VaultDraft;
 use vault_test_host::fixture::{
     SYNTHETIC_VAULT_SEED, signer_view_bytes, synthetic_nu6_3_target_height,
     synthetic_nu7_target_height,
@@ -489,7 +488,7 @@ fn check_inflow(funding: Funding) {
             let result = identity.prepare_signing_round_zero(
                 SpendPolicy::provisional_exact(network, branch),
                 request,
-                NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
             );
             assert!(
                 matches!(result, Err(SigningRoundPrepareError::OrchardInflow)),
@@ -545,7 +544,7 @@ fn orchard_change_and_outflow_still_prepare() {
                 let result = identity.prepare_signing_round_zero(
                     SpendPolicy::provisional_exact(network, branch),
                     request,
-                    NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                    SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
                 );
                 assert!(
                     result.is_ok(),
@@ -583,7 +582,7 @@ fn zero_orchard_balance_is_admitted_when_ironwood_pays_the_fee() {
                     .prepare_signing_round_zero(
                         SpendPolicy::provisional_exact(network, branch),
                         request,
-                        NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap()
+                        SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap()
                     )
                     .is_ok()
             );
@@ -617,7 +616,7 @@ fn v5_orchard_inflow_is_refused_and_outflow_is_preserved() {
                 let result = identity.prepare_signing_round_zero(
                     SpendPolicy::provisional_exact(network, branch),
                     request,
-                    NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                    SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
                 );
                 if admitted {
                     assert!(result.is_ok(), "V5 outflow: {:?}", result.err());
@@ -669,7 +668,7 @@ fn sapling_cannot_fund_an_external_orchard_destination_even_with_orchard_outflow
             let native = identity.prepare_signing_round_zero(
                 SpendPolicy::provisional_exact(network, branch),
                 request,
-                NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
+                SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap(),
             );
             assert!(matches!(native, Err(SigningRoundPrepareError::Binding)));
         }

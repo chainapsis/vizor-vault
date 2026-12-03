@@ -19,9 +19,9 @@ use vault_protocol::{
         SigningRoundResponseItem,
     },
 };
-#[path = "support/governance_fixture.rs"]
+#[path = "../../test-support/governance/governance_fixture.rs"]
 mod fixtures;
-#[path = "support/governance.rs"]
+#[path = "../../test-support/governance/governance.rs"]
 mod support;
 
 fn limits() -> SigningRoundLimits {

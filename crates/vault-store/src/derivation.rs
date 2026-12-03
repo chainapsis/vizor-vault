@@ -1,0 +1,156 @@
+#[cfg(test)]
+use crate::network_params;
+use crate::{coin_type, sapling_key_slot};
+#[cfg(test)]
+use orchard::keys::FullViewingKey;
+use orchard::keys::SpendingKey;
+#[cfg(test)]
+use vault_core::AccountContext;
+use vault_core::{Error, NetworkId};
+use zip32::AccountId;
+
+pub(crate) fn derive_sapling_dfvk(
+    network: NetworkId,
+    seed: &[u8],
+) -> Result<sapling::zip32::DiversifiableFullViewingKey, Error> {
+    validate_seed(seed)?;
+    let key = sapling_key_slot::SaplingKeySlot::new(zcash_keys::keys::sapling::spending_key(
+        seed,
+        coin_type(network),
+        AccountId::ZERO,
+    ));
+    Ok(key.as_ref().to_diversifiable_full_viewing_key())
+}
+
+pub(crate) fn derive_spending_key(network: NetworkId, seed: &[u8]) -> Result<SpendingKey, Error> {
+    SpendingKey::from_zip32_seed(seed, coin_type(network), AccountId::ZERO)
+        .map_err(|e| Error::KeyDerivation(format!("{e:?}")))
+}
+
+pub(crate) fn validate_seed(seed: &[u8]) -> Result<(), Error> {
+    if !(32..=252).contains(&seed.len()) {
+        return Err(Error::InvalidSeedLength);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn derive_matching_spending_key(
+    account: &AccountContext,
+    seed: &[u8],
+) -> Result<SpendingKey, Error> {
+    let sk = derive_spending_key(account.network(), seed)?;
+    if FullViewingKey::from(&sk).to_bytes() != account.orchard_fvk_bytes() {
+        return Err(Error::SeedDoesNotMatchAccount);
+    }
+    verify_matching_transparent_account_key(account, seed)?;
+    Ok(sk)
+}
+
+#[cfg(test)]
+pub(crate) fn verify_matching_transparent_account_key(
+    account: &AccountContext,
+    seed: &[u8],
+) -> Result<(), Error> {
+    let expected = account.transparent_account_pubkey();
+    let actual: [u8; 65] = transparent::keys::AccountPrivKey::from_seed(
+        &network_params(account.network()),
+        seed,
+        AccountId::ZERO,
+    )
+    .map_err(|_| Error::SeedDoesNotMatchAccount)?
+    .to_account_pubkey()
+    .serialize()
+    .try_into()
+    .map_err(|_| Error::SeedDoesNotMatchAccount)?;
+    if actual != expected {
+        return Err(Error::SeedDoesNotMatchAccount);
+    }
+    Ok(())
+}
+
+/// Produces the canonical Orchard-only account-0 address for test fixtures.
+#[cfg(test)]
+mod receive_issuance_tests {
+    use super::*;
+    use orchard::{
+        keys::PreparedIncomingViewingKey,
+        keys::Scope,
+        note::{ExtractedNoteCommitment, NoteVersion, Nullifier, RandomSeed, Rho},
+        note_encryption::{CompactAction, OrchardDomain, OrchardNoteEncryption},
+        value::NoteValue,
+    };
+    use zcash_note_encryption::{Domain, try_compact_note_decryption};
+
+    #[test]
+    fn restored_viewing_key_discovers_notes_at_both_previously_issued_receivers() {
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            let original = crate::synthetic_account::account_context(network, &[11; 64]).unwrap();
+            let restored = crate::synthetic_account::account_context(network, &[11; 64]).unwrap();
+            let foreign = crate::synthetic_account::account_context(network, &[12; 64]).unwrap();
+            let ivk = PreparedIncomingViewingKey::new(
+                &FullViewingKey::from_bytes(&restored.orchard_fvk_bytes())
+                    .unwrap()
+                    .to_ivk(Scope::External),
+            );
+            let foreign_ivk = PreparedIncomingViewingKey::new(
+                &FullViewingKey::from_bytes(&foreign.orchard_fvk_bytes())
+                    .unwrap()
+                    .to_ivk(Scope::External),
+            );
+            let indices = [[0x37; 11], [0xa2; 11]];
+            let addresses = indices.map(|index| original.orchard_receive_address(index));
+            assert_ne!(addresses[0], addresses[1]);
+            for (address, index) in addresses.iter().zip(indices) {
+                let result =
+                    vault_core::address_check::verify_address(&restored, address, |_| true)
+                        .unwrap();
+                assert_eq!(
+                    result.verdict(),
+                    vault_core::address_check::AddressVerdict::OwnedReceive
+                );
+                let recipient = FullViewingKey::from_bytes(&original.orchard_fvk_bytes())
+                    .unwrap()
+                    .address_at(zip32::DiversifierIndex::from(index), Scope::External);
+                use zcash_address::unified::{Address, Encoding, Receiver};
+                use zcash_protocol::consensus::Parameters as _;
+                assert_eq!(
+                    Address::try_from_items(vec![Receiver::Orchard(
+                        recipient.to_raw_address_bytes()
+                    )])
+                    .unwrap()
+                    .encode(&network_params(network).network_type()),
+                    *address
+                );
+                let nullifier = Nullifier::from_bytes(&[1; 32]).unwrap();
+                let rho = Rho::from_bytes(&nullifier.to_bytes()).unwrap();
+                let rseed = (1u8..25)
+                    .find_map(|byte| Option::from(RandomSeed::from_bytes([byte; 32], &rho)))
+                    .unwrap();
+                let note = orchard::Note::from_parts(
+                    recipient,
+                    NoteValue::from_raw(42),
+                    rho,
+                    rseed,
+                    NoteVersion::V2,
+                )
+                .unwrap();
+                let encryption = OrchardNoteEncryption::new(None, note, [0u8; 512]);
+                let action = CompactAction::from_parts(
+                    nullifier,
+                    ExtractedNoteCommitment::from(note.commitment()),
+                    OrchardDomain::epk_bytes(encryption.epk()),
+                    encryption.encrypt_note_plaintext()[..52]
+                        .try_into()
+                        .unwrap(),
+                );
+                let domain = OrchardDomain::for_compact_action(&action);
+                assert_eq!(
+                    try_compact_note_decryption(&domain, &ivk, &action),
+                    Some((note, recipient)),
+                );
+                assert!(try_compact_note_decryption(&domain, &foreign_ivk, &action).is_none());
+            }
+        }
+    }
+}

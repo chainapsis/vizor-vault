@@ -86,7 +86,6 @@ impl ComputedVotingPrefix {
     pub(crate) fn digest(&self) -> [u8; 32] {
         self.digest
     }
-    #[cfg(feature = "native-vault")]
     pub(crate) fn canonical_cbor(&self) -> &[u8] {
         &self.canonical
     }

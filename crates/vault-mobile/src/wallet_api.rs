@@ -3,7 +3,7 @@
 
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use vault_core::multi_wallet::{
+use vault_store::multi_wallet::{
     AttemptBudget, AttemptKind, AttemptReservation, Clock, CommittedDocument, MultiWalletError,
     Passcode, PasscodeChange, PendingWrite, PreparedAddition, RootRecord, SelectedWallet,
     SetupOrigin, UnlockedWallet, VaultDocument, WalletPlaintext, WalletStart,
@@ -371,7 +371,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         // every retry would restart the maximum wait forever, even without a reboot.
         return Ok(response(
             DELAYED,
-            vault_core::multi_wallet::FAILURE_DECAY_MS,
+            vault_store::multi_wallet::FAILURE_DECAY_MS,
             EMPTY_TOKEN,
             &budget.seal(&root)?,
             &[],
@@ -1053,9 +1053,10 @@ fn finish_addition(
         }
         let root = RootRecord::from_protected_record(f[0])?;
         let mut document = VaultDocument::open(&root, f[1])?;
-        let material = vault_core::native_vault::VerifiedVaultCustody::from_protected_payload(f[4])
-            .map_err(|_| MultiWalletError::InvalidDocument)?
-            .derive_network_material(NetworkId::Mainnet);
+        let material =
+            vault_store::native_vault::VerifiedVaultCustody::from_protected_payload(f[4])
+                .map_err(|_| MultiWalletError::InvalidDocument)?
+                .derive_network_material(NetworkId::Mainnet);
         let (name, avatar) = random_vault_presentation()?;
         let mut plaintext = WalletPlaintext::from_material(material, &name, avatar)?;
         if !f[7].is_empty() {
@@ -1344,7 +1345,7 @@ fn execute(command: u32, f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         7 => {
             let hint = VaultDocument::startup_hint(f[1])?;
             let occupied =
-                u8::from(hint.screen() == vault_core::multi_wallet::StartupScreen::Passcode);
+                u8::from(hint.screen() == vault_store::multi_wallet::StartupScreen::Passcode);
             Ok(response(OK, 0, EMPTY_TOKEN, &[], &[], &[occupied]))
         }
         16 => {
@@ -1574,7 +1575,7 @@ mod tests {
     fn material() -> Zeroizing<[u8; 80]> {
         let mut words = [0; 24];
         words[23] = 102;
-        vault_core::native_vault::VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
+        vault_store::native_vault::VaultDraft::restore_for_network(&words, NetworkId::Mainnet)
             .unwrap()
             .complete_restore()
             .unwrap()
@@ -2832,7 +2833,7 @@ mod tests {
             assert_eq!(delayed.token, EMPTY_TOKEN);
             // The adapter persists this returned checkpoint before showing the delay.
             let mut later = clock();
-            later[16..].copy_from_slice(&vault_core::multi_wallet::FAILURE_DECAY_MS.to_be_bytes());
+            later[16..].copy_from_slice(&vault_store::multi_wallet::FAILURE_DECAY_MS.to_be_bytes());
             let admitted = call(
                 2,
                 [
@@ -2916,7 +2917,7 @@ mod tests {
         assert_eq!(waiting.code, DELAYED);
         assert_eq!(waiting.counter.len(), 128);
         let mut later = clock();
-        later[16..].copy_from_slice(&vault_core::multi_wallet::FAILURE_DECAY_MS.to_be_bytes());
+        later[16..].copy_from_slice(&vault_store::multi_wallet::FAILURE_DECAY_MS.to_be_bytes());
         let reserved = call(
             2,
             [&root, &doc, &waiting.counter, &[], &[], &later, &[], &[1]],
@@ -4610,7 +4611,7 @@ mod tests {
             ],
         );
         assert_eq!(probe.code, DELAYED);
-        assert_eq!(probe.wait, vault_core::multi_wallet::FAILURE_DECAY_MS);
+        assert_eq!(probe.wait, vault_store::multi_wallet::FAILURE_DECAY_MS);
         call(6, [&[]; 8]);
     }
 

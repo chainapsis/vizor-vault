@@ -6,11 +6,9 @@
 use crate::native_producer_corpus::{self, NativeCorpusCase};
 use anyhow::Result;
 use std::path::Path;
-use vault_core::{
-    native_vault::{VaultDraft, VaultMaterial},
-    spend::ValidatedSpend,
-};
+use vault_core::spend::ValidatedSpend;
 use vault_protocol::NetworkId;
+use vault_store::{native_vault::VaultDraft, native_vault::VaultMaterial};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeProducerProfile {

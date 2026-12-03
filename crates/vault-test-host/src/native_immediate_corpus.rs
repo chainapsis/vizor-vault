@@ -20,10 +20,11 @@ use pczt::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use vault_core::{
-    native_vault::VaultDraft,
-    spend::{InputAuthorization, OutputRole, ReviewPool, SpendPolicy, SpendReview},
+    spend::InputAuthorization, spend::OutputRole, spend::ReviewPool, spend::SpendPolicy,
+    spend::SpendReview,
 };
 use vault_protocol::{ActionSignature, Message, NetworkId, PoolId, ReviewHash, SigningRequest};
+use vault_store::native_vault::VaultDraft;
 
 use crate::fixture::txid_from_io_finalized_pczt;
 
@@ -390,7 +391,7 @@ fn validate_case_bytes(
     })
 }
 
-fn public_vault(network: NetworkId) -> Result<vault_core::native_vault::VaultMaterial> {
+fn public_vault(network: NetworkId) -> Result<vault_store::native_vault::VaultMaterial> {
     let mut words = [0_u16; 24];
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, network)

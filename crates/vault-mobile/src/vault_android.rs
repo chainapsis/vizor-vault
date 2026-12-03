@@ -13,7 +13,7 @@ use std::{
     os::fd::{AsRawFd, FromRawFd},
     os::unix::fs::MetadataExt,
 };
-use vault_core::native_vault::PAYLOAD_BYTES;
+use vault_store::native_vault::PAYLOAD_BYTES;
 
 static REMOVAL_FILES: crate::vault_files::VaultFileOwners =
     crate::vault_files::VaultFileOwners::new();
@@ -366,7 +366,7 @@ fn direct_passphrase<'local>(
     length: jint,
 ) -> Result<&'local [u8], VaultNativeStatus> {
     let length = usize::try_from(length).map_err(|_| VaultNativeStatus::InvalidInput)?;
-    if length > vault_core::passphrase::MAX_RAW_PASSPHRASE_BYTES {
+    if length > vault_store::passphrase::MAX_RAW_PASSPHRASE_BYTES {
         return Err(VaultNativeStatus::ResourceLimit);
     }
     let capacity = env

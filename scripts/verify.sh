@@ -45,6 +45,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 -I -B scripts/generate-vault-icons.py --check
   python3 -I -B scripts/generate-setup-progress.py --check
   python3 scripts/test-check-clean-source.py
+  python3 scripts/test-crate-boundaries.py
   python3 scripts/test-verify-ios-native-vault.py
   python3 scripts/test-mobile-abi-harness.py
   python3 scripts/test-verify-signing-ui-gate.py
@@ -62,7 +63,8 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   python3 scripts/test_generate_wallet_start_table.py
   cargo fmt --all -- --check
   cargo test --locked -p vault-mobile
-  cargo test --locked -p vault-core --features native-vault
+  cargo test --locked -p vault-core
+  cargo test --locked -p vault-store --features test-authorization
   cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   cargo build --locked -p vault-mobile --target-dir "$task_root/target"
   mkdir -p "$task_root/artifacts"

@@ -6,13 +6,10 @@
 use super::*;
 use std::sync::{Arc, Weak};
 use vault_core::{
-    native_operation::{
-        CompletedSigningRoundResponse, ComputedSigningPrefix, NativeSigningRoundLimits,
-        NativeSigningRoundOperation, PreparedSigningRound, SigningRoundPoolReview,
-        SigningRoundReviewBinding, SigningRoundVerifiedIntermediate,
-    },
-    native_vault::VaultProcessViewingIdentity,
-    spend::SpendPolicy,
+    signing_round_verification::SigningRoundLimits,
+    signing_round_verification::SigningRoundPoolReview,
+    signing_round_verification::SigningRoundReviewBinding,
+    signing_round_verification::SigningRoundVerifiedIntermediate, spend::SpendPolicy,
 };
 use vault_protocol::{
     AccountCommitment, NetworkId,
@@ -21,6 +18,11 @@ use vault_protocol::{
         AcceptedPrefixDigest, SigningRoundDigest, SigningRoundRequest,
         SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
     },
+};
+use vault_store::{
+    native_operation::CompletedSigningRoundResponse, native_operation::ComputedSigningPrefix,
+    native_operation::NativeSigningRoundOperation, native_operation::PreparedSigningRound,
+    native_vault::VaultProcessViewingIdentity,
 };
 use zeroize::Zeroizing;
 
@@ -797,7 +799,7 @@ struct RoundIntakeContext {
     identity: Arc<VaultProcessViewingIdentity>,
     lineage: ActiveLineage,
     policy: crate::branch_admission::RoundAdmission,
-    limits: NativeSigningRoundLimits,
+    limits: SigningRoundLimits,
     progress: RoundScanProgress,
 }
 
@@ -1463,8 +1465,10 @@ fn expire_round_if_needed() -> Result<bool, VaultNativeStatus> {
     Ok(true)
 }
 
-fn map_prepare(error: vault_core::native_operation::SigningRoundPrepareError) -> VaultNativeStatus {
-    use vault_core::native_operation::SigningRoundPrepareError;
+fn map_prepare(
+    error: vault_core::signing_round_verification::SigningRoundPrepareError,
+) -> VaultNativeStatus {
+    use vault_core::signing_round_verification::SigningRoundPrepareError;
     match error {
         SigningRoundPrepareError::Binding => VaultNativeStatus::BindingMismatch,
         SigningRoundPrepareError::NotRoundZero => VaultNativeStatus::RoundContinuationUnavailable,
@@ -1484,9 +1488,9 @@ fn map_prepare(error: vault_core::native_operation::SigningRoundPrepareError) ->
 }
 
 fn map_projection(
-    error: vault_core::native_operation::SigningRoundProjectionError,
+    error: vault_core::signing_round_verification::SigningRoundProjectionError,
 ) -> VaultNativeStatus {
-    use vault_core::native_operation::SigningRoundProjectionError;
+    use vault_core::signing_round_verification::SigningRoundProjectionError;
     match error {
         SigningRoundProjectionError::ResourceLimit => VaultNativeStatus::ResourceLimit,
         SigningRoundProjectionError::Protocol => VaultNativeStatus::ResponseLimit,
@@ -1523,8 +1527,8 @@ fn projected_response_geometry(canonical_bytes: usize, fragment_count: usize) ->
     (canonical_bytes, fragment_count)
 }
 
-fn map_finish(error: vault_core::native_operation::SigningRoundFinishError) -> VaultNativeStatus {
-    use vault_core::native_operation::SigningRoundFinishError;
+fn map_finish(error: vault_store::native_operation::SigningRoundFinishError) -> VaultNativeStatus {
+    use vault_store::native_operation::SigningRoundFinishError;
     match error {
         SigningRoundFinishError::ResourceLimit => VaultNativeStatus::ResourceLimit,
         SigningRoundFinishError::LeaseMismatch => VaultNativeStatus::InvalidLease,

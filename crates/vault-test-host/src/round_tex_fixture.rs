@@ -98,7 +98,7 @@ fn account_contexts_for_seed(
     network: NetworkId,
     seed: &[u8],
 ) -> Result<(AccountContext, TransparentAccountContext)> {
-    let account = AccountContext::from_synthetic_seed(network, seed)
+    let account = vault_store::synthetic_account::account_context(network, seed)
         .map_err(|error| anyhow::anyhow!("derive owned ordinary account: {error}"))?;
     let params = match network {
         NetworkId::Mainnet => Network::MainNetwork,

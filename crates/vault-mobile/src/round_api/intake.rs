@@ -381,7 +381,7 @@ impl Drop for IntakeReceiveWorker {
 /// Reserves the single native round owner for closed-codec camera intake.
 pub fn scan_begin(
     policy: SpendPolicy,
-    limits: NativeSigningRoundLimits,
+    limits: SigningRoundLimits,
 ) -> Result<RoundScanBegin, VaultNativeStatus> {
     scan_begin_admission(
         crate::branch_admission::RoundAdmission::Exact(policy),
@@ -391,7 +391,7 @@ pub fn scan_begin(
 
 pub(crate) fn scan_begin_supported(
     network: vault_core::NetworkId,
-    limits: NativeSigningRoundLimits,
+    limits: SigningRoundLimits,
 ) -> Result<RoundScanBegin, VaultNativeStatus> {
     scan_begin_admission(
         crate::branch_admission::RoundAdmission::Supported(network),
@@ -401,7 +401,7 @@ pub(crate) fn scan_begin_supported(
 
 fn scan_begin_admission(
     policy: crate::branch_admission::RoundAdmission,
-    limits: NativeSigningRoundLimits,
+    limits: SigningRoundLimits,
 ) -> Result<RoundScanBegin, VaultNativeStatus> {
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
@@ -576,7 +576,7 @@ pub(crate) fn adopt_unified_supported_locked(
     viewing: &mut viewing_api::ViewingOwner,
     session: &mut SessionOwner,
     neutral: VaultNativeToken,
-    limits: NativeSigningRoundLimits,
+    limits: SigningRoundLimits,
 ) -> Result<RoundScanBegin, VaultNativeStatus> {
     let now = Instant::now();
     unified_scan_api::validate_transfer_locked(viewing, session, neutral, now)?;

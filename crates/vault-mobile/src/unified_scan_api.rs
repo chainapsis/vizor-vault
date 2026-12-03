@@ -2,9 +2,8 @@
 
 use super::*;
 use std::sync::Arc;
-use vault_core::{
-    NetworkId, address_check::MAX_SCANNED_ADDRESS_BYTES, native_vault::VaultProcessViewingIdentity,
-};
+use vault_core::{NetworkId, address_check::MAX_SCANNED_ADDRESS_BYTES};
+use vault_store::native_vault::VaultProcessViewingIdentity;
 
 #[derive(Clone)]
 pub(super) struct UnifiedSelection {
@@ -233,7 +232,7 @@ pub unsafe extern "C" fn vault_unified_scan_adopt_address(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_core::native_vault::{PAYLOAD_BYTES, VaultDraft, WORD_COUNT};
+    use vault_store::native_vault::{PAYLOAD_BYTES, VaultDraft, WORD_COUNT};
 
     fn install_viewing() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);
