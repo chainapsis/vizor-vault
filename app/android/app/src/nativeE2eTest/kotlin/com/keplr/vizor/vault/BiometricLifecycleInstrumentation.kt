@@ -106,7 +106,7 @@ class BiometricLifecycleInstrumentation : Instrumentation() {
                 operation.set(AndroidVaultBiometrics.beginEnrollment(
                     activity,
                     WalletCredentialMethod.PIN,
-                    completed,
+                    completed = completed,
                 ))
             }
         }
