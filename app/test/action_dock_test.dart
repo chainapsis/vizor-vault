@@ -126,6 +126,14 @@ void main() {
           await app.inspectProtection();
           await tester.pumpAndSettle();
         }
+        final usesFoundationDock =
+            setup ||
+            const {
+              'account',
+              'removal',
+              'address',
+              'storage',
+            }.contains(scenario);
         final primary = scenario == 'account'
             ? vaultControl(VaultSemanticIds.accountExportApprove)
             : const {'phrase', 'removal'}.contains(scenario)
@@ -134,6 +142,8 @@ void main() {
             ? vaultControl(VaultSemanticIds.actionPageClose)
             : scenario == 'request'
             ? vaultControl(VaultSemanticIds.requestCancel)
+            : scenario == 'storage'
+            ? vaultControl(VaultSemanticIds.settingsRecheck)
             : setup
             ? vaultControl(
                 scenario == 'preparation'
@@ -151,7 +161,7 @@ void main() {
           await tester.pump();
         }
         expect(primary.hitTestable(), findsOneWidget);
-        final dock = setup || const {'account', 'removal'}.contains(scenario)
+        final dock = usesFoundationDock
             ? find.byType(foundation.Dock)
             : find.byType(VaultActionDock);
         expect(
@@ -170,11 +180,7 @@ void main() {
           greaterThanOrEqualTo(
             scenario == 'request'
                 ? 44
-                : const {
-                    'account',
-                    'preparation',
-                    'protection',
-                  }.contains(scenario)
+                : usesFoundationDock && scenario != 'removal'
                 ? 50
                 : 56,
           ),
@@ -190,12 +196,15 @@ void main() {
             viewport.size.height - before.bottom,
             greaterThanOrEqualTo(24),
           );
-          final cancel = find.byKey(const ValueKey('review-cancel-request'));
-          final cancelRect = cancel.evaluate().isEmpty
+          final lowerAction = scenario == 'storage'
+              ? vaultControl(VaultSemanticIds.recoverySteps)
+              : find.byKey(const ValueKey('review-cancel-request'));
+          final lowerActionRect = lowerAction.evaluate().isEmpty
               ? null
-              : tester.getRect(cancel);
-          final lowest = cancelRect != null && cancelRect.bottom > before.bottom
-              ? cancelRect
+              : tester.getRect(lowerAction);
+          final lowest =
+              lowerActionRect != null && lowerActionRect.bottom > before.bottom
+              ? lowerActionRect
               : before;
           if (lowest != before) {
             expect(lowest.top, greaterThanOrEqualTo(before.bottom));
@@ -218,10 +227,10 @@ void main() {
           );
           expect(before.right, lessThanOrEqualTo(viewport.size.width));
         } else {
-          await tester.drag(
-            find.byType(Scrollable).first,
-            const Offset(0, -240),
-          );
+          final scrollable = find.byType(Scrollable);
+          if (scrollable.evaluate().isNotEmpty) {
+            await tester.drag(scrollable.first, const Offset(0, -240));
+          }
         }
         if (scenario == 'request') {
           await tester.pump(const Duration(milliseconds: 400));

@@ -13,6 +13,7 @@ import '../../../core/design/widgets/pool_badge.dart';
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/widgets/balanced_title.dart';
 import '../../../core/copy/controller_copy.dart';
+import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
@@ -21,14 +22,13 @@ import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/review_parts.dart'
     show AddressBlock, DetailRow;
 import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
-import '../../signing/review/current_review_parts.dart'
-    show CurrentAddressBlock;
 
 class AddressScreen extends StatelessWidget {
   const AddressScreen({
@@ -61,218 +61,257 @@ class AddressScreen extends StatelessWidget {
         child: Semantics(
           identifier: VaultSemanticIds.screenAddressScan,
           container: true,
-          child: Scaffold(
-            appBar: vaultAppBar(
-              context,
-              leadingWidth: currentPresentation ? 68 : 58,
-              leadingPadding: currentPresentation
-                  ? const EdgeInsets.symmetric(horizontal: 10)
-                  : const EdgeInsets.only(left: 10),
-              title: result == null
-                  ? const Text(ScreenCopy.checkReceiveAddress)
-                  : const SizedBox.shrink(),
-              leading: result == null
-                  ? null
-                  : VaultCloseButton(
-                      label: ScreenCopy.closeAddressCheck,
-                      identifier: VaultSemanticIds.actionClose,
-                      onPressed: controller.presentationPending ? null : onExit,
-                      padding: EdgeInsets.zero,
-                    ),
-              trailing: result != null
-                  ? null
-                  : VaultCloseButton(
-                      label: verifying
-                          ? ScreenCopy.cancel
-                          : ScreenCopy.closeAddressCheck,
-                      identifier: verifying
-                          ? VaultSemanticIds.actionCancel
-                          : VaultSemanticIds.actionClose,
-                      padding: EdgeInsets.only(
-                        right: currentPresentation ? 16 : 10,
-                      ),
-                      onPressed: onExit,
-                    ),
-            ),
-            body: AbsorbPointer(
-              absorbing: controller.presentationPending,
-              child: SafeArea(
-                child: VaultPage(
-                  maxWidth: currentPresentation
-                      ? VaultSizing.contentWidth
-                      : double.infinity,
-                  horizontalInset: currentPresentation ? 16 : null,
-                  verticalInset: result != null
-                      ? currentPresentation
-                            ? 20
-                            : 32
-                      : unavailable
-                      ? 0
-                      : VaultSpacing.lg,
-                  child: LayoutBuilder(
-                    builder: (context, bounds) => ScrollAffordance(
-                      fadeEnabled: result != null || unavailable,
-                      builder: (scroll) => SingleChildScrollView(
-                        controller: scroll,
-                        padding: unavailable
-                            ? const EdgeInsets.only(
-                                top: 20,
-                                bottom: VaultSpacing.lg,
-                              )
-                            : EdgeInsets.zero,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: unavailable
-                                ? math.max(
-                                    0.0,
-                                    bounds.maxHeight - 20 - VaultSpacing.lg,
-                                  )
-                                : bounds.maxHeight,
+          child: (result != null && currentPresentation) || unavailable
+              ? AbsorbPointer(
+                  absorbing: controller.presentationPending,
+                  child: _AddressOutcome(
+                    result: result,
+                    account: walletName,
+                    message: controller.message,
+                    presentationPending: controller.presentationPending,
+                    onExit: onExit,
+                  ),
+                )
+              : Scaffold(
+                  appBar: vaultAppBar(
+                    context,
+                    leadingWidth: currentPresentation ? 68 : 58,
+                    leadingPadding: currentPresentation
+                        ? const EdgeInsets.symmetric(horizontal: 10)
+                        : const EdgeInsets.only(left: 10),
+                    title: result == null
+                        ? const Text(ScreenCopy.checkReceiveAddress)
+                        : const SizedBox.shrink(),
+                    trailing: result != null
+                        ? null
+                        : VaultCloseButton(
+                            label: verifying
+                                ? ScreenCopy.cancel
+                                : ScreenCopy.closeAddressCheck,
+                            identifier: verifying
+                                ? VaultSemanticIds.actionCancel
+                                : VaultSemanticIds.actionClose,
+                            padding: EdgeInsets.only(
+                              right: currentPresentation ? 16 : 10,
+                            ),
+                            onPressed: onExit,
                           ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.start,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (result == null) ...[
-                                Center(
-                                  child: _AddressScopeLine(
-                                    account: walletName,
-                                    network:
-                                        signerNetworkState.signerNetworkLabel,
-                                  ),
+                  ),
+                  body: AbsorbPointer(
+                    absorbing: controller.presentationPending,
+                    child: SafeArea(
+                      child: VaultPage(
+                        maxWidth: currentPresentation
+                            ? VaultSizing.contentWidth
+                            : double.infinity,
+                        horizontalInset: currentPresentation ? 16 : null,
+                        verticalInset: result != null ? 32 : VaultSpacing.lg,
+                        child: LayoutBuilder(
+                          builder: (context, bounds) => ScrollAffordance(
+                            fadeEnabled: result != null,
+                            builder: (scroll) => SingleChildScrollView(
+                              controller: scroll,
+                              padding: EdgeInsets.zero,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: bounds.maxHeight,
                                 ),
-                                const SizedBox(height: 20),
-                              ],
-                              if (result != null) ...[
-                                _AddressVerdictHeading(
-                                  result: result,
-                                  account: walletName,
-                                ),
-                                if (_componentLines(result) case final lines
-                                    when lines.isNotEmpty) ...[
-                                  const SizedBox(height: 12),
-                                  for (final line in lines)
-                                    Padding(
-                                      padding: const EdgeInsets.only(bottom: 4),
-                                      child: Text(line),
-                                    ),
-                                ],
-                                SizedBox(height: currentPresentation ? 20 : 28),
-                                _AddressWell(
-                                  address: result.address,
-                                  kind: _addressKindLabel(result),
-                                  currentPresentation: currentPresentation,
-                                  shielded: switch (result.kind) {
-                                    AddressKind.ua
-                                        when result.receiverMask & ~0x05 == 0 =>
-                                      true,
-                                    AddressKind.sapling => true,
-                                    AddressKind.p2pkh ||
-                                    AddressKind.p2sh ||
-                                    AddressKind.tex => false,
-                                    _ => null,
-                                  },
-                                  wallet:
-                                      result.verdict ==
-                                          AddressVerdict.ownedReceive
-                                      ? walletName
-                                      : null,
-                                ),
-                                const SizedBox(height: 12),
-                                VaultSurface(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: VaultSpacing.md,
-                                  ),
-                                  child: VaultDetailsRow(
-                                    label: ScreenCopy.addressCheckConfirms,
-                                    child: Text(_details(result)),
-                                  ),
-                                ),
-                              ] else if (verifying) ...[
-                                _AddressCheckingCard(
-                                  height: math.min(420.0, bounds.maxWidth),
-                                ),
-                              ] else ...[
-                                VaultStatusBlock(
-                                  icon: VaultGlyph.shield,
-                                  title: ScreenCopy.addressCheckUnavailable,
-                                  body: controller.message == null
-                                      ? ScreenCopy.scanAddressAgain
-                                      : controllerMessageText(
-                                          controller.message!,
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.start,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (result == null) ...[
+                                      Center(
+                                        child: _AddressScopeLine(
+                                          account: walletName,
+                                          network: signerNetworkState
+                                              .signerNetworkLabel,
                                         ),
-                                  liveRegion: controller.message != null,
+                                      ),
+                                      const SizedBox(height: 20),
+                                    ],
+                                    if (result != null) ...[
+                                      _AddressVerdictHeading(
+                                        result: result,
+                                        account: walletName,
+                                      ),
+                                      const SizedBox(height: 28),
+                                      _AddressWell(
+                                        address: result.address,
+                                        kind: _addressKindLabel(result),
+                                        shielded: switch (result.kind) {
+                                          AddressKind.ua
+                                              when result.receiverMask &
+                                                      ~0x05 ==
+                                                  0 =>
+                                            true,
+                                          AddressKind.sapling => true,
+                                          AddressKind.p2pkh ||
+                                          AddressKind.p2sh ||
+                                          AddressKind.tex => false,
+                                          _ => null,
+                                        },
+                                        wallet:
+                                            result.verdict ==
+                                                AddressVerdict.ownedReceive
+                                            ? walletName
+                                            : null,
+                                      ),
+                                      const SizedBox(height: 12),
+                                      VaultSurface(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: VaultSpacing.md,
+                                        ),
+                                        child: VaultDetailsRow(
+                                          label:
+                                              ScreenCopy.addressCheckConfirms,
+                                          child: Text(_details(result)),
+                                        ),
+                                      ),
+                                    ] else ...[
+                                      _AddressCheckingCard(
+                                        height: math.min(
+                                          420.0,
+                                          bounds.maxWidth,
+                                        ),
+                                      ),
+                                    ],
+                                    if (controller.message != null) ...[
+                                      const SizedBox(height: 16),
+                                      Semantics(
+                                        liveRegion: true,
+                                        child: Text(
+                                          controllerMessageText(
+                                            controller.message!,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
-                              ],
-                              if (!unavailable &&
-                                  controller.message != null) ...[
-                                const SizedBox(height: 16),
-                                Semantics(
-                                  liveRegion: true,
-                                  child: Text(
-                                    controllerMessageText(controller.message!),
-                                  ),
-                                ),
-                              ],
-                            ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
-            ),
-            bottomNavigationBar: currentPresentation
-                ? VaultActionDock(
-                    key: ValueKey(
-                      result != null
-                          ? 'address-result-decision-dock'
-                          : 'address-check-action-dock',
-                    ),
-                    child: result != null
-                        ? VaultButton(
-                            label: ScreenCopy.done,
-                            onPressed: controller.presentationPending
-                                ? null
-                                : onExit,
-                            semanticsIdentifier:
-                                VaultSemanticIds.responseHideHome,
-                          )
-                        : verifying
-                        ? const SizedBox(height: VaultSizing.primaryAction)
-                        : controller.busy
-                        ? VaultButton(
-                            label: ScreenCopy.cancel,
-                            kind: VaultButtonKind.secondary,
-                            onPressed: onExit,
-                            semanticsIdentifier: VaultSemanticIds.actionCancel,
-                          )
-                        : VaultButton(
-                            label: ScreenCopy.close,
-                            onPressed: onExit,
-                            semanticsIdentifier:
-                                VaultSemanticIds.actionPageClose,
+                  bottomNavigationBar: result == null
+                      ? VaultActionDock(
+                          key: const ValueKey('address-check-action-dock'),
+                          child: const SizedBox(
+                            height: VaultSizing.primaryAction,
                           ),
-                  )
-                : Dock(
-                    key: const ValueKey('address-result-decision-dock'),
-                    children: [
-                      foundation.VaultButton(
-                        label: ScreenCopy.done,
-                        onPressed: controller.presentationPending
-                            ? null
-                            : onExit,
-                        identifier: VaultSemanticIds.responseHideHome,
-                      ),
-                    ],
-                  ),
-          ),
+                        )
+                      : Dock(
+                          key: const ValueKey('address-result-decision-dock'),
+                          children: [
+                            foundation.VaultButton(
+                              label: ScreenCopy.done,
+                              onPressed: controller.presentationPending
+                                  ? null
+                                  : onExit,
+                              identifier: VaultSemanticIds.responseHideHome,
+                            ),
+                          ],
+                        ),
+                ),
         ),
       );
     },
   );
 }
+
+class _AddressOutcome extends StatelessWidget {
+  const _AddressOutcome({
+    required this.result,
+    required this.account,
+    required this.message,
+    required this.presentationPending,
+    required this.onExit,
+  });
+
+  final AddressVerification? result;
+  final String account;
+  final ControllerMessage? message;
+  final bool presentationPending;
+  final Future<void> Function() onExit;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = result;
+    return Semantics(
+      liveRegion: value != null || message != null,
+      child: ResultScaffold(
+        showBack: false,
+        handlesSystemBack: false,
+        hero: ResultBadge(
+          tone: value == null ? ResultTone.warn : _addressTone(value),
+        ),
+        title: value == null
+            ? ScreenCopy.addressCheckUnavailable
+            : _verdictTitle(value, account),
+        detail: value == null
+            ? message == null
+                  ? ScreenCopy.scanAddressAgain
+                  : controllerMessageText(message!)
+            : _verdictBody(value, account) ?? '',
+        supplement: value == null
+            ? null
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final line in _componentLines(value))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(line, style: context.type.callout),
+                    ),
+                  _AddressWell(
+                    address: value.address,
+                    kind: _addressKindLabel(value),
+                  ),
+                  const SizedBox(height: 12),
+                  VaultListRow(
+                    label: ScreenCopy.addressCheckConfirms,
+                    onTap: () => showVaultDetailsSheet<void>(
+                      context,
+                      title: ScreenCopy.addressCheckConfirms,
+                      child: Text(_details(value)),
+                    ),
+                  ),
+                  if (message != null) ...[
+                    const SizedBox(height: 16),
+                    Text(controllerMessageText(message!)),
+                  ],
+                ],
+              ),
+        actions: [
+          foundation.VaultButton(
+            key: ValueKey(
+              value == null
+                  ? 'address-check-action-dock'
+                  : 'address-result-decision-dock',
+            ),
+            label: value == null ? ScreenCopy.close : ScreenCopy.done,
+            identifier: value == null
+                ? VaultSemanticIds.actionPageClose
+                : VaultSemanticIds.responseHideHome,
+            onPressed: presentationPending ? null : onExit,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+ResultTone _addressTone(AddressVerification result) => switch (result.verdict) {
+  AddressVerdict.ownedReceive => ResultTone.ok,
+  AddressVerdict.ownedChange || AddressVerdict.ownedMixed => ResultTone.neutral,
+  AddressVerdict.foreign when !_shieldedOwnershipUnconfirmed(result) =>
+    ResultTone.danger,
+  _ => ResultTone.warn,
+};
 
 class _AddressScopeLine extends StatelessWidget {
   const _AddressScopeLine({required this.account, required this.network});
@@ -366,14 +405,7 @@ class _AddressVerdictHeading extends StatelessWidget {
         !designed &&
         MediaQuery.sizeOf(context).width <= 360 &&
         MediaQuery.textScalerOf(context).scale(1) > 1.5;
-    final tone = switch (result.verdict) {
-      AddressVerdict.ownedReceive => ResultTone.ok,
-      AddressVerdict.ownedChange ||
-      AddressVerdict.ownedMixed => ResultTone.neutral,
-      AddressVerdict.foreign when !_shieldedOwnershipUnconfirmed(result) =>
-        ResultTone.danger,
-      _ => ResultTone.warn,
-    };
+    final tone = _addressTone(result);
     final body = _verdictBody(result, account);
     return Semantics(
       container: true,
@@ -555,19 +587,15 @@ class _AddressWell extends StatelessWidget {
     required this.kind,
     this.wallet,
     this.shielded,
-    this.currentPresentation = false,
   });
   final String address;
   final String kind;
   final String? wallet;
   final bool? shielded;
-  final bool currentPresentation;
 
   @override
   Widget build(BuildContext context) {
-    final Widget text = currentPresentation
-        ? CurrentAddressBlock(address)
-        : AddressBlock(address);
+    final text = AddressBlock(address);
     if (wallet case final owner?) {
       return GroupCard(
         key: const ValueKey('address-verified-facts'),

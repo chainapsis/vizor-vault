@@ -477,13 +477,8 @@ void main() {
       );
       expect(app.storageProblem.description, isNot(contains('IOS-')));
       expect(find.textContaining('IOS-A04'), findsNothing);
-      await tester.scrollUntilVisible(
+      await tester.ensureVisible(
         vaultControl(VaultSemanticIds.reviewSupportDetails),
-        180,
-      );
-      await Scrollable.ensureVisible(
-        tester.element(vaultControl(VaultSemanticIds.reviewSupportDetails)),
-        alignment: 0.5,
       );
       await tester.pumpAndSettle();
       await captureDesignSurface(
