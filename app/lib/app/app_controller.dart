@@ -1586,10 +1586,13 @@ class AppController extends ChangeNotifier {
 
   Future<void> changeVaultCredential() => _configureWalletSecurity();
 
-  Future<void> configureVaultBiometrics() =>
-      _configureWalletSecurity(biometrics: true);
+  Future<void> configureVaultBiometrics({String? biometricName}) =>
+      _configureWalletSecurity(biometrics: true, biometricName: biometricName);
 
-  Future<void> _configureWalletSecurity({bool biometrics = false}) async {
+  Future<void> _configureWalletSecurity({
+    bool biometrics = false,
+    String? biometricName,
+  }) async {
     if (!canManageWalletSecurity) return;
     final lease = _beginOperation(
       biometrics
@@ -1635,7 +1638,7 @@ class AppController extends ChangeNotifier {
         }
       } else if (isCurrent() && !info.cancelled) {
         walletSecurityMessage = biometrics
-            ? AppMessage.vaultBiometricsChangeFailed
+            ? biometricChangeFailedAppMessage(biometricName)
             : AppMessage.vaultCredentialChangeFailed;
       }
     } finally {

@@ -16,6 +16,7 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -72,6 +73,7 @@ Future<(Future<void>, VoidCallback)> retiredChildCleanup(
 
 class RetirementRig {
   RetirementRig({
+    QrAutoCloseClient? qrAutoCloseService,
     CustodyObservationNative? native,
     ConnectionStateController? connections,
     Future<void> Function()? waitForHiddenFrame,
@@ -85,6 +87,7 @@ class RetirementRig {
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
       vaultService: vault,
+      qrAutoCloseService: qrAutoCloseService,
       waitForHiddenFrame: waitForHiddenFrame,
       recoveryService: recovery,
       phraseService: phrase,

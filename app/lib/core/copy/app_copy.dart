@@ -52,7 +52,10 @@ abstract final class AppCopy {
     AppMessage.vaultCredentialChangeFailed =>
       'Couldn’t change the vault PIN or password. Try again.',
     AppMessage.vaultBiometricsChangeFailed =>
-      'Couldn’t change biometric protection. Try again.',
+      "Couldn't change biometrics. Try again.",
+    AppMessage.vaultFaceIdChangeFailed => "Couldn't change Face ID. Try again.",
+    AppMessage.vaultTouchIdChangeFailed =>
+      "Couldn't change Touch ID. Try again.",
     AppMessage.setupCancelled => 'Vault setup cancelled.',
     AppMessage.setupExpired =>
       'Setup time ran out. Start again in a private space.',

@@ -409,16 +409,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           signal?.wifi == ConnectionSetting.off &&
           signal?.bluetooth == ConnectionSetting.off &&
           signal?.locationServices == ConnectionSetting.off;
-      final currentLayout =
-          controller.qrAutoClose.busy ||
-          !controller.qrAutoClose.available ||
-          controller.qrAutoClose.message != null ||
-          controller.oneTimeAddressVerification.busy ||
-          !controller.oneTimeAddressVerification.available ||
-          controller.oneTimeAddressVerification.message != null;
       const gap = SizedBox(height: 28);
       return _SettingsLayout(
-        current: currentLayout,
+        current: false,
         child: Semantics(
           identifier: VaultSemanticIds.screenSettings,
           container: true,
@@ -485,9 +478,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _PreferenceNotice(text: AppCopy.message(message)),
                   _Row(
                     icon: VaultIcons.add,
-                    title: currentLayout
-                        ? 'Add more vaults'
-                        : 'Add another vault',
+                    title: 'Add another vault',
                     value: count == null ? null : '$count of 5',
                     identifier: VaultSemanticIds.settingsAddWallet,
                     onPressed: controller.canManageWallet && count != 5
@@ -497,7 +488,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   _Row(
                     icon: VaultIcons.lock,
-                    title: currentLayout ? 'Lock Vault' : 'Lock Vizor Vault',
+                    title: 'Lock Vizor Vault',
                     identifier: VaultSemanticIds.settingsLockWallet,
                     chevron: false,
                     onPressed: controller.canManageWallet
@@ -678,9 +669,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               gap,
               _Section(
-                footer: currentLayout
-                    ? 'Removes only $walletName. Other wallets stay.'
-                    : 'Removes only $walletName. Other vaults stay.',
+                footer: 'Removes only $walletName. Other vaults stay.',
                 children: [
                   _Row(
                     icon: VaultIcons.delete,
@@ -1110,6 +1099,7 @@ class _BoolRow extends StatelessWidget {
     }
 
     final changed = onChanged;
+    final labelColor = changed == null ? c.inkSecondary : c.ink;
     final flip = changed == null
         ? null
         : (bool next) {
@@ -1176,7 +1166,10 @@ class _BoolRow extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: style.copyWith(fontWeight: FontWeight.w500),
+                      style: style.copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: labelColor,
+                      ),
                     ),
                     if (detail case final subtitle?)
                       Text(
@@ -1208,7 +1201,11 @@ class _BoolRow extends StatelessWidget {
                       ),
                       child: SizedBox(
                         width: 26,
-                        child: Icon(icon, size: 24, color: iconColor ?? c.ink),
+                        child: Icon(
+                          icon,
+                          size: 24,
+                          color: iconColor ?? labelColor,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 14),
@@ -1315,9 +1312,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           : _UnlockSettingsReadState.loading;
       final active = settings != null && controller.canManageWalletSecurity;
       return _SettingsLayout(
-        current:
-            controller.walletSecurityMessage != null ||
-            settings?.biometricAvailable == false,
+        current: false,
         child: StepScaffold(
           title: 'Unlock method',
           onBack: () => Navigator.of(context).pop(),
@@ -1376,7 +1371,12 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                     icon: VaultIcons.shield,
                     title: settings!.biometricName,
                     detail: settings.biometricAvailable == false
-                        ? 'No eligible biometric is enrolled on this device.'
+                        ? ShellCopy.biometricUnavailable(
+                            settings.biometricName,
+                            android:
+                                Theme.of(context).platform ==
+                                TargetPlatform.android,
+                          )
                         : 'An extra check after your PIN or password.',
                     identifier: VaultSemanticIds.settingsBiometrics,
                     value: settings.biometricEnabled,
@@ -1385,7 +1385,11 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                             (settings.biometricAvailable ||
                                 settings.biometricEnabled)
                         ? (_) => unawaited(
-                            _apply(controller.configureVaultBiometrics),
+                            _apply(
+                              () => controller.configureVaultBiometrics(
+                                biometricName: settings.biometricName,
+                              ),
+                            ),
                           )
                         : null,
                   ),

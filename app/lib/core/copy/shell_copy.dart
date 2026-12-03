@@ -6,6 +6,11 @@ import 'controller_messages.dart';
 
 /// Product-shell labels and templates. Preserve spacing and punctuation here.
 abstract final class ShellCopy {
+  static String biometricUnavailable(String name, {required bool android}) =>
+      android
+      ? "Biometrics aren't available on this phone right now."
+      : "$name isn't available for Vizor Vault right now.";
+
   static const changingQRSetting = 'Changing QR setting';
   static const profileImage = 'Profile image';
   static const defaultProfileImage = 'Default';
