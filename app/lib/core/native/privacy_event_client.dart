@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 
 import 'native_client.dart';
+import 'biometric_confirmation.dart';
 
 enum PrivateOperation { account, addressScan, unifiedScan }
 
@@ -83,6 +84,9 @@ class PrivacyRevocation {
 class PlatformPrivacyEventClient implements WalletSelectionEventClient {
   PlatformPrivacyEventClient._() {
     _channel.setMethodCallHandler((call) async {
+      if (call.method == 'vaultBiometricConfirmation') {
+        return _answerBiometricConfirmation(call.arguments);
+      }
       if (call.method == 'cameraPermissionTicketArmed') {
         final args = call.arguments;
         final accepted =
@@ -145,6 +149,66 @@ class PlatformPrivacyEventClient implements WalletSelectionEventClient {
 
   static final instance = PlatformPrivacyEventClient._();
   static const _channel = PlatformCapabilityClient.channel;
+  final _biometricConfirmations = <String, _BiometricConfirmationBinding>{};
+
+  Future<T> withBiometricConfirmation<T>(
+    String id,
+    BiometricConfirmationHandler? handler,
+    Future<T> Function() configure,
+  ) async {
+    if (!isPrivateOperationId(id) || _biometricConfirmations.containsKey(id)) {
+      throw const NativeFailure('vault_busy');
+    }
+    final binding = _BiometricConfirmationBinding(handler);
+    _biometricConfirmations[id] = binding;
+    try {
+      return await configure();
+    } finally {
+      if (identical(_biometricConfirmations[id], binding)) {
+        _biometricConfirmations.remove(id);
+      }
+      binding.request?.invalidate();
+    }
+  }
+
+  Future<Object?> _answerBiometricConfirmation(Object? arguments) async {
+    final request = BiometricConfirmation.parse(arguments);
+    if (request == null) return null;
+    final binding = _biometricConfirmations[request.id];
+    final handler = binding?.handler;
+    if (binding == null || binding.seen || handler == null) {
+      request.dispose();
+      return {'version': 1, 'id': request.id, 'confirmed': false};
+    }
+    binding.seen = true;
+    binding.request = request;
+    Future<bool> present() async {
+      try {
+        return await handler(request);
+      } catch (_) {
+        return false;
+      }
+    }
+
+    final presented = present();
+    try {
+      final accepted = await Future.any([presented, request.cancelled]);
+      return {
+        'version': 1,
+        'id': request.id,
+        'confirmed':
+            accepted &&
+            request.isCurrent &&
+            identical(_biometricConfirmations[request.id], binding),
+      };
+    } finally {
+      request.invalidate();
+      if (identical(binding.request, request)) binding.request = null;
+      // The route detaches its listener before this UI future settles.
+      unawaited(presented.then<void>((_) => request.dispose()));
+    }
+  }
+
   final _events = StreamController<PrivacyRevocation>.broadcast(sync: true);
   final _connectionPathChanges = StreamController<Object?>.broadcast(
     sync: true,
@@ -173,4 +237,11 @@ class PlatformPrivacyEventClient implements WalletSelectionEventClient {
   @override
   Stream<WalletSelectionRetirement> get walletSelectionsRetired =>
       _walletSelectionsRetired.stream;
+}
+
+final class _BiometricConfirmationBinding {
+  _BiometricConfirmationBinding(this.handler);
+  final BiometricConfirmationHandler? handler;
+  BiometricConfirmation? request;
+  bool seen = false;
 }

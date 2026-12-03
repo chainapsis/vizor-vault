@@ -2318,15 +2318,18 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       }
     case "configureVaultBiometrics", "configureVaultSigningSettings":
       let requestedPolicy: IOSSigningAuthorizationPolicy?
+      let confirmationID: String?
       if call.method == "configureVaultSigningSettings" {
+        confirmationID = nil
         guard let parsed = IOSSigningAuthorizationPolicy.request(call.arguments) else {
           result(Self.flutterError(code: "invalid_argument", message: "Invalid signing setting.")); return
         }
         requestedPolicy = parsed
       } else {
-        guard call.arguments == nil else {
-          result(Self.flutterError(code: "invalid_argument", message: "Biometric settings take no arguments.")); return
+        guard let id = IOSAccountReveal.parse(call.arguments) else {
+          result(Self.flutterError(code: "invalid_argument", message: "Invalid biometric confirmation request.")); return
         }
+        confirmationID = id
         requestedPolicy = nil
       }
       guard lifecycleGate.ticketIfActive() != nil,
@@ -2384,6 +2387,20 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           },
           foregroundAdmission: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
           signingPolicyUpdate: policyUpdate,
+          presentConfirmation: { [weak self] enabled, confirm, cancel in
+            guard let self, let id = confirmationID, let channel = self.channel else {
+              cancel(); return
+            }
+            channel.invokeMethod("vaultBiometricConfirmation", arguments: [
+              "version": 1, "id": id, "enable": !enabled,
+              "biometricName": IOSVaultBiometrics.displayName()
+            ]) { reply in
+              DispatchQueue.main.async {
+                if IOSBiometricConfirmationReply.accepted(reply, id: id) { confirm() }
+                else { cancel() }
+              }
+            }
+          },
           authorization: attempt.continuation,
           releaseAuthorization: { [multiWallet = self.multiWallet] in try multiWallet.releasePending($0) })
         self.biometricSettings = operation

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/biometric_confirmation.dart';
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -119,8 +120,21 @@ class MemoryVaultService implements VaultClient {
     return await onReadUnlockSettings?.call() ?? unlockSettings;
   }
 
+  Future<void> Function(BiometricConfirmationHandler?)?
+  onConfigureBiometricsWithConfirmation;
+
   @override
-  Future<void> configureBiometrics() async => onConfigureBiometrics?.call();
+  Future<void> configureBiometrics({
+    BiometricConfirmationHandler? confirm,
+  }) async {
+    final callback = onConfigureBiometricsWithConfirmation;
+    if (callback != null) {
+      await callback(confirm);
+    } else {
+      await onConfigureBiometrics?.call();
+    }
+  }
+
   VaultSigningSettings signingSettings = const VaultSigningSettings(
     usesPassword: false,
     biometricName: 'Biometrics',

@@ -23,6 +23,7 @@ import '../core/native/native_outcome.dart';
 import '../core/native/native_support_diagnostic.dart';
 import '../features/settings/native/one_time_address_verification_client.dart';
 import '../core/native/privacy_event_client.dart';
+import '../core/native/biometric_confirmation.dart';
 import '../features/settings/native/qr_auto_close_client.dart';
 import '../core/qr/qr_lifetime.dart';
 import '../features/recovery/native/phrase_view_client.dart';
@@ -1490,6 +1491,8 @@ class AppController extends ChangeNotifier {
       !unified.busy;
 
   AppMessage? walletSecurityMessage;
+  ({PrivateOperationLease owner, BiometricConfirmation request})?
+  _biometricConfirmation;
   int _walletSecuritySettingsRevision = 0;
 
   int get walletSecuritySettingsRevision => _walletSecuritySettingsRevision;
@@ -1589,12 +1592,19 @@ class AppController extends ChangeNotifier {
 
   Future<void> changeVaultCredential() => _configureWalletSecurity();
 
-  Future<void> configureVaultBiometrics({String? biometricName}) =>
-      _configureWalletSecurity(biometrics: true, biometricName: biometricName);
+  Future<void> configureVaultBiometrics({
+    String? biometricName,
+    BiometricConfirmationHandler? confirm,
+  }) => _configureWalletSecurity(
+    biometrics: true,
+    biometricName: biometricName,
+    confirm: confirm,
+  );
 
   Future<void> _configureWalletSecurity({
     bool biometrics = false,
     String? biometricName,
+    BiometricConfirmationHandler? confirm,
   }) async {
     if (!canManageWalletSecurity) return;
     final lease = _beginOperation(
@@ -1613,7 +1623,21 @@ class AppController extends ChangeNotifier {
     var outcome = PrivateCloseOutcome.released;
     try {
       if (operationId == null) {
-        await _vault.configureBiometrics();
+        await _vault.configureBiometrics(
+          confirm: (request) async {
+            if (!isCurrent() || confirm == null) return false;
+            _biometricConfirmation = (owner: lease, request: request);
+            notifyListeners();
+            try {
+              return await confirm(request);
+            } finally {
+              if (identical(_biometricConfirmation?.request, request)) {
+                _biometricConfirmation = null;
+                if (!_disposed) notifyListeners();
+              }
+            }
+          },
+        );
       } else {
         PasscodeChangeOutcome change;
         try {
@@ -1645,6 +1669,10 @@ class AppController extends ChangeNotifier {
             : AppMessage.vaultCredentialChangeFailed;
       }
     } finally {
+      if (identical(_biometricConfirmation?.owner, lease)) {
+        _biometricConfirmation?.request.invalidate();
+        _biometricConfirmation = null;
+      }
       _settleOperation(lease, outcome);
       if (!_disposed) notifyListeners();
     }
@@ -2991,13 +3019,15 @@ class AppController extends ChangeNotifier {
       // background/lock. A full-screen native controller can hide or pause its
       // Flutter host without surrendering the operation it is presenting.
       _cameraPermissionOwnsPresentation ||
+      (_privateOwner.isKind(PrivateOperationKind.vaultBiometrics) &&
+          (!identical(_biometricConfirmation?.owner, _privateOwner.current) ||
+              _biometricConfirmation?.request.isCurrent != true)) ||
       const {
         PrivateOperationKind.recovery,
         PrivateOperationKind.phrase,
         PrivateOperationKind.passphrase,
         PrivateOperationKind.retirement,
         PrivateOperationKind.passcodeChange,
-        PrivateOperationKind.vaultBiometrics,
         PrivateOperationKind.vaultSigningSettings,
       }.contains(_privateOwner.current?.kind);
 
@@ -3009,6 +3039,7 @@ class AppController extends ChangeNotifier {
 
   void _retireWalletForBackground() {
     if (_disposed || _restartAfterBackground) return;
+    _biometricConfirmation?.request.invalidate();
     _retirementAttempt?.backgrounded = true;
     _retirePrivateContextForBackground();
     if (stage == AppStage.accountReveal) unawaited(closeAccountReveal());
@@ -4403,6 +4434,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _biometricConfirmation?.request.invalidate();
     _pendingRetirementFrame?.acknowledgeFrame(rendered: false);
     _pendingRetirementFrame = null;
     ++_passphraseEpoch;

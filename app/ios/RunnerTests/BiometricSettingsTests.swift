@@ -29,6 +29,7 @@ private final class BiometricSettingsHarness {
   var retireRelease: DispatchSemaphore?
   var retiredIdentities: [IOSWalletCredentialIdentity] = []
   var releasedAuthorizations: [Data] = []
+  var presentConfirmation: ((Bool, @escaping () -> Void, @escaping () -> Void) -> Void)?
   var operation: IOSBiometricSettingsOperation!
 
   init(signingPolicyUpdate: ((@escaping () -> Bool) throws -> Void)? = nil) throws {
@@ -81,6 +82,10 @@ private final class BiometricSettingsHarness {
       selectionIsCurrent: { [weak self] in self?.selectionCurrent == true },
       foregroundAdmission: { [weak self] in self?.foreground == true },
       signingPolicyUpdate: signingPolicyUpdate,
+      presentConfirmation: { [weak self] enabled, confirm, cancel in
+        if let present = self?.presentConfirmation { present(enabled, confirm, cancel) }
+        else { cancel() }
+      },
       authorization: Data(repeating: 0xA5, count: 32),
       releaseAuthorization: { [weak self] authorization in
         self?.releasedAuthorizations.append(authorization)
@@ -96,6 +101,141 @@ private final class BiometricSettingsHarness {
 }
 
 final class BiometricSettingsTests: XCTestCase {
+  func testPublicConfirmationReplyRequiresExactCallerAndBoolean() {
+    let id = String(repeating: "a", count: 64)
+    XCTAssertTrue(IOSBiometricConfirmationReply.accepted([
+      "version": 1, "id": id, "confirmed": true], id: id))
+    let invalid: [Any?] = [
+      nil, [String: Any](),
+      ["version": true, "id": id, "confirmed": true],
+      ["version": 1.0, "id": id, "confirmed": true],
+      ["version": 2, "id": id, "confirmed": true],
+      ["version": 1, "id": String(repeating: "b", count: 64), "confirmed": true],
+      ["version": 1, "id": id, "confirmed": 1],
+      ["version": 1, "id": id, "confirmed": "true"],
+      ["version": 1, "id": id, "confirmed": false],
+      ["version": 1, "id": id, "confirmed": true, "enable": true],
+    ]
+    for reply in invalid {
+      XCTAssertFalse(IOSBiometricConfirmationReply.accepted(reply, id: id))
+    }
+  }
+
+  func testPublicConfirmationKeepsNativeChoiceAndReleasesAuthorizationBeforeUI() throws {
+    for enabled in [false, true] {
+      let harness = try onMain { try BiometricSettingsHarness() }
+      defer { onMain { harness.closeWindow() } }
+      harness.enabled = enabled
+      let configured = expectation(description: "native choice configured \(enabled)")
+      let completed = expectation(description: "public confirmation completed \(enabled)")
+      var presentations = 0
+      harness.presentConfirmation = { wasEnabled, confirm, _ in
+        XCTAssertEqual(wasEnabled, enabled)
+        XCTAssertEqual(harness.releasedAuthorizations, [Data(repeating: 0xA5, count: 32)])
+        presentations += 1
+        confirm()
+      }
+      harness.configureStarted = { enable, current in
+        XCTAssertEqual(enable, !enabled)
+        XCTAssertTrue(current())
+        configured.fulfill()
+        harness.configureCompletion?(.success(()))
+      }
+      var result: Result<Void, IOSVaultFailure>?
+      onMain { harness.operation.start { result = $0; completed.fulfill() } }
+      wait(for: [configured, completed], timeout: 8)
+      guard case .success? = result else { return XCTFail("Expected native configuration") }
+      XCTAssertEqual(presentations, 1)
+      let successor = try harness.gate.reserveOwner(); successor.close()
+    }
+  }
+
+  func testLatePublicConfirmationCannotConfigureOrReleaseSuccessor() throws {
+    for interruption in Interruption.allCases {
+      let harness = try onMain { try BiometricSettingsHarness() }
+      defer { onMain { harness.closeWindow() } }
+      let shown = expectation(description: "public confirmation shown \(interruption)")
+      let completed = expectation(description: "public confirmation retired \(interruption)")
+      var accept: (() -> Void)?, reject: (() -> Void)?
+      var configurations = 0
+      harness.presentConfirmation = { _, confirm, cancel in
+        accept = confirm; reject = cancel; shown.fulfill()
+      }
+      harness.configureStarted = { _, _ in configurations += 1 }
+      var result: Result<Void, IOSVaultFailure>?
+      onMain { harness.operation.start { result = $0; completed.fulfill() } }
+      wait(for: [shown], timeout: 8)
+      onMain {
+        switch interruption {
+        case .background: harness.foreground = false; harness.operation.revoke()
+        case .capture: harness.captureState = .captured; harness.operation.captureProtectionChanged()
+        case .cancel: harness.operation.revoke()
+        case .expiry: harness.clock.now = harness.deadline; harness.operation.resume()
+        }
+      }
+      wait(for: [completed], timeout: 8)
+      assertCancelled(result)
+      let successor = try harness.gate.reserveOwner()
+      let use = try successor.acquireUse()
+      onMain { accept?(); reject?() }
+      XCTAssertEqual(configurations, 0)
+      XCTAssertTrue(use.isCurrent)
+      assertBusy(harness.gate)
+      use.close(); successor.close()
+    }
+  }
+
+  func testPublicConfirmationReplyWhileInactiveCannotConfigure() throws {
+    let harness = try onMain { try BiometricSettingsHarness() }
+    defer { onMain { harness.closeWindow() } }
+    let shown = expectation(description: "public confirmation shown")
+    let completed = expectation(description: "inactive confirmation cancelled")
+    var accept: (() -> Void)?
+    harness.presentConfirmation = { _, confirm, _ in accept = confirm; shown.fulfill() }
+    harness.configureStarted = { _, _ in XCTFail("Inactive reply cannot configure") }
+    var result: Result<Void, IOSVaultFailure>?
+    onMain { harness.operation.start { result = $0; completed.fulfill() } }
+    wait(for: [shown], timeout: 8)
+    onMain { harness.foreground = false; accept?() }
+    wait(for: [completed], timeout: 8)
+    assertCancelled(result)
+  }
+
+  func testPublicConfirmationResumesOnOriginalOwnerApplicationActivation() throws {
+    let harness = try onMain { try BiometricSettingsHarness() }
+    defer { onMain { harness.closeWindow() } }
+    harness.foreground = false
+    let prepared = expectation(description: "public confirmation prepared while inactive")
+    let shown = expectation(description: "original owner presents after application activation")
+    let completed = expectation(description: "public confirmation cancelled")
+    var presentations = 0
+    var reject: (() -> Void)?
+    harness.presentConfirmation = { _, _, cancel in
+      presentations += 1; reject = cancel; shown.fulfill()
+    }
+    onMain {
+      harness.operation.start { result in
+        self.assertCancelled(result); completed.fulfill()
+      }
+      harness.worker.async { DispatchQueue.main.async { prepared.fulfill() } }
+    }
+    wait(for: [prepared], timeout: 8)
+    XCTAssertEqual(presentations, 0)
+    assertBusy(harness.gate)
+    onMain {
+      harness.operation.resume()
+      XCTAssertEqual(presentations, 0)
+      harness.foreground = true
+      NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification,
+                                      object: UIApplication.shared)
+      harness.operation.resume()
+    }
+    wait(for: [shown], timeout: 8)
+    XCTAssertEqual(presentations, 1)
+    onMain { reject?() }
+    wait(for: [completed], timeout: 8)
+  }
+
   func testSigningPolicyChannelRequestRejectsSubstitutedFieldsAndTypes() {
     XCTAssertEqual(IOSSigningAuthorizationPolicy.request([
       "version": 1, "policy": "credential"]), .credential)

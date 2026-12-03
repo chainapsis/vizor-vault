@@ -1,6 +1,7 @@
 import '../../../core/wallet/wallet_selection_controller.dart';
 import '../native/security_log_client.dart';
 import 'security_log_screen.dart';
+import 'biometric_confirmation_sheet.dart';
 import 'vault_signing_settings_screen.dart';
 
 // Layout adapted from Nikita's lib/features/settings/settings_screen.dart and
@@ -1388,6 +1389,8 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                             _apply(
                               () => controller.configureVaultBiometrics(
                                 biometricName: settings.biometricName,
+                                confirm: (request) =>
+                                    showBiometricConfirmation(context, request),
                               ),
                             ),
                           )

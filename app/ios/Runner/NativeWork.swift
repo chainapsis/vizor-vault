@@ -159,6 +159,18 @@ struct IOSBiometricSettingsProvider {
     retire: { try IOSVaultBiometrics.shared.retire($0) })
 }
 
+enum IOSBiometricConfirmationReply {
+  static func accepted(_ value: Any?, id: String) -> Bool {
+    guard let source = value as? [String: Any],
+          Set(source.keys) == ["version", "id", "confirmed"],
+          let version = source["version"], let replyID = source["id"],
+          IOSAccountReveal.parse(["version": version, "id": replyID]) == id,
+          let confirmed = source["confirmed"] as? NSNumber,
+          CFGetTypeID(confirmed) == CFBooleanGetTypeID() else { return false }
+    return confirmed.boolValue
+  }
+}
+
 /// Retains the exact first-factor owner until accepted native work and any
 /// enrollment retirement drain. Inactivity hides UI without renewing authority.
 final class IOSBiometricSettingsOperation {
@@ -197,6 +209,7 @@ final class IOSBiometricSettingsOperation {
   private let authorization: Authorization
   private let signingPolicyUpdate: ((@escaping () -> Bool) throws -> Void)?
   private let releaseAuthorization: (Data) throws -> Void
+  private let presentConfirmation: (Bool, @escaping () -> Void, @escaping () -> Void) -> Void
   private var expiration: DispatchWorkItem?
   private var activationObservers: [NSObjectProtocol] = []
   private weak var departingCredential: IOSWalletPINViewController?
@@ -204,7 +217,6 @@ final class IOSBiometricSettingsOperation {
   private weak var presenter: UIViewController?
   private weak var window: UIWindow?
   private weak var scene: UIWindowScene?
-  private weak var confirmation: UIAlertController?
   private var phase = Phase.idle
 
   #if DEBUG
@@ -220,6 +232,7 @@ final class IOSBiometricSettingsOperation {
        selectionIsCurrent: @escaping () -> Bool,
        foregroundAdmission: @escaping () -> Bool,
        signingPolicyUpdate: ((@escaping () -> Bool) throws -> Void)? = nil,
+       presentConfirmation: @escaping (Bool, @escaping () -> Void, @escaping () -> Void) -> Void,
        authorization: Data, releaseAuthorization: @escaping (Data) throws -> Void) {
     self.owner = owner; self.use = use; self.identity = identity
     self.lifetime = lifetime; self.deadline = deadline
@@ -231,6 +244,7 @@ final class IOSBiometricSettingsOperation {
     self.selectionIsCurrent = selectionIsCurrent
     self.foregroundAdmission = foregroundAdmission
     self.signingPolicyUpdate = signingPolicyUpdate
+    self.presentConfirmation = presentConfirmation
     self.authorization = Authorization(authorization)
     self.releaseAuthorization = releaseAuthorization
   }
@@ -389,27 +403,19 @@ final class IOSBiometricSettingsOperation {
       revoke(); return
     }
     phase = .confirming(enabled)
-    let confirm = { [weak self] in self?.confirm(wasEnabled: enabled) }
-    let cancel = { [weak self] in self?.revoke() }
+    let confirm: () -> Void = { [weak self] in self?.confirm(wasEnabled: enabled) }
+    let cancel: () -> Void = { [weak self] in self?.revoke() }
     #if DEBUG
     if let testConfirmation {
       testConfirmation(enabled, { confirm() }, { cancel() }); return
     }
     #endif
-    let name = IOSVaultBiometrics.displayName()
-    let action = enabled ? "Turn off" : "Turn on"
-    let alert = UIAlertController(title: "\(action) \(name)?", message: enabled
-      ? "You will no longer be asked for \(name) after your PIN or password."
-      : "You will be asked for \(name) after your PIN or password.", preferredStyle: .alert)
-    alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in cancel() })
-    alert.addAction(UIAlertAction(title: action, style: enabled ? .destructive : .default) { _ in confirm() })
-    confirmation = alert
-    presenter.present(alert, animated: true)
+    presentConfirmation(enabled, confirm, cancel)
   }
 
   private func confirm(wasEnabled: Bool) {
     guard case .confirming = phase else { return }
-    guard isCurrent, samePresentation, captureState == .safe else { revoke(); return }
+    guard isCurrent, foreground, captureState == .safe else { revoke(); return }
     phase = .configuring(wasEnabled)
     provider.configure(identity, !wasEnabled, { [weak self] in self?.isCurrent == true }) { configured in
       DispatchQueue.main.async {
@@ -459,9 +465,8 @@ final class IOSBiometricSettingsOperation {
     activationObservers.removeAll()
     authorization.erase()
     if case .failure(.storage) = result { use.block() }
-    confirmation?.dismiss(animated: false)
-    confirmation = nil
     use.close(); owner.close()
+    // Settling this exact bridge call retires its bound Flutter confirmation.
     let callback = completion; completion = nil
     callback?(result)
   }

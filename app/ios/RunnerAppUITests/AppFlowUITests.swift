@@ -4590,7 +4590,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.settings.unlock_method")
     tap(identifier: "vault.settings.biometrics")
     enterVaultPassword(password)
-    let turnOn = app.alerts.buttons["Turn on"]
+    let turnOn = element("Turn on")
     XCTAssertTrue(turnOn.waitForExistence(timeout: 8))
     turnOn.tap()
     let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch

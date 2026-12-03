@@ -1,9 +1,11 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../../core/native/native_outcome.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/native/privacy_event_client.dart';
+import '../../../core/native/biometric_confirmation.dart';
 import '../../../core/wallet/signer_network_client.dart';
 
 enum VaultState { empty, locked, missing, inconsistent, corrupt, unavailable }
@@ -253,7 +255,7 @@ abstract interface class VaultClient {
   Future<PasscodeChangeOutcome> changePasscode(String id);
   Future<PasscodeChangeOutcome> cancelPasscodeChange(String id);
   Future<VaultUnlockSettings> readUnlockSettings();
-  Future<void> configureBiometrics();
+  Future<void> configureBiometrics({BiometricConfirmationHandler? confirm});
   Future<VaultSigningSettings> readSigningSettings();
   Future<VaultSigningConfigurationOutcome> configureSigningSettings(
     VaultSigningPolicy policy,
@@ -418,11 +420,27 @@ class PlatformVaultClient implements VaultClient {
   }
 
   @override
-  Future<void> configureBiometrics() async {
+  Future<void> configureBiometrics({
+    BiometricConfirmationHandler? confirm,
+  }) async {
     try {
-      final result = await _channel.invokeMapMethod<String, dynamic>(
-        'configureVaultBiometrics',
-      );
+      Future<Map<String, dynamic>?> configure(Map<String, Object>? arguments) =>
+          _channel.invokeMapMethod<String, dynamic>(
+            'configureVaultBiometrics',
+            arguments,
+          );
+      final Map<String, dynamic>? result;
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        final id = newPrivateOperationId();
+        result = await PlatformPrivacyEventClient.instance
+            .withBiometricConfirmation(
+              id,
+              confirm,
+              () => configure({'version': 1, 'id': id}),
+            );
+      } else {
+        result = await configure(null);
+      }
       if (result == null ||
           result.length != 2 ||
           result['version'] is! int ||

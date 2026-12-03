@@ -10782,7 +10782,9 @@ final class VaultTests: XCTestCase {
     }
 
     onMain {
-      context.messenger.call("configureVaultBiometrics", arguments: nil) {
+      context.messenger.call("configureVaultBiometrics", arguments: [
+        "version": 1, "id": String(repeating: "b", count: 64)
+      ]) {
         response = $0
         if providerCurrent == nil { configured.fulfill() }
         replied.fulfill()
