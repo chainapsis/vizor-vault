@@ -2908,6 +2908,12 @@ class AppController extends ChangeNotifier {
         PrivateOperationKind.vaultBiometrics,
       }.contains(_privateOwner.current?.kind);
 
+  /// Conceals transient Flutter feedback while an existing native presenter owns
+  /// the screen. This is presentation state only, not admission or custody.
+  bool get nativePresentationCovered =>
+      _nativeModalOwnsPresentation ||
+      _privateOwner.isKind(PrivateOperationKind.account);
+
   void _retireWalletForBackground() {
     if (_disposed || _restartAfterBackground) return;
     _retirementAttempt?.backgrounded = true;

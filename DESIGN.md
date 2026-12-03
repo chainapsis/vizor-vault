@@ -204,6 +204,29 @@ radius and a 3-point stroke.
 
 ## Components
 
+- **Toast (C25).** Use the single wallet-owned `VaultToastHost` and
+  `showVaultToast` entry point for the approved fixed catalog of completed
+  actions and simple save failures. A new notice replaces the current one;
+  there is no queue, action or Close button. Tapping the notice dismisses it.
+  Keep safety, exposure, uncertain cleanup and retry guidance on their page.
+  The content-sized solid capsule is at most viewport minus 32 points or
+  420 points wide, with a 44-point minimum height, 12-point corners, horizontal
+  padding 12, vertical padding 8 and an 8-point icon gap. Use a 20-point filled
+  check or warning, callout 16/22, and at most two visible lines. Neutral uses
+  ink fill with canvas foreground at weight 500; failure uses danger fill with
+  canvas foreground at weight 400. Do not add a shadow. Place it 8 points below
+  the measured current header, including its top inset; without a header use
+  the larger of 32 points and safe top plus 8. Reserve the Dock's measured
+  bounds. Suppress the notice on sheets, camera, QR and native secret screens.
+  Enter with one-height upward-origin slide and opacity over 350 ms, exit over
+  200 ms with the shared ease-out, reversing from current progress; Reduce
+  Motion uses a 180 ms fade. Keep it fully visible for at least 4 seconds after
+  entry, honoring Android's accessibility reading-time recommendation. Announce
+  the full catalog text as a polite live region without changing focus; the
+  icon is decorative. Retire on lock, background, page or wallet change. A
+  result covered by a native presenter may appear once after a valid return
+  to the same context. This feedback never acknowledges a safety state or
+  extends a native owner's lifetime.
 - **Button.** The shared capsule has a 54-point minimum height. Extend the
   height when the label wraps. Secondary uses the sunken surface and pressed
   surface. Plain uses a clear ground and sunken pressed fill. Disabled uses
