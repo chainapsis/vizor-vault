@@ -4533,10 +4533,33 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func enterVaultPassword(_ password: String) {
+    func ready(_ value: XCUIElement, timeout: TimeInterval) -> Bool {
+      let deadline = Date().addingTimeInterval(timeout)
+      while Date() < deadline {
+        if value.exists && value.isEnabled && value.isHittable { return true }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+      }
+      return false
+    }
     let field = element(identifier: "native.wallet.password.input")
+    guard ready(field, timeout: 10) else {
+      XCTFail("Native password input must be ready before entry")
+      return
+    }
     field.tap()
+    let keyboard = app.keyboards.firstMatch
+    guard keyboard.waitForExistence(timeout: 5) else {
+      XCTFail("Native password entry must show its actual keyboard")
+      return
+    }
     field.typeText(password)
-    tap(identifier: "native.wallet.password.continue")
+    let submit = keyboard.buttons.matching(NSPredicate(format: "label ==[c] %@", "Continue")).firstMatch
+    guard field.exists, field.isEnabled, ready(submit, timeout: 5) else {
+      XCTFail("Native password keyboard Continue must be ready after entry")
+      return
+    }
+    // The native return-key delegate applies the same validation as the page action.
+    submit.tap()
   }
 
   private func failAfterConcealingUnverifiedPhrase() {
