@@ -248,7 +248,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private let methodControl = UISegmentedControl(items: ["6-digit PIN", "Password"])
   private let setupChoiceArea = UIStackView()
   private lazy var pinChoice = IOSSetupChoiceCard(
-    title: "6-digit PIN", detail: "Fast to enter · 1 PIN per wallet",
+    title: "6-digit PIN", detail: "Fast to enter · 1 PIN per vault",
     systemImage: "circle.grid.3x3.fill", identifier: "native.wallet.setup.method.pin")
   private lazy var passwordChoice = IOSSetupChoiceCard(
     title: "Password", detail: "Letters, numbers and symbols.",

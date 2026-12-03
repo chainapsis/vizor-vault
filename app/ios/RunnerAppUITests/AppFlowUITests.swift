@@ -4448,7 +4448,8 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.settings.lock_wallet")
     wait("Choose how to unlock")
     recordDesignScreen("vault-password-locked-method")
-    app.segmentedControls.buttons["Password"].tap()
+    tap(identifier: "native.wallet.setup.method.password")
+    tap(identifier: "native.wallet.setup.method.continue")
     wait("Enter a vault’s password")
     recordDesignScreen("vault-password-unlock")
     enterVaultPassword("WrongFixture2!")
@@ -5758,9 +5759,10 @@ final class AppFlowUITests: XCTestCase {
 
   private func unlockPublicFixtureWithPIN(_ pin: String) {
     wait("Choose how to unlock")
-    let method = app.segmentedControls["native.wallet.credential.method"].buttons["6-digit PIN"]
+    let method = element(identifier: "native.wallet.setup.method.pin")
     XCTAssertTrue(method.isHittable && method.isEnabled)
     method.tap()
+    tap(identifier: "native.wallet.setup.method.continue")
     wait("Enter a vault’s PIN")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     enterFlowMotionPIN(pin)

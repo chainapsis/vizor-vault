@@ -1251,8 +1251,8 @@ final class RecoveryTests: XCTestCase {
         }
         let card = try XCTUnwrap(grid.superview as? IOSSeedPhraseCard)
         XCTAssertEqual(card.layer.cornerRadius, 28)
-        XCTAssertEqual(card.directionalLayoutMargins.leading, 18)
-        XCTAssertEqual(card.directionalLayoutMargins.top, 24)
+        XCTAssertEqual(card.directionalLayoutMargins.leading, 12)
+        XCTAssertEqual(card.directionalLayoutMargins.top, 12)
         XCTAssertEqual((grid.accessibilityElements as? [UIView])?.compactMap(\.accessibilityIdentifier), ids)
         let scroll = try XCTUnwrap(descendants.compactMap { $0 as? UIScrollView }.first)
         grid.layoutIfNeeded()
