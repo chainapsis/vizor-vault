@@ -45,6 +45,17 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 .putExtra("vaultPublicRecoveryFixture", true)
                 .putExtra("vaultE2ERootNamespace", "credential-design-${java.util.UUID.randomUUID()}")) as E2EMainActivity
             actor.waitForIdleSync()
+            if (arguments.getString("states") == "hidden-entry") {
+                captureHiddenEntry()
+                File(directory, "receipt.json").writeText(JSONObject()
+                    .put("publicFixtureOnly", true).put("protectedReadOrCommitInvoked", false)
+                    .put("nativeStatusPresentationOnly", true)
+                    .put("secureWindowRestoredAfterEachPublicScreenshot", true)
+                    .put("frames", frames).toString(2))
+                result.putString("nativeCredentialDirectory", directory.absolutePath)
+                actor.finish(Activity.RESULT_OK, result)
+                return
+            }
             if (arguments.getString("states") == "standalone-unlock") {
                 captureStandaloneUnlock()
                 File(directory, "receipt.json").writeText(JSONObject()
@@ -212,6 +223,48 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             check(closed.await(10, java.util.concurrent.TimeUnit.SECONDS))
             surface = null
             worker.shutdown()
+        }
+    }
+
+    private fun captureHiddenEntry() {
+        for (state in listOf("composition", "invalid", "required", "resource-limit", "spaces", "finishing")) {
+            main {
+                val view = AndroidPassphraseOverlay(activity, "public-hidden-layout-only", activity.nativeVault, { true }, {})
+                // Mount native presentation without beginning a passphrase or obtaining custody.
+                root().addView(view, ViewGroup.LayoutParams(-1, -1))
+                surface = view; cleanup = view::close
+                val fields = descendants(view).filterIsInstance<EditText>()
+                fields.first().requestFocus()
+                fun status(resource: Int) {
+                    AndroidPassphraseOverlay::class.java.getDeclaredMethod("showStatus", String::class.java,
+                        Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                        .apply { isAccessible = true }.invoke(view, activity.getString(resource), true, false)
+                }
+                when (state) {
+                    "composition" -> {
+                        fields.forEach { it.setText("PublicFixture") }
+                        fields.first().editableText.setSpan(Any(), 0, fields.first().length(),
+                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or android.text.Spanned.SPAN_COMPOSING)
+                        AndroidPassphraseOverlay::class.java.getDeclaredMethod("submit")
+                            .apply { isAccessible = true }.invoke(view)
+                    }
+                    "invalid" -> status(R.string.native_passphrase_invalid)
+                    "required" -> AndroidPassphraseOverlay::class.java.getDeclaredMethod("submit")
+                        .apply { isAccessible = true }.invoke(view)
+                    "resource-limit" -> status(R.string.native_passphrase_too_long)
+                    "spaces" -> fields.forEach { it.setText(" PublicFixture ") }
+                    "finishing" -> {
+                        fields.forEach { it.setText("PublicFixture") }
+                        AndroidPassphraseOverlay::class.java.getDeclaredField("accepted")
+                            .apply { isAccessible = true }.setBoolean(view, true)
+                        AndroidPassphraseOverlay::class.java.getDeclaredMethod("showFinishing")
+                            .apply { isAccessible = true }.invoke(view)
+                        fields.forEach { it.editableText.clear() }
+                    }
+                }
+            }
+            capture("hidden-$state", keyboard = state != "finishing")
+            close()
         }
     }
 

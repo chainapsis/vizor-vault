@@ -10,8 +10,6 @@ import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.text.InputType
 import android.text.Editable
@@ -30,6 +28,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.ProgressBar
+import android.content.res.ColorStateList
 
 internal class AndroidPassphraseOverlay(
     private val activity: Activity,
@@ -43,10 +43,8 @@ internal class AndroidPassphraseOverlay(
     private val headingInk = style.heading
     private val bodyInk = style.secondary
     private val errorInk = android.graphics.Color.parseColor(if (AppAppearance.isDark(context)) "#ED9FA7" else "#963E49")
-    private val buttonFill = style.control
-    private val buttonInk = style.onControl
-    private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
-    private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
+    private val regular = VaultFoundationTokens.body.typeface()
+    private val medium = VaultFoundationTokens.callout.copy(weight = 500).typeface()
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val scroll = NativeEdgeFadeScrollView(context)
@@ -96,6 +94,20 @@ internal class AndroidPassphraseOverlay(
     }
     private val submit = button(resources.getString(R.string.native_passphrase_open)) { submit() }.apply {
         id = R.id.vault_native_passphrase_open
+    }
+    private val submitSpinner = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
+        isIndeterminate = true
+        indeterminateTintList = ColorStateList.valueOf(submit.currentTextColor)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        isSaveEnabled = false
+        visibility = View.GONE
+    }
+    private val submitSlot = FrameLayout(context).apply {
+        addView(submit, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(submitSpinner, LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        submit.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            submitSpinner.translationX = -submit.paint.measureText(submit.text.toString()) / 2f - dp(14)
+        }
     }
     private val cancel = nativeSecretWordClose(context,
         resources.getString(R.string.native_cancel), ground, headingInk,
@@ -150,7 +162,7 @@ internal class AndroidPassphraseOverlay(
                 if (ime.bottom > bars.bottom) dp(16) else maxOf(dp(16) - bars.bottom, 0))
             insets
         }
-        column.setPadding(dp(24), dp(16), dp(24), dp(16))
+        column.setPadding(dp(24), dp(16), dp(24), dp(40))
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -168,10 +180,9 @@ internal class AndroidPassphraseOverlay(
         column.addView(
             NativeVizorText(context, VaultFoundationTokens.body).apply {
                 text = resources.getString(R.string.native_passphrase_body)
-                gravity = Gravity.CENTER
+                gravity = Gravity.START
                 setTextColor(bodyInk)
                 isSaveEnabled = false
-                balancePublicCopy()
             },
             rowParams(0),
         )
@@ -179,7 +190,6 @@ internal class AndroidPassphraseOverlay(
         column.addView(inputCard(resources.getString(R.string.native_passphrase_confirmation_field), confirmation), rowParams(10))
         column.addView(statusSlot, rowParams(0))
         column.addView(spaceWarning, rowParams(18))
-        column.addView(warningNotice(), rowParams(8))
         val fieldWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -190,7 +200,7 @@ internal class AndroidPassphraseOverlay(
         }
         first.addTextChangedListener(fieldWatcher)
         confirmation.addTextChangedListener(fieldWatcher)
-        actionDock.addView(submit, rowParams(0))
+        actionDock.addView(submitSlot, rowParams(0))
         updateSubmitEnabled()
     }
 
@@ -263,9 +273,7 @@ internal class AndroidPassphraseOverlay(
                 when (result.getOrNull()) {
                     AndroidPassphraseSubmitResult.ACCEPTED -> {
                         accepted = true
-                        updateSubmitEnabled()
-                        setFieldsVisible(false)
-                        showStatus(resources.getString(R.string.native_wallet_finishing_message))
+                        showFinishing()
                     }
                     AndroidPassphraseSubmitResult.MISMATCH ->
                         showStatus(resources.getString(R.string.native_passphrase_mismatch), error = true, prototypeMismatch = true)
@@ -293,11 +301,21 @@ internal class AndroidPassphraseOverlay(
         }
     }
 
-    private fun setFieldsVisible(visible: Boolean) {
-        first.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-        confirmation.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-        submit.visibility = if (visible) View.VISIBLE else View.INVISIBLE
-        if (!visible) spaceWarning.visibility = View.GONE
+    private fun showFinishing() {
+        val fill = submit.background.current.mutate()
+        val ink = submit.currentTextColor
+        updateSubmitEnabled()
+        first.isEnabled = false
+        confirmation.isEnabled = false
+        spaceWarning.visibility = View.GONE
+        status.visibility = View.GONE
+        submit.background = fill
+        submit.setTextColor(ink)
+        submit.setPadding(dp(40), submit.paddingTop, dp(12), submit.paddingBottom)
+        submit.stateDescription = resources.getString(R.string.native_wallet_finishing_message)
+        submitSpinner.visibility = View.VISIBLE
+        activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(first.windowToken, 0)
+        submit.announceForAccessibility(submit.stateDescription)
     }
 
     private fun showStatus(message: String, error: Boolean = false, prototypeMismatch: Boolean = false) {
@@ -312,11 +330,15 @@ internal class AndroidPassphraseOverlay(
         status.setTextColor(if (error) errorInk else bodyInk)
         status.setPadding(0, 0, 0, 0)
         status.background = null
-        status.lineBoxSp = if (prototypeMismatch) 22f else if (error) 20f else 21f
+        status.lineBoxSp = if (error) 22f else 21f
         status.compoundDrawablePadding = dp(8)
         status.setCompoundDrawablesRelative(if (error)
             nativeVizorGlyph(context, NativeVizorGlyph.WARNING, errorInk).drawable.apply { setBounds(0, 0, dp(18), dp(18)) }
             else null, null, null, null)
+        status.post {
+            if (!closing && !accepted && status.isShown)
+                status.requestRectangleOnScreen(android.graphics.Rect(0, 0, status.width, status.height))
+        }
     }
 
     override fun close() = close(null)
@@ -336,6 +358,7 @@ internal class AndroidPassphraseOverlay(
     private fun finish(result: Result<Unit>, opened: Boolean = false) {
         if (closing) return
         closing = true
+        submitSpinner.visibility = View.GONE
         NativeEntryMotion.cancel(this)
         updateSubmitEnabled()
         first.editableText.clear()
@@ -440,28 +463,6 @@ internal class AndroidPassphraseOverlay(
             override fun onViewAttachedToWindow(view: View) = Unit
             override fun onViewDetachedFromWindow(view: View) { view.background.jumpToCurrentState() }
         })
-    }
-
-    private fun warningNotice() = FrameLayout(context).apply {
-        isSaveEnabled = false
-        val dark = AppAppearance.isDark(context)
-        val density = resources.displayMetrics.density
-        val warn = if (dark) VaultFoundationTokens.Dark.warn else VaultFoundationTokens.Light.warn
-        val onWarn = if (dark) VaultFoundationTokens.Dark.onWarn else VaultFoundationTokens.Light.onWarn
-        addView(NativeDashedNotice(context, R.string.native_passphrase_typo_note,
-            NativeVizorGlyph.WARNING_CIRCLE, android.graphics.Color.TRANSPARENT, View.NO_ID),
-            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        val backingSize = kotlin.math.round(24 * 0.62f * density).toInt()
-        addView(View(context).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(onWarn) }
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            translationY = 14 * density - backingSize / 2f
-            isSaveEnabled = false
-        }, LayoutParams(backingSize, backingSize, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        val glyphSize = kotlin.math.round(24 * 1.2f * density).toInt()
-        addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING_CIRCLE, warn).apply {
-            translationY = 14 * density - glyphSize / 2f
-        }, LayoutParams(glyphSize, glyphSize, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
     }
 
     private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(context).apply {

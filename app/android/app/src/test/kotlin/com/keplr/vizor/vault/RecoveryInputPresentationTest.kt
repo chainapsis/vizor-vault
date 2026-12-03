@@ -431,8 +431,11 @@ class RecoveryInputPresentationTest {
             assertEquals("Open hidden vault", heading.text.toString())
             assertEquals(Int.MAX_VALUE, heading.maxLines)
             assertNull(heading.ellipsize)
-            assertTrue(descendants(overlay).filterIsInstance<TextView>().any {
+            assertFalse(descendants(overlay).filterIsInstance<TextView>().any {
                 it.text.toString() == "Any extra word opens a vault. A typo opens an empty one."
+            })
+            assertTrue(descendants(overlay).filterIsInstance<TextView>().any {
+                it.text.toString() == "Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault."
             })
             val fields = descendants(overlay).filterIsInstance<EditText>()
             assertEquals(View.GONE, warning.visibility)
@@ -483,7 +486,7 @@ class RecoveryInputPresentationTest {
             val submit = buttons.single { it.text.toString() == "Open" }
             val cancel = overlay.findViewById<ImageButton>(R.id.vault_native_passphrase_cancel)
             assertEquals("Cancel", cancel.contentDescription)
-            val dock = submit.parent as LinearLayout
+            val dock = submit.parent.parent as LinearLayout
             val header = cancel.parent as FrameLayout
             val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
             val scrollParams = scroll.layoutParams as LinearLayout.LayoutParams
@@ -506,7 +509,7 @@ class RecoveryInputPresentationTest {
             directSubmit.invoke(overlay)
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("Enter an extra word.", status.text.toString())
-            assertEquals(20f, (status as NativeVizorText).lineBoxSp, 0f)
+            assertEquals(22f, (status as NativeVizorText).lineBoxSp, 0f)
             assertEquals(0f, status.letterSpacing, 0.000001f)
             val statusSlot = status.parent as FrameLayout
             assertEquals(0, statusSlot.minimumHeight)
@@ -520,7 +523,7 @@ class RecoveryInputPresentationTest {
             assertEquals(0, (statusSlot.layoutParams as LinearLayout.LayoutParams).topMargin)
             assertEquals(4, (status.layoutParams as FrameLayout.LayoutParams).marginStart)
             showStatus.invoke(overlay, activity.getString(R.string.native_passphrase_required), true, false)
-            assertEquals(20f, status.lineBoxSp, 0f)
+            assertEquals(22f, status.lineBoxSp, 0f)
             assertEquals(0, statusSlot.minimumHeight)
             assertEquals(12, (statusSlot.layoutParams as LinearLayout.LayoutParams).topMargin)
             assertEquals(0, (status.layoutParams as FrameLayout.LayoutParams).marginStart)
@@ -565,14 +568,21 @@ class RecoveryInputPresentationTest {
             AndroidPassphraseOverlay::class.java.getDeclaredField("accepted")
                 .apply { isAccessible = true }.setBoolean(overlay, true)
             fields.forEach { it.editableText.clear() }
-            AndroidPassphraseOverlay::class.java.getDeclaredMethod("updateSubmitEnabled")
+            AndroidPassphraseOverlay::class.java.getDeclaredMethod("showFinishing")
                 .apply { isAccessible = true }.invoke(overlay)
             assertFalse(submit.isEnabled)
+            assertTrue(fields.all { !it.isEnabled && it.visibility == View.VISIBLE })
+            assertTrue(cancel.isEnabled)
+            assertEquals(View.VISIBLE, submit.visibility)
+            assertEquals("Open", submit.text.toString())
+            assertEquals("Finishing on this phone…", submit.stateDescription)
+            assertEquals(View.VISIBLE, descendants(overlay).filterIsInstance<android.widget.ProgressBar>().single().visibility)
+            assertEquals(View.GONE, status.visibility)
             directSubmit.invoke(overlay)
 
             overlay.close()
             assertFalse(submit.isEnabled)
-            assertNull(submit.parent)
+            assertEquals(0, dock.childCount)
             assertNull(cancel.parent)
             fields.forEach { it.setText("x") }
             assertFalse(submit.isEnabled)
@@ -707,7 +717,7 @@ class RecoveryInputPresentationTest {
             assertEquals(listOf("Vizor Vault"), unlockHeadings.map { it.text.toString() })
             val unlockCopy = descendants(unlock).filterIsInstance<TextView>().map { it.text.toString() }
             assertTrue("Enter a vault’s PIN" in unlockCopy)
-            assertTrue("Each PIN opens its own vault (up to 5)." in unlockCopy)
+            assertFalse(unlockCopy.any { it.contains("Each PIN") || it.contains("up to 5") })
             unlock.close()
             shadowOf(Looper.getMainLooper()).idle()
 
