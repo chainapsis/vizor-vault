@@ -78,6 +78,72 @@ class MainActivityWalletEntryPresentationTest {
         fun release() = call("releaseWalletEntryWaitingIfReady", lease)
     }
 
+    private class StatusReply : MethodChannel.Result {
+        var value: Any? = null
+        var error: String? = null
+        override fun success(result: Any?) { value = result }
+        override fun error(code: String, message: String?, details: Any?) { error = code }
+        override fun notImplemented() = fail("Expected actual context status handler")
+    }
+    private fun context(f: Fixture) {
+        val reply = StatusReply()
+        f.activity.handlePassphraseWalletStatus(mapOf("version" to 1), reply)
+        assertNull(reply.error)
+        assertEquals(mapOf("version" to 1, "kind" to "base"), reply.value)
+    }
+
+    @Test fun mandatoryContextReadAfterOpenedCompletionPreservesExactHomeFrameAdmission() {
+        for (surface in listOf("home", "entryFailure")) {
+            val messenger = Messenger()
+            val f = Fixture(messenger)
+            f.completed(true)
+            context(f) // The actual handler Dart always calls before final presentation readiness.
+            messenger.reply(mapOf("version" to 1, "epoch" to f.gate.epoch, "surface" to surface))
+            assertNull("A mandatory context observation must not permanently retain the waiting plate", f.plate.parent)
+        }
+    }
+
+    @Test fun actualRustMutationAfterContextObservationStillRejectsBothFinalSurfaceReplies() {
+        for (surface in listOf("home", "entryFailure")) {
+            val messenger = Messenger()
+            val f = Fixture(messenger)
+            f.completed(true)
+            context(f)
+            val admission = MainActivity::class.java.getDeclaredField("rustAdmission")
+                .apply { isAccessible = true }.get(f.activity) as AndroidRustAdmission
+            admission.transition { Unit }
+            messenger.reply(mapOf("version" to 1, "epoch" to f.gate.epoch, "surface" to surface))
+            assertSame(f.parent, f.plate.parent)
+        }
+    }
+
+    @Test fun lateFrameAfterContextReadCannotUncoverSuccessorRequestOrItsPlate() {
+        val messenger = Messenger()
+        val f = Fixture(messenger)
+        f.completed(true)
+        context(f)
+        val oldReply = checkNotNull(messenger.callback)
+        val credential = FrameLayout(f.activity)
+        val heading = TextView(f.activity).apply { text = "Enter PIN" }
+        val mark = ImageView(f.activity)
+        credential.addView(heading, FrameLayout.LayoutParams(200, 40))
+        credential.addView(mark, FrameLayout.LayoutParams(56, 56))
+        f.parent.addView(credential, ViewGroup.LayoutParams(-1, -1))
+        val next = f.type.declaredConstructors.single().apply { isAccessible = true }.newInstance(2L, f.activity.window)
+        val nextGate = f.type.getDeclaredField("gate").apply { isAccessible = true }.get(next) as WalletEntryPresentationGate
+        f.set("vaultInspectEpoch", 2L)
+        f.call("publishWalletEntryWaiting", next)
+        val plate = checkNotNull(WalletEntryWaitingPlate.take(credential, heading, mark, 0xff000000.toInt()))
+        assertEquals(true, f.call("retainWalletEntryWaiting", next, plate))
+        f.parent.removeView(credential)
+        f.call("completeWalletEntryWaiting", next, true, AndroidVaultStorageGate.process.observationTicket())
+        oldReply.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(
+            mapOf("version" to 1, "epoch" to f.gate.epoch, "surface" to "home")).apply { flip() })
+        assertSame(f.parent, plate.parent)
+        messenger.reply(mapOf("version" to 1, "epoch" to nextGate.epoch, "surface" to "home"))
+        assertNull(plate.parent)
+    }
+
     @Test fun eventUsesTheExistingChannelExactPublicSchemaAndDoesNotWaitForReply() {
         val messenger = Messenger()
         val f = Fixture(messenger)
@@ -206,6 +272,7 @@ class MainActivityWalletEntryPresentationTest {
 /** UI-only tests never execute JNI. Preserve the object for native method references. */
 @Implements(value = NativeBridge::class, isInAndroidSdk = false)
 class EntryWaitingTestBridge {
+    @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(8).putInt(0).putInt(1).array()
     companion object {
         @JvmStatic @Implementation fun __staticInitializer__() {
             val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }

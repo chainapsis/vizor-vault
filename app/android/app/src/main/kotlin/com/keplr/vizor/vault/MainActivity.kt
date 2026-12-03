@@ -2220,22 +2220,7 @@ open class MainActivity : FlutterActivity() {
                             else result.success(mapOf("version" to 1, "id" to id, "status" to "closed"))
                         }
                     }
-                    "passphraseWalletStatus" -> {
-                        val arguments = call.arguments as? Map<*, *>
-                        if (arguments == null || arguments.size != 1 || arguments["version"] != 1) {
-                            result.error("invalid_argument", "Invalid hidden vault status request.", null)
-                        } else {
-                            val kind = rustAdmission.transition { nativeVault.passphraseContextKind() }
-                            result.success(mapOf(
-                                "version" to 1,
-                                "kind" to when (kind) {
-                                    AndroidPassphraseContextKind.BASE -> "base"
-                                    AndroidPassphraseContextKind.PASSPHRASE -> "passphrase"
-                                    AndroidPassphraseContextKind.UNAVAILABLE -> "unavailable"
-                                },
-                            ))
-                        }
-                    }
+                    "passphraseWalletStatus" -> handlePassphraseWalletStatus(call.arguments, result)
                     "closePassphraseWallet" -> {
                         val arguments = call.arguments as? Map<*, *>
                         val id = arguments?.get("id") as? String
@@ -3162,6 +3147,25 @@ open class MainActivity : FlutterActivity() {
         runCatching { oneTimeVerification.read() }.getOrNull()
     internal fun postSecurityLogDelivery(delivery: () -> Unit): Boolean =
         accountHandler.post(delivery)
+
+    internal fun handlePassphraseWalletStatus(arguments: Any?, result: MethodChannel.Result) {
+        val request = arguments as? Map<*, *>
+        if (request == null || request.size != 1 || request["version"] != 1) {
+            result.error("invalid_argument", "Invalid hidden vault status request.", null)
+        } else {
+            // Context status is an observation. Serialize it with mutations
+            // without invalidating the completed entry's unchanged selection.
+            val kind = rustAdmission.withPolicyBarrier { nativeVault.passphraseContextKind() }
+            result.success(mapOf(
+                "version" to 1,
+                "kind" to when (kind) {
+                    AndroidPassphraseContextKind.BASE -> "base"
+                    AndroidPassphraseContextKind.PASSPHRASE -> "passphrase"
+                    AndroidPassphraseContextKind.UNAVAILABLE -> "unavailable"
+                },
+            ))
+        }
+    }
 
     private fun readPresentation(result:MethodChannel.Result) {
         if(!isForeground||custodyFault||custodyBusy){result.error("vault_inactive","Account name is unavailable now.",null);return}
