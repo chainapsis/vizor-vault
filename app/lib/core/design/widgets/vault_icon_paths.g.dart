@@ -39,7 +39,6 @@ enum VaultGlyph {
   shieldCheck,
   skipNext,
   stopCircle,
-  swap,
   timerOff,
   vote,
   wallet,
@@ -85,7 +84,6 @@ Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.shieldCheck => _shieldCheck,
   VaultGlyph.skipNext => _skipNext,
   VaultGlyph.stopCircle => _stopCircle,
-  VaultGlyph.swap => _swap,
   VaultGlyph.timerOff => _timerOff,
   VaultGlyph.vote => _vote,
   VaultGlyph.wallet => _wallet,
@@ -1374,56 +1372,6 @@ final Path _stopCircle = Path()
   ..quadraticBezierTo(16.1, 16.1, 16.1, 14)
   ..lineTo(16.1, 10)
   ..quadraticBezierTo(16.1, 7.9, 14, 7.9)
-  ..close();
-
-final Path _swap = Path()
-  ..moveTo(20, 17.200001)
-  ..lineTo(9.297057, 17.200001)
-  ..lineTo(10.648528, 18.551472)
-  ..quadraticBezierTo(10.999999, 18.902943, 10.999999, 19.4)
-  ..quadraticBezierTo(10.999999, 19.897055, 10.648528, 20.248528)
-  ..quadraticBezierTo(10.297056, 20.599998, 9.799999, 20.599998)
-  ..quadraticBezierTo(9.302944, 20.599998, 8.951472, 20.248528)
-  ..lineTo(5.552159, 16.849215)
-  ..lineTo(5.551472, 16.848528)
-  ..quadraticBezierTo(5.221966, 16.519022, 5.201373, 16.061562)
-  ..quadraticBezierTo(5.2, 16.031067, 5.2, 15.999999)
-  ..quadraticBezierTo(5.2, 15.565075, 5.469096, 15.241614)
-  ..quadraticBezierTo(5.507536, 15.195408, 5.551472, 15.151472)
-  ..lineTo(5.55216, 15.150784)
-  ..lineTo(8.951472, 11.751472)
-  ..quadraticBezierTo(9.302944, 11.4, 9.799999, 11.4)
-  ..quadraticBezierTo(10.297056, 11.4, 10.648528, 11.751472)
-  ..quadraticBezierTo(10.999999, 12.102943, 10.999999, 12.6)
-  ..quadraticBezierTo(10.999999, 13.097055, 10.648528, 13.448528)
-  ..lineTo(9.297056, 14.8)
-  ..lineTo(20, 14.8)
-  ..quadraticBezierTo(20.497055, 14.8, 20.848526, 15.15147)
-  ..quadraticBezierTo(21.200001, 15.502943, 21.200001, 16)
-  ..quadraticBezierTo(21.200001, 16.497055, 20.848528, 16.848528)
-  ..quadraticBezierTo(20.497055, 17.199999, 20, 17.200001)
-  ..close()
-  ..moveTo(4, 6.8)
-  ..lineTo(14.702944, 6.8)
-  ..lineTo(13.351472, 5.448528)
-  ..quadraticBezierTo(13, 5.097056, 13, 4.6)
-  ..quadraticBezierTo(13, 4.102943, 13.351472, 3.751472)
-  ..quadraticBezierTo(13.702943, 3.4, 14.199999, 3.4)
-  ..quadraticBezierTo(14.697055, 3.4, 15.048528, 3.751472)
-  ..lineTo(18.448528, 7.151471)
-  ..quadraticBezierTo(18.799999, 7.502943, 18.799999, 7.999999)
-  ..quadraticBezierTo(18.799999, 8.497055, 18.448528, 8.848528)
-  ..lineTo(15.048528, 12.248528)
-  ..quadraticBezierTo(14.697055, 12.599998, 14.199999, 12.599998)
-  ..quadraticBezierTo(13.702943, 12.599998, 13.351472, 12.248528)
-  ..quadraticBezierTo(13, 11.897055, 13, 11.399999)
-  ..quadraticBezierTo(13, 10.902943, 13.351472, 10.551472)
-  ..lineTo(14.702944, 9.2)
-  ..lineTo(4, 9.2)
-  ..quadraticBezierTo(3.502944, 9.2, 3.151472, 8.848528)
-  ..quadraticBezierTo(2.8, 8.497056, 2.8, 8)
-  ..quadraticBezierTo(2.8, 7.502943, 3.151472, 7.151472)
-  ..quadraticBezierTo(3.502944, 6.8, 4, 6.8)
   ..close();
 
 final Path _timerOff = Path()
