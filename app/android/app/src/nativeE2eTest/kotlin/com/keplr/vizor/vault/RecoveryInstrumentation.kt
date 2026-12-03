@@ -3384,12 +3384,11 @@ class RecoveryInstrumentation : Instrumentation() {
                 awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                 check(flutterNode("Vault setup cancelled.") == null)
             } else {
-                // Returning to the same draft uses ordinary cancellation. Observe
-                // Flutter publication before instrumentation can close the app.
-                awaitFlutter("Readiness check result")
-                revealFlutter("Vault setup cancelled.")
+                // Ordinary cancellation returns to the usable preparation result.
+                awaitFlutter("You confirm")
                 awaitFlutterActions(FlutterControlId.SETUP_CREATE)
                 check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
+                check(flutterNode("Vault setup cancelled.") == null)
             }
             check(flutterNode("Vault setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.") == null)
             check(!Files.exists(activity.testRoot.resolve("vault/vault.bin")))
@@ -3826,8 +3825,10 @@ class RecoveryInstrumentation : Instrumentation() {
         click(activity, R.id.vault_native_recovery_close)
         await { !recoveryOwnerActive(activity) }
         mainNow { check(cancelledInput.text.isEmpty()) }
-        awaitFlutter("Vault setup cancelled.")
+        awaitFlutter("You confirm")
         awaitFlutterActions(FlutterControlId.SETUP_RESTORE)
+        check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
+        check(flutterNode("Vault setup cancelled.") == null)
         mainNow {
             check(activity.lastInventoryState == VaultInventoryState.EMPTY)
             check(!activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault)
@@ -5968,10 +5969,10 @@ class RecoveryInstrumentation : Instrumentation() {
         SetupBackupUi(this).exit()
         await { !recoveryOwnerActive(activity) }
         scrollFlutterToTop()
-        revealFlutter("Vault setup cancelled.")
-        // Cancellation copy can precede the post-modal storage barrier. Wait
-        // for the public setup action to be admitted before navigating back.
-        await { flutterNode(FlutterControlId.SETUP_CREATE, action = true) != null }
+        awaitFlutter("You confirm")
+        awaitFlutterActions(FlutterControlId.SETUP_CREATE)
+        check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
+        check(flutterNode("Vault setup cancelled.") == null)
         launchFlutterRestorationFromPreparation(activity)
     }
 
@@ -7450,6 +7451,11 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.testAuth.overlay == null)
         }
         fun launch() {
+            if (flutterScreenNode(FlutterScreenId.SETTINGS)?.isVisibleToUser == true) {
+                revealFlutter("Show secret passphrase")
+                clickFlutter(FlutterControlId.PHRASE_ENTRY)
+                awaitFlutter("View in private")
+            }
             activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
         }
         launch()
@@ -7509,12 +7515,17 @@ class RecoveryInstrumentation : Instrumentation() {
 
         click(activity, R.id.vault_native_phrase_done)
         awaitFlutter("Secret passphrase hidden.")
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
 
         stage = "Flutter native phrase back cancellation"
         launch(); allow(activity); assertGrid()
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
-        awaitFlutter("Secret passphrase viewing cancelled.")
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
+        revealFlutter("Show secret passphrase")
+        awaitFlutterActions(FlutterControlId.PHRASE_ENTRY)
+        check(flutterNode("Secret passphrase viewing cancelled.") == null)
+        mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
         stage = "Flutter native phrase background retirement"
         launch(); allow(activity); assertGrid()
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
@@ -7522,9 +7533,13 @@ class RecoveryInstrumentation : Instrumentation() {
         targetContext.startActivity(fixtureIntent()
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         await { activity.hasWindowFocus() }
-        awaitFlutter("Secret passphrase viewing cancelled.")
+        awaitFlutter("Viewing stopped")
+        awaitFlutter("Your secret passphrase was hidden because the screen locked or you left Vizor Vault. View it again in a private place.")
+        awaitFlutterActions(FlutterControlId.PHRASE_CLOSE)
+        check(flutterNode("Secret passphrase viewing cancelled.") == null)
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
         clickFlutter(FlutterControlId.PHRASE_CLOSE)
+        awaitFlutterScreen(FlutterScreenId.SETTINGS)
         revealFlutter("Show secret passphrase")
 
         stage = "native phrase completion callback isolation"
@@ -8767,8 +8782,10 @@ class RecoveryInstrumentation : Instrumentation() {
                     }
                     if (polishCaptureIds == setOf("create-confirm-done")) {
                         closeRecovery()
-                        awaitFlutter("Vault setup cancelled.")
+                        awaitFlutter("You confirm")
                         awaitFlutterActions(FlutterControlId.SETUP_CREATE)
+                        check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
+                        check(flutterNode("Vault setup cancelled.") == null)
                         java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
                         report.putString("polishCatalogDirectory", directory.absolutePath)
                         report.putBoolean("publicFixtureOnly", true)
@@ -8905,8 +8922,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
             closeRecovery()
-            if (!polishFg13) awaitFlutter("Vault setup cancelled.")
+            if (!polishFg13) awaitFlutter("You confirm")
             awaitFlutterActions(FlutterControlId.SETUP_CREATE)
+            if (!polishFg13) check(flutterScreenNode(FlutterScreenId.WELCOME) == null)
+            check(flutterNode("Vault setup cancelled.") == null)
         }
         mainNow { activity.recoveryNativeOverride = null; activity.recoveryResult = null }
         if (polishFg13) {
