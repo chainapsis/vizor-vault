@@ -2613,7 +2613,7 @@ void main() {
       final finish = Completer<Map<String, dynamic>>();
       final value = rig(finishReply: finish);
       await _reachReview(tester, value);
-      expectRequestBodyTop(tester, bottom: 0, top: 16);
+      expectRequestBodyTop(tester, bottom: 40, top: 16);
       expect(
         find.byKey(const ValueKey('review-request-context')),
         findsNothing,
@@ -2624,7 +2624,7 @@ void main() {
       await _pumpFrames(tester);
       expect(value.controller.phase, RequestPhase.authorizing);
       expect(value.controller.review, same(frozen));
-      expectRequestBodyTop(tester, bottom: 0, top: 16);
+      expectRequestBodyTop(tester, bottom: 40, top: 16);
       finish.complete({
         'version': 1,
         'id': value.id,
@@ -2689,7 +2689,7 @@ void main() {
       await _finishScanCompletion(tester);
       expect(find.text('Sign vote'), findsOneWidget);
       expect(find.text(ScreenCopy.noFundsSent), findsOneWidget);
-      expectRequestBodyTop(tester, bottom: 20, top: 16);
+      expectRequestBodyTop(tester, bottom: 40, top: 16);
       await _closeController(tester, controller);
     });
   }
