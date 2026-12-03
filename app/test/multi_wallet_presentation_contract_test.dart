@@ -123,7 +123,7 @@ void main() {
     expect(find.text('Protected by'), findsNothing);
     expect(tester.widget<Semantics>(lock).properties.enabled, isTrue);
     expect(
-      find.descendant(of: lock, matching: find.text('Lock Vault')),
+      find.descendant(of: lock, matching: find.text('Lock Vizor Vault')),
       findsOneWidget,
     );
     expect(
