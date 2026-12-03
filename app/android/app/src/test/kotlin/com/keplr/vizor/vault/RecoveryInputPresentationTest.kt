@@ -1395,6 +1395,102 @@ class RecoveryInputPresentationTest {
     @Test fun confirmedBackupOffersSaveWalletWithTheExistingRationale() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE, confirmed = true)
 
+    @Test fun committingKeepsTheInitiatingPageAndBlocksUserInputUntilSettlement() {
+        checkBusyRecovery(retry = false)
+    }
+
+    @Test fun committingStorageRetryRestoresTheExistingInteractiveRetryPage() {
+        checkBusyRecovery(retry = true)
+    }
+
+    private fun checkBusyRecovery(retry: Boolean) {
+        for (mode in AndroidRecoverySession.Mode.entries) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+            val activity = controller.get()
+            val fonts = repositoryFontAssets()
+            check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+                .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+            val native = SyntheticRecoveryNative()
+            val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode)
+            if (mode == AndroidRecoverySession.Mode.CREATE) {
+                session.startQuiz()
+                repeat(24) { session.chooseQuiz(session.quizGeneration, 0) }
+            } else repeat(24) { session.replacePrefix(native.dictionaryWords[0]); session.select(0) }
+            val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+                RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                    arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+                { error("No custody owner") }, {})
+            val completions = mutableListOf<Result<Unit>>()
+            val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, coordinator) {
+                completions.add(it)
+            }
+            val root = FrameLayout(activity)
+            activity.setContentView(root)
+            shadowOf(activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)).setEnabled(true)
+            val busyAnnouncements = mutableListOf<String>()
+            (root.parent as ViewGroup).accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onRequestSendAccessibilityEvent(host: ViewGroup, child: View,
+                    event: android.view.accessibility.AccessibilityEvent): Boolean {
+                    if (event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT &&
+                        event.text.joinToString("") == "Protecting your vault") busyAnnouncements.add("busy")
+                    return false
+                }
+            }
+            try {
+                overlay.present(root)
+                settle(root, 375, 812)
+                val action = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                val title = overlay.findViewById<TextView>(R.id.vault_native_recovery_title)
+                val titleText = title.text.toString()
+                val actionBounds = android.graphics.Rect(action.left, action.top, action.right, action.bottom)
+                if (mode == AndroidRecoverySession.Mode.RESTORE) session.beginConfirmation()
+                // UI-state fixture only: preserve the real session's draft for
+                // close/interrupt, without authorizing a storage operation.
+                org.robolectric.util.ReflectionHelpers.setField(session, "phase", AndroidRecoverySession.Phase.COMMITTING)
+                org.robolectric.util.ReflectionHelpers.setField(overlay, "retainCommitSurface", true)
+                AndroidRecoveryOverlay::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(overlay)
+                settle(root, 375, 812)
+                assertSame(action, overlay.findViewById<Button>(R.id.vault_native_recovery_primary))
+                assertSame(title, overlay.findViewById<TextView>(R.id.vault_native_recovery_title))
+                assertEquals(titleText, title.text.toString())
+                assertEquals(actionBounds, android.graphics.Rect(action.left, action.top, action.right, action.bottom))
+                assertFalse(action.isEnabled)
+                assertEquals("Protecting your vault", action.stateDescription)
+                assertEquals(listOf("busy"), busyAnnouncements)
+                val spinner = descendants(overlay).filterIsInstance<android.widget.ProgressBar>().single()
+                assertTrue(spinner.isIndeterminate)
+                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, spinner.importantForAccessibility)
+                val spinnerBounds = android.graphics.Rect()
+                spinner.getHitRect(spinnerBounds)
+                assertTrue("Spinner must stay inside its initiating action", actionBounds.contains(spinnerBounds))
+                action.performClick()
+                overlay.findViewById<View>(R.id.vault_native_recovery_close).performClick()
+                assertTrue(overlay.handleBack())
+                assertSame(root, overlay.parent)
+                assertTrue(completions.isEmpty())
+                if (retry) {
+                    var retryCount = 0
+                    AndroidRecoveryOverlay::class.java.getDeclaredMethod("retrySetup",
+                        VaultFailureCode::class.java, kotlin.jvm.functions.Function0::class.java)
+                        .apply { isAccessible = true }.invoke(overlay, VaultFailureCode.STORAGE, { retryCount++; false })
+                    settle(root, 375, 812)
+                    assertTrue(overlay.isEnabled)
+                    assertTrue(descendants(overlay).none { it is android.widget.ProgressBar })
+                    val retryAction = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                    assertTrue(retryAction.isEnabled)
+                    assertEquals(activity.getString(R.string.native_recovery_retry_action), retryAction.text.toString())
+                    retryAction.performClick()
+                    assertEquals(1, retryCount)
+                }
+                overlay.interrupt()
+                assertNull(overlay.parent)
+                assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
+                assertEquals(1, native.aborts)
+                assertEquals(VaultFailureCode.INACTIVE, (completions.single().exceptionOrNull() as VaultFailure).code)
+            } finally { overlay.close(); controller.pause().stop().destroy(); check(fonts.delete()) }
+        }
+    }
+
     @Test fun recoveryDoesNotChangeAnotherKeepAwakeOwner() =
         checkWordScreen(AndroidRecoverySession.Mode.CREATE, keepAwake = true)
 

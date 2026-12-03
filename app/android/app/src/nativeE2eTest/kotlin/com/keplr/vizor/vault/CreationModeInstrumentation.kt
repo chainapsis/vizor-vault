@@ -164,7 +164,8 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitNativeText(owned, R.id.vault_native_recovery_title, "Your secret passphrase")
         assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Your secret passphrase")
         mainValue {
-            check(descendants(owned.window.decorView).none { it is NativeSecretWordCell })
+            assertMaskedNativeWordGrid(descendants(currentNativeOverlay(owned))
+                .filterIsInstance<NativeSecretWordCell>().toList())
         }
         assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
         captureSetupSurface(owned, "create-words-hidden")
