@@ -1409,6 +1409,7 @@ open class MainActivity : FlutterActivity() {
     private var setupFlow: SetupFlowOwner? = null
     private var setupReceipt: Map<String, Any>? = null
     private var setupReceiptSavingRevision: Long? = null
+    private var setupReceiptCanAwaitCompletion = false
     private var setupBeginPending = false
     private var setupFrameDeadline: Runnable? = null
     private val setupFrameHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -1460,6 +1461,7 @@ open class MainActivity : FlutterActivity() {
                     current.finish(actual) {
                         setupReceipt = it
                         setupReceiptSavingRevision = current.savingRevision
+                        setupReceiptCanAwaitCompletion = presented?.acceptedCreateSave == true
                     }
                 } else setupCallFailure(result, actual.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE))
                 pendingSetupInterruption = RecoverySetupInterruption.confirmed(mode, actual, verified && nativeScope == null)
@@ -1593,6 +1595,7 @@ open class MainActivity : FlutterActivity() {
             setupFlow = accepted
             setupReceipt = null
             setupReceiptSavingRevision = null
+            setupReceiptCanAwaitCompletion = false
             armFrame(accepted, 1L)
             result.success(accepted.snapshot())
         } catch (error: Exception) {
@@ -1620,6 +1623,7 @@ open class MainActivity : FlutterActivity() {
                     "awaitSetupCompletion" -> when {
                         owner != null -> owner.awaitCompletion(request, result::success)
                         receipt == null -> result.success(SetupFlowRequest.absent(request))
+                        !setupReceiptCanAwaitCompletion -> throw VaultFailure(VaultFailureCode.CANCELLED)
                         request.revision == receipt["revision"] || request.revision == setupReceiptSavingRevision -> result.success(receipt)
                         else -> throw VaultFailure(VaultFailureCode.CANCELLED)
                     }

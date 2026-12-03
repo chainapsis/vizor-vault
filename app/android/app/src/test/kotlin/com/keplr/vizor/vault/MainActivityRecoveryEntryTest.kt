@@ -189,7 +189,8 @@ class MainActivityRecoveryEntryTest {
         activity.handleSetupFlow("awaitSetupCompletion", mapOf("version" to 1, "id" to first["id"],
             "generation" to first["generation"], "revision" to cancelled["revision"]), terminalWait)
         await(terminalWait)
-        assertEquals(cancelled, terminalWait.value)
+        assertNull(terminalWait.value)
+        assertEquals("vault_cancelled", terminalWait.error)
         val futureWait = Reply()
         activity.handleSetupFlow("awaitSetupCompletion", mapOf("version" to 1, "id" to first["id"],
             "generation" to first["generation"], "revision" to (cancelled["revision"] as Long) + 1), futureWait)
