@@ -8,11 +8,10 @@ import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
+import '../../../core/design/widgets/pool_badge.dart';
 import 'review_presentation.dart';
 import 'current_review_parts.dart';
 import 'review_route.dart';
-import '../../../core/design/widgets/vault_components.dart'
-    show VaultCautionCard;
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
@@ -150,7 +149,26 @@ class SpecialRequestReview extends StatelessWidget {
       );
     }
 
+    final consolidation = kind == SpecialRequestKind.saplingConsolidation;
     final shielding = kind == SpecialRequestKind.shielding;
+    Widget detailRow({
+      required String label,
+      String? value,
+      Widget? valueContent,
+      bool emphasis = false,
+    }) => consolidation
+        ? CurrentDetailRow(
+            label: label,
+            value: value,
+            valueContent: valueContent,
+            emphasis: emphasis,
+          )
+        : DetailRow(
+            label: label,
+            value: value,
+            valueContent: valueContent,
+            emphasis: emphasis,
+          );
     final fromPool = switch (kind) {
       SpecialRequestKind.shielding => ScreenCopy.transparent,
       SpecialRequestKind.migration => ScreenCopy.orchard,
@@ -172,6 +190,45 @@ class SpecialRequestReview extends StatelessWidget {
     final amount = shielding
         ? round.shieldedValueIncreaseZat
         : round.internalOutputZat;
+    final facts = <Widget>[
+      if (!consolidation) KindRow(shielding ? 'Shielding' : 'Migration'),
+      detailRow(
+        label: 'Moves',
+        valueContent: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          children: [
+            if (consolidation)
+              Text(fromPool)
+            else
+              _MovementPoolTag(fromPool, transparent: shielding),
+            Semantics(
+              key: const ValueKey('review-pool-direction'),
+              label: ScreenCopy.to,
+              child: Icon(
+                VaultIcons.arrowForward,
+                color: context.colors.inkTertiary,
+                size: 20,
+              ),
+            ),
+            if (consolidation) Text(toPool) else _MovementPoolTag(toPool),
+          ],
+        ),
+      ),
+      detailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
+      if (round.feeAboveStandard) const NetworkFeeWarning(),
+      detailRow(label: 'Stays in', value: walletName),
+      if (round.members.any((member) => member.review.review.expiryHeight == 0))
+        detailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
+      VaultIdentifiedSemantics(
+        identifier: VaultSemanticIds.reviewTotalDebit,
+        child: detailRow(
+          label: 'Total leaving',
+          value: formatZat(round.totalLeavingZat),
+          emphasis: true,
+        ),
+      ),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -186,77 +243,84 @@ class SpecialRequestReview extends StatelessWidget {
               if (round.network == SpendNetwork.testnet)
                 ' · ${ScreenCopy.zcashTestnet}',
             ].join('\n'),
-            child: CurrentAmountHero(
-              amount: formatReviewZecAmount(amount),
-              unit: unit,
-              chip: KindChip(
-                label: shielding ? 'Shielding' : 'Migration',
-                icon: shielding ? VaultIcons.shield : VaultIcons.layers,
-              ),
-              caption: notes == null
-                  ? null
-                  : notes == 1
-                  ? '1 note in one transaction'
-                  : '$notes notes in one transaction',
-            ),
+            child: consolidation
+                ? CurrentAmountHero(
+                    amount: formatReviewZecAmount(amount),
+                    unit: unit,
+                    chip: KindChip(label: 'Migration', icon: VaultIcons.layers),
+                    caption: notes == null
+                        ? null
+                        : notes == 1
+                        ? '1 note in one transaction'
+                        : '$notes notes in one transaction',
+                  )
+                : AmountHero(
+                    amount: formatReviewZecAmount(amount),
+                    unit: unit,
+                    caption: notes == null
+                        ? null
+                        : notes == 1
+                        ? '1 note in one transaction'
+                        : '$notes notes in one transaction',
+                  ),
           ),
         ),
-        sectionGap,
+        if (consolidation)
+          sectionGap
+        else
+          SizedBox(
+            height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24,
+          ),
         if (kind == SpecialRequestKind.saplingToIronwood) ...[
-          const VaultCautionCard(text: ScreenCopy.saplingToIronwoodPrivacy),
-          sectionGap,
+          const Note(ScreenCopy.saplingToIronwoodPrivacy, tone: NoteTone.warn),
+          const SizedBox(height: 16),
         ],
-        CurrentSection(
-          children: [
-            CurrentDetailRow(
-              label: 'Moves',
-              valueContent: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 6,
-                children: [
-                  Text(fromPool),
-                  Semantics(
-                    key: const ValueKey('review-pool-direction'),
-                    label: ScreenCopy.to,
-                    child: Icon(
-                      VaultIcons.arrowForward,
-                      color: context.colors.inkTertiary,
-                      size: 20,
-                    ),
-                  ),
-                  Text(toPool),
-                ],
-              ),
-            ),
-            CurrentDetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
-            if (round.feeAboveStandard) const NetworkFeeWarning(),
-            CurrentDetailRow(label: 'Stays in', value: walletName),
-            if (round.members.any(
-              (member) => member.review.review.expiryHeight == 0,
-            ))
-              const CurrentDetailRow(
-                label: ScreenCopy.expiry,
-                value: ScreenCopy.noExpiry,
-              ),
-            VaultIdentifiedSemantics(
-              identifier: VaultSemanticIds.reviewTotalDebit,
-              child: CurrentDetailRow(
-                label: 'Total leaving',
-                value: formatZat(round.totalLeavingZat),
-                emphasis: true,
-              ),
-            ),
-          ],
-        ),
+        if (consolidation)
+          CurrentSection(children: facts)
+        else
+          Section(children: facts),
         if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
-        sectionGap,
-        CurrentDetailsLink(
-          label: ScreenCopy.transactionDetails,
-          subtitle: ScreenCopy.transactionDetailsContents,
-          identifier: VaultSemanticIds.reviewTransactionDetails,
-          onPressed: openDetails,
-        ),
+        if (consolidation)
+          sectionGap
+        else
+          SizedBox(
+            height: kind == SpecialRequestKind.saplingToIronwood ? 16 : 24,
+          ),
+        if (consolidation)
+          CurrentDetailsLink(
+            label: ScreenCopy.transactionDetails,
+            subtitle: ScreenCopy.transactionDetailsContents,
+            identifier: VaultSemanticIds.reviewTransactionDetails,
+            onPressed: openDetails,
+          )
+        else
+          DetailsLink(
+            label: ScreenCopy.transactionDetails,
+            subtitle: ScreenCopy.transactionDetailsContents,
+            identifier: VaultSemanticIds.reviewTransactionDetails,
+            onPressed: openDetails,
+          ),
       ],
     );
   }
+}
+
+class _MovementPoolTag extends StatelessWidget {
+  const _MovementPoolTag(this.label, {this.transparent = false});
+  final String label;
+  final bool transparent;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: transparent
+          ? context.colors.warnSoft
+          : context.colors.surfaceSunken,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: PoolBadge(shielded: !transparent, label: label),
+    ),
+  );
 }

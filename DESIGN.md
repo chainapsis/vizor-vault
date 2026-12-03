@@ -541,11 +541,8 @@ even when every personal checkbox is checked.
   **This phone now**. Keep the offline update guide under About, with
   platform-specific numbered instructions and a pinned **Done**.
   Unknown observation details retain their grouped status cards and static signal.
-  Connection remediation keeps one modal owner while switching known observed
-  content to the designed sheet and manual, checking or failed reads to the
-  existing floating sheet. The latter uses a 120-point static signal and stops
-  ripple and presence controllers. Returning to known observations restores
-  the designed sheet without reopening the route or granting an override.
+  Connection remediation keeps one modal owner across observation changes,
+  without reopening the route or granting an override.
 - Use the selected vault's name and picture on the removal confirmation.
   State that removal affects this phone and that restoring needs the secret
   passphrase. Keep the danger badge and recessed slider, then require the

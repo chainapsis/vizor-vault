@@ -6339,7 +6339,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun homeConnectionRemediationIsOpen(): Boolean =
         flutterNode(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING) != null ||
-            flutterNode("This phone now")?.let(::isVisibleAccessibilityNode) == true
+            flutterNode("Set this phone offline")?.let(::isVisibleAccessibilityNode) == true
 
     /** Done returns directly to a clean Home with its primary scan action usable. */
     private fun completeResponseToUsableHome() {

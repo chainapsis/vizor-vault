@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/semantics.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -53,27 +55,49 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
-      final pending = Completer<ConnectionObservation>();
-      addTearDown(() {
-        if (!pending.isCompleted) pending.complete(service.result);
-      });
-      service.onRead = () => pending.future;
-      final probes = native.probeCalls;
-      await tester.tap(find.text('Check again'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byType(HomeContent), findsOneWidget);
-      expect(find.byType(HomeStatusContent), findsNothing);
-      pending.complete(service.result);
-      await tester.pumpAndSettle();
-      expect(find.byType(BottomSheet), findsOneWidget);
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
-      await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 2));
-      expect(find.byType(BottomSheet), findsNothing);
-      expect(find.byType(HomeContent), findsOneWidget);
-      expect(rig.app.ignoredOfflineRisk, isFalse);
-      expect(native.probeCalls, probes);
+      expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
+      expect(find.text('This phone is connected to a network'), findsNothing);
+      expect(find.text(ScreenCopy.openLocationSettings), findsNothing);
+      expect(find.text(ScreenCopy.homeLocationSettingsAdvice), findsNothing);
+      final semantics = tester.ensureSemantics();
+      try {
+        final wifi = tester
+            .getSemantics(find.text(ScreenCopy.turnOffWifi))
+            .getSemanticsData();
+        expect(wifi.label, contains(ScreenCopy.turnOffWifi));
+        expect(wifi.label, contains('On'));
+        expect(wifi.hasAction(SemanticsAction.tap), isFalse);
+        final pending = Completer<ConnectionObservation>();
+        addTearDown(() {
+          if (!pending.isCompleted) pending.complete(service.result);
+        });
+        service.onRead = () => pending.future;
+        final probes = native.probeCalls;
+        await tester.tap(find.text('Check again'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text(ScreenCopy.homeCheckingConnection), findsOneWidget);
+        expect(find.text(ScreenCopy.checkAgain), findsNothing);
+        final check = tester
+            .getSemantics(find.text(ScreenCopy.homeCheckingConnection))
+            .getSemanticsData();
+        expect(check.flagsCollection.isEnabled, Tristate.isFalse);
+        expect(check.hasAction(SemanticsAction.tap), isFalse);
+        expect(find.byType(HomeContent), findsOneWidget);
+        expect(find.byType(HomeStatusContent), findsNothing);
+        pending.complete(service.result);
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsOneWidget);
+        await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(find.byType(HomeContent), findsOneWidget);
+        expect(rig.app.ignoredOfflineRisk, isFalse);
+        expect(native.probeCalls, probes);
+      } finally {
+        semantics.dispose();
+      }
     },
   );
   for (final size in const [Size(375, 812), Size(390, 844), Size(430, 932)]) {
