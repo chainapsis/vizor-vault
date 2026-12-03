@@ -2181,6 +2181,67 @@ final class VaultTests: XCTestCase {
     bridgeCall(messenger, "nativeCall", FlutterStandardTypedData(bytes: try! JSONSerialization.data(withJSONObject: command)))
   }
 
+  func testRetirementCredentialBackReturnsExactCancelledReceiptWithoutRemovingVault() throws {
+    let (store, keychain, directory) = try actualMultiWalletStore()
+    defer {
+      try? store.lockUntilSettled()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let rootBefore = keychain.syntheticRecord()
+    let documentBefore = try store.files.snapshot().document
+    let identityBefore = try store.selectedCredentialIdentity()
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      presenter = UIViewController()
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+      bridge.configure(messenger: messenger, presenter: { presenter })
+      bridge.didBecomeActive()
+    }
+    defer { onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() } }
+    let id = String(repeating: "e", count: 64)
+    let terminal = expectation(description: "credential Back settles exact removal cancellation")
+    var reply: Any?
+    onMain {
+      messenger.call("launchVaultRetirement", arguments: ["version": 1, "id": id]) {
+        reply = $0
+        terminal.fulfill()
+      }
+    }
+    let shown = expectation(for: NSPredicate { _, _ in
+      var visible = false
+      self.onMain { visible = presenter.presentedViewController is IOSWalletPINViewController }
+      return visible
+    }, evaluatedWith: nil)
+    wait(for: [shown], timeout: 3)
+    try onMain {
+      let controller = try XCTUnwrap(presenter.presentedViewController as? IOSWalletPINViewController)
+      controller.testRequestBack()
+    }
+    wait(for: [terminal], timeout: 3)
+    let cancelled = try XCTUnwrap(reply as? [String: Any])
+    XCTAssertEqual(Set(cancelled.keys), ["version", "id", "status"])
+    XCTAssertEqual(cancelled["id"] as? String, id)
+    XCTAssertEqual(cancelled["status"] as? String, "cancelled")
+    let absent = try XCTUnwrap(bridgeCall(messenger, "cancelVaultRetirement",
+      ["version": 1, "id": id]) as? [String: Any])
+    XCTAssertEqual(absent["status"] as? String, "absent")
+    XCTAssertTrue(rootBefore == keychain.syntheticRecord())
+    XCTAssertTrue(documentBefore == (try store.files.snapshot().document))
+    XCTAssertTrue(identityBefore == (try store.selectedCredentialIdentity()))
+    XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
   func testRetirementChannelRefusesLiveTypedReviewWithoutClearingIt() throws {
     let (store, keychain, directory) = try actualMultiWalletStore()
     defer {

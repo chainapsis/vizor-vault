@@ -1,0 +1,96 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
+
+import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/vault_semantic_finders.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  for (final confirmedCancellation in [true, false]) {
+    testWidgets(
+      confirmedCancellation
+          ? 'exact removal cancellation restores consent and Keep returns to Settings'
+          : 'absent after an unconfirmed launch keeps removal unconfirmed',
+      (tester) async {
+        tester.view.physicalSize = const Size(375, 812);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        final calls = <String>[];
+        final client = PlatformRetirementClient();
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(PlatformCapabilityClient.channel, (
+              call,
+            ) async {
+              calls.add(call.method);
+              final id = (call.arguments as Map)['id'];
+              if (call.method == 'launchVaultRetirement') {
+                if (!confirmedCancellation) {
+                  throw PlatformException(code: 'retirement_unconfirmed');
+                }
+                return {'version': 1, 'id': id, 'status': 'cancelled'};
+              }
+              if (call.method == 'cancelVaultRetirement') {
+                return {'version': 1, 'id': id, 'status': 'absent'};
+              }
+              throw MissingPluginException(call.method);
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(PlatformCapabilityClient.channel, null);
+        });
+        rig.retirement.onLaunch = client.launch;
+        rig.retirement.onCancel = client.cancel;
+        rig.app.openRetirement();
+        await rig.app.launchRetirement();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.retirement);
+        if (confirmedCancellation) {
+          expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+          expect(rig.app.canCheckRetirement, isFalse);
+          expect(find.text('Check vault removal'), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.retirementRecheck),
+            findsNothing,
+          );
+          expect(calls, ['launchVaultRetirement']);
+          await tester.tap(vaultControl(VaultSemanticIds.retirementKeep));
+          await tester.pumpAndSettle();
+          expect(rig.app.stage, AppStage.shell);
+          expect(rig.app.section, AppSection.settings);
+          expect(
+            find.bySemanticsIdentifier(VaultSemanticIds.screenSettings),
+            findsOneWidget,
+          );
+        } else {
+          expect(rig.app.retirementMessage, AppMessage.removalUnconfirmed);
+          expect(rig.app.canCheckRetirement, isTrue);
+          expect(find.text('Check vault removal'), findsOneWidget);
+          expect(calls, ['launchVaultRetirement', 'cancelVaultRetirement']);
+          await rig.app.closeRetirement();
+          await tester.pumpAndSettle();
+          expect(rig.app.stage, AppStage.retirement);
+          expect(rig.app.canCheckRetirement, isTrue);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+}
