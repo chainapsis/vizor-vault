@@ -153,6 +153,223 @@ class RecoveryInputPresentationTest {
         }
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun openPasswordSurfaceFollowsSystemAppearanceWithoutReplacingPrivateInput() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        fun setNightMode(night: Int) {
+            activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
+            }, activity.resources.displayMetrics)
+        }
+        setNightMode(Configuration.UI_MODE_NIGHT_NO)
+        val overlay = WalletPasswordOverlay(
+            activity,
+            WalletPasscodePurpose.UNLOCK,
+            { value, done -> value.fill(0); done(Result.success(null)) },
+            { done -> done(Result.success(Unit)) },
+            {},
+            walletName = "Public Fixture",
+        )
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        overlay.present(root)
+        val input = descendants(overlay).filterIsInstance<SecurePasswordEditText>().single()
+        input.setText("PublicFixture1!")
+        input.requestFocus()
+        val overlayIdentity = System.identityHashCode(overlay)
+        val inputIdentity = System.identityHashCode(input)
+        val ownerIdentity = System.identityHashCode(root)
+
+        try {
+            assertEquals(Color.parseColor("#F7F7F7"),
+                (overlay.background as android.graphics.drawable.ColorDrawable).color)
+            for ((night, color) in listOf(
+                Configuration.UI_MODE_NIGHT_YES to "#1B1F1F",
+                Configuration.UI_MODE_NIGHT_NO to "#F7F7F7",
+            )) {
+                setNightMode(night)
+                refreshNativeAppearanceTree(root)
+                assertEquals(Color.parseColor(color),
+                    (overlay.background as android.graphics.drawable.ColorDrawable).color)
+                assertEquals(overlayIdentity, System.identityHashCode(overlay))
+                assertEquals(inputIdentity, System.identityHashCode(input))
+                assertEquals(ownerIdentity, System.identityHashCode(overlay.parent))
+                assertEquals("PublicFixture1!", input.text.toString())
+                assertTrue(input.hasFocus())
+                assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            }
+        } finally {
+            overlay.interrupt(VaultFailure(VaultFailureCode.CANCELLED))
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Config(shadows = [LockTestDictionaryBridge::class])
+    @Test fun openNativeSensitiveSurfacesFollowSystemAppearanceInPlace() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val ownerIdentity = System.identityHashCode(root)
+        fun setNightMode(night: Int) {
+            activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
+            }, activity.resources.displayMetrics)
+        }
+        fun assertPalette(surface: View, retained: View, expectedGround: String, expectedHeading: String) {
+            refreshNativeAppearanceTree(root)
+            assertEquals(Color.parseColor(expectedGround),
+                (surface.background as android.graphics.drawable.ColorDrawable).color)
+            assertEquals(Color.parseColor(expectedHeading), (retained as? TextView)?.currentTextColor
+                ?: (retained as ImageView).imageTintList!!.defaultColor)
+            assertEquals(ownerIdentity, System.identityHashCode(surface.parent))
+            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        }
+        val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
+            RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
+            { error("No custody owner") }, {})
+
+        try {
+            setNightMode(Configuration.UI_MODE_NIGHT_NO)
+            val pin = WalletPasscodeOverlay(activity, WalletPasscodePurpose.UNLOCK,
+                { _, _ -> error("No credential attempt") }, { it(Result.success(Unit)) }, {})
+            pin.present(root)
+            val pinKey = descendants(pin).filterIsInstance<Button>().single { it.text.toString() == "1" }
+            WalletPasscodeOverlay::class.java.getDeclaredMethod("renderFeedback", VaultFailure::class.java)
+                .apply { isAccessible = true }.invoke(pin, VaultFailure(VaultFailureCode.PASSCODE_MISMATCH))
+            val pinMessage = descendants(pin).filterIsInstance<TextView>().single {
+                it.text.toString() == activity.getString(R.string.native_wallet_no_match)
+            }
+            val pinIdentity = System.identityHashCode(pin)
+            val pinKeyIdentity = System.identityHashCode(pinKey)
+            for ((night, colors) in listOf(
+                Configuration.UI_MODE_NIGHT_YES to ("#1B1F1F" to "#FFFFFF"),
+                Configuration.UI_MODE_NIGHT_NO to ("#F7F7F7" to "#141818"),
+            )) {
+                setNightMode(night)
+                assertPalette(pin, pinKey, colors.first, colors.second)
+                assertEquals(if (night == Configuration.UI_MODE_NIGHT_YES) VaultFoundationTokens.Dark.danger
+                    else VaultFoundationTokens.Light.danger,
+                    pinMessage.currentTextColor)
+                assertEquals(pinIdentity, System.identityHashCode(pin))
+                assertEquals(pinKeyIdentity, System.identityHashCode(pinKey))
+            }
+            pin.close()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            setNightMode(Configuration.UI_MODE_NIGHT_NO)
+            val recoverySession = AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime,
+                AndroidRecoverySession.Mode.RESTORE)
+            val recovery = AndroidRecoveryOverlay(activity, recoverySession, AndroidVaultProfile.entries.first(),
+                coordinator, publicPhase = { _, _ -> }) {}
+            recovery.present(root)
+            val recoveryInput = recovery.findViewById<EditText>(R.id.vault_native_recovery_word_input)
+            recoveryInput.setText("pub")
+            recoveryInput.requestFocus()
+            val recoveryIdentity = System.identityHashCode(recovery)
+            val recoveryInputIdentity = System.identityHashCode(recoveryInput)
+            for ((night, colors) in listOf(
+                Configuration.UI_MODE_NIGHT_YES to ("#1B1F1F" to "#FFFFFF"),
+                Configuration.UI_MODE_NIGHT_NO to ("#F7F7F7" to "#141818"),
+            )) {
+                setNightMode(night)
+                assertPalette(recovery, recoveryInput, colors.first, colors.second)
+                assertEquals(recoveryIdentity, System.identityHashCode(recovery))
+                assertEquals(recoveryInputIdentity, System.identityHashCode(recoveryInput))
+                assertEquals("pub", recoveryInput.text.toString())
+                assertTrue(recoveryInput.hasFocus())
+            }
+            recovery.close()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            setNightMode(Configuration.UI_MODE_NIGHT_NO)
+            val passphrase = AndroidPassphraseOverlay(activity, "public-appearance", coordinator, { true }) {}
+            root.addView(passphrase, ViewGroup.LayoutParams(-1, -1))
+            val passphraseInput = descendants(passphrase).filterIsInstance<EditText>().first()
+            passphraseInput.setText("public input")
+            passphraseInput.requestFocus()
+            val passphraseIdentity = System.identityHashCode(passphrase)
+            val passphraseInputIdentity = System.identityHashCode(passphraseInput)
+            for ((night, colors) in listOf(
+                Configuration.UI_MODE_NIGHT_YES to ("#1B1F1F" to "#FFFFFF"),
+                Configuration.UI_MODE_NIGHT_NO to ("#F7F7F7" to "#141818"),
+            )) {
+                setNightMode(night)
+                assertPalette(passphrase, passphraseInput, colors.first, colors.second)
+                assertEquals(passphraseIdentity, System.identityHashCode(passphrase))
+                assertEquals(passphraseInputIdentity, System.identityHashCode(passphraseInput))
+                assertEquals("public input", passphraseInput.text.toString())
+                assertTrue(passphraseInput.hasFocus())
+            }
+            passphraseInput.text.clear()
+            root.removeView(passphrase)
+            passphrase.close()
+
+            setNightMode(Configuration.UI_MODE_NIGHT_NO)
+            val phrase = AndroidPhraseOverlay(activity, "public-phrase-appearance", coordinator, { true }) {}
+            val packet = ByteArray(52).also { it[51] = 102 }
+            AndroidPhraseOverlay::class.java.getDeclaredField("words").apply { isAccessible = true }
+                .set(phrase, AndroidPhraseWords(packet))
+            AndroidPhraseOverlay::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(phrase)
+            root.addView(phrase, ViewGroup.LayoutParams(-1, -1))
+            val phraseTitle = phrase.findViewById<TextView>(R.id.vault_native_phrase_title)
+            val phraseIdentity = System.identityHashCode(phrase)
+            val phraseTitleIdentity = System.identityHashCode(phraseTitle)
+            for ((night, colors) in listOf(
+                Configuration.UI_MODE_NIGHT_YES to ("#1B1F1F" to "#FFFFFF"),
+                Configuration.UI_MODE_NIGHT_NO to ("#F7F7F7" to "#141818"),
+            )) {
+                setNightMode(night)
+                assertPalette(phrase, phraseTitle, colors.first, colors.second)
+                assertEquals(phraseIdentity, System.identityHashCode(phrase))
+                assertEquals(phraseTitleIdentity, System.identityHashCode(phraseTitle))
+            }
+            root.removeView(phrase)
+            phrase.close()
+
+            setNightMode(Configuration.UI_MODE_NIGHT_NO)
+            val departing = FrameLayout(activity)
+            root.addView(departing, ViewGroup.LayoutParams(-1, -1))
+            val waitingTitle = TextView(activity).apply {
+                text = "Opening Public Fixture"
+                setTextColor(Color.parseColor("#141818"))
+            }
+            departing.addView(waitingTitle, ViewGroup.LayoutParams(240, 48))
+            settle(root, 375, 812)
+            val waiting = requireNotNull(WalletEntryWaitingPlate.take(
+                departing,
+                waitingTitle,
+                null,
+                Color.parseColor("#F7F7F7"),
+            ))
+            root.removeView(departing)
+            root.addView(waiting, ViewGroup.LayoutParams(-1, -1))
+            val waitingIdentity = System.identityHashCode(waiting)
+            val waitingTitleIdentity = System.identityHashCode(waitingTitle)
+            for ((night, colors) in listOf(
+                Configuration.UI_MODE_NIGHT_YES to ("#1B1F1F" to "#FFFFFF"),
+                Configuration.UI_MODE_NIGHT_NO to ("#F7F7F7" to "#141818"),
+            )) {
+                setNightMode(night)
+                assertPalette(waiting, waitingTitle, colors.first, colors.second)
+                assertEquals(waitingIdentity, System.identityHashCode(waiting))
+                assertEquals(waitingTitleIdentity, System.identityHashCode(waitingTitle))
+            }
+            root.removeView(waiting)
+        } finally {
+            controller.pause().stop().destroy()
+            check(fonts.delete())
+        }
+    }
+
     @Test fun publicNativeBodyRolesKeepEveryScaledLineBoxAfterCopyUpdates() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = controller.get()

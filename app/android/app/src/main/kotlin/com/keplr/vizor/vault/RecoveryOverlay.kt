@@ -59,7 +59,7 @@ internal class AndroidRecoveryOverlay(
     private val setupUseBiometrics: Boolean = false,
     private val publicPhase: (SetupBackupPhase, Boolean) -> Unit,
     private var completion: ((Result<Unit>) -> Unit)?,
-) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
+) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable, NativeAppearanceSurface {
     constructor(
         activity: Activity,
         session: AndroidRecoverySession,
@@ -78,17 +78,21 @@ internal class AndroidRecoveryOverlay(
     private var setupCheckPending = false
     private var retirementAfterCheck: (() -> Unit)? = null
 
-    private val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val style = NativeVizorStyle(context)
-    private val ground = style.ground
-    private val base = style.base
-    private val heading = style.heading
-    private val body = style.body
-    private val secondary = style.secondary
-    private val errorInk = if (dark) VaultFoundationTokens.Dark.danger else VaultFoundationTokens.Light.danger
-    private val buttonFill = style.control
-    private val buttonInk = style.onControl
-    private val disabledFill = style.raised
+    private val ground get() = style.ground
+    private val base get() = style.base
+    private val heading get() = style.heading
+    private val body get() = style.body
+    private val secondary get() = style.secondary
+    private val errorInk get() = if (dark) VaultFoundationTokens.Dark.danger else VaultFoundationTokens.Light.danger
+    private val buttonFill get() = style.control
+    private val buttonInk get() = style.onControl
+    private val disabledFill get() = style.raised
+    private val appearance = NativeAppearanceBindings()
+    private val enteredAppearance = NativeAppearanceBindings()
+    private val suggestionAppearance = NativeAppearanceBindings()
+    private var registeringSuggestions = false
     private val regular = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Regular.ttf")
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val semibold = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
@@ -379,7 +383,7 @@ internal class AndroidRecoveryOverlay(
         }
         setupBiometricNotice?.let { notice ->
             column.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
-                text = notice; setTextColor(secondary); gravity = Gravity.CENTER
+                text = notice; bindAppearanceText { secondary }; gravity = Gravity.CENTER
                 accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             }, rowParams(12))
         }
@@ -421,13 +425,13 @@ internal class AndroidRecoveryOverlay(
             gravity = Gravity.CENTER
             isSaveEnabled = false
             isAccessibilityHeading = true
-            setTextColor(heading)
+            bindAppearanceText { heading }
         }, rowParams(16))
         column.addView(NativeVizorText(context, VaultFoundationTokens.body, trackingScalesWithText = usesNativeResultLayout).apply {
             text = resources.getString(R.string.native_recovery_quiz_instructions)
             gravity = Gravity.CENTER
             isSaveEnabled = false
-            setTextColor(secondary)
+            bindAppearanceText { secondary }
         }, rowParams(10))
         val generation = session.quizGeneration
         for (position in 0..4) {
@@ -448,13 +452,17 @@ internal class AndroidRecoveryOverlay(
                 typeface = VaultFoundationTokens.headline.typeface()
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 setPadding(dp(18), dp(12), dp(18), dp(12))
-                background = nativeRecoveryControl(base, heading, dp(18).toFloat(), dp(2))
-                elevation = if (dark) 0f else dp(2).toFloat(); translationZ = 0f
                 val chevron = context.getDrawable(R.drawable.vault_icon_chevron_right)?.mutate()?.apply {
                     setBounds(0, 0, dp(22), dp(22))
-                    setTint(secondary)
                 }
                 setCompoundDrawablesRelative(null, null, chevron, null)
+                bindAppearance {
+                    setTextColor(heading)
+                    background = nativeRecoveryControl(base, heading, dp(18).toFloat(), dp(2))
+                    elevation = if (dark) 0f else dp(2).toFloat()
+                    compoundDrawablesRelative[2]?.setTint(secondary)
+                }
+                translationZ = 0f
                 isSaveEnabled = false
                 isSaveFromParentEnabled = false
                 importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -472,7 +480,7 @@ internal class AndroidRecoveryOverlay(
             else resources.nativeFormat(R.string.native_recovery_quiz_tries, session.quizTriesLeft)
             gravity = Gravity.CENTER
             isSaveEnabled = false
-            setTextColor(secondary)
+            bindAppearanceText { secondary }
         }
         column.addView(tries, rowParams(16))
         if (session.quizWrong) tries.announceForAccessibility(tries.text)
@@ -485,17 +493,20 @@ internal class AndroidRecoveryOverlay(
             .filterIsInstance<Button>().filter { it.tag?.toString()?.startsWith("backup-option-") == true }
         choices.forEach { it.isClickable = false }
         choices.getOrNull(position)?.let { selected ->
-            val ink = if (correct) {
-                if (dark) VaultFoundationTokens.Dark.ok else VaultFoundationTokens.Light.ok
-            } else errorInk
-            val fill = if (correct) {
-                if (dark) VaultFoundationTokens.Dark.okSoft else VaultFoundationTokens.Light.okSoft
-            } else if (dark) VaultFoundationTokens.Dark.dangerSoft else VaultFoundationTokens.Light.dangerSoft
-            selected.setTextColor(ink)
-            selected.background = nativeRecoveryControl(fill, ink, dp(18).toFloat(), dp(2))
             val symbol = context.getDrawable(if (correct) R.drawable.vault_icon_check else R.drawable.vault_icon_close)?.mutate()
-            symbol?.setBounds(0, 0, dp(22), dp(22)); symbol?.setTint(ink)
+            symbol?.setBounds(0, 0, dp(22), dp(22))
             selected.setCompoundDrawablesRelative(null, null, symbol, null)
+            selected.bindAppearance {
+                val ink = if (correct) {
+                    if (dark) VaultFoundationTokens.Dark.ok else VaultFoundationTokens.Light.ok
+                } else errorInk
+                val fill = if (correct) {
+                    if (dark) VaultFoundationTokens.Dark.okSoft else VaultFoundationTokens.Light.okSoft
+                } else if (dark) VaultFoundationTokens.Dark.dangerSoft else VaultFoundationTokens.Light.dangerSoft
+                setTextColor(ink)
+                background = nativeRecoveryControl(fill, ink, dp(18).toFloat(), dp(2))
+                compoundDrawablesRelative[2]?.setTint(ink)
+            }
             selected.performHapticFeedback(if (correct) android.view.HapticFeedbackConstants.KEYBOARD_TAP
                 else android.view.HapticFeedbackConstants.REJECT)
             if (!correct && android.animation.ValueAnimator.areAnimatorsEnabled()) {
@@ -513,7 +524,7 @@ internal class AndroidRecoveryOverlay(
         (column.findViewWithTag<View>("quiz-tries") as? TextView)?.apply {
             text = if (session.quizTriesLeft == 1) resources.getString(R.string.native_recovery_quiz_one_try)
                 else resources.nativeFormat(R.string.native_recovery_quiz_tries, session.quizTriesLeft)
-            if (!correct) setTextColor(errorInk)
+            if (!correct) bindAppearanceText { errorInk }
         }
         val fence = presentationGeneration
         val nextGeneration = session.quizGeneration
@@ -536,7 +547,11 @@ internal class AndroidRecoveryOverlay(
     private fun addRestoreNavigation() {
         previousWord = nativeSecretWordClose(context, resources.getString(R.string.native_recovery_previous_word), ground, heading,
             R.drawable.vault_icon_back) { previousRestoreWord() }.apply {
-            background = nativeRecoveryControl(base, heading, dp(27).toFloat(), dp(2)); elevation = if (dark) 0f else dp(2).toFloat()
+            bindAppearance {
+                imageTintList = ColorStateList.valueOf(heading)
+                background = nativeRecoveryControl(base, heading, dp(27).toFloat(), dp(2))
+                elevation = if (dark) 0f else dp(2).toFloat()
+            }
             visibility = if (session.selectedCount > 0) View.VISIBLE else View.INVISIBLE
         }.also { addView(it, LayoutParams(dp(54), dp(54), Gravity.BOTTOM or Gravity.START).apply {
             leftMargin = dp(24); bottomMargin = dockBottomMargin()
@@ -652,26 +667,32 @@ internal class AndroidRecoveryOverlay(
             importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             setPadding(dp(24), 0, dp(24), safeBottom)
-            background = GradientDrawable().apply {
-                setColor(ground); val radius = dp(28).toFloat()
-                cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+            bindEnteredAppearance {
+                background = GradientDrawable().apply {
+                    setColor(ground); val radius = dp(28).toFloat()
+                    cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+                }
             }
         }
         val gripRegion = FrameLayout(context)
         val grip = View(context).apply {
-            background = GradientDrawable().apply { setColor((heading and 0x00ffffff) or (102 shl 24)); cornerRadius = dp(2).toFloat() }
+            bindEnteredAppearance {
+                background = GradientDrawable().apply {
+                    setColor((heading and 0x00ffffff) or (102 shl 24)); cornerRadius = dp(2).toFloat()
+                }
+            }
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         gripRegion.addView(grip, LayoutParams(dp(32), dp(4), Gravity.CENTER))
         panel.addView(gripRegion, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
         val title = NativeVizorText(context, VaultFoundationTokens.title2, trackingScalesWithText = false).apply {
-            setText(R.string.native_recovery_entered_words); setTextColor(heading); gravity = Gravity.CENTER
+            setText(R.string.native_recovery_entered_words); bindEnteredAppearanceText { heading }; gravity = Gravity.CENTER
             isAccessibilityHeading = true; isSaveEnabled = false
         }
         panel.addView(title, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         panel.addView(NativeVizorText(context, VaultFoundationTokens.callout, trackingScalesWithText = false).apply {
             text = resources.nativeFormat(R.string.native_recovery_entered_count, session.selectedCount)
-            setTextColor(secondary); gravity = Gravity.CENTER; isSaveEnabled = false
+            bindEnteredAppearanceText { secondary }; gravity = Gravity.CENTER; isSaveEnabled = false
         }, rowParams(4).apply { bottomMargin = dp(8) })
         val list = android.widget.ScrollView(context).apply { isSaveEnabled = false; setPadding(0, dp(16), 0, dp(32)); clipToPadding = true }
         val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
@@ -736,6 +757,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun hideEnteredWords() {
         enteredWords?.let { it.removeAllViews(); removeView(it) }; enteredWords = null
+        enteredAppearance.clear()
         enteredAccessibility.forEach { (view, state) -> view.importantForAccessibility = state }
         enteredAccessibility.clear()
         prefixInput?.requestFocus()
@@ -766,14 +788,16 @@ internal class AndroidRecoveryOverlay(
             textSize = 24f
             gravity = Gravity.CENTER
             typeface = style.mono
-            setTextColor(heading)
-            setHintTextColor(secondary)
+            bindAppearance {
+                setTextColor(heading)
+                setHintTextColor(if (dark) VaultFoundationTokens.Dark.inkTertiary else VaultFoundationTokens.Light.inkTertiary)
+                textCursorDrawable = GradientDrawable().apply { setColor(heading); setSize(dp(2), dp(32)) }
+            }
             minimumHeight = dp(44)
             background = GradientDrawable().apply {
                 setColor(base); cornerRadius = dp(14).toFloat(); setStroke(dp(2), heading)
             }
             setPadding(dp(16), dp(8), dp(16), dp(8))
-            textCursorDrawable = GradientDrawable().apply { setColor(heading); setSize(dp(2), dp(32)) }
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -793,7 +817,6 @@ internal class AndroidRecoveryOverlay(
             val restoreRole = VaultFoundationTokens.title2
             typeface = restoreRole.typeface()
             fontFeatureSettings = "lnum"
-            setHintTextColor(if (dark) VaultFoundationTokens.Dark.inkTertiary else VaultFoundationTokens.Light.inkTertiary)
             textSize = restoreRole.sizeSp
             letterSpacing = nativeLogicalTracking(context, -0.3f, textSize)
             background = null
@@ -856,7 +879,9 @@ internal class AndroidRecoveryOverlay(
             }
             wordInputNumber = NativeVizorText(context, 18f, 22f).apply {
                 typeface = Typeface.create("sans-serif", Typeface.BOLD); fontFeatureSettings = "tnum"; setLogicalTracking(-0.41f)
-                minWidth = dp(30); setTextColor(if (dark) VaultFoundationTokens.Dark.inkTertiary else VaultFoundationTokens.Light.inkTertiary)
+                minWidth = dp(30); bindAppearanceText {
+                    if (dark) VaultFoundationTokens.Dark.inkTertiary else VaultFoundationTokens.Light.inkTertiary
+                }
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             }.also { addView(it, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }) }
             addView(input, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -865,10 +890,12 @@ internal class AndroidRecoveryOverlay(
                 isSaveEnabled = false
                 for (depth in 3 downTo 0) addView(View(context).apply {
                     tag = 100 + depth
-                    background = GradientDrawable().apply {
-                        setColor(android.animation.ArgbEvaluator().evaluate((depth / 2f).coerceIn(0f, 1f), base,
-                            if (dark) VaultFoundationTokens.Dark.surfacePressed else VaultFoundationTokens.Light.surfacePressed) as Int)
-                        cornerRadius = dp(20).toFloat()
+                    bindAppearance {
+                        background = GradientDrawable().apply {
+                            setColor(android.animation.ArgbEvaluator().evaluate((depth / 2f).coerceIn(0f, 1f), base,
+                                if (dark) VaultFoundationTokens.Dark.surfacePressed else VaultFoundationTokens.Light.surfacePressed) as Int)
+                            cornerRadius = dp(20).toFloat()
+                        }
                     }
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                     scaleX = 1 - depth * 0.05f
@@ -880,7 +907,9 @@ internal class AndroidRecoveryOverlay(
 
                 addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
                 wordInputRing = View(context).apply {
-                    background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setStroke(dp(3), heading) }
+                    bindAppearance {
+                        background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setStroke(dp(3), heading) }
+                    }
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                     isClickable = false
                 }.also { ring ->
@@ -903,7 +932,7 @@ internal class AndroidRecoveryOverlay(
         column.addView(NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = usesNativeResultLayout).apply {
             id = R.id.vault_native_recovery_title
             setText(R.string.native_recovery_restore_phrase_title)
-            setTextColor(heading)
+            bindAppearanceText { heading }
             gravity = Gravity.CENTER
             isAccessibilityHeading = true
             isSaveEnabled = false
@@ -914,7 +943,7 @@ internal class AndroidRecoveryOverlay(
         })
         column.addView(NativeVizorText(context, VaultFoundationTokens.body, trackingScalesWithText = usesNativeResultLayout).apply {
             setText(R.string.native_recovery_restore_phrase_instruction)
-            setTextColor(body)
+            bindAppearanceText { body }
             gravity = Gravity.CENTER
             isSaveEnabled = false
         }, rowParams(12))
@@ -928,7 +957,7 @@ internal class AndroidRecoveryOverlay(
         column.addView(WordView(23), rowParams(20))
         column.addView(NativeVizorText(context, VaultFoundationTokens.callout, trackingScalesWithText = usesNativeResultLayout).apply {
             text = message
-            setTextColor(if (restoreError) style.error else body)
+            bindAppearanceText { if (restoreError) style.error else body }
             gravity = Gravity.CENTER
             isSaveEnabled = false
             accessibilityLiveRegion = if (restoreError) ACCESSIBILITY_LIVE_REGION_ASSERTIVE
@@ -965,7 +994,7 @@ internal class AndroidRecoveryOverlay(
         isSaveEnabled = false
         addView(ImageView(context).apply {
             setImageResource(R.drawable.vault_icon_warning)
-            imageTintList = ColorStateList.valueOf(errorInk)
+            bindAppearance { imageTintList = ColorStateList.valueOf(errorInk) }
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(18), dp(18)).apply {
             topMargin = dp(2)
@@ -974,7 +1003,7 @@ internal class AndroidRecoveryOverlay(
         addView(NativeVizorText(context, 16f, 24f).apply {
             text = resources.getString(R.string.native_recovery_input_error)
             typeface = regular
-            setTextColor(errorInk)
+            bindAppearanceText { errorInk }
         }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
 
@@ -1053,6 +1082,7 @@ internal class AndroidRecoveryOverlay(
         prefixView?.requestLayout()
         prefixView?.invalidate()
         matches?.removeAllViews()
+        suggestionAppearance.clear()
         val candidates = session.candidates().take(5)
         suggestionBar?.visibility = if (candidates.isNotEmpty()) View.VISIBLE else View.GONE
         primary?.visibility = if (candidates.isEmpty()) View.VISIBLE else View.INVISIBLE
@@ -1061,6 +1091,7 @@ internal class AndroidRecoveryOverlay(
             (dock.layoutParams as LayoutParams).leftMargin = dp(if (session.selectedCount > 0) 86 else 24)
             dock.requestLayout()
         }
+        registeringSuggestions = true
         candidates.forEachIndexed { ordinal, index ->
             val suggestion = button(session.dictionary[index], false) {
                 mutate {
@@ -1077,9 +1108,11 @@ internal class AndroidRecoveryOverlay(
             }.apply {
                 typeface = medium
                 val highlighted = candidates.size == 1
-                setTextColor(if (highlighted) buttonInk else heading)
-                background = nativeRecoveryControl(if (highlighted) buttonFill else base,
-                    if (highlighted) buttonInk else heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+                bindSuggestionAppearance {
+                    setTextColor(if (highlighted) buttonInk else heading)
+                    background = nativeRecoveryControl(if (highlighted) buttonFill else base,
+                        if (highlighted) buttonInk else heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+                }
                 setPadding(dp(16), dp(8), dp(16), dp(8))
                 id = when (ordinal) {
                     0 -> R.id.vault_native_recovery_suggestion_0
@@ -1097,6 +1130,7 @@ internal class AndroidRecoveryOverlay(
                 LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT,
             ).apply { marginEnd = dp(8) })
         }
+        registeringSuggestions = false
         prefixView?.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         val primaryEnabled = candidates.size == 1 ||
             session.dictionary.contains(prefixInput?.text?.toString().orEmpty())
@@ -1346,6 +1380,10 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun clearColumn() {
+        appearance.clear()
+        enteredAppearance.clear()
+        suggestionAppearance.clear()
+        registeringSuggestions = false
         commitSpinner?.let(::removeView)
         commitSpinner = null
         commitSurfaceBusy = false
@@ -1482,7 +1520,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun addTaskHeading(value: String, bodyTitle: Boolean = false): TextView {
         val label = if (bodyTitle) NativeVizorTitle(context, 28f, trackingScalesWithText = usesNativeResultLayout).apply {
-            text = value; typeface = style.title; setTextColor(heading)
+            text = value; typeface = style.title; bindAppearanceText { heading }
             isSaveEnabled = false; isAccessibilityHeading = true; gravity = Gravity.START
             setPadding(dp(4), 0, dp(4), 0)
         } else heading(value)
@@ -1517,8 +1555,14 @@ internal class AndroidRecoveryOverlay(
         }.apply {
             id = R.id.vault_native_recovery_close
             setImageResource(R.drawable.vault_icon_back)
-            background = android.graphics.drawable.InsetDrawable(nativeRecoveryControl(base, heading, dp(20).toFloat(), dp(2)), dp(4), dp(5), dp(4), dp(5))
-            elevation = if (dark) 0f else dp(2).toFloat()
+            bindAppearance {
+                imageTintList = ColorStateList.valueOf(heading)
+                background = android.graphics.drawable.InsetDrawable(
+                    nativeRecoveryControl(base, heading, dp(20).toFloat(), dp(2)),
+                    dp(4), dp(5), dp(4), dp(5),
+                )
+                elevation = if (dark) 0f else dp(2).toFloat()
+            }
             translationX = -dp(2).toFloat()
         }
         closeControl = control
@@ -1592,15 +1636,28 @@ internal class AndroidRecoveryOverlay(
         (column.layoutParams as LayoutParams).height = LayoutParams.MATCH_PARENT
         val badgeSize = if (backupPresentation) 72 else 64
         val badge: View = if (committing) android.widget.ProgressBar(context).apply {
-            isIndeterminate = true; indeterminateTintList = ColorStateList.valueOf(heading)
+            isIndeterminate = true
+            bindAppearance { indeterminateTintList = ColorStateList.valueOf(heading) }
         } else nativeVizorGlyph(context, glyph, ink, circled = !backupPresentation)
+        if (!committing && !backupPresentation) (badge as ImageView).bindAppearance {
+            imageTintList = ColorStateList.valueOf(heading)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(base)
+                setStroke(dp(1), style.raised)
+            }
+        }
         if (backupPresentation) {
-            val tone = if (glyph == NativeVizorGlyph.CHECK) {
-                if (dark) VaultFoundationTokens.Dark.okSoft else VaultFoundationTokens.Light.okSoft
-            } else if (dark) VaultFoundationTokens.Dark.warn else VaultFoundationTokens.Light.warn
-            if (glyph != NativeVizorGlyph.CHECK) (badge as android.widget.ImageView).imageTintList = ColorStateList.valueOf(
-                if (dark) VaultFoundationTokens.Dark.onWarn else VaultFoundationTokens.Light.onWarn)
-            badge.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(tone) }
+            (badge as android.widget.ImageView).bindAppearance {
+                if (glyph != NativeVizorGlyph.CHECK) imageTintList = ColorStateList.valueOf(
+                    if (dark) VaultFoundationTokens.Dark.onWarn else VaultFoundationTokens.Light.onWarn)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (glyph == NativeVizorGlyph.CHECK) {
+                        if (dark) VaultFoundationTokens.Dark.okSoft else VaultFoundationTokens.Light.okSoft
+                    } else if (dark) VaultFoundationTokens.Dark.warn else VaultFoundationTokens.Light.warn)
+                }
+            }
             badge.setPadding(dp(18), dp(18), dp(18), dp(18))
         }
         column.addView(badge,
@@ -1611,7 +1668,7 @@ internal class AndroidRecoveryOverlay(
             NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS, trackingScalesWithText = usesNativeResultLayout).apply { typeface = style.title }
         }
         column.addView(headingView.apply {
-            text = title; setTextColor(heading); gravity = Gravity.CENTER
+            text = title; bindAppearanceText { heading }; gravity = Gravity.CENTER
             if (separatesBadgeFromText) (this as NativeVizorText).balancePublicCopy()
             isAccessibilityHeading = true; isSaveEnabled = false
             id = R.id.vault_native_recovery_title
@@ -1619,9 +1676,9 @@ internal class AndroidRecoveryOverlay(
         message?.let {
             val detail = if (separatesBadgeFromText) NativeVizorText(context, 20f, 26f).apply {
                 text = it; typeface = VaultFoundationTokens.word.typeface(); setLogicalTracking(-0.3f)
-                setTextColor(heading); isSaveEnabled = false; balancePublicCopy()
+                bindAppearanceText { heading }; isSaveEnabled = false; balancePublicCopy()
             } else if (backupPresentation) NativeVizorText(context, VaultFoundationTokens.body).apply {
-                text = it; setTextColor(secondary); isSaveEnabled = false
+                text = it; bindAppearanceText { secondary }; isSaveEnabled = false
             } else text(it, 16f, regular, body, 0)
             column.addView(detail.apply {
                 gravity = Gravity.CENTER; accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
@@ -1664,7 +1721,18 @@ internal class AndroidRecoveryOverlay(
         heading,
     ) {
         if (!closed && !commitSurfaceBusy) close()
-    }.apply { id = R.id.vault_native_recovery_close }
+    }.apply {
+        id = R.id.vault_native_recovery_close
+        bindAppearance {
+            imageTintList = ColorStateList.valueOf(heading)
+            background = nativeRecoveryControl(
+                android.graphics.Color.TRANSPARENT,
+                heading,
+                dp(NativeUiRadii.PILL).toFloat(),
+                dp(2),
+            )
+        }
+    }
 
     private inner class WordView(
         private val position: Int,
@@ -1688,7 +1756,7 @@ internal class AndroidRecoveryOverlay(
     private fun text(value: String, size: Float, face: Typeface, ink: Int, top: Int) = NativeVizorText(context, size, if (size == 14f) 21f else if (size == 16f || size == 15f) 22f else size + 4f).apply {
         text = value
         typeface = face
-        setTextColor(ink)
+        bindAppearanceText { body }
         setPadding(0, dp(top), 0, 0)
         isSaveEnabled = false
         setTextIsSelectable(false)
@@ -1697,7 +1765,7 @@ internal class AndroidRecoveryOverlay(
     private fun heading(value: String) = NativeVizorTitle(context, 24f, trackingScalesWithText = usesNativeResultLayout).apply {
         text = value
         typeface = style.title
-        setTextColor(heading)
+        bindAppearanceText { heading }
         isSaveEnabled = false
         isAccessibilityHeading = true
         gravity = Gravity.CENTER
@@ -1710,9 +1778,12 @@ internal class AndroidRecoveryOverlay(
             else if (filled) VaultFoundationTokens.headline.typeface() else VaultFoundationTokens.word.typeface()
         if (!usesNativeResultLayout) letterSpacing = nativeLogicalTracking(context, if (filled) -0.41f else -0.2f, textSize)
         isAllCaps = false
-        if (filled) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(heading)
-        backgroundTintList = null
-        background = if (filled) nativeVizorPrimaryBackground(context) else nativeRecoveryControl(ground, heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+        (if (registeringSuggestions) suggestionAppearance else appearance).bind {
+            if (filled) setTextColor(nativeVizorPrimaryText(context)) else setTextColor(heading)
+            backgroundTintList = null
+            background = if (filled) nativeVizorPrimaryBackground(context) else
+                nativeRecoveryControl(ground, heading, dp(NativeUiRadii.PILL).toFloat(), dp(2))
+        }
         stateListAnimator = null; elevation = 0f; translationZ = 0f
         minHeight = dp(if (filled) { if (usesNativeResultLayout) 56 else 54 } else 48)
         minimumWidth = 0
@@ -1752,6 +1823,39 @@ internal class AndroidRecoveryOverlay(
     }
     private fun surface(ink: Int) = GradientDrawable().apply { setColor(ink); cornerRadius = dp(NativeUiRadii.SURFACE).toFloat() }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun <T : TextView> T.bindAppearanceText(color: () -> Int): T = apply {
+        appearance.bind { setTextColor(color()) }
+    }
+
+    private fun <T : View> T.bindAppearance(update: T.() -> Unit): T = apply {
+        appearance.bind { update() }
+    }
+
+    private fun <T : TextView> T.bindEnteredAppearanceText(color: () -> Int): T = apply {
+        enteredAppearance.bind { setTextColor(color()) }
+    }
+
+    private fun <T : View> T.bindEnteredAppearance(update: T.() -> Unit): T = apply {
+        enteredAppearance.bind { update() }
+    }
+
+    private fun <T : View> T.bindSuggestionAppearance(update: T.() -> Unit): T = apply {
+        suggestionAppearance.bind { update() }
+    }
+
+    override fun refreshNativeAppearance() {
+        setBackgroundColor(ground)
+        refreshNativeVizorWindowStyle(this, activity)
+        appearance.refresh()
+        enteredAppearance.refresh()
+        suggestionAppearance.refresh()
+        primary?.let { action ->
+            action.compoundDrawablesRelative[2]?.setTint(if (action.isEnabled) buttonInk else secondary)
+            commitSpinner?.indeterminateTintList = ColorStateList.valueOf(action.currentTextColor)
+        }
+        invalidate()
+    }
     private fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
     private fun color(value: String) = android.graphics.Color.parseColor(value)
     private fun failure(code: VaultFailureCode): Result<Unit> = Result.failure(VaultFailure(code))

@@ -21,25 +21,25 @@ import android.widget.TextView
 import android.util.TypedValue
 
 /** Public presentation only. Secret ownership and concealment stay with each native modal. */
-internal class NativeVizorStyle(context: Context) {
-    private val dark = AppAppearance.isDark(context)
-    val ground = Color.parseColor(if (dark) "#1B1F1F" else "#F7F7F7")
-    val base = Color.parseColor(if (dark) "#232828" else "#FFFFFF")
-    val raised = Color.parseColor(if (dark) "#2D3232" else "#EBEBEB")
-    val heading = Color.parseColor(if (dark) "#FFFFFF" else "#141818")
-    val body = Color.parseColor(if (dark) "#C2C3C3" else "#4D5252")
-    val secondary = Color.parseColor(if (dark) "#A3A4A4" else "#626767")
-    val control = Color.parseColor(if (dark) "#F7F7F7" else "#2E3232")
-    val onControl = ground
+internal class NativeVizorStyle(private val context: Context) {
+    private val dark get() = AppAppearance.isDark(context)
+    val ground get() = Color.parseColor(if (dark) "#1B1F1F" else "#F7F7F7")
+    val base get() = Color.parseColor(if (dark) "#232828" else "#FFFFFF")
+    val raised get() = Color.parseColor(if (dark) "#2D3232" else "#EBEBEB")
+    val heading get() = Color.parseColor(if (dark) "#FFFFFF" else "#141818")
+    val body get() = Color.parseColor(if (dark) "#C2C3C3" else "#4D5252")
+    val secondary get() = Color.parseColor(if (dark) "#A3A4A4" else "#626767")
+    val control get() = Color.parseColor(if (dark) "#F7F7F7" else "#2E3232")
+    val onControl get() = ground
     val primaryPressed = Color.parseColor("#862D4E")
     val onPrimaryPressed = Color.parseColor("#F7F7F7")
-    val plum = Color.parseColor(if (dark) "#C48AD4" else "#772E89")
-    val onPlum = if (dark) ground else Color.parseColor("#F7F7F7")
-    val warning = Color.parseColor(if (dark) "#EFC66E" else "#845B15")
-    val error = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
+    val plum get() = Color.parseColor(if (dark) "#C48AD4" else "#772E89")
+    val onPlum get() = if (dark) ground else Color.parseColor("#F7F7F7")
+    val warning get() = Color.parseColor(if (dark) "#EFC66E" else "#845B15")
+    val error get() = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
     val phraseCard = Color.parseColor("#2E3232")
     val controlOutline = Color.rgb(133, 134, 134)
-    val crimson = Color.parseColor(if (dark) "#C4476F" else "#A83861")
+    val crimson get() = Color.parseColor(if (dark) "#C4476F" else "#A83861")
     val phraseWord = Color.WHITE
     val phraseNumber = Color.argb(153, 255, 255, 255)
     val title: Typeface by lazy(LazyThreadSafetyMode.NONE) {
@@ -47,6 +47,31 @@ internal class NativeVizorStyle(context: Context) {
     }
     val mono: Typeface by lazy(LazyThreadSafetyMode.NONE) {
         Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/GeistMono-Regular.ttf")
+    }
+}
+
+/** Reapplies palette-only properties to an existing native surface. */
+internal interface NativeAppearanceSurface {
+    fun refreshNativeAppearance()
+}
+
+internal class NativeAppearanceBindings {
+    private val updates = mutableListOf<() -> Unit>()
+
+    fun bind(update: () -> Unit) {
+        updates += update
+        update()
+    }
+
+    fun refresh() = updates.forEach { it() }
+
+    fun clear() = updates.clear()
+}
+
+internal fun refreshNativeAppearanceTree(view: View) {
+    (view as? NativeAppearanceSurface)?.refreshNativeAppearance()
+    if (view is ViewGroup) {
+        for (index in 0 until view.childCount) refreshNativeAppearanceTree(view.getChildAt(index))
     }
 }
 
@@ -151,7 +176,7 @@ internal object SetupProgressModel {
 internal class NativeSetupProgress(
     context: Context,
     private val step: Step,
-) : View(context) {
+) : View(context), NativeAppearanceSurface {
     enum class Step(val index: Int, val label: Int) {
         LOCK(SetupProgressModel.lockIndex, R.string.native_recovery_step_lock),
         BACKUP(SetupProgressModel.backupIndex, R.string.native_recovery_step_backup),
@@ -159,9 +184,9 @@ internal class NativeSetupProgress(
 
     private val segmentCount = SetupProgressModel.segmentCount
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val dark = AppAppearance.isDark(context)
-    private val track = if (dark) VaultFoundationTokens.Dark.hairline else VaultFoundationTokens.Light.hairline
-    private val ink = if (dark) VaultFoundationTokens.Dark.ink else VaultFoundationTokens.Light.ink
+    private val dark get() = AppAppearance.isDark(context)
+    private val track get() = if (dark) VaultFoundationTokens.Dark.hairline else VaultFoundationTokens.Light.hairline
+    private val ink get() = if (dark) VaultFoundationTokens.Dark.ink else VaultFoundationTokens.Light.ink
     var fraction = 0f
         private set
 
@@ -210,6 +235,8 @@ internal class NativeSetupProgress(
         }
     }
 
+    override fun refreshNativeAppearance() = invalidate()
+
     companion object {
         fun backupFraction(count: Int): Float = 0.08f + 0.92f * count / 24
     }
@@ -222,36 +249,48 @@ internal class NativeDashedNotice(
     ink: Int? = null,
     identifier: Int = R.id.vault_native_setup_phrase_notice,
     trackingScalesWithText: Boolean = true,
-) : FrameLayout(context) {
+) : FrameLayout(context), NativeAppearanceSurface {
+    private val fixedInk = ink
+    private val label = NativeVizorText(context, VaultFoundationTokens.callout,
+        trackingScalesWithText = trackingScalesWithText)
+    private val glyph = nativeVizorGlyph(context, icon, fixedInk ?: NativeVizorStyle(context).crimson)
+    private val badge = FrameLayout(context)
+
     init {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = kotlin.math.round(value * density).toInt()
+        id = identifier
+        isSaveEnabled = false
+        addView(label.apply {
+            setText(text)
+            typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+            gravity = Gravity.CENTER
+            setPadding(dp(22), dp(22), dp(22), dp(16))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(14)
+        })
+        addView(badge.apply {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            addView(glyph, LayoutParams(dp(28), dp(28), Gravity.CENTER))
+        }, LayoutParams(dp(44), dp(28), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        refreshNativeAppearance()
+    }
+
+    override fun refreshNativeAppearance() {
         val density = resources.displayMetrics.density
         fun dp(value: Int) = kotlin.math.round(value * density).toInt()
         val style = NativeVizorStyle(context)
         val dark = AppAppearance.isDark(context)
         val outline = if (dark) VaultFoundationTokens.Dark.surfacePressed else VaultFoundationTokens.Light.surfacePressed
         val accent = if (dark) VaultFoundationTokens.Dark.accent else VaultFoundationTokens.Light.accent
-        id = identifier
-        isSaveEnabled = false
-        addView(NativeVizorText(context, VaultFoundationTokens.callout, trackingScalesWithText = trackingScalesWithText).apply {
-            setText(text)
-            setTextColor(style.secondary)
-            typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-            gravity = Gravity.CENTER
-            setPadding(dp(22), dp(22), dp(22), dp(16))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat()
-                setColor(Color.TRANSPARENT)
-                setStroke(dp(2), outline, 5 * density, 7 * density)
-            }
-        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(14)
-        })
-        addView(FrameLayout(context).apply {
-            setBackgroundColor(style.ground)
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            addView(nativeVizorGlyph(context, icon, ink ?: accent),
-                LayoutParams(dp(28), dp(28), Gravity.CENTER))
-        }, LayoutParams(dp(44), dp(28), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        label.setTextColor(style.secondary)
+        label.background = GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(Color.TRANSPARENT)
+            setStroke(dp(2), outline, 5 * density, 7 * density)
+        }
+        badge.setBackgroundColor(style.ground)
+        glyph.imageTintList = ColorStateList.valueOf(fixedInk ?: accent)
     }
 }
 
@@ -774,8 +813,7 @@ internal fun nativeVizorWindowStyle(view: View, activity: Activity) {
             previous = Triple(window.statusBarColor, window.isStatusBarContrastEnforced, controller?.systemBarsAppearance ?: 0)
             window.statusBarColor = Color.TRANSPARENT
             window.isStatusBarContrastEnforced = false
-            val lightIcons = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-            controller?.setSystemBarsAppearance(if (AppAppearance.isDark(v.context)) 0 else lightIcons, lightIcons)
+            refreshNativeVizorWindowStyle(v, activity)
         }
         override fun onViewDetachedFromWindow(v: View) {
             previous?.let { (color, contrast, appearance) ->
@@ -787,6 +825,15 @@ internal fun nativeVizorWindowStyle(view: View, activity: Activity) {
             previous = null
         }
     })
+}
+
+internal fun refreshNativeVizorWindowStyle(view: View, activity: Activity) {
+    if (!view.isAttachedToWindow || !view.isShown) return
+    val lightIcons = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+    activity.window.insetsController?.setSystemBarsAppearance(
+        if (AppAppearance.isDark(view.context)) 0 else lightIcons,
+        lightIcons,
+    )
 }
 
 /** A 40 dp raised Back circle inside the existing 48 dp navigation target. */

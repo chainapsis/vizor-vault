@@ -40,7 +40,9 @@ internal class WalletEntryPresentationGate(val epoch: Long) {
 }
 
 /** Contains only the original public heading and static mark, at their original bounds. */
-internal class WalletEntryWaitingPlate private constructor(root: ViewGroup, canvas: Int) : FrameLayout(root.context) {
+internal class WalletEntryWaitingPlate private constructor(root: ViewGroup, canvas: Int) :
+    FrameLayout(root.context), NativeAppearanceSurface {
+    private var publicTitle: TextView? = null
     init {
         tag = "vault.wallet.entry.waiting"
         setBackgroundColor(canvas)
@@ -59,6 +61,12 @@ internal class WalletEntryWaitingPlate private constructor(root: ViewGroup, canv
     }
     fun takeAccessibility(): List<Pair<View, Int>> = hiddenSiblings.toList().also { hiddenSiblings.clear() }
     fun restoreAccessibility() = takeAccessibility().forEach { (view, previous) -> view.importantForAccessibility = previous }
+
+    override fun refreshNativeAppearance() {
+        val style = NativeVizorStyle(context)
+        setBackgroundColor(style.ground)
+        publicTitle?.setTextColor(style.heading)
+    }
 
     companion object {
         fun take(root: ViewGroup, title: TextView, mark: ImageView?, canvas: Int): WalletEntryWaitingPlate? {
@@ -85,6 +93,7 @@ internal class WalletEntryWaitingPlate private constructor(root: ViewGroup, canv
                     leftMargin = location[0] - origin[0]
                     topMargin = location[1] - origin[1]
                 })
+                if (view === title) plate.publicTitle = title
             }
             return plate
         }
