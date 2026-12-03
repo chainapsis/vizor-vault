@@ -18,11 +18,11 @@ import org.json.JSONObject
 internal class EntryWaitingCapture(
     private val actor: Instrumentation,
     private val activity: E2EMainActivity,
-    private val theme: AppAppearance.Theme,
+    private val appearance: SystemAppearance,
     private val pin: Boolean,
 ) {
     val directory = File(activity.filesDir,
-        "entry-waiting-${theme.wire}-${if (pin) "pin" else "password"}-${SystemClock.uptimeMillis()}").apply { mkdirs() }
+        "entry-waiting-${appearance.wire}-${if (pin) "pin" else "password"}-${SystemClock.uptimeMillis()}").apply { mkdirs() }
     private val records = JSONArray()
     private val window = activity.window
     private val secure = WindowManager.LayoutParams.FLAG_SECURE
@@ -33,7 +33,6 @@ internal class EntryWaitingCapture(
         check(activity.intent.getBooleanExtra("vaultPasswordCustodyCapture", false) && activity.multiWalletStoreMode)
         check(activity.intent.getStringExtra("vaultE2ERootNamespace")?.matches(
             Regex("entry-waiting-[a-f0-9-]{36}")) == true)
-        check(theme != AppAppearance.Theme.SYSTEM)
     }
 
     private data class Snapshot(
@@ -55,7 +54,7 @@ internal class EntryWaitingCapture(
     private fun root() = activity.findViewById<ViewGroup>(android.R.id.content)
     private fun common(): Boolean = !activity.isDestroyed && activity.window === window &&
         activity.hasWindowFocus() && mainField("isForeground") == true &&
-        AppAppearance.isDark(activity) == (theme == AppAppearance.Theme.DARK)
+        AppAppearance.isDark(activity) == appearance.dark
     private fun snapshot(view: View, owner: Any? = null, lease: Any? = null) = Snapshot(view, owner, lease,
         mainField("vaultInspectEpoch") as Long, mainField("walletEntryMutationGeneration") as Long,
         AndroidVaultStorageGate.process.presentationGeneration(), admission().ticket())
@@ -197,7 +196,7 @@ internal class EntryWaitingCapture(
         check(main { window.attributes.flags and secure != 0 })
         File(directory, "receipt.json").writeText(JSONObject()
             .put("schema", "vault.android-entry-public-capture.v1").put("publicFixtureOnly", true)
-            .put("theme", theme.wire).put("credential", if (pin) "pin" else "password")
+            .put("theme", appearance.wire).put("credential", if (pin) "pin" else "password")
             .put("realRemovalSurfaceReached", removed).put("deliveryHoldInstalled", false)
             .put("workerStoreOrCancellationChanged", false).put("osHardwareAuthenticationEstablished", false)
             .put("frames", records).toString(2))

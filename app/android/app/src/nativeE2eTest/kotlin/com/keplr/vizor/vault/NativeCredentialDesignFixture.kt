@@ -31,7 +31,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
         val result = Bundle()
         try {
             check(actor.targetContext.packageName == "com.keplr.vizor.vault.e2e")
-            AppAppearance.write(actor.targetContext, AppAppearance.Theme.LIGHT)
+            SystemAppearance.LIGHT.apply(actor)
             compactOnly = arguments.getString("states") == "compact-credentials"
             backupOnly = arguments.getString("states") == "backup-large"
             check(arguments.getString("states") != "biometric-availability") { "Lock method is rendered by Flutter" }

@@ -1,5 +1,4 @@
 import '../../features/wallet/native/account_avatar_client.dart';
-import '../design/appearance/app_appearance_client.dart';
 
 import '../../features/wallet/state/account_display_name_controller.dart';
 import '../native/app_version_client.dart';
@@ -22,12 +21,6 @@ abstract final class ModelCopy {
 
   static String accountAvatarLabel(AccountAvatar avatar) =>
       'Profile ${avatar.id}';
-  static String appAppearanceLabel(AppAppearance appearance) =>
-      switch (appearance) {
-        AppAppearance.system => 'System',
-        AppAppearance.light => 'Light',
-        AppAppearance.dark => 'Dark',
-      };
 
   static const account0 = 'Account 0';
 

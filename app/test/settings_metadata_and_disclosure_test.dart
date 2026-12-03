@@ -1,11 +1,9 @@
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 
-import 'dart:async';
 import 'dart:ui' show SemanticsAction;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/core/design/appearance/app_appearance_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/disclosure_row.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
@@ -49,20 +47,6 @@ void expectCardPress(WidgetTester tester, Finder press) {
   expect(widget.borderRadius, BorderRadius.circular(12));
   expect(widget.splashFactory, NoSplash.splashFactory);
   expect(VaultCardPressScope.maybeOf(tester.element(ink)), isNotNull);
-}
-
-class RowsAppearanceStore implements AppAppearanceClient {
-  Completer<void>? pending;
-  int writes = 0;
-  AppAppearance value = AppAppearance.system;
-  @override
-  Future<AppAppearance> read() async => value;
-  @override
-  Future<void> write(AppAppearance next) async {
-    writes++;
-    await pending?.future;
-    value = next;
-  }
 }
 
 void main() {

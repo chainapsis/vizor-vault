@@ -113,10 +113,14 @@ class RecoveryInputPresentationTest {
     }
 
     @Test fun nativeWindowStyleRestoresFlutterChromeWithoutChangingWindowFlags() {
-        for (theme in listOf(AppAppearance.Theme.LIGHT, AppAppearance.Theme.DARK)) {
+        for (dark in listOf(false, true)) {
             val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
             val activity = controller.get()
-            AppAppearance.write(activity, theme)
+            @Suppress("DEPRECATION")
+            activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                    if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            }, activity.resources.displayMetrics)
             val root = FrameLayout(activity)
             activity.setContentView(root)
             val window = activity.window
@@ -137,7 +141,7 @@ class RecoveryInputPresentationTest {
                 assertTrue(surface.isAttachedToWindow)
                 assertEquals(Color.TRANSPARENT, window.statusBarColor)
                 assertFalse(window.isStatusBarContrastEnforced)
-                assertEquals(if (theme == AppAppearance.Theme.LIGHT) light else 0, insets.systemBarsAppearance and light)
+                assertEquals(if (dark) 0 else light, insets.systemBarsAppearance and light)
                 assertEquals(originalAppearance and navigation, insets.systemBarsAppearance and navigation)
                 assertEquals(originalFlags, window.attributes.flags)
                 root.removeView(surface)
@@ -377,12 +381,6 @@ class RecoveryInputPresentationTest {
 
     @Test fun thirdCorrectWordWaitsForExplicitBackupConfirmation() =
         checkPresentation(true, false, completeConfirmation = true)
-
-    @Test fun selectedLightInputPaletteOverridesDarkSystemWithoutLosingPrivacy() =
-        checkPresentation(false, true, AppAppearance.Theme.LIGHT)
-
-    @Test fun selectedDarkInputPaletteOverridesLightSystemWithoutLosingPrivacy() =
-        checkPresentation(false, false, AppAppearance.Theme.DARK)
 
     @Test fun passphraseOverlayUsesAlignedCopySurfaceAndPrivateFields() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
@@ -1017,10 +1015,13 @@ class RecoveryInputPresentationTest {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         try {
             val activity = controller.get()
-            for ((theme, color) in listOf(AppAppearance.Theme.LIGHT to "#F7F7F7",
-                AppAppearance.Theme.DARK to "#1B1F1F")) {
-                AppAppearance.write(activity, theme)
-                assertEquals(Color.parseColor(if (theme == AppAppearance.Theme.DARK) "#F7F7F7" else "#2E3232"),
+            for ((dark, color) in listOf(false to "#F7F7F7", true to "#1B1F1F")) {
+                @Suppress("DEPRECATION")
+                activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+                    uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                        if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+                }, activity.resources.displayMetrics)
+                assertEquals(Color.parseColor(if (dark) "#F7F7F7" else "#2E3232"),
                     NativeVizorStyle(activity).control)
                 val cover = nativeVizorPrivacyCover(activity)
                 activity.setContentView(cover)
@@ -1799,7 +1800,7 @@ class RecoveryInputPresentationTest {
         assertEquals(enabled, next.isEnabled)
     }
 
-    private fun checkPresentation(confirming: Boolean, dark: Boolean, selectedTheme: AppAppearance.Theme? = null,
+    private fun checkPresentation(confirming: Boolean, dark: Boolean,
                                   fontScale: Float = 1f, completeConfirmation: Boolean = false) {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
@@ -1811,8 +1812,7 @@ class RecoveryInputPresentationTest {
             uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
                 if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
         }, activity.resources.displayMetrics)
-        selectedTheme?.let { AppAppearance.write(activity, it) }
-        val displayedDark = selectedTheme?.let { it == AppAppearance.Theme.DARK } ?: dark
+        val displayedDark = dark
         val native = SyntheticRecoveryNative()
         val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime,
             if (confirming) AndroidRecoverySession.Mode.CREATE else AndroidRecoverySession.Mode.RESTORE)

@@ -7,13 +7,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
-import 'package:vizor_vault/core/design/appearance/app_appearance_client.dart';
 import 'package:vizor_vault/core/native/app_version_client.dart';
 import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
-import 'package:vizor_vault/app/appearance/app_appearance_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -43,14 +41,6 @@ class _Names implements AccountDisplayNameClient {
   Future<void> clear() async {
     value = null;
   }
-}
-
-class _Appearance implements AppAppearanceClient {
-  @override
-  Future<AppAppearance> read() async => AppAppearance.system;
-
-  @override
-  Future<void> write(AppAppearance value) async {}
 }
 
 void main() {
@@ -107,10 +97,6 @@ void main() {
         final signer = VaultController(CustodyObservationNative());
         final addresses = RecordingAddressService();
         final avatars = MemoryAvatarStore()..stored = AccountAvatar.profile03;
-        final appearance = normalBoardState
-            ? AppAppearanceController(_Appearance())
-            : null;
-        if (appearance != null) await appearance.load();
         final app = AppController(
           signer,
           vaultService: MemoryVaultService(
@@ -128,7 +114,6 @@ void main() {
         addTearDown(() async {
           app.dispose();
           signer.dispose();
-          appearance?.dispose();
           await addresses.privacy.close();
         });
         await app.refreshInventory();
@@ -147,7 +132,7 @@ void main() {
           app.openAddressCheck();
         }
         final boundary = GlobalKey();
-        Widget captureApp = MaterialApp(
+        final captureApp = MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: buildAppTheme(viewport.brightness),
           home: ProductShell(
@@ -155,12 +140,6 @@ void main() {
             cameraBuilder: (_, _) => const ColoredBox(color: Colors.black),
           ),
         );
-        if (appearance != null) {
-          captureApp = AppAppearanceScope(
-            controller: appearance,
-            child: captureApp,
-          );
-        }
         await tester.pumpWidget(
           RepaintBoundary(key: boundary, child: captureApp),
         );

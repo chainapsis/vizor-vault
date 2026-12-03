@@ -37,7 +37,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private var requestedFixtureNetwork: String? = null
     private var realKeystoreProbe = false
-    private var securityLogTheme: AppAppearance.Theme? = null
+    private var securityLogAppearance: SystemAppearance? = null
     private var walkthroughCase: String? = null
     private var walkthroughRun = ""
     private lateinit var walkthroughDirectory: java.io.File
@@ -76,8 +76,8 @@ class RecoveryInstrumentation : Instrumentation() {
     private var polishFg14 = false
     private var polishFg15 = false
     private var polishChangedWords = false
-    private var polishAppearance: AppAppearance.Theme? = null
-    private var unlockCaptureTheme: AppAppearance.Theme? = null
+    private var polishAppearance: SystemAppearance? = null
+    private var unlockCaptureAppearance: SystemAppearance? = null
     private var unlockCaptureCreating = false
     private var unlockCapturePIN = false
     private var entryWaitingCapture = false
@@ -147,8 +147,7 @@ class RecoveryInstrumentation : Instrumentation() {
             return
         }
         if (lane == "security-log") {
-            securityLogTheme = checkNotNull(AppAppearance.Theme.parse(arguments.getString("appearance")))
-            check(securityLogTheme != AppAppearance.Theme.SYSTEM)
+            securityLogAppearance = checkNotNull(SystemAppearance.parse(arguments.getString("appearance")))
         }
         if (lane == "native-credential-design") {
             nativeCredentialDesignArguments = Bundle(arguments)
@@ -161,8 +160,7 @@ class RecoveryInstrumentation : Instrumentation() {
             return
         }
         if (lane == "vault-unlock-capture") {
-            unlockCaptureTheme = checkNotNull(AppAppearance.Theme.parse(arguments.getString("appearance")))
-            check(unlockCaptureTheme != AppAppearance.Theme.SYSTEM)
+            unlockCaptureAppearance = checkNotNull(SystemAppearance.parse(arguments.getString("appearance")))
             unlockCaptureCreating = arguments.getString("setup") == "create"
             unlockCapturePIN = arguments.getString("credential") == "pin"
             val item3 = arguments.getString("item3")
@@ -207,7 +205,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!polishNativeFollowup || (!polishCredential && !polishNativeEntryOnly && !arguments.containsKey("polishAppearance")))
             check(!polishNativeEntryOnly || !polishCredential)
             if (arguments.containsKey("polishAppearance")) {
-                polishAppearance = checkNotNull(AppAppearance.Theme.parse(arguments.getString("polishAppearance")))
+                polishAppearance = checkNotNull(SystemAppearance.parse(arguments.getString("polishAppearance")))
                 check(!polishCredential && arguments.getString("polishChangedWords") != "true")
             }
             polishChangedWords = arguments.getString("polishChangedWords") == "true"
@@ -381,26 +379,20 @@ class RecoveryInstrumentation : Instrumentation() {
             return
         }
         try {
-            securityLogTheme?.let { theme ->
-                runSecurityLogCapture(theme, report)
+            securityLogAppearance?.let { appearance ->
+                runSecurityLogCapture(appearance, report)
                 finish(Activity.RESULT_OK, report)
                 return
             }
-            unlockCaptureTheme?.let { theme ->
-                runVaultUnlockCapture(theme, unlockCaptureCreating, unlockCapturePIN,
+            unlockCaptureAppearance?.let { appearance ->
+                runVaultUnlockCapture(appearance, unlockCaptureCreating, unlockCapturePIN,
                     malformedPasswordExpectedEnabled, report)
                 finish(Activity.RESULT_OK, report)
                 return
             }
             if (nativeAccessibilityPath) {
-                AppAppearance.write(
-                    targetContext,
-                    when (nativeAccessibilityTheme) {
-                        "dark" -> AppAppearance.Theme.DARK
-                        "light" -> AppAppearance.Theme.LIGHT
-                        else -> AppAppearance.Theme.SYSTEM
-                    },
-                )
+                (if (nativeAccessibilityTheme.endsWith("dark")) SystemAppearance.DARK
+                else SystemAppearance.LIGHT).apply(this)
             }
             polishProfile?.let {
                 if (polishCredential) runPolishCredentialCatalog(it, report) else runPolishCatalog(it, report)
@@ -3937,9 +3929,9 @@ class RecoveryInstrumentation : Instrumentation() {
         finish(Activity.RESULT_OK, report)
     }
 
-    private fun runSecurityLogCapture(theme: AppAppearance.Theme, report: Bundle) {
+    private fun runSecurityLogCapture(appearance: SystemAppearance, report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
-        AppAppearance.write(targetContext, theme)
+        appearance.apply(this)
         val activity = startActivitySync(fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra("vaultMultiWalletStoreMode", true)
             .putExtra("vaultPublicRecoveryFixture", true)
@@ -3966,7 +3958,7 @@ class RecoveryInstrumentation : Instrumentation() {
             try {
                 waitForIdleSync(); Thread.sleep(200)
                 val bitmap = checkNotNull(uiAutomation.takeScreenshot())
-                val file = activity.filesDir.resolve("$name-android-${theme.wire}.png")
+                val file = activity.filesDir.resolve("$name-android-${appearance.wire}.png")
                 try { file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
                 finally { bitmap.recycle() }
                 report.putString(name, file.absolutePath)
@@ -3980,11 +3972,12 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun runVaultUnlockCapture(
-        theme: AppAppearance.Theme, creating: Boolean, usePIN: Boolean,
+        appearance: SystemAppearance, creating: Boolean, usePIN: Boolean,
         malformedExpectedEnabled: Boolean?, report: Bundle,
+        afterPublicRestore: ((E2EMainActivity) -> Unit)? = null,
     ) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
-        AppAppearance.write(targetContext, theme)
+        appearance.apply(this)
         val launch = fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra("vaultMultiWalletStoreMode", true)
             .putExtra("vaultPasswordCustodyCapture", true)
@@ -3992,11 +3985,13 @@ class RecoveryInstrumentation : Instrumentation() {
             .putExtra("vaultPublicRecoveryFixture", creating)
             .apply {
                 if (entryWaitingCapture) putExtra("vaultE2ERootNamespace", "entry-waiting-${java.util.UUID.randomUUID()}")
+                if (afterPublicRestore != null) putExtra("vaultE2ERootNamespace", "public-presentation-${java.util.UUID.randomUUID()}")
             }
         var activity = startActivitySync(launch) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
         val password = "PublicFixture1!"
+        val publicPresentationOnly = afterPublicRestore != null
         var window = activity.window.decorView
 
         fun progress(label: String, fraction: Float) {
@@ -4013,7 +4008,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         fun capture(name: String) {
-            if (entryWaitingCapture) return
+            if (entryWaitingCapture || publicPresentationOnly) return
             val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
             val hadProtection = mainNowResult {
                 val active = activity.window.attributes.flags and secure != 0
@@ -4024,7 +4019,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 waitForIdleSync()
                 Thread.sleep(250)
                 val bitmap = checkNotNull(uiAutomation.takeScreenshot())
-                val path = activity.filesDir.resolve("unlock-${theme.wire}-$name.png")
+                val path = activity.filesDir.resolve("unlock-${appearance.wire}-$name.png")
                 try {
                     path.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                 } finally { bitmap.recycle() }
@@ -4061,13 +4056,13 @@ class RecoveryInstrumentation : Instrumentation() {
         capture("unlock-method")
         if (usePIN) {
             enterPublicTestWalletPasscode(activity,
-                selectSetupBiometrics = !entryWaitingCapture, captureSetupPage = { title, _ ->
+                selectSetupBiometrics = !entryWaitingCapture && !publicPresentationOnly, captureSetupPage = { title, _ ->
                 val setting = title == R.string.native_wallet_set
                 progress(lock, if (setting) 0.5f else 0.75f)
                 capture(if (setting) "set-pin" else "confirm-pin")
             })
         } else {
-            selectWalletCredential(window, "Password", biometrics = !entryWaitingCapture)
+            selectWalletCredential(window, "Password", biometrics = !entryWaitingCapture && !publicPresentationOnly)
             progress(lock, 0.6f)
             await {
                 activity.window.decorView.rootWindowInsets?.isVisible(
@@ -4079,7 +4074,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         // The fixture reports unavailable enrollment after the single method-page opt-in.
         // No second biometric-choice page is allowed.
-        if (!entryWaitingCapture) await { descendants(window).filterIsInstance<TextView>().any {
+        if (!entryWaitingCapture && !publicPresentationOnly) await { descendants(window).filterIsInstance<TextView>().any {
             it.isShown && it.text.toString() == activity.getString(R.string.native_biometric_setup_later)
         } }
         if (creating) {
@@ -4102,8 +4097,10 @@ class RecoveryInstrumentation : Instrumentation() {
         capture("restore-first-home")
         awaitSharedSpendHome()
 
+        afterPublicRestore?.let { it(activity); return }
+
         if (entryWaitingCapture) {
-            runEntryWaitingCapture(activity, theme, usePIN, password, report)
+            runEntryWaitingCapture(activity, appearance, usePIN, password, report)
             return
         }
 
@@ -4237,10 +4234,10 @@ class RecoveryInstrumentation : Instrumentation() {
 
     /** Real public fixture restore/reentry/removal; no result or frame delivery is held. */
     private fun runEntryWaitingCapture(
-        activity: E2EMainActivity, theme: AppAppearance.Theme, usePIN: Boolean,
+        activity: E2EMainActivity, appearance: SystemAppearance, usePIN: Boolean,
         password: String, report: Bundle,
     ) {
-        val capture = EntryWaitingCapture(this, activity, theme, usePIN)
+        val capture = EntryWaitingCapture(this, activity, appearance, usePIN)
         fun views() = descendants(activity.window.decorView)
         fun visible(role: FlutterControlRole) = flutterNode(role)?.let { it.isVisibleToUser && it.isEnabled } == true
         fun home() = flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true &&
@@ -8139,8 +8136,21 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun runPolishCatalog(profile: String, report: Bundle) {
         check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
-        polishAppearance?.let { AppAppearance.write(targetContext, it) }
+        (polishAppearance ?: if (profile.endsWith("dark")) SystemAppearance.DARK
+        else SystemAppearance.LIGHT).apply(this)
         val fileProfile = polishAppearance?.let { "${it.wire}-$profile" } ?: profile
+        val publicPresentationIds = setOf("wallet-name", "connect-introduction")
+        val selectedPublic = polishCaptureIds?.takeIf { ids -> ids.any { it in publicPresentationIds } }
+        if (selectedPublic != null) {
+            check(profile in setOf("light", "dark"))
+            check(selectedPublic.isNotEmpty() && selectedPublic.all { it in publicPresentationIds })
+            val appearance = if (profile.endsWith("dark")) SystemAppearance.DARK else SystemAppearance.LIGHT
+            runVaultUnlockCapture(appearance, creating = false, usePIN = false, malformedExpectedEnabled = null, report) { owned ->
+                capturePublicPresentationCatalog(owned, profile, selectedPublic, report)
+            }
+            finish(Activity.RESULT_OK, report)
+            return
+        }
         val publicPhraseReshow = polishCaptureIds == setOf("recovery-words", "recovery-words-bottom")
         val publicBackupCapture = polishCaptureIds?.any {
             it in setOf("create-introduction", "create-confirm-exhausted", "create-save", "create-protecting")
@@ -8376,9 +8386,9 @@ class RecoveryInstrumentation : Instrumentation() {
                         it is AndroidPhraseOverlay || it is WalletPasscodeOverlay }.toList()
                     check(overlays.isNotEmpty())
                     val osMode = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
-                    check(osMode == if (profile.endsWith("dark")) android.content.res.Configuration.UI_MODE_NIGHT_YES else
+                    check(osMode == if (appearance.dark) android.content.res.Configuration.UI_MODE_NIGHT_YES else
                         android.content.res.Configuration.UI_MODE_NIGHT_NO)
-                    val expectedDark = AppAppearance.isDark(activity, appearance)
+                    val expectedDark = appearance.dark
                     val contexts = JSONArray()
                     overlays.forEach { overlay ->
                         val dark = overlay.context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
@@ -9092,6 +9102,50 @@ class RecoveryInstrumentation : Instrumentation() {
         report.putBoolean("publicFixtureOnly", true)
         report.putBoolean("osAuthenticationEstablished", false)
         finish(Activity.RESULT_OK, report)
+    }
+
+    /** The moved Flutter pages use the real restored selection, without editing or account disclosure. */
+    private fun capturePublicPresentationCatalog(
+        activity: E2EMainActivity, profile: String, ids: Set<String>, report: Bundle,
+    ) {
+        val capture = PublicPresentationCapture(this, activity, profile)
+        fun shown(role: FlutterControlRole) = flutterNode(role)?.let { it.isVisibleToUser && it.isEnabled } == true
+        report.putString("polishCatalogDirectory", capture.directory.absolutePath)
+        report.putString("polishCatalogMetrics", capture.metricsFile.absolutePath)
+        report.putBoolean("publicFixtureOnly", true)
+        try {
+            if ("wallet-name" in ids) {
+                openFlutterSettings()
+                awaitFlutterScreen(FlutterScreenId.SETTINGS)
+                clickFlutter(FlutterControlId.SETTINGS_NAME)
+                awaitFlutter("Name and picture")
+                capture.record("wallet-name") {
+                    flutterNode("Name and picture")?.isVisibleToUser == true &&
+                        flutterNode(FlutterControlId.SETTINGS_NAME_INPUT)?.isVisibleToUser == true &&
+                        flutterNode("Save")?.let { it.isVisibleToUser && it.isEnabled } == true &&
+                        shown(FlutterControlId.ACTION_BACK) &&
+                        flutterScreenNode(FlutterScreenId.ACCOUNT_QR)?.isVisibleToUser != true
+                }
+                clickFlutter(FlutterControlId.ACTION_BACK)
+                awaitFlutterScreen(FlutterScreenId.SETTINGS)
+                clickFlutter(FlutterControlId.ACTION_BACK)
+                awaitSharedSpendHome()
+            }
+            if ("connect-introduction" in ids) {
+                clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
+                awaitAccountExportReady()
+                capture.record("connect-introduction") {
+                    flutterScreenNode(FlutterScreenId.ACCOUNT_EXPORT)?.isVisibleToUser == true &&
+                        flutterNode("Connect Vizor Wallet")?.isVisibleToUser == true &&
+                        shown(FlutterControlId.ACCOUNT_EXPORT_APPROVE) &&
+                        shown(FlutterControlId.ACTION_BACK) &&
+                        flutterScreenNode(FlutterScreenId.ACCOUNT_QR)?.isVisibleToUser != true
+                }
+                // Do not activate Show account QR or enter native authorization.
+                clickFlutter(FlutterControlId.ACTION_BACK)
+                awaitSharedSpendHome()
+            }
+        } finally { capture.finish() }
     }
 
     private fun runPolishCredentialCatalog(profile: String, report: Bundle): Nothing =

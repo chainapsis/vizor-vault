@@ -7,13 +7,11 @@ import 'package:flutter/rendering.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
-import 'package:vizor_vault/core/design/appearance/app_appearance_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/settings/native/one_time_address_verification_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/app/appearance/app_appearance_controller.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -46,13 +44,6 @@ class _Names implements AccountDisplayNameClient {
   Future<void> save(AccountDisplayName name) async {}
   @override
   Future<void> clear() async {}
-}
-
-class _Appearance implements AppAppearanceClient {
-  @override
-  Future<AppAppearance> read() async => AppAppearance.system;
-  @override
-  Future<void> write(AppAppearance appearance) async {}
 }
 
 class _Qr implements QrAutoCloseClient {
@@ -169,11 +160,9 @@ Future<GlobalKey> _mount(
     qrAutoCloseService: _Qr(fail),
     oneTimeAddressVerificationService: _Verification(fail),
   );
-  final appearance = AppAppearanceController(_Appearance());
   addTearDown(() {
     app.dispose();
     signer.dispose();
-    appearance.dispose();
   });
   await app.refreshInventory();
   app.selectSection(AppSection.settings);
@@ -181,17 +170,14 @@ Future<GlobalKey> _mount(
   await tester.pumpWidget(
     RepaintBoundary(
       key: boundary,
-      child: AppAppearanceScope(
-        controller: appearance,
-        child: MaterialApp(
-          builder: direction == null
-              ? null
-              : (context, child) =>
-                    Directionality(textDirection: direction, child: child!),
-          debugShowCheckedModeBanner: false,
-          theme: buildAppTheme(viewport.brightness, platform: platform),
-          home: ProductShell(controller: app),
-        ),
+      child: MaterialApp(
+        builder: direction == null
+            ? null
+            : (context, child) =>
+                  Directionality(textDirection: direction, child: child!),
+        debugShowCheckedModeBanner: false,
+        theme: buildAppTheme(viewport.brightness, platform: platform),
+        home: ProductShell(controller: app),
       ),
     ),
   );
