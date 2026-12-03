@@ -50,7 +50,11 @@ class _VaultToastAnchorState extends State<VaultToastAnchor> {
     if (!identical(host, _host)) _host?.removeAnchor(this);
     _host = host;
     _route = ModalRoute.of(context);
-    _current = ModalRoute.isCurrentOf(context) ?? true;
+    // Cached Home/Settings sections share one route but only the active section
+    // paints. Its header and Dock alone constrain the transient surface.
+    _current =
+        (ModalRoute.isCurrentOf(context) ?? true) &&
+        TickerMode.valuesOf(context).enabled;
     _measure();
   }
 
