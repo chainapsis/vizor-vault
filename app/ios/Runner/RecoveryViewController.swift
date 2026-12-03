@@ -135,7 +135,10 @@ final class IOSRecoveryViewController: UIViewController {
   private var backupStatusPresentation = false
   private var scrollBottom: NSLayoutConstraint!
   private var restoreError: String?
+  private var commitBusy = false
+  private var commitResultLayout = false
   private var usesNativeResultLayout: Bool {
+    if commitBusy { return commitResultLayout }
     guard let session else { return false }
     switch session.phase {
     case .backupConfirmed: return !quizBusy
@@ -427,8 +430,12 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func render(postFocus: Bool = true) throws {
-    clearColumn()
     guard let session else { return }
+    if session.phase == .committing && !showingPasscodeDraftWords {
+      showCommitBusy()
+      return
+    }
+    clearColumn()
     let side: CGFloat = usesNativeResultLayout ? 16 : 24
     columnLeading.constant = side
     columnTrailing.constant = -side
@@ -510,10 +517,7 @@ final class IOSRecoveryViewController: UIViewController {
         action.accessibilityIdentifier = mode == .restore
           ? IOSNativeAccessibilityID.recoveryConfirm
           : IOSNativeAccessibilityID.recoverySave
-      } else {
-        focusTarget = addCenteredStatus(
-          IOSNativeCopy.protectingVault, body: IOSNativeCopy.protectingVaultDetail, waitingPresentation: true)
-      }
+      } else { focusTarget = nil }
     case .closed: focusTarget = nil
     }
     if postFocus, let focusTarget { postScreenFocus(focusTarget) }
@@ -1058,10 +1062,30 @@ final class IOSRecoveryViewController: UIViewController {
   }
 
   private func submitRecovery() throws {
+    guard !commitBusy else { return }
     showingPasscodeDraftWords = false
+    showCommitBusy()
     idle.endSecret(owner: secretWakeOwner)
     try submission?.submit { self.finish($0) }
     if !closed { try render() }
+  }
+
+  private func showCommitBusy() {
+    guard !commitBusy else { return }
+    commitResultLayout = usesNativeResultLayout
+    commitBusy = true
+    func disable(_ node: UIView) {
+      if let word = node as? IOSSecretWordCell {
+        word.cover()
+        word.layer.displayIfNeeded()
+      }
+      (node as? UIControl)?.isEnabled = false
+      (node as? UIScrollView)?.isScrollEnabled = false
+      node.subviews.forEach(disable)
+    }
+    disable(view)
+    (primary as? IOSRecoveryButton)?.showCommitActivity()
+    UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.protectingVault)
   }
   private func addWordCard(_ session: IOSRecoverySession, notice: UIView, title: String?) {
     columnBottom.constant = -16
@@ -1186,6 +1210,7 @@ final class IOSRecoveryViewController: UIViewController {
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
     guard !closed else { return }
     closed = true
+    commitBusy = false
     setupReadyForRecovery = false
     showingPasscodeDraftWords = false
     shield.isHidden = false
@@ -1218,6 +1243,7 @@ final class IOSRecoveryViewController: UIViewController {
         return
       }
       self.showingPasscodeDraftWords = true
+      self.commitBusy = false
       self.idle.beginSecret(owner: self.secretWakeOwner)
       self.mutate {
         try self.render()
@@ -1259,13 +1285,13 @@ final class IOSRecoveryViewController: UIViewController {
     }
   }
   private func mutate(_ action: () throws -> Void) {
-    guard !closed else { return }
+    guard !closed, !commitBusy else { return }
     do { try session?.requireLive(); try action() }
     catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
   private func postScreenFocus(_ target: UIView) {
     DispatchQueue.main.async { [weak self, weak target] in
-      guard let self, let target, !self.closed, let session = self.session,
+      guard let self, let target, !self.closed, !self.commitBusy, let session = self.session,
             session.phase != .closed,
             self.viewIfLoaded?.window != nil, target.isDescendant(of: self.view), self.displayIsSafe()
       else { return }
@@ -1276,6 +1302,7 @@ final class IOSRecoveryViewController: UIViewController {
     }
   }
   private func clearColumn() {
+    scroll.isScrollEnabled = true
     let enteredAccessibilityToRestore = enteredAccessibility
     enteredAccessibility.removeAll()
     presentationGeneration += 1
@@ -1359,16 +1386,14 @@ final class IOSRecoveryViewController: UIViewController {
     return label
   }
   private func addCenteredStatus(_ title: String, body: String, icon: IOSVaultIcon = IOSVaultIcon.lock,
-                                 backupPresentation: Bool = false, backupProgress: CGFloat? = nil,
-                                 waitingPresentation: Bool = false) -> UILabel {
+                                 backupPresentation: Bool = false, backupProgress: CGFloat? = nil) -> UILabel {
     if let backupProgress { _ = addBackupProgressBar(fraction: backupProgress) }
     else { _ = addTaskHeading("") }
     let separatesBadgeFromText = backupPresentation && !usesNativeResultLayout
     backupStatusPresentation = separatesBadgeFromText
     if separatesBadgeFromText { columnTop.constant = 0; columnBottom.constant = 0 }
     let status = IOSNativeStatusContent(title: title, body: body, icon: icon,
-      backupPresentation: backupPresentation, separatesBadgeFromText: separatesBadgeFromText,
-      waitingPresentation: waitingPresentation)
+      backupPresentation: backupPresentation, separatesBadgeFromText: separatesBadgeFromText)
     centeredStatus = status
     column.addArrangedSubview(status)
     let height = status.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor, constant: separatesBadgeFromText ? 0 : -48)
@@ -1377,7 +1402,10 @@ final class IOSRecoveryViewController: UIViewController {
     return status.titleLabel
   }
   private func addTaskHeading(_ title: String) -> UILabel {
-    let row = IOSSecretWordHeader(title: title, closeLabel: IOSNativeCopy.cancel) { [weak self] in self?.close() }
+    let row = IOSSecretWordHeader(title: title, closeLabel: IOSNativeCopy.cancel) { [weak self] in
+      guard let self, !self.commitBusy else { return }
+      self.close()
+    }
     let header = stack(); header.translatesAutoresizingMaskIntoConstraints = false
     header.addArrangedSubview(row)
     header.accessibilityElementsHidden = column.accessibilityElementsHidden
@@ -1414,7 +1442,10 @@ final class IOSRecoveryViewController: UIViewController {
                               identifier: String = IOSNativeAccessibilityID.recoveryCancel,
                               action: @escaping () -> Void) -> UILabel {
     let bar = IOSRecoveryTitleBar(title: title, actionLabel: backLabel ?? IOSNativeCopy.cancel,
-                                  leading: backLabel != nil, progress: progress, action: action)
+      leading: backLabel != nil, progress: progress) { [weak self] in
+        guard let self, !self.commitBusy else { return }
+        action()
+      }
     bar.translatesAutoresizingMaskIntoConstraints = false
     bar.accessibilityElementsHidden = column.accessibilityElementsHidden
     bar.control.accessibilityIdentifier = identifier
@@ -1438,7 +1469,8 @@ final class IOSRecoveryViewController: UIViewController {
     if !usesNativeResultLayout { value.useTypography(IOSVaultFoundation.headline) }
     value.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight ?? (usesNativeResultLayout ? 56 : 54)).isActive = true
     value.addAction(UIAction { [weak self, weak value] _ in
-      guard let self, let value, !self.closed, self.primary === value else { return }
+      guard let self, let value, !self.closed, !self.commitBusy, value.isEnabled,
+            self.primary === value else { return }
       action()
     }, for: .touchUpInside)
     value.translatesAutoresizingMaskIntoConstraints = false
@@ -2363,10 +2395,9 @@ final class IOSNativeStatusContent: UIView {
   private let badge = UIView()
   let titleLabel: IOSNativeTitleLabel
   init(title: String, body: String, icon: IOSVaultIcon = IOSVaultIcon.lock,
-       backupPresentation: Bool = false, separatesBadgeFromText: Bool = true,
-       waitingPresentation: Bool = false) {
+       backupPresentation: Bool = false, separatesBadgeFromText: Bool = true) {
     let separatedBadge = backupPresentation && separatesBadgeFromText
-    titleLabel = backupPresentation || waitingPresentation ? IOSNativeTitleLabel(role: IOSVaultFoundation.title)
+    titleLabel = backupPresentation ? IOSNativeTitleLabel(role: IOSVaultFoundation.title)
       : IOSNativeTitleLabel.statusTitle()
     super.init(frame: .zero)
     backgroundColor = IOSRecoveryStyle.ground; isOpaque = true
@@ -2403,12 +2434,7 @@ final class IOSNativeStatusContent: UIView {
     detail.text = body; detail.textAlignment = .center
     if separatedBadge { detail.balancePublicCopy(body) }
     detail.textColor = IOSRecoveryStyle.secondary
-    if waitingPresentation {
-      let spinner = UIActivityIndicatorView(style: .large)
-      spinner.color = IOSRecoveryStyle.heading
-      spinner.startAnimating()
-      content.addArrangedSubview(spinner)
-    } else if !separatedBadge { content.addArrangedSubview(badge) }
+    if !separatedBadge { content.addArrangedSubview(badge) }
     content.addArrangedSubview(titleLabel)
     if backupPresentation {
       // Fitting must use the viewport instead of a width derived from the previous font.
@@ -2745,6 +2771,16 @@ final class IOSRecoveryButton: UIButton {
   }
 
   func useTypography(_ role: IOSVaultFoundation.TypeRole) { presentationRole = role; refreshConfiguration() }
+
+  func showCommitActivity() {
+    guard var configuration else { return }
+    configuration.showsActivityIndicator = true
+    configuration.imagePlacement = .leading
+    configuration.imagePadding = 8
+    self.configuration = configuration
+    isEnabled = false
+    accessibilityLabel = IOSNativeCopy.protectingVault
+  }
 
   func showQuizResult(_ correct: Bool) {
     quizResult = correct; refreshConfiguration()

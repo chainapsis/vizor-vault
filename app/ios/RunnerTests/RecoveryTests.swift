@@ -389,6 +389,7 @@ final class ManualRecoveryCommitter: IOSRecoveryCommitter {
     completion(.success(()))
   }
   var accept = true
+  var submissions = 0
   var token: VaultNativeToken?
   var submitted: ((Result<Void, IOSVaultFailure>) -> Void)?
   var cleanup: ((Result<Void, IOSVaultFailure>) -> Void)?
@@ -400,6 +401,7 @@ final class ManualRecoveryCommitter: IOSRecoveryCommitter {
   func protectRecovery(token: VaultNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
                        completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     if !accept { completion(.failure(.busy)); return false }
+    submissions += 1
     XCTAssertEqual(answers.count, 0)
     self.token = token
     self.deadline = deadline
@@ -410,6 +412,7 @@ final class ManualRecoveryCommitter: IOSRecoveryCommitter {
                              deadline: TimeInterval,
                              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) -> Bool {
     if !accept { completion(.failure(.busy)); return false }
+    submissions += 1
     restored = true
     self.token = token
     self.deadline = deadline
@@ -1689,16 +1692,95 @@ final class RecoveryTests: XCTestCase {
         controller: ui.controller, test: self)
       try ui.startBackupQuiz()
       try finishPublicQuiz(ui)
+      let before = NativeRecoveryTestUI.descendants(ui.controller.view)
+      let confirmed = try XCTUnwrap(before.compactMap { $0 as? UILabel }.first {
+        $0.text == IOSNativeCopy.backupConfirmed })
+      let originalSave = try XCTUnwrap(before.compactMap { $0 as? UIButton }.first {
+        $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoverySave })
       try ui.click(IOSNativeCopy.saveWallet)
-      let spinner = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? UIActivityIndicatorView }.first)
-      XCTAssertTrue(spinner.isAnimating)
-      let title = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
-        .compactMap { $0 as? UILabel }.first { $0.text == IOSNativeCopy.protectingVault })
-      XCTAssertEqual(title.font, IOSVaultFoundation.title.font(compatibleWith: title.traitCollection))
-      try NativePolishCapture.record("committing", profile: profile,
+      let save = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIButton }.first {
+          $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoverySave })
+      XCTAssertFalse(save.isEnabled)
+      XCTAssertTrue(save === originalSave)
+      XCTAssertTrue(confirmed.isDescendant(of: ui.controller.view))
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIControl }.allSatisfy { !$0.isEnabled })
+      save.sendActions(for: .touchUpInside)
+      before.compactMap { $0 as? UIButton }.first {
+        $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryCancel
+      }?.sendActions(for: .touchUpInside)
+      XCTAssertEqual(committer.submissions, 1)
+      XCTAssertEqual(committer.cancels, 0)
+      XCTAssertEqual(save.configuration?.showsActivityIndicator, true)
+      XCTAssertEqual(save.accessibilityLabel, IOSNativeCopy.protectingVault)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UILabel }.contains { $0.text == IOSNativeCopy.backupConfirmed })
+      XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UILabel }.contains { $0.text == IOSNativeCopy.protectingVault })
+      try NativePolishCapture.record("busy-save", profile: profile,
         controller: ui.controller, test: self)
     }
+  }
+
+  func testRestoreBusyContinueRetainsSurfaceAndWaitsForCleanup() throws {
+    let profile = NativePolishCapture.Profile(
+      name: "375-light", width: 375, height: 812, style: .light, category: .large)
+    let shown = expectation(description: "restore shown")
+    let done = expectation(description: "restore cleanup failure delivered")
+    let committer = ManualRecoveryCommitter()
+    var completions = 0
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .restore,
+        committer: committer, capture: { .safe }) { result in
+          self.assertFailure(result, .storage)
+          completions += 1
+          done.fulfill()
+        }
+      controller.overrideUserInterfaceStyle = .light
+      if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = .large }
+      ui = try NativeRecoveryTestUI(controller) { shown.fulfill() }
+    }
+    wait(for: [shown], timeout: 8)
+    NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
+    try onMain {
+      for _ in 0..<23 { try ui.enter("abandon") }
+      try ui.enter("art")
+    }
+    XCTAssertTrue(NativePolishCapture.keyboardVisible(ui.controller, false))
+    try onMain {
+      let before = NativeRecoveryTestUI.descendants(ui.controller.view)
+      let intro = try XCTUnwrap(before.compactMap { $0 as? IOSSeedPhraseIntro }.first)
+      let word = try XCTUnwrap(before.compactMap { $0 as? IOSSecretWordCell }.first)
+      XCTAssertEqual(word.accessibilityValue, "art")
+      let proceed = try XCTUnwrap(before.compactMap { $0 as? UIButton }.first {
+        $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm })
+      ui.controller.view.layoutIfNeeded()
+      let frame = proceed.convert(proceed.bounds, to: ui.controller.view)
+      try ui.click(IOSNativeCopy.recoveryContinue)
+      ui.controller.view.layoutIfNeeded()
+      XCTAssertTrue(intro.isDescendant(of: ui.controller.view))
+      XCTAssertTrue(proceed.isDescendant(of: ui.controller.view))
+      XCTAssertEqual(proceed.convert(proceed.bounds, to: ui.controller.view), frame)
+      XCTAssertEqual(proceed.configuration?.title, IOSNativeCopy.recoveryContinue)
+      XCTAssertEqual(proceed.configuration?.showsActivityIndicator, true)
+      XCTAssertEqual(proceed.accessibilityLabel, IOSNativeCopy.protectingVault)
+      XCTAssertNil(word.accessibilityValue)
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIControl }.allSatisfy { !$0.isEnabled })
+      proceed.sendActions(for: .touchUpInside)
+      XCTAssertEqual(committer.submissions, 1)
+      try NativePolishCapture.record("busy-restore", profile: profile,
+        controller: ui.controller, test: self)
+      ui.controller.interrupt()
+      XCTAssertTrue(ui.controller.testShieldVisible)
+      XCTAssertEqual(committer.cancels, 1)
+      XCTAssertEqual(completions, 0, "The busy surface cannot bypass native cleanup")
+      committer.cleanup?(.failure(.storage))
+    }
+    wait(for: [done], timeout: 8)
+    onMain { ui.window.isHidden = true; ui.previousKeyWindow?.makeKey() }
   }
 
   func testFG13PublicSeedPhraseAndBackupCatalog() throws {
@@ -3618,6 +3700,8 @@ extension RecoveryTests {
       XCTAssertFalse(disabled, "Passcode entry is not a secret-word presentation")
       committer.passcodeBackHandler?()
       XCTAssertTrue(disabled, "Back to the exact words must reacquire the secret wake lease")
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIScrollView }.allSatisfy(\.isScrollEnabled))
       XCTAssertFalse(ui.controller.testShieldVisible)
       let cells = NativeRecoveryTestUI.descendants(ui.controller.view)
         .compactMap { $0 as? IOSSecretWordCell }
