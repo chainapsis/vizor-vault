@@ -1467,8 +1467,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     controller.configureEntryPresentationHandoff { [weak self, weak entry] child in
       guard let self, let entry, self.entryWaitingPresentation === entry,
             entry.controller === child, let window = entry.window,
-            child.viewIfLoaded?.window === window,
-            let waiting = child.makeEntryWaitingSurface() else { return false }
+            child.viewIfLoaded?.window === window else { return false }
+      // Capture may precede the scene observer at this terminal boundary.
+      // Install its opaque successor before retiring the exact public lease.
+      if lifecycleGate.ticketIfActive() != nil, !accountDisplayIsSafe {
+        retireEntryWaitingUnderPrivacyCover()
+        return false
+      }
+      guard let waiting = child.makeEntryWaitingSurface() else { return false }
       // Install the public replacement before UIKit can detach private content.
       window.addSubview(waiting)
       entry.waitingSurface = waiting
@@ -2347,6 +2353,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   /// A capture-trait transition may arrive during the exact phrase OS handoff.
   /// Every other private owner retains its existing strict interruption policy.
   func captureProtectionChanged() {
+    if !accountDisplayIsSafe { retireEntryWaitingUnderPrivacyCover() }
     // Secret editors retain their own OS-prompt inactivity handling. Public
     // Lock still owns admission, and active capture revokes that exact owner.
     if setupFlow?.isPublicChoice == true,

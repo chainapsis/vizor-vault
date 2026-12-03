@@ -8356,9 +8356,22 @@ final class VaultTests: XCTestCase {
     try exerciseEntryWaitingPresentation(.replacement)
   }
 
+  func testEntryCaptureBeforeTerminalRetiresOnlyAfterPrivacyCoverIsInstalled() throws {
+    try exerciseEntryWaitingPresentation(.captureDuringEntry)
+  }
+
+  func testEntryCaptureAtTerminalCannotInstallAnUnreleasableWaitingPlate() throws {
+    try exerciseEntryWaitingPresentation(.captureAtTerminal)
+  }
+
+  func testEntryCaptureAfterOpenedRetiresBeforeUnsafeFailureAckAndSafeReturn() throws {
+    try exerciseEntryWaitingPresentation(.captureWhileWaiting)
+  }
+
   private enum EntryWaitingTestCase {
     case home, earlyHome, entryFailure, retry, privacy, selectionChanged
     case captureReadFailure, currentReadFailure, openedAbsent, replacement
+    case captureDuringEntry, captureAtTerminal, captureWhileWaiting
   }
 
   private func exerciseEntryWaitingPresentation(_ scenario: EntryWaitingTestCase) throws {
@@ -8369,7 +8382,11 @@ final class VaultTests: XCTestCase {
     let coordinator = IOSVaultCoordinator(
       testKeychain: SyntheticVaultKeychain(), testExpectations: SyntheticVaultExpectations(),
       admission: admission, storageGate: gate, sessions: FaultVaultSessions(), testMultiWallet: store)
-    let bridge = NativeBridge(testVault: coordinator, admission: admission, testMultiWallet: store)
+    let captures = [.captureDuringEntry, .captureAtTerminal, .captureWhileWaiting].contains(scenario)
+    var presentationSafe = true
+    let safety: (() -> Bool)? = captures ? { presentationSafe } : nil
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: safety, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     var replies: [(Int64, (Any?) -> Void)] = []
@@ -8431,13 +8448,25 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(replies.count, 1)
       XCTAssertNil(window.subviews.first { $0.accessibilityIdentifier == "native.wallet.entry.waiting" })
       let child = presenter.presentedViewController as! IOSWalletPINViewController
-      for digit in 1...6 {
-        NativeRecoveryTestUI.descendants(child.view).compactMap { $0 as? UIButton }
-          .first { $0.title(for: .normal) == String(digit) }?.sendActions(for: .touchUpInside)
+      if scenario == .captureDuringEntry || scenario == .captureAtTerminal {
+        presentationSafe = false
+        if scenario == .captureDuringEntry {
+          IOSScanPreviewHost.installPrivacyCover(in: window)
+          bridge.captureProtectionChanged()
+        }
+        // The actual credential observer's terminal path may follow the scene
+        // callback, or arrive first while the unsafe trait is already current.
+        child.interrupt()
+      } else {
+        for digit in 1...6 {
+          NativeRecoveryTestUI.descendants(child.view).compactMap { $0 as? UIButton }
+            .first { $0.title(for: .normal) == String(digit) }?.sendActions(for: .touchUpInside)
+        }
       }
     }
     wait(for: [finished], timeout: 8)
-    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "opened")
+    let cancelled = scenario == .captureDuringEntry || scenario == .captureAtTerminal
+    XCTAssertEqual((response as? [String: Any])?["status"] as? String, cancelled ? "cancelled" : "opened")
     let detached = expectation(for: NSPredicate { _, _ in
       var ready = false
       self.onMain { ready = presenter.presentedViewController == nil }
@@ -8448,7 +8477,58 @@ final class VaultTests: XCTestCase {
     XCTAssertNoThrow(try gate.acquireObservation().close())
     XCTAssertNotNil(bridgeCall(messenger, "vaultInventory", nil) as? [String: Any])
     XCTAssertNotNil(bridgeCall(messenger, "passphraseWalletStatus", ["version": 1]) as? [String: Any])
-    XCTAssertNotNil(bridgeCall(messenger, "vaultPresentationRead", ["version": 2]) as? [String: Any])
+    if !cancelled {
+      XCTAssertNotNil(bridgeCall(messenger, "vaultPresentationRead", ["version": 2]) as? [String: Any])
+    }
+    if captures {
+      onMain {
+        if scenario == .captureWhileWaiting {
+          presentationSafe = false
+          IOSScanPreviewHost.installPrivacyCover(in: window)
+          bridge.captureProtectionChanged()
+        }
+        replies[0].1(["version": 1, "epoch": replies[0].0, "surface": "entryFailure"])
+      }
+      let replied = expectation(description: "unsafe failure ACK is drained")
+      DispatchQueue.main.async { replied.fulfill() }
+      wait(for: [replied], timeout: 2)
+      onMain {
+        let mask = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag)
+        XCTAssertNotNil(mask, "Capture retirement must first install the real privacy cover")
+        IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
+          captureSafe: false, cleanupRequiresCover: bridge.requiresPrivacyCover)
+        XCTAssertTrue(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) === mask)
+        XCTAssertEqual(mask?.alpha, 1)
+        XCTAssertNil(window.subviews.first { $0.accessibilityIdentifier == "native.wallet.entry.waiting" })
+        XCTAssertFalse(bridge.requiresPrivacyCover, "Only the scene mask may remain after presentation retirement")
+        presentationSafe = true
+        // This is the same safe-scene boundary used by SceneDelegate.
+        IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
+          captureSafe: true, cleanupRequiresCover: bridge.requiresPrivacyCover)
+      }
+      let uncovered = expectation(for: NSPredicate { _, _ in
+        var safe = false
+        self.onMain { safe = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) == nil }
+        return safe
+      }, evaluatedWith: window)
+      wait(for: [uncovered], timeout: 2)
+      var successor: UIView?
+      onMain {
+        XCTAssertFalse(presenter.view.accessibilityElementsHidden)
+        IOSScanPreviewHost.installPrivacyCover(in: window)
+        successor = window.viewWithTag(IOSScanPreviewHost.privacyCoverTag)
+        replies[0].1(["version": 1, "epoch": replies[0].0, "surface": "home"])
+      }
+      let staleDrained = expectation(description: "old ACK drains behind the successor privacy cover")
+      DispatchQueue.main.async { staleDrained.fulfill() }
+      wait(for: [staleDrained], timeout: 2)
+      onMain {
+        IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
+          captureSafe: false, cleanupRequiresCover: bridge.requiresPrivacyCover)
+        XCTAssertTrue(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) === successor)
+      }
+      return
+    }
     onMain {
       if scenario == .earlyHome {
         XCTAssertNil(window.subviews.first { $0.accessibilityIdentifier == "native.wallet.entry.waiting" })
