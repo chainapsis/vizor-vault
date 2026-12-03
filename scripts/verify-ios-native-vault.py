@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # signatures are independently verified by the six signing-UI cases, which
 # run eight exact UI invocations.
 # Require all current MultiWalletTests and all non-catalog RecoveryTests.
-MINIMUM_SUITE_PASSES = {'CaptureAuthorityTests': 13, 'MultiWalletTests': 112, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 8, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 73, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 36, 'UnifiedScanTests': 39, 'VaultStorageGateTests': 13, 'VaultTests': 243}
+MINIMUM_SUITE_PASSES = {'SetupFlowTests': 6, 'CaptureAuthorityTests': 13, 'MultiWalletTests': 112, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 8, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 73, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 36, 'UnifiedScanTests': 39, 'VaultStorageGateTests': 13, 'VaultTests': 243}
 
 SELECTED_PIN_TESTS = [
     "MultiWalletTests/testCurrentAttributesWithShortRootPreserveEmptyDocumentDuringObservation()",
@@ -312,6 +312,22 @@ RETIREMENT_FLOW_TESTS = [
     "VaultTests/testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt()"
 ]
 
+SETUP_FLOW_TESTS = [
+    "SetupFlowTests/testRequestsRejectExpandedKeysWrongTypesAndSecretFields()",
+    "SetupFlowTests/testOnlyExactSafeFrameAckAdmitsOneNativeContinue()",
+    "SetupFlowTests/testSetBackRetainsOwnerAndChoicesButRequiresNewFrameAck()",
+    "SetupFlowTests/testCancelWaitersAndContinueConvergeOnActualCommittedResult()",
+    "SetupFlowTests/testPublicFrameTimeoutRetiresExactOwnerAndCleanupFailureWins()",
+    "SetupFlowTests/testUnavailableBiometricsAndWrongOwnerNeverEnterNativeWork()",
+    "VaultTests/testSetupFlowSetBackRetainsAdmissionUntilExactCancellation()",
+    "VaultTests/testSetupFlowActualBackgroundRetiresPublicOwner()",
+    "VaultTests/testSetupBiometricEvaluationSurvivesInactiveButActualBackgroundRetiresOwner()",
+    "VaultTests/testSetupBiometricCancellationWaitsForLateSuccessBeforeReleasingOwner()",
+    "VaultTests/testSetupBiometricFailureBeforeForegroundKeepsOwnerUntilBackground()",
+    "VaultTests/testSetupBiometricStorageFailureNeverContinuesToWords()",
+    "VaultTests/testSetupBiometricSuccessBeforeForegroundWaitsForTheSameScene()",
+]
+
 RECOVERY_TESTS = [
     "RecoveryTests/testBackupStatusTitleFitsAgainstTheAvailableWidthAtLargeText()",
     "RecoveryTests/testCreatedSeedPhraseUsesOneRowMajorGridWithoutCopyingThePhrase()",
@@ -388,7 +404,7 @@ RECOVERY_TESTS = [
     "RecoveryTests/testVisibleSetupWakeReleasesAfterConcealmentAndPreservesTheInterruptionFact()",
 ]
 
-REQUIRED_TESTS = sorted(set(SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS + RECOVERY_TESTS))
+REQUIRED_TESTS = sorted(set(SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS))
 
 
 def attachment(bundle, test, pattern, maximum):

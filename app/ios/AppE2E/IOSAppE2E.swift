@@ -949,6 +949,7 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
   func beginSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     original.beginSetup(completion: completion)
   }
+  func resumeSetupCredential() throws { try original.resumeSetupCredential() }
   func cancelSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     original.cancelSetup(completion: completion)
   }

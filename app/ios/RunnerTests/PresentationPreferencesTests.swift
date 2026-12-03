@@ -736,9 +736,11 @@ final class SecurityLogTests: XCTestCase {
     func event(_ method: String, _ status: String) -> IOSSecurityEventKind? {
       IOSSecurityLogSource.event(method: method, arguments: ["mode": "create"], response: ["status": status])
     }
-    XCTAssertEqual(event("launchRecovery", "completed"), .created)
+    XCTAssertNil(event("launchRecovery", "completed"))
     XCTAssertNil(event("launchRecovery", "cancelled"))
-    XCTAssertEqual(IOSSecurityLogSource.event(method: "launchRecovery", arguments: ["mode": "restore"], response: ["status": "completed"]), .restored)
+    for method in ["beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame"] {
+      XCTAssertNil(event(method, "completed"), "Public receipts cannot create setup log events")
+    }
     XCTAssertEqual(IOSSecurityLogSource.event(method: "finishSharedSpend", arguments: nil, response: ["phase": "response"]), .signed)
     for method in ["redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet", "closePassphraseWallet"] {
       XCTAssertNil(IOSSecurityLogSource.event(method: method, arguments: nil, response: ["phase": "response", "status": "completed"]))

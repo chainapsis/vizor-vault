@@ -2307,29 +2307,32 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion() throws {
-    let request: [String: Any] = ["version": 1, "mode": "restore", "profile": "ios-keychain-device-passcode"]
-    let restore = try XCTUnwrap(IOSRecoveryLaunch.parse(request))
-    let create = try XCTUnwrap(IOSRecoveryLaunch.parse(request.merging(["mode": "create"]) { _, new in new }))
-    XCTAssertEqual(restore.mode, .restore); XCTAssertFalse(restore.isCreation)
-    XCTAssertEqual(create.mode, .create); XCTAssertTrue(create.isCreation)
-    XCTAssertNil(IOSRecoveryLaunch.parse(request.merging(["mode": "createDice"]) { _, new in new }))
-    let changes: [[String: Any]] = [
-      ["version": true], ["version": 1.0], ["version": 2], ["mode": "reveal"],
-      ["profile": "ios-keychain-user-presence"], ["profile": "android-strongbox"],
-      ["profile": "software"], ["words": Data()],
-    ]
-    for change in changes { XCTAssertNil(IOSRecoveryLaunch.parse(request.merging(change) { _, new in new })) }
+    let request: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64),
+      "mode": "restore", "profile": "ios-keychain-device-passcode"]
+    XCTAssertEqual(IOSSetupFlowRequest.parse("beginSetupFlow", request)?.mode, .restore)
+    XCTAssertEqual(IOSSetupFlowRequest.parse("beginSetupFlow",
+      request.merging(["mode": "create"]) { _, new in new })?.mode, .create)
+    for change in [["version": true], ["version": 1.0], ["version": 2], ["mode": "createDice"],
+                   ["profile": "ios-keychain-user-presence"], ["profile": "android-strongbox"],
+                   ["profile": "software"], ["words": Data()]] as [[String: Any]] {
+      XCTAssertNil(IOSSetupFlowRequest.parse("beginSetupFlow", request.merging(change) { _, new in new }))
+    }
     for invalid: Any? in [nil, Data(), [:], ["version": 1, "mode": "restore"]] {
-      XCTAssertNil(IOSRecoveryLaunch.parse(invalid))
+      XCTAssertNil(IOSSetupFlowRequest.parse("beginSetupFlow", invalid))
     }
   }
 
   func testRecoveryLaunchStatusDoesNotConvertFaultsToCancellation() {
-    XCTAssertEqual(IOSRecoveryLaunch.completed(.success(()))?["status"] as? String, "completed")
-    XCTAssertEqual(IOSRecoveryLaunch.completed(.failure(.cancelled))?["status"] as? String, "cancelled")
-    for failure: IOSVaultFailure in [.inactive, .busy, .expired, .denied, .unavailable,
-                                    .alreadyExists, .missing, .corrupt, .storage, .native] {
-      XCTAssertNil(IOSRecoveryLaunch.completed(.failure(failure)))
+    onMain {
+      for failure: IOSVaultFailure in [.inactive, .busy, .expired, .denied, .unavailable,
+                                      .alreadyExists, .missing, .corrupt, .storage, .native] {
+        let owner = IOSSetupFlowOwner(id: String(repeating: "a", count: 64), generation: 1,
+          capability: IOSVaultBiometrics.setupCapability(), start: { _, _, _ in },
+          cancel: {}, releaseFrameCover: { true })
+        owner.settle(.failure(failure))
+        XCTAssertEqual(owner.snapshot["phase"] as? String, "failed")
+        XCTAssertNotNil(owner.snapshot["code"])
+      }
     }
   }
 

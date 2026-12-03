@@ -92,7 +92,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
         self.assertEqual(counts["RecoveryTests"], len(MODULE.RECOVERY_TESTS))
 
     def test_every_required_recovery_case_resists_unrelated_pass_substitution(self):
-        for omitted in MODULE.RECOVERY_TESTS:
+        for omitted in MODULE.RECOVERY_TESTS + MODULE.SETUP_FLOW_TESTS:
             summary, tree = self.inventory()
             tree["testNodes"] = [row for row in tree["testNodes"]
                                  if row["nodeIdentifier"] != omitted]
