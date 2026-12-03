@@ -1731,6 +1731,7 @@ final class RecoveryTests: XCTestCase {
     let committer = ManualRecoveryCommitter()
     var completions = 0
     var ui: NativeRecoveryTestUI!
+    var busyButton: UIButton!
     try onMain {
       let controller = IOSRecoveryViewController(testMode: .restore,
         committer: committer, capture: { .safe }) { result in
@@ -1771,6 +1772,18 @@ final class RecoveryTests: XCTestCase {
         .compactMap { $0 as? UIControl }.allSatisfy { !$0.isEnabled })
       proceed.sendActions(for: .touchUpInside)
       XCTAssertEqual(committer.submissions, 1)
+      busyButton = proceed
+    }
+    let busyShown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.onMainValue {
+        NativeRecoveryTestUI.descendants(busyButton).compactMap { $0 as? UIActivityIndicatorView }
+          .contains { $0.isAnimating && !$0.isHidden && $0.window != nil &&
+            ($0.layer.presentation()?.opacity ?? $0.layer.opacity) >= 0.99 }
+      }
+    }, object: nil)
+    wait(for: [busyShown], timeout: 8)
+    try onMain {
+      XCTAssertFalse(busyButton.isEnabled)
       try NativePolishCapture.record("busy-restore", profile: profile,
         controller: ui.controller, test: self)
       ui.controller.interrupt()
