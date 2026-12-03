@@ -1576,7 +1576,7 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("\(prefix)-settings.png")
     reveal(identifier: "vault.settings.protection")
     tap(identifier: "vault.settings.protection")
-    XCTAssertTrue(element("Vault checked").waitForExistence(timeout: 10))
+    XCTAssertTrue(element("Vizor Vault checks").waitForExistence(timeout: 10))
     XCTAssertTrue(element("You confirm").exists)
     XCTAssertFalse(element("This phone is offline").exists)
     recordDesignScreen("\(prefix)-offline-check.png")

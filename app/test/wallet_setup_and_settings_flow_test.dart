@@ -247,6 +247,16 @@ void main() {
       await tap(VaultSemanticIds.actionBack);
       await tap(VaultSemanticIds.settingsProtection);
       void expectSignal(ConnectionSignal signal) {
+        if (signal == ConnectionSignal.manual) {
+          expect(find.byType(ConnectionSignalPanel), findsNothing);
+          expect(
+            tester.getSize(
+              find.byKey(const ValueKey('offline-check-manual-mark')),
+            ),
+            const Size.square(48),
+          );
+          return;
+        }
         expect(
           tester
               .widget<ConnectionSignalPanel>(find.byType(ConnectionSignalPanel))
@@ -257,7 +267,7 @@ void main() {
 
       expect(find.text('No connection detected'), findsOneWidget);
       expectSignal(ConnectionSignal.manual);
-      expect(find.text('Vault checked'), findsOneWidget);
+      expect(find.text('Vizor Vault checks'), findsOneWidget);
       expect(find.text('You confirm'), findsOneWidget);
       expect(find.text('Check manually'), findsNothing);
       expect(vaultControl('vault.settings.confirm_airplane'), findsOneWidget);

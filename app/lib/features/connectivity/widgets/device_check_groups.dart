@@ -74,7 +74,7 @@ class DeviceCheckGroups extends StatelessWidget {
     if (checks.observed.isNotEmpty) ...[
       Align(
         alignment: AlignmentDirectional.centerStart,
-        child: SectionLabel(setup ? 'Vizor Vault checks' : 'Vault checked'),
+        child: const SectionLabel('Vizor Vault checks'),
       ),
       GroupCard(children: [for (final fact in checks.observed) _fact(fact)]),
     ],

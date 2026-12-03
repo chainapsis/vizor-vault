@@ -30,7 +30,7 @@ abstract final class ScreenCopy {
   static const prepareThisPhone = 'Prepare this phone';
   static const prepareOfflineSubtitle =
       'Vault keeps your keys on a phone that stays offline.';
-  static const vaultChecks = 'Vault checks';
+  static const vaultChecks = 'Vizor Vault checks';
   static const youConfirm = 'You confirm';
   static const checkThisPhone = 'Check this phone';
   static const setPhonePasscode = 'Set a system passcode';

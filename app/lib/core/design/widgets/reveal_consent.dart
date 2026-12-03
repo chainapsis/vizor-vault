@@ -7,6 +7,9 @@ import '../../copy/screen_copy.dart';
 import 'slide_to_approve.dart';
 import 'task_components.dart';
 import 'vault_icon.dart';
+import 'balanced_text.dart';
+import 'review_parts.dart' show DetailsLink;
+import '../theme/theme.dart';
 
 enum RevealConsentPresentation { viewingAccess, recoveryWords }
 
@@ -143,10 +146,17 @@ class _RevealConsentState extends State<RevealConsent> {
           ),
           const SizedBox(height: 24),
         ],
-        VaultStatusTitle(
-          widget.heading,
-          textAlign: words ? TextAlign.center : TextAlign.start,
-        ),
+        if (words)
+          BalancedText(
+            widget.heading,
+            textAlign: TextAlign.center,
+            style: context.type.title2,
+          )
+        else
+          VaultStatusTitle(
+            widget.heading,
+            textAlign: words ? TextAlign.center : TextAlign.start,
+          ),
         const SizedBox(height: 16),
         if (widget.description case final description?) ...[
           Text(description, style: Theme.of(context).textTheme.bodyLarge),
@@ -168,15 +178,26 @@ class _RevealConsentState extends State<RevealConsent> {
           VaultCautionCard(text: widget.warning),
         ],
         const SizedBox(height: 20),
-        VaultSurface(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: VaultDetailsRow(
+        if (words)
+          DetailsLink(
             label: ScreenCopy.details,
-            reviewNavigation: !words,
-            semanticsIdentifier: widget.detailsSemanticsIdentifier,
-            child: widget.details,
+            identifier: widget.detailsSemanticsIdentifier,
+            onPressed: () => showVaultDetailsSheet<void>(
+              context,
+              title: ScreenCopy.details,
+              child: widget.details,
+            ),
+          )
+        else
+          VaultSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: VaultDetailsRow(
+              label: ScreenCopy.details,
+              reviewNavigation: !words,
+              semanticsIdentifier: widget.detailsSemanticsIdentifier,
+              child: widget.details,
+            ),
           ),
-        ),
         if (widget.status case final status?) ...[
           const SizedBox(height: 12),
           status,

@@ -355,7 +355,7 @@ Future<void> _exercise(
     expect(offline.hitTestable(), findsOneWidget);
     await tester.tap(offline);
     await tester.pumpAndSettle();
-    final section = find.text('Vault checked');
+    final section = find.text('Vizor Vault checks');
     final hasObserved =
         !profile.ios ||
         observation.networkStatus != NetworkConnectionStatus.unknown ||
