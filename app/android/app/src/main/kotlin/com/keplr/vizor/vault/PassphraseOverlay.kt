@@ -180,14 +180,14 @@ internal class AndroidPassphraseOverlay(
         column.addView(
             NativeVizorText(context, VaultFoundationTokens.body).apply {
                 text = resources.getString(R.string.native_passphrase_body)
-                gravity = Gravity.START
+                gravity = Gravity.CENTER
                 setTextColor(bodyInk)
                 isSaveEnabled = false
             },
             rowParams(0),
         )
-        column.addView(inputCard(resources.getString(R.string.native_passphrase_field), first), rowParams(12))
-        column.addView(inputCard(resources.getString(R.string.native_passphrase_confirmation_field), confirmation), rowParams(10))
+        column.addView(inputCard("Passphrase", first), rowParams(28))
+        column.addView(inputCard("Confirm passphrase", confirmation), rowParams(12))
         column.addView(statusSlot, rowParams(0))
         column.addView(spaceWarning, rowParams(18))
         val fieldWatcher = object : TextWatcher {
@@ -456,7 +456,6 @@ internal class AndroidPassphraseOverlay(
         setAddStatesFromChildren(true)
         elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
         isSaveEnabled = false
-        field.hint = null
         addView(fieldLabel(label, field), rowParams(0))
         addView(field, rowParams(0))
         addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
