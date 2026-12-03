@@ -594,7 +594,29 @@ final class MultiWalletTests: XCTestCase {
     let labels = descendants(controller.view).compactMap { ($0 as? UILabel)?.text }
     XCTAssertEqual(labels.filter { $0 == "Vizor Vault" }.count, 1)
     XCTAssertTrue(labels.contains("Enter a vault’s PIN"))
-    XCTAssertTrue(labels.contains("Each PIN opens its own vault (up to 5)."))
+    XCTAssertFalse(labels.contains("Each PIN opens its own vault (up to 5)."))
+    XCTAssertNil(controller.testFeedbackLabel.text)
+  }
+
+  func testColdUnlockFitsAt320PointsAbove130PercentType() {
+    onMain {
+      let controller = IOSWalletPINViewController(purpose: .unlock,
+        allowsMethodSelection: true) { _ in }
+      if #available(iOS 17.0, *) {
+        controller.traitOverrides.preferredContentSizeCategory = .extraExtraExtraLarge
+      }
+      self.enter([], in: controller)
+      controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 740)
+      controller.view.layoutIfNeeded()
+      XCTAssertGreaterThanOrEqual(UIFont.preferredFont(forTextStyle: .body,
+        compatibleWith: controller.traitCollection).pointSize / 17, 1.3)
+      let keypad = controller.testKeypadArea.convert(controller.testKeypadArea.bounds, to: controller.view)
+      let dots = controller.testIndicators.convert(controller.testIndicators.bounds, to: controller.view)
+      XCTAssertLessThanOrEqual(dots.maxY, keypad.minY)
+      XCTAssertLessThanOrEqual(keypad.maxY, controller.view.safeAreaLayoutGuide.layoutFrame.maxY)
+      XCTAssertNil(controller.testFeedbackLabel.text)
+      controller.finishPresentation()
+    }
   }
 
   func testStandaloneUnlockStartsWithPINAndSwitchesWithoutRememberingMethod() {
@@ -5918,6 +5940,30 @@ final class MultiWalletTests: XCTestCase {
   }
 
   #if VAULT_NATIVE_POLISH_CAPTURE
+  func testPINUnlockAfterWithoutMultiVaultDisclosure() throws {
+    for profile in [
+      NativePolishCapture.Profile(name: "375-light", width: 375, height: 812, style: .light, category: .large),
+      NativePolishCapture.Profile(name: "320-135-light", width: 320, height: 740, style: .light, category: .extraExtraExtraLarge),
+    ] {
+      var controller: IOSWalletPINViewController!
+      onMain {
+        controller = IOSWalletPINViewController(purpose: .unlock, allowsMethodSelection: true) { _ in }
+        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
+        self.enter([], in: controller)
+      }
+      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
+      try NativePolishCapture.main {
+        NativePolishCapture.apply(profile, to: controller)
+        XCTAssertNil(controller.testFeedbackLabel.text)
+        let dots = controller.testIndicators.convert(controller.testIndicators.bounds, to: controller.view)
+        let keypad = controller.testKeypadArea.convert(controller.testKeypadArea.bounds, to: controller.view)
+        XCTAssertLessThanOrEqual(dots.maxY, keypad.minY)
+        try NativePolishCapture.record("pin-unlock", profile: profile, controller: controller, test: self)
+        controller.finishPresentation()
+      }
+    }
+  }
+
   func testNativeCredentialAfterGalleryAt375Points() throws {
     let profile = NativePolishCapture.Profile(
       name: "375-light", width: 375, height: 812, style: .light, category: .large)

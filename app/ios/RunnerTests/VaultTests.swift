@@ -1196,6 +1196,124 @@ final class VaultTests: XCTestCase {
   }
 
   #if VAULT_NATIVE_POLISH_CAPTURE
+  func testHiddenVaultApprovedStatesAfter() throws {
+    let light = NativePolishCapture.Profile(
+      name: "375-light", width: 375, height: 812, style: .light, category: .large)
+    let dark = NativePolishCapture.Profile(
+      name: "375-dark", width: 375, height: 812, style: .dark, category: .large)
+    let large = NativePolishCapture.Profile(
+      name: "320-large", width: 320, height: 740, style: .light, category: .accessibilityLarge)
+    let states = ["composition", "invalid", "required", "resource-limit", "spaces", "unreadable"]
+    let cases = states.map { ($0, light) } + [("spaces", dark), ("composition", large), ("spaces", large)]
+    for (state, profile) in cases {
+      let sessions = FaultVaultSessions(), keychain = SyntheticVaultKeychain()
+      let coordinator = IOSVaultCoordinator(testKeychain: keychain,
+        testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+      onMain { coordinator.didBecomeActive() }; create(coordinator)
+      let baselineReads = keychain.readPolicies.count
+      let shown = expectation(description: "hidden \(state) shown")
+      let done = expectation(description: "hidden \(state) drained")
+      var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
+      try polishOnMain {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive })
+        previous = scene.windows.first { $0.isKeyWindow }
+        window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = profile.style
+        let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
+        controller = IOSPassphraseViewController(id: "public-hidden-\(state)", coordinator: coordinator,
+          storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
+        controller.setTestCapture { .safe }; controller.testFocus = { _ in }
+        if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = profile.category }
+        presenter.present(controller, animated: false) { shown.fulfill() }
+      }
+      wait(for: [shown], timeout: 8)
+      NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
+      onMain {
+        NativePolishCapture.apply(profile, to: controller)
+        XCTAssertTrue(controller.testFirstField.becomeFirstResponder())
+      }
+      XCTAssertTrue(NativePolishCapture.keyboardVisible(controller, true))
+      var expected = ""
+      onMain {
+        let first = controller.testFirstField, confirmation = controller.testConfirmationField
+        if state != "required" {
+          first.text = state == "spaces" ? " public fixture " : "public fixture"
+          confirmation.text = first.text
+          first.sendActions(for: .editingChanged)
+        }
+        switch state {
+        case "composition":
+          controller.testMarkedText = { true }; controller.testSubmit()
+          expected = IOSNativeCopy.passphraseFinishBoth
+        case "invalid":
+          sessions.passphraseSubmitOverride = { 1 }; controller.testSubmit()
+          expected = IOSNativeCopy.passphraseInvalid
+        case "required":
+          controller.testSubmit(); expected = IOSNativeCopy.passphraseRequired
+        case "resource-limit":
+          first.text = String(repeating: "a", count: 1025); confirmation.text = first.text
+          controller.testSubmit(); expected = IOSNativeCopy.passphraseTooLongRetry
+        case "spaces": expected = IOSNativeCopy.passphraseSpaceWarning
+        default:
+          controller.testPresentUnreadableInput(); expected = IOSNativeCopy.passphraseUnreadable
+        }
+      }
+      let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        var matches = false
+        self.onMain {
+          matches = state == "spaces" ? controller.testSpaceWarningVisible : controller.testError == expected
+        }
+        return matches
+      }, object: nil)
+      wait(for: [ready], timeout: 8)
+      XCTAssertTrue(NativePolishCapture.keyboardVisible(controller, true))
+      try polishOnMain {
+        controller.view.layoutIfNeeded()
+        let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
+        XCTAssertEqual(labels.filter { $0.text == IOSNativeCopy.passphraseExplanation }.count, 1)
+        XCTAssertFalse(labels.contains { $0.text == IOSNativeCopy.passphraseTypoNote })
+        let filled = state == "composition" || state == "spaces"
+        XCTAssertEqual(controller.testSubmitButton.isEnabled, filled, "\(state) / \(profile.name)")
+        for field in [controller.testFirstField, controller.testConfirmationField] {
+          XCTAssertTrue(field.isSecureTextEntry)
+          XCTAssertEqual(field.textContentType, .oneTimeCode)
+          XCTAssertNil(field.placeholder)
+          XCTAssertNil(field.rightView)
+          XCTAssertEqual(field.text?.isEmpty ?? true, !filled, "\(state) / \(profile.name)")
+        }
+        if filled {
+          XCTAssertEqual(controller.testFirstField.text, state == "spaces" ? " public fixture " : "public fixture")
+        }
+        XCTAssertEqual(sessions.passphraseSubmits, state == "invalid" ? 1 : 0)
+        XCTAssertEqual(keychain.readPolicies.count, baselineReads)
+        let target = state == "spaces" ? controller.testSpaceWarningView : controller.testErrorLabel
+        XCTAssertGreaterThan(target.bounds.height, 0)
+        let scroll = controller.testScrollView
+        let rect = target.convert(target.bounds, to: scroll)
+        let viewport = scroll.bounds.inset(by: scroll.adjustedContentInset)
+        if rect.height <= viewport.height - 64 {
+          XCTAssertGreaterThanOrEqual(rect.minY, viewport.minY)
+          XCTAssertLessThanOrEqual(rect.maxY, viewport.maxY)
+          for edge in scroll.subviews where edge.layer is CAGradientLayer && !edge.isHidden {
+            XCTAssertFalse(rect.intersects(edge.frame), "Current feedback must clear the scroll fade")
+          }
+        } else {
+          XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height)
+        }
+        let action = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
+        XCTAssertLessThanOrEqual(action.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 15)
+        try NativePolishCapture.record("hidden-\(state)", profile: profile, controller: controller, test: self)
+        controller.close()
+      }
+      wait(for: [done], timeout: 8)
+      onMain {
+        XCTAssertEqual(sessions.passphraseCancels, 1)
+        XCTAssertEqual(coordinator.passphraseContextKind(), .base)
+        window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+      }
+    }
+  }
+
   func testHiddenVaultEntryFitsAboveKeyboardAt375Points() throws {
     let profile = NativePolishCapture.Profile(
       name: "group-e-375-light", width: 375, height: 812, style: .light, category: .large)
@@ -1246,11 +1364,13 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(group.bounds.width, 327, accuracy: 1)
       }
       let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
-      let warning = try XCTUnwrap(labels.first { $0.text == IOSNativeCopy.passphraseTypoNote })
-      let warningRect = warning.convert(warning.bounds, to: controller.view)
+      let intro = try XCTUnwrap(labels.first { $0.text == IOSNativeCopy.passphraseExplanation })
+      XCTAssertTrue(intro.text?.contains("a typo opens an empty vault") == true)
+      XCTAssertFalse(labels.contains { $0.text == IOSNativeCopy.passphraseTypoNote })
+      let introRect = intro.convert(intro.bounds, to: controller.view)
       let submitRect = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
-      XCTAssertLessThanOrEqual(warningRect.maxY, scroll.frame.maxY - 32)
-      XCTAssertLessThan(warningRect.maxY, submitRect.minY)
+      XCTAssertLessThanOrEqual(introRect.maxY, scroll.frame.maxY - 32)
+      XCTAssertLessThan(introRect.maxY, submitRect.minY)
       XCTAssertLessThanOrEqual(submitRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 16)
       XCTAssertTrue(controller.testFirstField.isSecureTextEntry)
       XCTAssertTrue(controller.testConfirmationField.isSecureTextEntry)
