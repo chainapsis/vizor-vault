@@ -96,7 +96,8 @@ final class AppFlowUITests: XCTestCase {
      "testPublicCreatedSeedPhraseGrid", "testPublicCreationProgressLight", "testPublicCreationProgressDark",
      "testPublicPINSetupSegments", "testPublicPasswordSetupChoiceAndConfirmation",
      "testPublicBiometricOptInSetup", "testPublicUnlockSetupLandscape",
-     "testPublicPasswordRestoreAndReauthorization", "testPublicStandaloneUnlockMethodSwitch",
+     "testPublicPasswordRestoreAndReauthorization", "testPublicPasswordFeedbackWithKeyboard",
+     "testPublicStandaloneUnlockMethodSwitch",
      "testPublicRecoveryDesign", "testReceiveAddressQRAndRotation",
      "testPublicSetupHomeThenConnectQR"]
       .contains { name.contains($0) }
@@ -869,6 +870,7 @@ final class AppFlowUITests: XCTestCase {
         name.contains("testPublicBiometricOptInSetup") ||
         name.contains("testPublicUnlockSetupLandscape") ||
         name.contains("testPublicPasswordRestoreAndReauthorization") ||
+        name.contains("testPublicPasswordFeedbackWithKeyboard") ||
         name.contains("testPublicStandaloneUnlockMethodSwitch") {
       app.launchArguments += ["--vault-flow-motion-capture-e2e"]
     }
@@ -4495,6 +4497,28 @@ final class AppFlowUITests: XCTestCase {
     assertStandaloneUnlockMethodSwitch()
   }
 
+  func testPublicPasswordFeedbackWithKeyboard() {
+    restoreFixture(deferFixtureNetworkSelection: true, setupPassword: "Password1!")
+    openSettings()
+    tap(identifier: "vault.settings.lock_wallet")
+    assertStandaloneUnlockMethodSwitch()
+    tap(identifier: "native.wallet.unlock.switch_method")
+    wait("Enter your password")
+    assertWrongPasswordFeedback()
+  }
+
+  private func assertWrongPasswordFeedback() {
+    enterVaultPassword("WrongFixture2!")
+    wait("That password didn’t open a vault.")
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
+    let feedback = element(identifier: "native.wallet.password.feedback")
+    let action = element(identifier: "native.wallet.password.continue")
+    XCTAssertGreaterThan(feedback.frame.height, 0)
+    XCTAssertLessThanOrEqual(feedback.frame.maxY, action.frame.minY - 8,
+      "The full error line must be visible above the fixed footer")
+    recordDesignScreen("vault-password-unlock-mismatch", fullDisplay: true)
+  }
+
   private func assertStandaloneUnlockMethodSwitch() {
     wait("Enter a vault’s PIN")
     XCTAssertFalse(element(identifier: "native.wallet.setup.method.continue").exists)
@@ -4524,10 +4548,7 @@ final class AppFlowUITests: XCTestCase {
     assertStandaloneUnlockMethodSwitch()
     tap(identifier: "native.wallet.unlock.switch_method")
     wait("Enter your password")
-    enterVaultPassword("WrongFixture2!")
-    wait("That password didn’t open a vault.")
-    XCTAssertTrue(app.keyboards.firstMatch.exists)
-    recordDesignScreen("vault-password-unlock-mismatch", fullDisplay: true)
+    assertWrongPasswordFeedback()
     enterVaultPassword(password)
     waitForLockedHome(selectFixtureNetwork: false)
     tap(identifier: "vault.home.connect_wallet")
