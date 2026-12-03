@@ -3687,6 +3687,7 @@ enum IOSAppE2E {
       "Retired flat actors are not current round acceptance evidence")
     precondition(IOSVaultNetwork.selected == .mainnet, "A cold process must start Mainnet")
     IOSPhraseLifecycleE2E.install()
+    IOSMaskedRecoveryE2E.install()
     if IOSCreationModeE2E.enabled { IOSCreationModeE2E.validateLaunch() }
     if IOSSigningRoundE2E.enabled { IOSSigningRoundE2E.validateLaunch() }
     IOSSystemKeychainE2E.validateLaunch()
@@ -5209,6 +5210,50 @@ final class IOSAppE2EKeychain: IOSVaultKeychain {
     records[account] = nil; attributesByAccount[account] = nil
     persist(nil)
     return errSecSuccess
+  }
+}
+
+private enum IOSMaskedRecoveryE2E {
+  private static let request = "com.keplr.vizor.vault.masked-recovery-e2e.inspect"
+  private static var installed = false
+  static func install() {
+    guard IOSFlowMotionCaptureE2E.enabled, !installed else { return }
+    installed = true
+    CFNotificationCenterAddObserver(
+      CFNotificationCenterGetDarwinNotifyCenter(), nil,
+      { _, _, _, _, _ in DispatchQueue.main.async { IOSMaskedRecoveryE2E.inspect() } },
+      request as CFString, nil, .deliverImmediately)
+  }
+
+  private static func inspect() {
+    precondition(Thread.isMainThread)
+    func cells(in view: UIView) -> [IOSSecretWordCell] {
+      (view as? IOSSecretWordCell).map { [$0] } ?? view.subviews.flatMap { cells(in: $0) }
+    }
+    let visibleCells = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .filter { $0.activationState == .foregroundActive }
+      .flatMap { $0.windows }.filter { !$0.isHidden }.flatMap { cells(in: $0) }
+    let covered = visibleCells.count == 24 && visibleCells.allSatisfy(fullyCovered)
+    CFNotificationCenterPostNotification(
+      CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName((request + (covered ? ".passed" : ".failed")) as CFString),
+      nil, nil, true)
+  }
+
+  private static func fullyCovered(_ cell: IOSSecretWordCell) -> Bool {
+    var mirror: Mirror? = Mirror(reflecting: cell)
+    while let current = mirror, current.subjectType != IOSSecretWordCell.self {
+      mirror = current.superclassMirror
+    }
+    guard let state = mirror else { return false }
+    func field(_ name: String) -> Any? { state.children.first { $0.label == name }?.value }
+    guard let fraction = field("revealFraction") as? CGFloat,
+          let revealed = field("revealed") as? Bool,
+          let pending = field("revealOnAttach") as? Bool,
+          let clock = field("revealClock") else { return false }
+    let timer = Mirror(reflecting: clock)
+    return fraction == 0 && !revealed && !pending &&
+      timer.displayStyle == .optional && timer.children.isEmpty
   }
 }
 
