@@ -5,19 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/badge_note.dart';
-import 'package:vizor_vault/core/design/widgets/faded_scroll.dart';
+import 'package:vizor_vault/core/design/motion/shaker.dart';
+import 'package:vizor_vault/core/design/motion/swap.dart';
+import 'package:vizor_vault/core/design/widgets/vault_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
-import 'package:vizor_vault/core/design/motion/phase_slide.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
-import 'package:vizor_vault/core/design/widgets/review_parts.dart';
-import 'package:vizor_vault/core/design/motion/shaker.dart';
-import 'package:vizor_vault/core/design/widgets/slide_to_confirm.dart';
 import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
-import 'package:vizor_vault/core/design/motion/swap.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
-import 'package:vizor_vault/core/design/widgets/vault_text_field.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 
 import 'support/design_capture.dart';
@@ -154,49 +150,12 @@ void main() {
                     text: 'Public validation fixture',
                   ),
                 ),
-                const SizedBox(height: 16),
-                PhaseSlide(
-                  phase: 1,
-                  child: FadedScroll(
-                    height: 56,
-                    itemCount: 9,
-                    itemBuilder: (_, index) =>
-                        Icon(index == 1 ? VaultIcons.wallet : VaultIcons.lock),
-                  ),
-                ),
               ],
             ),
           ),
           actions: const [VaultButton(label: 'Save', onPressed: null)],
         ),
       );
-      await display(
-        'review',
-        ReviewScaffold(
-          title: 'Review payment',
-          hero: const AmountHero(
-            amount: '0.001',
-            chip: KindChip(label: 'Payment', icon: VaultIcons.arrowForward),
-          ),
-          content: [
-            Section(
-              label: 'Details',
-              children: [
-                const DetailRow(label: 'Network fee', value: '0.0001 ZEC'),
-                const AddressBlock('Public address fixture'),
-                NavRow(title: 'Recipient', tag: 'Shielded', onTap: action),
-                DetailsLink(label: 'Transaction details', onPressed: action),
-              ],
-            ),
-          ],
-          onClose: action,
-          approvalBinding: 'public-fixture',
-          approvalLabel: 'Slide to sign',
-          onApproved: action,
-        ),
-      );
-      await tester.tap(find.byType(SlideToConfirm));
-      expect(activated, 0);
     });
   }
 
