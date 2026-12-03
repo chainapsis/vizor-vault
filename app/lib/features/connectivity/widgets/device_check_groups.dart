@@ -13,7 +13,7 @@ String deviceCheckLabel(DeviceCheckId id, {bool preparing = false}) =>
       DeviceCheckId.networkPath =>
         preparing ? 'Check network connection' : 'Network connection',
       DeviceCheckId.airplaneMode =>
-        preparing ? 'Turn on Airplane mode' : 'Airplane mode',
+        preparing ? 'Turn on Airplane Mode' : 'Airplane Mode',
       DeviceCheckId.wifi => preparing ? 'Turn off Wi-Fi' : 'Wi-Fi',
       DeviceCheckId.bluetooth => preparing ? 'Turn off Bluetooth' : 'Bluetooth',
       DeviceCheckId.locationServices =>
@@ -74,7 +74,7 @@ class DeviceCheckGroups extends StatelessWidget {
     if (checks.observed.isNotEmpty) ...[
       Align(
         alignment: AlignmentDirectional.centerStart,
-        child: SectionLabel(setup ? 'Vizor Vault checks' : 'Vault checked'),
+        child: const SectionLabel('Vizor Vault checks'),
       ),
       GroupCard(children: [for (final fact in checks.observed) _fact(fact)]),
     ],

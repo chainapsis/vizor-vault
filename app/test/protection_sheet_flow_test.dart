@@ -105,7 +105,7 @@ void main() {
         await tester.ensureVisible(status);
         await tester.tap(status);
         await tester.pumpAndSettle();
-        expect(find.text('Vault checked'), findsOneWidget);
+        expect(find.text('Vizor Vault checks'), findsOneWidget);
         expect(find.text('Protected by'), findsNothing);
         expect(find.text('Passcode and device passcode'), findsNothing);
         expect(

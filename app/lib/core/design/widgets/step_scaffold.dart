@@ -15,6 +15,7 @@ import 'balanced_text.dart';
 import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
+import 'vault_toast.dart';
 import '../theme/vault_icons.dart';
 
 /// The frame every setup screen shares: a back button and progress at the
@@ -226,14 +227,16 @@ class StepScaffold extends StatelessWidget {
                       top: topInset,
                       left: 0,
                       right: 0,
-                      child: _TopBar(
-                        height: barHeight,
-                        title: barTitle,
-                        showBack: showBack,
-                        progress: progress,
-                        close: close,
-                        closeIdentifier: closeIdentifier,
-                        onAction: close ? onClose : onBack,
+                      child: VaultToastAnchor(
+                        child: _TopBar(
+                          height: barHeight,
+                          title: barTitle,
+                          showBack: showBack,
+                          progress: progress,
+                          close: close,
+                          closeIdentifier: closeIdentifier,
+                          onAction: close ? onClose : onBack,
+                        ),
                       ),
                     ),
                   ],
@@ -277,17 +280,25 @@ class Dock extends StatelessWidget {
       MediaQuery.paddingOf(context).bottom,
       VaultSpace.md,
     );
-    return Padding(
-      padding: EdgeInsets.fromLTRB(VaultSpace.page, 4, VaultSpace.page, bottom),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(height: gap),
-            children[i],
+    return VaultToastAnchor(
+      edge: VaultToastEdge.dock,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          VaultSpace.page,
+          4,
+          VaultSpace.page,
+          bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) const SizedBox(height: gap),
+              children[i],
+            ],
+            if (below != null) ...[const SizedBox(height: belowGap), below!],
           ],
-          if (below != null) ...[const SizedBox(height: belowGap), below!],
-        ],
+        ),
       ),
     );
   }

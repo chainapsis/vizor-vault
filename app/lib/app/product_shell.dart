@@ -6,6 +6,7 @@ import '../core/copy/shell_copy.dart';
 import '../core/copy/app_copy.dart';
 import '../core/copy/app_messages.dart';
 import '../core/copy/controller_copy.dart';
+import '../core/copy/controller_messages.dart';
 import '../core/copy/model_copy.dart';
 
 import 'dart:async';
@@ -62,6 +63,9 @@ import 'navigation/vault_entry_transition.dart';
 import '../core/design/accessibility/vault_semantic_ids.dart';
 import '../core/design/accessibility/vault_identified_semantics.dart';
 import '../core/design/widgets/vault_icon.dart';
+import '../core/design/widgets/note.dart';
+import '../core/design/widgets/vault_toast.dart';
+import 'vault_toast_presenter.dart';
 
 /// All wallet-owned routes live below this boundary. Replacing its Navigator
 /// disposes sheets, dialogs and pushed pages in the first locked frame, without
@@ -87,16 +91,30 @@ class ProductShell extends StatelessWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         controller.acknowledgeRetiredWalletFrame(epoch);
       });
-      return _WalletRouteBoundary(
-        key: ValueKey(controller.walletPresentationEpoch),
-        allowApplicationBack:
-            controller.stage == AppStage.welcome &&
-            !controller.hasWalletAdditionRoute,
-        child: _ProductShellPage(
+      return VaultToastHost(
+        key: ValueKey(epoch),
+        enabled:
+            controller.hasLockedVault &&
+            controller.hasViewingContext &&
+            (controller.stage == AppStage.shell ||
+                controller.stage == AppStage.retirement ||
+                (controller.stage == AppStage.accountReveal &&
+                    controller.accountDisplay == null)),
+        nativeCovered: controller.nativePresentationCovered,
+        contextToken: (controller.section, controller.stage),
+        child: VaultToastPresenter(
           controller: controller,
-          cameraBuilder: cameraBuilder,
-          connectionState: connectionState,
-          applicationSettingsService: applicationSettingsService,
+          child: _WalletRouteBoundary(
+            allowApplicationBack:
+                controller.stage == AppStage.welcome &&
+                !controller.hasWalletAdditionRoute,
+            child: _ProductShellPage(
+              controller: controller,
+              cameraBuilder: cameraBuilder,
+              connectionState: connectionState,
+              applicationSettingsService: applicationSettingsService,
+            ),
+          ),
         ),
       );
     },
@@ -105,7 +123,6 @@ class ProductShell extends StatelessWidget {
 
 class _WalletRouteBoundary extends StatefulWidget {
   const _WalletRouteBoundary({
-    super.key,
     required this.child,
     required this.allowApplicationBack,
   });
@@ -125,6 +142,7 @@ class _WalletRouteBoundaryState extends State<_WalletRouteBoundary> {
     },
     child: Navigator(
       key: _navigator,
+      observers: [?VaultToastHost.observerOf(context)],
       onGenerateRoute: (_) => PageRouteBuilder<void>(
         transitionDuration: Duration.zero,
         reverseTransitionDuration: Duration.zero,
@@ -728,27 +746,23 @@ class StorageScreen extends StatelessWidget {
           horizontalInset: 16,
           child: Builder(
             builder: (context) {
+              // Delay the whole presentation while the existing inventory work
+              // continues. Reduced motion uses the same hierarchy and delay.
+              if (loading) {
+                return const VaultDelayedIndicator(
+                  reducedChild: _StorageLoadingContents(),
+                  child: _StorageLoadingContents(),
+                );
+              }
               final content = VaultStatusPanel(
                 centerContent: true,
-                icon: loading ? VaultGlyph.lock : VaultGlyph.shieldAlert,
-                title: loading ? ShellCopy.openingYourWallet : problem.title,
-                message: loading
-                    ? ShellCopy.stayInThisAppWhileYourPhoneChecksAccess
-                    : problem.description,
-                primary: loading
-                    ? Center(
-                        child: SizedBox.square(
-                          dimension: 36,
-                          child: VaultMotion.reduced(context)
-                              ? const VaultIcon(VaultGlyph.hourglass)
-                              : const CircularProgressIndicator(),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
+                icon: VaultGlyph.shieldAlert,
+                title: problem.title,
+                message: problem.description,
+                primary: const SizedBox.shrink(),
                 supplement:
-                    loading ||
-                        (controller.inventory?.recoveryEligible != true &&
-                            !problem.canInspect)
+                    controller.inventory?.recoveryEligible != true &&
+                        !problem.canInspect
                     ? null
                     : VaultSurface(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -784,15 +798,9 @@ class StorageScreen extends StatelessWidget {
                           ],
                         ),
                       ),
-                supportDetails: loading
-                    ? null
-                    : VaultProblemDetails.content(problem),
+                supportDetails: VaultProblemDetails.content(problem),
               );
-              // Delay the whole loading presentation, not just its spinner. Native
-              // work and route publication continue while the ground stays stable.
-              return loading
-                  ? VaultDelayedIndicator(reducedChild: content, child: content)
-                  : content;
+              return content;
             },
           ),
         ),
@@ -817,6 +825,46 @@ class StorageScreen extends StatelessWidget {
             ),
     );
   }
+}
+
+class _StorageLoadingContents extends StatelessWidget {
+  const _StorageLoadingContents();
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: bounds.maxHeight),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox.square(
+                  dimension: 32,
+                  child: VaultMotion.reduced(context)
+                      ? const VaultIcon(VaultGlyph.hourglass)
+                      : const CircularProgressIndicator(strokeWidth: 2.5),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  ShellCopy.openingYourWallet,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  ShellCopy.stayInThisAppWhileYourPhoneChecksAccess,
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class MainShell extends StatelessWidget {
@@ -1131,7 +1179,7 @@ class _HomeScreenState extends State<HomeScreen> {
           builder: (sheetContext, onClose) {
             routes.attention = ModalRoute.of(sheetContext);
             return VaultSheetContents(
-              title: 'Vault notice',
+              title: ShellCopy.notice,
               onClose: onClose,
               child: DefaultTextStyle.merge(
                 style: const TextStyle(fontSize: 16, height: 25 / 16),
@@ -1140,18 +1188,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Semantics(
-                      liveRegion: true,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const VaultIcon(VaultGlyph.info, size: 20),
-                          const SizedBox(width: 12),
-                          Expanded(child: Text(message)),
-                        ],
-                      ),
-                    ),
-                    if (attention.supportCode case final code?) ...[
+                    Semantics(liveRegion: true, child: Note(message)),
+                    if (attention.supportCode case final code?
+                        when attention.controllerMessage?.code !=
+                            ControllerMessageCode
+                                .unifiedScanSigningRequest) ...[
                       const SizedBox(height: 16),
                       _HomeGuidanceAction(
                         label: ShellCopy.detailsForSupport,
@@ -1306,11 +1347,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final VoidCallback? warning = showsWarning
             ? () => unawaited(_showConnectionWarning())
             : null;
-        final currentUi =
-            controller.homeAccessUnavailable ||
-            (controller.busy && !scannerOwnsForeground) ||
-            attention != null ||
-            _attentionShowing;
+        final currentUi = controller.homeAccessUnavailable;
         if (!currentUi) _hasDesignHome = true;
         _homePaint = Stack(
           fit: StackFit.expand,
@@ -1340,6 +1377,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           observation != null &&
                           !homeConnectionWarningNeedsCurrentUi(observation),
                       admittedWithRisk: showsWarning && !connectionBlocked,
+                      scanBusy: controller.busy && !scannerOwnsForeground,
                     ),
                   ),
                 ),

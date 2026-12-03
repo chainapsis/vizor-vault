@@ -960,7 +960,7 @@ void main() {
             scenario: completed ? 'request-home-done' : 'request-home-hidden',
             viewport: viewport,
             primaryControls: completed
-                ? const ['Scan Request']
+                ? const ['Scan request']
                 : const ['Close'],
             evidence: const {
               'publicSyntheticOnly': true,

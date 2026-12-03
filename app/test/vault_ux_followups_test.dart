@@ -22,6 +22,8 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
+import 'package:vizor_vault/core/design/widgets/vault_sheet.dart'
+    show VaultSheetContents;
 import 'package:vizor_vault/core/design/widgets/vault_components.dart'
     show VaultCloseButton;
 import 'package:vizor_vault/app/storage/vault_problem_details.dart';
@@ -208,25 +210,29 @@ void main() {
       await app.openRequestReview();
       await tester.pumpAndSettle();
       expect(find.text(ScreenCopy.allowCameraToScan), findsOneWidget);
-      await capture('request-camera-permission', [
-        'Open Settings',
-        'Back to home',
-      ]);
-      final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
-      expect(support, findsOneWidget);
+      expect(find.text(ScreenCopy.cameraSettingsGuidance), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
+      expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
       expect(
         find.text(ScreenCopy.failureCode('camera_permission')),
         findsNothing,
       );
-      await tester.ensureVisible(support);
-      await tester.tap(support);
-      await tester.pumpAndSettle();
+      expect(find.text(ScreenCopy.backToHome), findsNothing);
+      expect(find.byType(VaultSheetContents), findsOneWidget);
+      expect(find.byTooltip(ScreenCopy.close), findsOneWidget);
       expect(
-        find.text(ScreenCopy.failureCode('camera_permission')),
+        vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
         findsOneWidget,
       );
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
-      await tester.pumpAndSettle();
+      final header = tester.widget<VaultSheetContents>(
+        find.byType(VaultSheetContents),
+      );
+      expect(header.closeLabel, ScreenCopy.close);
+      expect(header.onClose, isNotNull);
+      await capture('request-camera-permission', [
+        ScreenCopy.openSettings,
+        ScreenCopy.close,
+      ]);
       final settings = vaultControl(VaultSemanticIds.actionOpenSettings);
       await tester.ensureVisible(settings);
       expect(settings.hitTestable(), findsOneWidget);

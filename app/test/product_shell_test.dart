@@ -1,4 +1,11 @@
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
+import 'package:vizor_vault/features/home/screens/home_content.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart'
+    show VaultStatusPanel;
+
+import 'support/vault_icon_finders.dart';
+
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
@@ -31,6 +38,7 @@ import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/scanning/state/unified_scan_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/features/scanning/widgets/scan_permission_page.dart';
 import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -189,7 +197,18 @@ void main() {
     expect(find.text('Opening your wallet…'), findsNothing);
     await tester.pump(const Duration(milliseconds: 1));
     expect(find.text('Opening your wallet…'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsWidgets);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(
+      tester.getSize(find.byType(CircularProgressIndicator)),
+      const Size(32, 32),
+    );
+    expect(findVaultIcon(VaultGlyph.lock), findsNothing);
+    expect(find.byType(VaultStatusPanel), findsNothing);
+    expect(
+      find.text(ShellCopy.stayInThisAppWhileYourPhoneChecksAccess),
+      findsOneWidget,
+    );
+    expect(find.byType(VaultButton), findsNothing);
     expect(vault.authenticatedInspections, 0);
     await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
   });
@@ -240,9 +259,71 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Opening your wallet…'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(findVaultIcon(VaultGlyph.hourglass), findsOneWidget);
+      expect(findVaultIcon(VaultGlyph.lock), findsNothing);
+      expect(
+        find.text(ShellCopy.stayInThisAppWhileYourPhoneChecksAccess),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'storage loading stays complete at large text reduced=$reduced',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 568);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final signer = _controller(ProductNative());
+        final app = AppController(signer, vaultService: MemoryVaultService());
+        addTearDown(() {
+          app.dispose();
+          signer.dispose();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: const TextScaler.linear(2),
+                disableAnimations: reduced,
+              ),
+              child: child!,
+            ),
+            home: StorageScreen(controller: app),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 299));
+        expect(find.text(ShellCopy.openingYourWallet), findsNothing);
+        await tester.pump(const Duration(milliseconds: 1));
+        expect(find.text(ShellCopy.openingYourWallet), findsOneWidget);
+        expect(
+          find.byType(CircularProgressIndicator),
+          reduced ? findsNothing : findsOneWidget,
+        );
+        expect(
+          findVaultIcon(VaultGlyph.hourglass),
+          reduced ? findsOneWidget : findsNothing,
+        );
+        expect(findVaultIcon(VaultGlyph.lock), findsNothing);
+        expect(find.byType(VaultStatusPanel), findsNothing);
+        final guidance = find.text(
+          ShellCopy.stayInThisAppWhileYourPhoneChecksAccess,
+        );
+        await tester.ensureVisible(guidance);
+        await tester.pump();
+        expect(guidance.hitTestable(), findsOneWidget);
+        expect(tester.widget<Text>(guidance).maxLines, isNull);
+        expect(tester.getRect(guidance).right, lessThanOrEqualTo(320));
+        expect(find.byType(VaultButton), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUp(
@@ -280,7 +361,7 @@ void main() {
     expect(find.text('Two phones,\none wallet'), findsOneWidget);
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect(find.text('Turn on Airplane mode'), findsOneWidget);
+    expect(find.text('Turn on Airplane Mode'), findsOneWidget);
     expect(
       find.textContaining('Set a screen lock and keep this phone offline'),
       findsNothing,
@@ -898,12 +979,27 @@ void main() {
           home: ProductShell(controller: app),
         ),
       );
+      await tester.pumpAndSettle();
+      final homeFinder = find.byType(HomeContent, skipOffstage: false);
+      final originalHome = tester.state(homeFinder);
       final refresh = app.refreshInventory();
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(HomeContent), findsOneWidget);
+      expect(tester.state(homeFinder), same(originalHome));
+      final busyHome = tester.widget<HomeContent>(homeFinder);
+      expect(busyHome.scanBusy, isTrue);
+      expect(busyHome.onScan, isNull);
+      expect(busyHome.onSettings, isNull);
+      expect(busyHome.onConnect, isNull);
+      expect(busyHome.onAddress, isNull);
+      expect(find.text(ShellCopy.loading), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-scan-busy')), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionScanRequest), findsNothing);
       for (final id in [
-        VaultSemanticIds.actionScanRequest,
         VaultSemanticIds.homeConnectWallet,
         VaultSemanticIds.homeShowMyAddress,
       ]) {
@@ -914,9 +1010,38 @@ void main() {
       }
       expect(tester.takeException(), isNull);
 
+      await app.openUnifiedScan();
+      expect(app.stage, AppStage.shell);
       pendingInventory.complete(observed);
       await refresh;
-      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(tester.state(homeFinder), same(originalHome));
+      expect(tester.widget<HomeContent>(homeFinder).scanBusy, isFalse);
+      expect(find.text(ShellCopy.loading), findsNothing);
+      app
+        ..recoveryMessage = AppMessage.phraseInterrupted
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+      expect(tester.state(homeFinder), same(originalHome));
+      expect(find.byType(HomeContent), findsOneWidget);
+      final coveredHome = tester.widget<HomeContent>(homeFinder);
+      expect(coveredHome.scanBusy, isFalse);
+      expect(coveredHome.onScan, isNull);
+      expect(coveredHome.onSettings, isNull);
+      expect(
+        find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+        findsOneWidget,
+      );
+      expect(find.text(ShellCopy.notice), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(app.pendingHomeAttention, isNotNull);
+      await tester.tap(
+        vaultControl(VaultSemanticIds.actionClose).hitTestable(),
+      );
+      await tester.pumpAndSettle();
+      expect(app.pendingHomeAttention, isNull);
+      expect(tester.state(homeFinder), same(originalHome));
+      expect(tester.widget<HomeContent>(homeFinder).onScan, isNotNull);
     },
   );
 
@@ -997,7 +1122,18 @@ void main() {
       ),
     );
 
+    await tester.pumpAndSettle();
+    final home = find.byType(HomeContent, skipOffstage: false);
+    final homeState = tester.state(home);
     await app.openUnifiedScan();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(app.stage, AppStage.unifiedScan);
+    expect(tester.state(home), same(homeState));
+    expect(tester.widget<HomeContent>(home).scanBusy, isFalse);
+    expect(
+      find.byKey(const ValueKey('home-scan-busy'), skipOffstage: false),
+      findsNothing,
+    );
     final session = unified.session;
     app.unified.acceptCameraResult(session.id, session.handle, {
       'ok': false,
@@ -1718,7 +1854,8 @@ void main() {
           await _pumpLookingScanEntry(tester);
           expect(app.stage, AppStage.unifiedScan);
           expect(app.unified.purpose, UnifiedScanPurpose.any);
-          expect(find.byType(HomeScreen), findsAtLeastNWidgets(1));
+          expect(find.byType(ScanPermissionPage), findsOneWidget);
+          expect(find.byType(HomeScreen), findsNothing);
           expect(
             vaultSemanticsControl(VaultSemanticIds.screenHome),
             findsNothing,
@@ -2241,7 +2378,7 @@ void main() {
               expectCompleteRadioLabels(tester);
               for (final (label, value, id) in [
                 (
-                  'Turn on Airplane mode',
+                  'Turn on Airplane Mode',
                   observation.airplaneMode,
                   VaultSemanticIds.setupConfirmAirplane,
                 ),
@@ -2737,21 +2874,26 @@ void _homeEntryRouteTests() {
     );
 
     testWidgets(
-      'pending permission keeps the entry card static and cancels without a view',
+      'pending permission keeps one fullscreen form and cancels without a camera view',
       (tester) async {
         final permission = Completer<bool>();
         final camera = RequestCamera()..onPermission = () => permission.future;
         final fixture = await mount(tester, camera: camera);
         final opening = fixture.app.openUnifiedScan();
         await tester.pump();
-        final card = find.byKey(
-          const ValueKey('scan-entry-camera-placeholder'),
+        final form = find.byType(ScanPermissionPage);
+        expect(form, findsOneWidget);
+        final rect = tester.getRect(form);
+        expect(
+          find.byKey(const ValueKey('scan-entry-camera-placeholder')),
+          findsNothing,
         );
-        expect(tester.widget<ColoredBox>(card).color, Colors.black);
         await tester.pump(const Duration(milliseconds: 110));
-        expect(card, findsOneWidget);
+        expect(tester.getRect(form), rect);
+        expect(camera.permissions, 1);
         expect(fixture.service.starts, isEmpty);
-        await fixture.app.closeUnifiedScan();
+        await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+        await tester.pump();
         permission.complete(true);
         await opening;
         await tester.pumpAndSettle();

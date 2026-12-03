@@ -292,7 +292,7 @@ class CreationModeInstrumentation : Instrumentation() {
             clickFlutter(check)
         }
         clickFlutter(FlutterControlId.SETUP_CHECK_PROTECTION)
-        awaitFlutterFromTop("Vault checks")
+        awaitFlutterFromTop("Vizor Vault checks")
         await { flutterNode(resultAction, action = true) != null }
         captureSetupSurface(owned, "$phase-readiness")
     }

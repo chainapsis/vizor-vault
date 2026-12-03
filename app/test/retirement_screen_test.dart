@@ -9,12 +9,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/copy/app_copy.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/wallet/screens/retirement_screen.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
@@ -116,6 +118,21 @@ void main() {
               : const Size(390, 844);
           addTearDown(tester.view.resetDevicePixelRatio);
           addTearDown(tester.view.resetPhysicalSize);
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            PlatformCapabilityClient.channel,
+            (call) async {
+              if (call.method == 'recommendedToastTimeout') {
+                return {'version': 1, 'milliseconds': 4000};
+              }
+              throw MissingPluginException();
+            },
+          );
+          addTearDown(() {
+            tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+              PlatformCapabilityClient.channel,
+              null,
+            );
+          });
           final signer = VaultController(CustodyObservationNative());
           final service = RecordingRetirementService();
           final app = AppController(
@@ -239,18 +256,46 @@ void main() {
             expect(track, isNot(progressContext.seal));
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();
-            expect(find.text('Removal cancelled'), findsOneWidget);
+            await tester.pump(const Duration(milliseconds: 351));
+            await tester.pump();
+            expect(app.retirementMessage, AppMessage.removalCancelled);
+            expect(find.byType(VaultShortStatusLayout), findsOneWidget);
+            final toast = find.bySemanticsIdentifier(VaultSemanticIds.toast);
+            expect(toast, findsOneWidget);
+            expect(
+              tester.getSemantics(toast).label,
+              AppCopy.message(AppMessage.removalCancelled),
+            );
+            expect(find.text('Removal cancelled'), findsNothing);
             expect(
               find.text('Your vault remains on this phone.'),
+              findsNothing,
+            );
+            expect(find.text('Remove this vault?'), findsOneWidget);
+            expect(app.canLaunchRetirement, isTrue);
+            expect(app.retirementBusy, isFalse);
+            expect(find.byType(LinearProgressIndicator), findsNothing);
+            expect(
+              find.bySemanticsLabel('Slide to remove').hitTestable(),
               findsOneWidget,
             );
             expect(
-              find.ancestor(
-                of: find.text('Removal cancelled'),
-                matching: find.byType(VaultSurface),
-              ),
+              vaultControl(VaultSemanticIds.retirementKeep).hitTestable(),
               findsOneWidget,
             );
+            expect(
+              tester.getRect(dock).bottom,
+              lessThanOrEqualTo(compact ? 720 : 844),
+            );
+            await tester.tap(
+              find.text(AppCopy.message(AppMessage.removalCancelled)),
+            );
+            await tester.pumpAndSettle();
+            expect(toast, findsNothing);
+            await app.refreshInventory();
+            await tester.pumpAndSettle();
+            expect(toast, findsNothing);
+            expect(service.launches, hasLength(1));
             expect(app.custodyFault, isNull);
             expect(app.inventory!.state, VaultState.locked);
             expect(tester.takeException(), isNull);

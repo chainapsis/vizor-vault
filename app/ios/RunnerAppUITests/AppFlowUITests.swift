@@ -1576,7 +1576,7 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("\(prefix)-settings.png")
     reveal(identifier: "vault.settings.protection")
     tap(identifier: "vault.settings.protection")
-    XCTAssertTrue(element("Vault checked").waitForExistence(timeout: 10))
+    XCTAssertTrue(element("Vizor Vault checks").waitForExistence(timeout: 10))
     XCTAssertTrue(element("You confirm").exists)
     XCTAssertFalse(element("This phone is offline").exists)
     recordDesignScreen("\(prefix)-offline-check.png")
@@ -1926,7 +1926,7 @@ final class AppFlowUITests: XCTestCase {
       }
     }
     detailFields.append((label: "Voting round", value: roundName))
-    detailFields.append((label: "Snapshot height", value: String(snapshotHeight)))
+    detailFields.append((label: "Snapshot height", value: reviewBlockHeight(snapshotHeight)))
     func visibleDetailText(_ element: XCUIElement) -> Bool {
       guard element.exists && element.isEnabled && element.isHittable else { return false }
       let frame = element.frame
@@ -1943,7 +1943,7 @@ final class AppFlowUITests: XCTestCase {
       let labelFrame = label.frame
       // Flutter exposes the page content as flat AX peers. Prove the
       // Details page is active with its button, not the static label's path.
-      let pageAction = "Back to summary"
+      let pageAction = "Back to review"
       let windows = app.windows.allElementsBoundByIndex.filter { window in
         window.exists && window.frame.contains(labelFrame) &&
           window.buttons.matching(NSPredicate(format: "label == %@", pageAction))
@@ -1978,7 +1978,7 @@ final class AppFlowUITests: XCTestCase {
     reveal("Snapshot and round name are from your wallet app.")
     reveal(hotkeyLabel)
     recordDesignScreen("\(profile)-details.png")
-    let backToSummary = element("Back to summary")
+    let backToSummary = element("Back to review")
     XCTAssertTrue(backToSummary.isHittable)
     backToSummary.tap()
     slideToApprove(identifier: "vault.review.approve", expectedLabel: "Slide to delegate")

@@ -26,6 +26,7 @@ import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/badge_note.dart';
+import '../../../core/design/widgets/vault_toast_notice.dart';
 import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/result_badge.dart';
@@ -881,7 +882,8 @@ class ConnectWalletPage extends StatelessWidget {
         ],
         actions: [
           if (!disclosureInScroll) disclosure,
-          if (controller.accountMessage case final AppMessage message)
+          if (controller.accountMessage case final AppMessage message
+              when !isVaultToastCode(message))
             Semantics(
               liveRegion: true,
               child: BadgeNote(

@@ -99,6 +99,7 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ScreenCopy.externalSaplingRecipientRefusal,
     ResultTone.warn,
     detail: ScreenCopy.externalSaplingRecipientRefusalDetail,
+    showSupport: false,
   ),
   ControllerMessageCode.orchardInflow => _refusal(
     ScreenCopy.orchardInflowRefusal,
@@ -128,6 +129,7 @@ bool hasDesignedRequestRefusal(ControllerMessage? message) =>
       ControllerMessageCode.requestAccountMismatch ||
       ControllerMessageCode.unifiedScanNetworkMismatch ||
       ControllerMessageCode.unsupportedRequestVersion ||
+      ControllerMessageCode.externalSaplingRecipient ||
       ControllerMessageCode.oneTimeAddressVerificationDisabled => true,
       _ => false,
     };

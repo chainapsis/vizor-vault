@@ -32,6 +32,10 @@ const mixedSettings = ConnectionObservation(
 
 void main() {
   setUpAll(loadCaptureFonts);
+  setUp(() {
+    ConnectionSignalPanel.debugDisableMotion = true;
+    addTearDown(() => ConnectionSignalPanel.debugDisableMotion = false);
+  });
   Future<RetirementRig> host(
     WidgetTester tester,
     ConnectionFake service,
@@ -117,14 +121,17 @@ void main() {
           await tester.ensureVisible(action);
           await tester.tap(action);
           await tester.pumpAndSettle();
-          expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
+          expect(
+            find.text(ScreenCopy.setPhoneOffline),
+            ios ? findsNothing : findsOneWidget,
+          );
           expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
           expect(
             find.text('This phone is connected to a network'),
-            findsNothing,
+            ios ? findsOneWidget : findsNothing,
           );
           expect(find.byType(VaultFloatingSheet), findsOneWidget);
-          expect(find.byType(ConnectionSignalPanel), findsNothing);
+          expect(find.byType(ConnectionSignalPanel), findsOneWidget);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
@@ -202,7 +209,7 @@ void main() {
       expect(find.text('Connection settings checked'), findsOneWidget);
       final airplane = tester.widget<StatusRow>(
         find.byWidgetPredicate(
-          (widget) => widget is StatusRow && widget.label == 'Airplane mode',
+          (widget) => widget is StatusRow && widget.label == 'Airplane Mode',
         ),
       );
       expect(airplane.state, CheckState.ok);

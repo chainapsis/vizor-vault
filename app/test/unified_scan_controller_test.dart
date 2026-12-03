@@ -99,10 +99,11 @@ UnifiedScanEvent _event(
 final class _Camera implements CameraPermissionClient {
   int requests = 0;
   bool allowed = true;
+  Completer<bool>? permissionReply;
   @override
   Future<bool> requestPermission() async {
     requests++;
-    return allowed;
+    return permissionReply == null ? allowed : await permissionReply!.future;
   }
 }
 
@@ -454,6 +455,52 @@ void main() {
   });
 
   testWidgets(
+    'request permission future shares the fullscreen denied form without starting capture',
+    (tester) async {
+      final value = rig();
+      final permission = Completer<bool>();
+      value.camera.permissionReply = permission;
+      final starting = value.controller.start();
+      var settings = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: UnifiedScanScreen(
+            controller: value.controller,
+            onExit: value.controller.close,
+            onOpenApplicationSettings: () async {
+              settings++;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
+      expect(find.text(ScreenCopy.allowCameraAccess), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionRetry), findsNothing);
+      expect(vaultControl(VaultSemanticIds.actionOpenSettings), findsNothing);
+      expect(value.camera.requests, 1);
+      expect(value.service.starts, isEmpty);
+      permission.complete(false);
+      await starting;
+      await tester.pumpAndSettle();
+      expect(find.text(ScreenCopy.scanRequest), findsOneWidget);
+      expect(find.text(ScreenCopy.allowCameraToScan), findsOneWidget);
+      expect(find.text(ScreenCopy.cameraSettingsGuidance), findsOneWidget);
+      expect(find.text(ScreenCopy.cameraAccessNeeded), findsNothing);
+      await tester.tap(vaultControl(VaultSemanticIds.actionOpenSettings));
+      await tester.pumpAndSettle();
+      expect(settings, 1);
+      expect(value.camera.requests, 1);
+      expect(value.service.starts, isEmpty);
+      await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+      await tester.pump();
+      expect(value.controller.phase, UnifiedScanPhase.idle);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'permission denial retries once after the requested Settings return',
     (tester) async {
       final value = rig();
@@ -472,7 +519,8 @@ void main() {
       );
 
       expect(find.text('Open Settings'), findsOneWidget);
-      expect(find.text(ScreenCopy.backToHomeAfterScan), findsOneWidget);
+      expect(find.text(ScreenCopy.backToHomeAfterScan), findsNothing);
+      expect(vaultControl(VaultSemanticIds.requestCancel), findsOneWidget);
       await tester.tap(find.text('Open Settings'));
       await tester.pump();
       expect(settingsCalls, 1);
@@ -625,12 +673,13 @@ void main() {
             ),
             findsOneWidget,
           );
-          if (denied) {
+          if (denied && purpose == UnifiedScanPurpose.address) {
             expect(
               vaultControl(VaultSemanticIds.actionClose).hitTestable(),
               findsOneWidget,
             );
-          } else {
+          }
+          if (!denied) {
             expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
           }
           final settings = vaultControl(VaultSemanticIds.actionOpenSettings);
@@ -641,10 +690,21 @@ void main() {
           );
           final close = vaultControl(VaultSemanticIds.requestCancel);
           expect(close.hitTestable(), findsOneWidget);
-          expect(
-            tester.getSemantics(close).label,
-            denied ? ScreenCopy.backToHomeAfterScan : ScreenCopy.cancelScan,
-          );
+          if (purpose == UnifiedScanPurpose.address) {
+            expect(
+              tester.getSemantics(close).label,
+              denied ? ScreenCopy.backToHomeAfterScan : ScreenCopy.cancelScan,
+            );
+          } else {
+            final button = find.descendant(
+              of: close,
+              matching: find.byType(IconButton),
+            );
+            expect(
+              tester.getSemantics(button).getSemanticsData().tooltip,
+              ScreenCopy.cancelScan,
+            );
+          }
           final retry = vaultControl(VaultSemanticIds.actionRetry);
           expect(retry, denied ? findsNothing : findsOneWidget);
           if (denied && const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {
@@ -655,7 +715,9 @@ void main() {
               viewport: viewport,
               primaryControls: [
                 'Open Settings',
-                ScreenCopy.backToHomeAfterScan,
+                purpose == UnifiedScanPurpose.address
+                    ? ScreenCopy.backToHomeAfterScan
+                    : ScreenCopy.cancelScan,
               ],
             );
             final scroll = tester.state<ScrollableState>(
@@ -671,7 +733,9 @@ void main() {
                 viewport: viewport,
                 primaryControls: [
                   'Open Settings',
-                  ScreenCopy.backToHomeAfterScan,
+                  purpose == UnifiedScanPurpose.address
+                      ? ScreenCopy.backToHomeAfterScan
+                      : ScreenCopy.cancelScan,
                 ],
               );
             }

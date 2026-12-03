@@ -3,6 +3,8 @@ import 'package:vizor_vault/core/design/widgets/review_parts.dart'
 import 'package:vizor_vault/core/qr/widgets/lazy_qr_frame_player.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/signing/review/review_presentation.dart';
+import 'package:vizor_vault/features/signing/review/review_route.dart'
+    show ReviewActionAmount;
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'package:vizor_vault/features/signing/review/current_review_parts.dart';
@@ -392,7 +394,7 @@ void main() {
           0,
           fullIntent.indexOf(exactAmount),
         );
-        if (scenario == 'migration-immediate-single-review') {
+        if (scenario.startsWith('migration-')) {
           expect(renderedCaption, ScreenCopy.slideToSign);
           expect(find.byType(CurrentAmountHero), findsNothing);
           final hero = tester.widget<AmountHero>(find.byType(AmountHero));
@@ -502,7 +504,12 @@ void main() {
         } else if (scenario == 'migration-private-round-1-review' ||
             scenario == 'migration-private-round-2-review') {
           expect(find.text('Review transfer'), findsOneWidget);
-          expect(find.text('You move'), findsOneWidget);
+          expect(
+            tester
+                .widget<ReviewActionAmount>(find.byType(ReviewActionAmount))
+                .action,
+            ScreenCopy.youMove,
+          );
           expect(find.text('Keep'), findsNothing);
           expect(
             find.text(
@@ -513,7 +520,7 @@ void main() {
             findsOneWidget,
           );
           expect(findVaultIcon(VaultGlyph.arrowOutward), findsNothing);
-          expect(find.text('Back to you'), findsNothing);
+          expect(find.text(ScreenCopy.verifiedThisAccount), findsWidgets);
           expect(
             find.byKey(const ValueKey('verified-value-source')),
             findsOneWidget,

@@ -30,7 +30,7 @@ abstract final class ScreenCopy {
   static const prepareThisPhone = 'Prepare this phone';
   static const prepareOfflineSubtitle =
       'Vault keeps your keys on a phone that stays offline.';
-  static const vaultChecks = 'Vault checks';
+  static const vaultChecks = 'Vizor Vault checks';
   static const youConfirm = 'You confirm';
   static const checkThisPhone = 'Check this phone';
   static const setPhonePasscode = 'Set a system passcode';
@@ -465,7 +465,7 @@ abstract final class ScreenCopy {
   static const recoveryOptions = 'Recovery options';
 
   // Shared scanning.
-  static const scanRequest = 'Scan Request';
+  static const scanRequest = 'Scan request';
   static const sharedScanGuidance =
       'Show a signing request or receiving address from your wallet app.';
   static String scanSemantics(String context, String message) =>

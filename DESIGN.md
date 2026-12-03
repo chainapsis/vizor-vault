@@ -204,6 +204,29 @@ radius and a 3-point stroke.
 
 ## Components
 
+- **Toast (C25).** Use the single wallet-owned `VaultToastHost` and
+  `showVaultToast` entry point for the approved fixed catalog of completed
+  actions and simple save failures. A new notice replaces the current one;
+  there is no queue, action or Close button. Tapping the notice dismisses it.
+  Keep safety, exposure, uncertain cleanup and retry guidance on their page.
+  The content-sized solid capsule is at most viewport minus 32 points or
+  420 points wide, with a 44-point minimum height, 12-point corners, horizontal
+  padding 12, vertical padding 8 and an 8-point icon gap. Use a 20-point filled
+  check or warning, callout 16/22, and at most two visible lines. Neutral uses
+  ink fill with canvas foreground at weight 500; failure uses danger fill with
+  canvas foreground at weight 400. Do not add a shadow. Place it 8 points below
+  the measured current header, including its top inset; without a header use
+  the larger of 32 points and safe top plus 8. Reserve the Dock's measured
+  bounds. Suppress the notice on sheets, camera, QR and native secret screens.
+  Enter with one-height upward-origin slide and opacity over 350 ms, exit over
+  200 ms with the shared ease-out, reversing from current progress; Reduce
+  Motion uses a 180 ms fade. Keep it fully visible for at least 4 seconds after
+  entry, honoring Android's accessibility reading-time recommendation. Announce
+  the full catalog text as a polite live region without changing focus; the
+  icon is decorative. Retire on lock, background, page or wallet change. A
+  result covered by a native presenter may appear once after a valid return
+  to the same context. This feedback never acknowledges a safety state or
+  extends a native owner's lifetime.
 - **Button.** The shared capsule has a 54-point minimum height. Extend the
   height when the label wraps. Secondary uses the sunken surface and pressed
   surface. Plain uses a clear ground and sunken pressed fill. Disabled uses
@@ -244,18 +267,25 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
-  Native-only review types retain their centered figures, grouped cards
-  and card-style details entry. Their existing body heading has 12 points
-  below it; active connection warnings and request context retain their
-  established position before the figure. Their request chrome uses a 16-point gutter
-  and 68-point navigation slots. Arbitrary memo data and transparent batch
-  members keep that presentation while preserving full native facts and
-  bound detail routes. Exact values in these reviews keep recognized address
-  prefixes together before grouping the remaining characters in fours.
+  Verified payment, internal-move and ordered reviews use the same figure,
+  recipient card, grouped facts and quiet details entry. Keep arbitrary memo
+  data as a data marker, with exact bytes in the bound technical disclosure.
+  Request subtitles use the centered header-subtitle role; active connection
+  warnings and linked-sequence context retain their conditions before the figure.
+  Transparent batch-member pages retain their full native facts and exact
+  address-prefix grouping. Human-readable block heights use grouped decimal
+  formatting; technical bytes and hashes retain their exact source values.
   Approval appearance variants share the same binding and lifecycle logic.
   All signing responses use the canonical QR layout with one catalog title
   and caption. Retain their native timer, step or round, continuation action,
   QR playback controls and applicable viewing-data warnings.
+- **Round details.** The shared read-only page groups native aggregate/member
+  or voting facts with Section and DetailRow. It preserves selected-vault and
+  hidden-vault context, native totals, ownership, fee/expiry warnings and voting
+  provenance. Original complete native facts stay in the existing technical
+  disclosure. Its caller owns the immutable review, child lifetime and Back;
+  return wording names the actual review or batch-summary parent. This page
+  grants no approval and owns no native request or transaction policy.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
   across density changes. For multipart displays, expose the visible part
   and playback controls. A coarser level is available through **Scan not
@@ -615,8 +645,13 @@ even when every personal checkbox is checked.
 ### Scan, review and response
 
 - Use the labelled Close control and corner-bracket viewfinder in Scan.
-  Use a light permission card when camera access is required. Offer the
-  labelled flashlight toggle when available and show a spinner with
+  Request permission waiting, retry and denied states share one fullscreen dark
+  page with a title at the start and Close at the end, without a card or grip.
+  Use a neutral 56-point scan mark, 20 points before the title, 12 before the
+  body and 24-point body sides. Center this group in the available body using
+  the shared short-status layout; long content scrolls while the header and
+  single action Dock stay fixed. Permission waiting has no duplicate action.
+  Offer the labelled flashlight toggle when available and show a spinner with
   **Checking request…** during verification. Keep native camera content out
   of the accessibility tree and expose the task controls and status.
 - Build review from verified facts and keep the selected wallet name in
@@ -669,7 +704,7 @@ all four edges, the canvas fill and a 36 × 5 grip. The bottom gap is 16 points
 on iOS, including the home-indicator clearance; other hosts add their bottom
 navigation inset. Above the keyboard, the gap is its inset plus 16 points.
 The frame owns this clearance once; content does not add bottom safe padding.
-Every sheet has a semibold title at the start
+Sheets have a semibold title at the start
 and a 32-point circular Close at the directional end, inside a 48-point hit
 target. Headers use 32-point top and 16-point side padding, with 16 points
 between the title and body and 24 points below the body. The title wraps at full
@@ -677,6 +712,9 @@ system text scale and grows the fixed header while reserving space for Close.
 It stays visible while the body scrolls. When a short keyboard viewport cannot
 fit the title and body, they scroll together under the fixed Close. Existing
 keyboard, draft-state and dismiss semantics are retained.
+Hero-led informational sheets can hide the visual title while keeping the
+same accessible route name and Close target. Their hero stays above the
+scrolling facts and the existing actions stay fixed within the shared frame.
 
 ### Product language
 
@@ -706,6 +744,9 @@ ring, raised grid and one pick haptic when selection actually changes. Use Vault
 name as the hint; keep its existing .6 on-dark alpha for readable contrast.
 Existing native-bound editing, saving, replacement and error states remain
 authoritative.
+
+The shared device-check groups label observed facts **Vizor Vault checks**
+and keep personal confirmations separate.
 
 The connection panel uses source 164 pt height, 64 pt symbol, 4800 ms amber ripples
 and green ASCII texture. Manual/unknown is a separate neutral state. Stop its
@@ -761,6 +802,8 @@ Native-only storage, recovery guidance, phrase consent, capacity and confirmed
 removal keep their existing presentation, 16-point page gutter and 68-point
 navigation slots. Capacity keeps its title/body and Done callback without an
 invented result badge. Removal keeps its no-action close/reopen terminal.
+Phrase consent uses full-scaling title2 and the quiet DetailsLink with its
+44-point hit target; preserve the full warning, native-view slider and binding.
 VaultStatusBlock retains its status title, 10-point body gap and 16/24 secondary
 body; VaultStatusPanel limits the status block to 310 points and uses VaultSurface
 for support. Active loading keeps its original delay and owner.
