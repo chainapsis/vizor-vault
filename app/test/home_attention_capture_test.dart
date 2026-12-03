@@ -142,14 +142,22 @@ void main() {
             pending = Completer<VaultInventory>();
             vault.onInventory = () => pending!.future;
             refresh = app.refreshInventory();
-            await tester.pump(const Duration(milliseconds: 350));
-            final scan = vaultControlAncestor<VaultButton>(
-              VaultSemanticIds.actionScanRequest,
+            await tester.pump();
+            final busy = find.byKey(const ValueKey('home-scan-busy'));
+            expect(busy, findsOneWidget);
+            expect(
+              vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+              findsNothing,
             );
-            expect(tester.widget<VaultButton>(scan).onPressed, isNull);
+            await tester.tapAt(tester.getCenter(busy));
+            expect(app.stage, AppStage.shell);
+            expect(app.inventoryBusy, isTrue);
+            expect(unified.starts, isEmpty);
+            await tester.pump(const Duration(milliseconds: 350));
+            expect(busy, findsOneWidget);
             expect(
               vaultControl(VaultSemanticIds.actionScanRequest),
-              findsOneWidget,
+              findsNothing,
             );
           }
           final hasSheet = [
@@ -197,6 +205,8 @@ void main() {
                 ? ['Check wallet']
                 : scene == 'protection'
                 ? ['Done']
+                : scene == 'busy'
+                ? []
                 : ['Scan request'],
             evidence: {
               'publicFixturesOnly': true,
@@ -251,6 +261,12 @@ void main() {
             pending.complete(await vault.inventory());
             await refresh;
             await tester.pump();
+            await tester.pump(const Duration(milliseconds: 350));
+            expect(find.byKey(const ValueKey('home-scan-busy')), findsNothing);
+            expect(
+              vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+              findsOneWidget,
+            );
             expect(
               tester
                   .widget<VaultButton>(

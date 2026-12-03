@@ -5,7 +5,8 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/balanced_text.dart';
-import '../../../core/design/widgets/scroll_affordance.dart';
+import '../../../core/design/widgets/task_components.dart'
+    show VaultShortStatusLayout;
 import '../../../core/design/widgets/step_scaffold.dart' show Dock;
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_sheet.dart' show VaultSheetContents;
@@ -47,12 +48,11 @@ class ScanPermissionPage extends StatelessWidget {
               child: Column(
                 children: [
                   Expanded(
-                    child: ScrollAffordance(
-                      fadeColor: Theme.of(context).scaffoldBackgroundColor,
-                      builder: (scroll) => SingleChildScrollView(
-                        controller: scroll,
-                        padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+                    child: VaultShortStatusLayout(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
                         child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             ExcludeSemantics(
                               child: Container(

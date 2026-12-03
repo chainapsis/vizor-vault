@@ -10,6 +10,7 @@ import 'package:vizor_vault/features/wallet/state/account_display_name_controlle
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/note.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -42,7 +43,7 @@ double _luminance(int r, int g, int b) {
   return .2126 * channel(r) + .7152 * channel(g) + .0722 * channel(b);
 }
 
-/// Measure only full-coverage glyph cores against the opaque card surface.
+/// Measure only full-coverage glyph cores against the opaque Note surface.
 /// Antialiased edge pixels naturally have lower contrast and are excluded by
 /// the unfaded paragraph's alpha mask, painted on the same pixel grid.
 Future<Map<String, Object>> _secondLineContrast(
@@ -52,7 +53,28 @@ Future<Map<String, Object>> _secondLineContrast(
   Size size,
   String name,
 ) async {
-  final paragraph = tester.renderObject<RenderParagraph>(find.text(message));
+  final messageText = find.descendant(
+    of: find.byKey(const ValueKey('home-attention-sheet')),
+    matching: find.text(message),
+  );
+  final renderedText = find.descendant(
+    of: messageText,
+    matching: find.byType(RichText),
+  );
+  expect(renderedText, findsOneWidget);
+  final paragraph = tester.renderObject<RenderParagraph>(renderedText);
+  final note = find.ancestor(of: messageText, matching: find.byType(Note));
+  expect(note, findsOneWidget);
+  final noteSurface = find.descendant(
+    of: note,
+    matching: find.byWidgetPredicate(
+      (widget) => widget is Container && widget.decoration is ShapeDecoration,
+    ),
+  );
+  expect(noteSurface, findsOneWidget);
+  final bg =
+      (tester.widget<Container>(noteSurface).decoration! as ShapeDecoration)
+          .color!;
   final painter = TextPainter(
     text: paragraph.text,
     textAlign: paragraph.textAlign,
@@ -86,10 +108,6 @@ Future<Map<String, Object>> _secondLineContrast(
       format: ui.ImageByteFormat.rawRgba,
     ))!.buffer.asUint8List();
     final width = actual.width;
-    final cardContext = tester.element(
-      find.byKey(const ValueKey('home-attention-sheet')),
-    );
-    final bg = Theme.of(cardContext).colorScheme.surface;
     final background = _luminance(
       (bg.r * 255).round(),
       (bg.g * 255).round(),
