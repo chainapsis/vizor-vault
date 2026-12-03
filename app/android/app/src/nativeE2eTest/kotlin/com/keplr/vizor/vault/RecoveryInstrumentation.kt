@@ -6913,17 +6913,24 @@ class RecoveryInstrumentation : Instrumentation() {
             val cells = descendants(current).filterIsInstance<NativeSecretWordCell>().toList()
             assertPublicNativeWordGrid(cells)
             val grid = descendants(current).filterIsInstance<NativeSecretWordGrid>().single()
-            val expectedColumns = if (activity.resources.configuration.fontScale >= 1.5f) 2 else 3
-            check(grid.childCount == 24 / expectedColumns)
-            check((grid.getChildAt(0) as android.widget.LinearLayout).childCount == expectedColumns)
+            val rows = (0 until grid.childCount).map { grid.getChildAt(it) as android.widget.LinearLayout }
+            val columns = rows.first().childCount
+            check(columns in 1..3 && rows.size * columns == 24)
+            check(rows.all { it.childCount == columns })
+            val configuration = activity.resources.configuration
+            if (configuration.fontScale == 1f && configuration.screenWidthDp >= 375) check(columns == 3)
+            if (configuration.fontScale >= 2f && configuration.screenWidthDp <= 375) check(columns == 1)
             cells.forEach { cell ->
+                val paint = NativeSecretWordCell::class.java.getDeclaredField("wordPaint")
+                    .apply { isAccessible = true }.get(cell) as android.graphics.Paint
+                check(paint.measureText("abandon") <= cell.width)
                 val node = cell.createAccessibilityNodeInfo()
                 check(node.text == null)
                 check(node.contentDescription?.toString()?.startsWith("Word ") == true)
             }
             check(descendants(current).filterIsInstance<TextView>().single {
                 it.id == R.id.vault_native_recovery_title
-            }.let { it.text.toString() == "Your Secret Passphrase" && it.isAccessibilityHeading })
+            }.let { it.text.toString() == "Your secret passphrase" && it.isAccessibilityHeading })
             check(descendants(current).filterIsInstance<TextView>().any {
                 it.text.toString() == "Write these 24 words on paper, in order."
             })
