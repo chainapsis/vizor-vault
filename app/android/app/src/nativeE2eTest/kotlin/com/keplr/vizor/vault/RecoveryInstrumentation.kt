@@ -5798,7 +5798,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter creation launch"
         clickFlutter(FlutterControlId.SETUP_CREATE)
         enterPublicTestWalletPasscode(activity)
-        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        await { SetupBackupUi(this).introductionVisible() }
     }
 
     private fun launchFlutterRestoration(activity: E2EMainActivity) {
@@ -5881,7 +5881,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyAppNavigation(activity: E2EMainActivity) {
         launchFlutterCreation(activity)
-        click(activity, R.id.vault_native_recovery_close)
+        SetupBackupUi(this).exit()
         await { !recoveryOwnerActive(activity) }
         scrollFlutterToTop()
         revealFlutter("Vault setup cancelled.")
@@ -8193,6 +8193,49 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
         }
+        fun recordPublicBackup(id: String) {
+            val backup = SetupBackupUi(this)
+            await { when (id) {
+                "create-introduction" -> backup.introductionVisible()
+                "create-confirm-exhausted" -> backup.exhaustedVisible()
+                "create-save", "create-confirm-done" -> backup.confirmedVisible() && backup.saveEnabled()
+                "create-protecting" -> backup.confirmedVisible() && backup.savingVisible() && !backup.saveEnabled()
+                else -> false
+            } }
+            val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
+            val before = mainNowResult {
+                check(descendants(activity.window.decorView).none { it is NativeSecretWordCell })
+                val ownership = Triple(activity.nativeVault.isBusy,
+                    AndroidVaultStorageGate.process.hasForeignOwner(null),
+                    AndroidVaultStorageGate.process.removalPending)
+                check(activity.window.attributes.flags and secure != 0)
+                activity.window.clearFlags(secure)
+                ownership
+            }
+            try {
+                waitForIdleSync()
+                Thread.sleep(100)
+                val bitmap = checkNotNull(uiAutomation.takeScreenshot())
+                try {
+                    java.io.File(directory, "polish-android-$id-$fileProfile-s1.png")
+                        .outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                } finally { bitmap.recycle() }
+            } finally {
+                mainNow {
+                    activity.window.addFlags(secure)
+                    check(activity.window.attributes.flags and secure != 0)
+                }
+            }
+            mainNow {
+                check(before == Triple(activity.nativeVault.isBusy,
+                    AndroidVaultStorageGate.process.hasForeignOwner(null),
+                    AndroidVaultStorageGate.process.removalPending))
+            }
+            metrics.put(JSONObject().put("screen_id", id).put("profile", profile)
+                .put("public_fixture_only", true).put("actual_flutter_screen", true)
+                .put("capture_method", "isolated E2E UiAutomation screenshot; secure flag restored")
+                .put("flag_secure_restored", true).put("same_native_owner", true))
+        }
         fun record(id: String) {
             if (polishCaptureIds?.let { id !in it } == true) return
             if (polishNativeCorrections && id !in setOf("create-words", "create-confirm", "create-confirm-partial",
@@ -8205,6 +8248,11 @@ class RecoveryInstrumentation : Instrumentation() {
             if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "recovery-words")) return
             if (polishAppearance != null && id !in setOf("restore-entry", "restore-invalid", "passphrase-entry", "recovery-words", "remove-native-confirmation")) return
             stage = "native catalog $profile $id"
+            if (id in setOf("create-introduction", "create-confirm-exhausted", "create-save",
+                    "create-confirm-done", "create-protecting")) {
+                recordPublicBackup(id)
+                return
+            }
             // Observe initial focused input before the ordinary no-IME/full-scroll
             // capture changes either the keyboard or scroll position. This is
             // public capture evidence, not compositor frame-timing acceptance.
@@ -8543,6 +8591,7 @@ class RecoveryInstrumentation : Instrumentation() {
             // Protected handoff requires the real Dart private-operation owner.
             launchFlutterCreation(activity)
             creationFromFlutter = true
+            record("create-introduction")
             SetupBackupUi(this).revealWords()
             await { recovery() != null && recovery()?.parent != null }
             record("create-words")
@@ -8568,8 +8617,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 record("create-confirm-mismatch")
                 repeat(2) { answer(2) }
                 check(quizSession().phase == AndroidRecoverySession.Phase.EXHAUSTED)
+                await { SetupBackupUi(this).exhaustedVisible() }
                 record("create-confirm-exhausted")
-                click(activity, R.id.vault_native_recovery_primary)
+                SetupBackupUi(this).showWordsAgain()
                 await { quizSession().phase == AndroidRecoverySession.Phase.REVEALING }
                 record("create-confirm-fresh-start")
                 click(activity, R.id.vault_native_recovery_primary)
@@ -8668,7 +8718,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         }
                     }
                     if (backupFailureCapture == "create-confirm-fresh-start") {
-                        click(activity, R.id.vault_native_recovery_primary)
+                        SetupBackupUi(this).showWordsAgain()
                         await {
                             val current = quizSession()
                             current.phase == AndroidRecoverySession.Phase.REVEALING &&
