@@ -88,6 +88,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var disappeared = false
   private var dismissalScheduled = false
   private var returnCover: UIView?
+  private var initialSetupCover: IOSSetupInitialFrameCover?
   private var setupChoiceSuspended = false
   private var setupChoiceHandoff = false
   private var finishResult: Result<Void, IOSVaultFailure>?
@@ -426,12 +427,17 @@ final class IOSRecoveryViewController: UIViewController {
     precondition(Thread.isMainThread)
     guard !closed, !setupChoiceHandoff, presentingViewController == nil,
           viewIfLoaded?.window == nil, !started || setupChoiceSuspended else { return false }
-    if let cover = returnCover {
-      guard cover.window === attachedWindow else { return false }
-      returnCover = nil
-      IOSNativeReturnMotion.revealFlutter(behind: cover)
-    }
+    if !started { return initialSetupCover?.acknowledge() == true }
+    guard let cover = returnCover, cover.window === attachedWindow,
+          cover.superview === attachedWindow, !cover.isHidden, cover.alpha == 1 else { return false }
+    returnCover = nil
+    IOSNativeReturnMotion.revealFlutter(behind: cover)
     return true
+  }
+
+  func retainInitialSetupCover(_ cover: IOSSetupInitialFrameCover) {
+    precondition(Thread.isMainThread && !started && initialSetupCover == nil && !isViewLoaded)
+    initialSetupCover = cover
   }
 
   private func captureState() -> CaptureState {
@@ -2699,9 +2705,66 @@ final class IOSNativeEntryAppearance: NSObject {
   }
 }
 
-/// The private controller is already concealed and its exact native cleanup has
-/// completed before this public cover is installed. Dismissal and owner replies
-/// keep their existing timing; only the independent ground cover fades away.
+/// An initial public setup frame has no recovery child to dismiss. Install its
+/// own ground before admission can reset the previous native presentation, and
+/// keep the original accessibility state until the exact frame or cleanup.
+final class IOSSetupInitialFrameCover {
+  private weak var presenter: UIViewController?
+  private weak var sourceView: UIView?
+  private weak var window: UIWindow?
+  private weak var scene: UIWindowScene?
+  private let previouslyHidden: Bool
+  private let cover: UIView
+  private var released = false
+
+  static func install(over presenter: UIViewController) -> IOSSetupInitialFrameCover? {
+    precondition(Thread.isMainThread)
+    guard let view = presenter.viewIfLoaded, let window = view.window,
+          let scene = window.windowScene, presenter.presentedViewController == nil,
+          !presenter.isBeingPresented, !presenter.isBeingDismissed,
+          let cover = IOSNativeReturnMotion.install(over: presenter) else { return nil }
+    cover.isOpaque = true
+    cover.accessibilityIdentifier = "vault.native.setup_frame_cover"
+    let owner = IOSSetupInitialFrameCover(presenter: presenter, view: view,
+      window: window, scene: scene, cover: cover)
+    view.accessibilityElementsHidden = true
+    view.endEditing(true)
+    return owner
+  }
+
+  private init(presenter: UIViewController, view: UIView, window: UIWindow,
+               scene: UIWindowScene, cover: UIView) {
+    self.presenter = presenter; sourceView = view; self.window = window; self.scene = scene
+    self.cover = cover; previouslyHidden = view.accessibilityElementsHidden
+  }
+
+  func acknowledge() -> Bool {
+    precondition(Thread.isMainThread)
+    guard !released, let presenter, let sourceView, let window, let scene,
+          presenter.viewIfLoaded === sourceView, sourceView.window === window,
+          window.windowScene === scene, presenter.presentedViewController == nil,
+          !presenter.isBeingPresented, !presenter.isBeingDismissed,
+          cover.superview === window, cover.window === window, window.subviews.last === cover,
+          !cover.isHidden, cover.isOpaque, cover.alpha == 1 else { return false }
+    released = true
+    sourceView.accessibilityElementsHidden = previouslyHidden
+    IOSNativeReturnMotion.revealFlutter(behind: cover)
+    return true
+  }
+
+  /// The caller has drained the exact admitted root before publishing a terminal
+  /// receipt. Remove only this cover, even if it was displaced to another window.
+  func finish() {
+    precondition(Thread.isMainThread)
+    cover.removeFromSuperview()
+    guard !released else { return }
+    released = true
+    sourceView?.accessibilityElementsHidden = previouslyHidden
+  }
+}
+
+/// Dismissal and owner replies keep their existing timing; only the independent
+/// ground cover fades away after concealment and its exact handoff boundary.
 enum IOSNativeReturnMotion {
   static let duration: TimeInterval = 0.22
 
