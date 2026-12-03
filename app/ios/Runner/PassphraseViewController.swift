@@ -173,22 +173,25 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       restingBottom,
       column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
       column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
-      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),
+      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
       column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -40),
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
     ])
     let explanation = IOSNativeTextLabel(role: IOSVaultFoundation.body)
     explanation.text = IOSNativeCopy.passphraseExplanation
-    explanation.textColor = IOSRecoveryStyle.body
-    explanation.textAlignment = .natural
+    explanation.textColor = IOSRecoveryStyle.secondary
+    explanation.textAlignment = .center
     column.addArrangedSubview(explanation)
-    column.setCustomSpacing(8, after: explanation)
-    configure(first, label: IOSNativeCopy.passphrase)
-    configure(confirmation, label: IOSNativeCopy.confirmPassphrase)
+    column.setCustomSpacing(28, after: explanation)
+    configure(first, label: IOSNativeCopy.enterPassphrase)
+    configure(confirmation, label: IOSNativeCopy.enterPassphraseAgain)
+    first.returnKeyType = .next
+    confirmation.returnKeyType = .done
     first.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseInput
     confirmation.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseConfirmation
     column.addArrangedSubview(firstGroup)
     column.addArrangedSubview(confirmationGroup)
+    column.setCustomSpacing(12, after: firstGroup)
     column.setCustomSpacing(0, after: confirmationGroup)
     errorLabel.numberOfLines = 0
     errorLabel.textColor = IOSRecoveryStyle.role(0x963E49, 0xED9FA7)
@@ -325,15 +328,17 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     field.isAccessibilityElement = true
     field.accessibilityLabel = label
     field.accessibilityValue = nil
+    field.placeholder = label
     field.restorationIdentifier = nil
     field.borderStyle = .none
     field.backgroundColor = .clear
     field.layer.cornerRadius = 0
     field.layer.borderWidth = 0
     field.clipsToBounds = true
+    field.contentVerticalAlignment = .center
     field.font = IOSVaultFoundation.body.font(compatibleWith: traitCollection)
     updateFieldTypography(field)
-    let height = field.heightAnchor.constraint(equalToConstant: ceil(field.font!.pointSize * 24 / 17))
+    let height = field.heightAnchor.constraint(equalToConstant: ceil(field.font!.pointSize * 24 / 17) + 8)
     fieldHeights.append((field, height))
     height.isActive = true
     field.addTarget(self, action: #selector(inputChanged), for: .editingChanged)
@@ -382,7 +387,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private func inputGroup(label: UILabel, field: UITextField) -> UIStackView {
     let group = IOSHiddenInputCard(arrangedSubviews: [label, field])
     group.axis = .vertical
-    group.spacing = 4
+    group.spacing = 0
     group.isLayoutMarginsRelativeArrangement = true
     group.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 8, trailing: 8)
     group.backgroundColor = IOSRecoveryStyle.base
@@ -514,7 +519,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     super.traitCollectionDidChange(previousTraitCollection)
     for (field, height) in fieldHeights {
       updateFieldTypography(field)
-      height.constant = ceil(field.font!.pointSize * 24 / 17)
+      height.constant = ceil(field.font!.pointSize * 24 / 17) + 8
     }
     updateInputBorders()
   }
@@ -523,6 +528,13 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     let font = IOSVaultFoundation.body.font(compatibleWith: traitCollection)
     field.font = font
     field.defaultTextAttributes = [.font: font, .kern: -0.41, .foregroundColor: IOSRecoveryStyle.heading]
+    if let hint = field.placeholder {
+      field.attributedPlaceholder = NSAttributedString(string: hint, attributes: [
+        .font: font, .kern: IOSVaultFoundation.body.tracking,
+        .foregroundColor: IOSVaultFoundation.color(
+          light: IOSVaultFoundation.Light.inkTertiary, dark: IOSVaultFoundation.Dark.inkTertiary),
+      ])
+    }
   }
   private func setContentAccessibilityHidden(_ hidden: Bool) {
     if hidden {
