@@ -6,6 +6,7 @@ import '../core/copy/shell_copy.dart';
 import '../core/copy/app_copy.dart';
 import '../core/copy/app_messages.dart';
 import '../core/copy/controller_copy.dart';
+import '../core/copy/controller_messages.dart';
 import '../core/copy/model_copy.dart';
 
 import 'dart:async';
@@ -1188,7 +1189,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Semantics(liveRegion: true, child: Note(message)),
-                    if (attention.supportCode case final code?) ...[
+                    if (attention.supportCode case final code?
+                        when attention.controllerMessage?.code !=
+                            ControllerMessageCode
+                                .unifiedScanSigningRequest) ...[
                       const SizedBox(height: 16),
                       _HomeGuidanceAction(
                         label: ShellCopy.detailsForSupport,

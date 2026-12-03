@@ -563,6 +563,47 @@ void main() {
     );
   });
 
+  testWidgets(
+    'known purpose guidance omits support while retaining its occurrence',
+    (tester) async {
+      final rig = (await tester.runAsync(() async {
+        final rig = _Rig(selectionKind: 'request');
+        rigs.add(rig);
+        await rig.ready();
+        await rig.app.openUnifiedScan(purpose: UnifiedScanPurpose.address);
+        rig.unified.emitCandidate();
+        await _flush(20);
+        return rig;
+      }))!;
+      final occurrence = rig.app.pendingHomeAttention;
+      expect(occurrence, isNotNull);
+      expect(occurrence!.supportCode, 'scan_purpose_request_not_allowed');
+      final message = controllerMessageText(occurrence.controllerMessage!);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('home-attention-sheet')),
+        findsOneWidget,
+      );
+      expect(find.text('Notice'), findsOneWidget);
+      expect(find.text(message), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
+      expect(rig.request.starts, isEmpty);
+      expect(rig.request.approvals, isEmpty);
+      expect(rig.app.pendingHomeAttention?.occurrence, occurrence.occurrence);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
+      await tester.pumpAndSettle();
+      expect(rig.app.pendingHomeAttention, isNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test('request selection publishes no route until receipt and starts no second intake', () async {
     final rig = _Rig(selectionKind: 'request');
     rigs.add(rig);
