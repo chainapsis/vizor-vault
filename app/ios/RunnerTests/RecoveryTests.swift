@@ -1231,7 +1231,7 @@ final class RecoveryTests: XCTestCase {
       try ui.click(IOSNativeCopy.showSetupWords)
       RunLoop.main.run(until: Date().addingTimeInterval(0.43))
       for (width, category, columns) in [(393.0, UIContentSizeCategory.large, 3),
-                                          (320.0, .accessibilityExtraExtraLarge, 2)] {
+                                          (320.0, .accessibilityExtraExtraLarge, 1)] {
         let controller = ui.controller
         if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = category }
         controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 740)
@@ -1257,7 +1257,7 @@ final class RecoveryTests: XCTestCase {
         let scroll = try XCTUnwrap(descendants.compactMap { $0 as? UIScrollView }.first)
         grid.layoutIfNeeded()
         controller.view.layoutIfNeeded()
-        if columns == 2 { XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height) }
+        if columns < 3 { XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height) }
         let last = try XCTUnwrap(cells.last)
         let rect = last.convert(last.bounds, to: scroll)
         XCTAssertFalse(rect.isEmpty)

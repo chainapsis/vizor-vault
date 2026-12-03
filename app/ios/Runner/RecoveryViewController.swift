@@ -3062,7 +3062,7 @@ final class IOSSecretWordGrid: UIStackView {
   override func layoutSubviews() {
     let scale = IOSRecoveryStyle.font(15, "Medium", compatibleWith: traitCollection).pointSize / 15
     let count = readOnlyPhrase
-      ? (bounds.width >= 3 * 80 * max(1, scale) + 32 ? 3 : 2)
+      ? max(1, min(3, Int((max(0, bounds.width) + 8) / (80 * max(1, scale) + 8))))
       : Self.columnCount(width: bounds.width, fontScale: scale)
     if bounds.width > 0, count != columns { rebuild(columns: count) }
     super.layoutSubviews()
