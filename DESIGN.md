@@ -410,6 +410,12 @@ fresh authorization for the selected vault.
 
 Keep the Back up progress during the setup quiz. Each **Select word N**
 prompt offers five rows with chevrons and shows the remaining wrong picks.
+After backup confirmation, keep that page visible while Save publishes the
+vault. Show an indeterminate spinner inside the disabled Save button, announce
+**Protecting your vault**, and disable page navigation until settlement. Keep
+the completed restore page with the same in-button busy treatment on Continue.
+Successful storage and native cleanup return directly to Home; keep existing
+failure and retry states without a separate full-page committing screen.
 **Check your paper** keeps the same progress and offers to view the words
 again. Restore uses one numbered field with suggestions and a pinned
 continuation. Frame it as a 68-point front card over two 15-point peeks, with
@@ -433,8 +439,8 @@ Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
 
-Use a system sans title and indeterminate spinner while committing. Keep the
-existing presentation for backup-confirmation, invalid-checksum and
+Keep committing progress inside the initiating action as described above.
+Keep the existing presentation for backup-confirmation, invalid-checksum and
 return-to-draft states. Recovery views with design evidence use
 fixed logical tracking; native text defaults retain tracking that scales with
 the text, including credential and extra-word views outside this recovery

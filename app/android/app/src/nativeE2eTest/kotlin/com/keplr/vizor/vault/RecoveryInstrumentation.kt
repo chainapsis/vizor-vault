@@ -135,10 +135,16 @@ class RecoveryInstrumentation : Instrumentation() {
     private var accountQrFailureDiagnostic: String? = null
     private var nativeSetupDesignArguments: Bundle? = null
     private var nativeCredentialDesignArguments: Bundle? = null
+    private var saveBusyArguments: Bundle? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         val lane = arguments?.getString("lane")
+        if (lane == "save-busy") {
+            saveBusyArguments = Bundle(arguments)
+            start()
+            return
+        }
         if (lane == "security-log") {
             securityLogTheme = checkNotNull(AppAppearance.Theme.parse(arguments.getString("appearance")))
             check(securityLogTheme != AppAppearance.Theme.SYSTEM)
@@ -347,6 +353,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
+        saveBusyArguments?.let { RecoverySaveBusyFixture(this).run(it); return }
         nativeCredentialDesignArguments?.let { NativeCredentialDesignFixture(this).run(it); return }
         nativeSetupDesignArguments?.let { NativeSetupDesignFixture(this).run(it); return }
         val report = Bundle()

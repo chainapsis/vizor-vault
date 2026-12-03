@@ -639,6 +639,8 @@ class E2EMainActivity : MainActivity() {
     internal val nativePublicDraftRestores = AtomicInteger()
     internal val nativeProductionCreates = AtomicInteger()
     internal val creationModeStoreCommits = AtomicInteger()
+    // Owned by the excluded public-fixture actor; never installed in production.
+    internal var recoveryCommitBarrier: (() -> Unit)? = null
     private val creationDraftPending = AtomicBoolean()
     private val multiWalletCommandEvents = java.util.Collections.synchronizedList(
         mutableListOf<String>()
@@ -1669,6 +1671,7 @@ class E2EMainActivity : MainActivity() {
         if (multiWalletStoreMode) {
             val observedWallet = object : WalletNativeClient {
                 override fun call(command: Int, vararg supplied: ByteArray): WalletReply {
+                    if (publicRecoveryFixtureMode && command == 14) recoveryCommitBarrier?.invoke()
                     when {
                         command == 2 && supplied.getOrNull(7)?.firstOrNull() == 6.toByte() ->
                             multiWalletCommandEvents.add("duplicate-check-6")

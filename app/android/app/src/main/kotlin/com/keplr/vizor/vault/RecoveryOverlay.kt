@@ -24,6 +24,7 @@ import android.view.ActionMode
 import android.view.DragEvent
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -38,6 +39,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.HorizontalScrollView
 import android.widget.TextView
+import android.widget.ProgressBar
 
 internal const val SECRET_INPUT_PRIVATE_IME_OPTIONS =
     "com.android.inputmethod.latin.noMicrophoneKey,com.google.android.inputmethod.latin.noMicrophoneKey"
@@ -127,6 +129,9 @@ internal class AndroidRecoveryOverlay(
     private var entryHeader: LinearLayout? = null
     private var suggestionBar: HorizontalScrollView? = null
     private var primary: Button? = null
+    private var retainCommitSurface = false
+    private var commitSurfaceBusy = false
+    private var commitSpinner: ProgressBar? = null
     private var setupRetryAction: (() -> Boolean)? = null
     private var setupRetryReason: VaultFailureCode? = null
     private var restoreError = false
@@ -215,6 +220,7 @@ internal class AndroidRecoveryOverlay(
         if (closed) return false
         passcodeOverlay?.let { return it.handleBack() }
         credentialChoice?.let { it.close(); return true }
+        if (commitSurfaceBusy) return true
         if (enteredWords != null) { hideEnteredWords(); return true }
         if (imeVisible) {
             prefixInput?.windowToken?.let {
@@ -226,6 +232,12 @@ internal class AndroidRecoveryOverlay(
         close()
         return true
     }
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
+        commitSurfaceBusy || super.onInterceptTouchEvent(event)
+
+    override fun onTouchEvent(event: MotionEvent): Boolean =
+        commitSurfaceBusy || super.onTouchEvent(event)
 
     fun interrupt() = finish(failure(if (recoverySession?.phase == AndroidRecoverySession.Phase.COMMITTING)
         VaultFailureCode.INACTIVE else VaultFailureCode.RECOVERY_INTERRUPTED))
@@ -245,6 +257,11 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun render() {
+        if (retainCommitSurface && setupRetryReason == null &&
+            recoverySession?.phase == AndroidRecoverySession.Phase.COMMITTING) {
+            showCommitBusy()
+            return
+        }
         clearColumn()
         updateKeepAwake()
         setupRetryReason?.let {
@@ -1174,6 +1191,8 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun protectVault() {
+        retainCommitSurface = primary != null && (session.quizVerified ||
+            session.phase == AndroidRecoverySession.Phase.READY_TO_PROTECT)
         if (pinFirst) {
             val authorization = setupAuthorization ?: throw VaultFailure(VaultFailureCode.CANCELLED)
             val enrollment = biometricEnrollment
@@ -1285,6 +1304,14 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun clearColumn() {
+        commitSpinner?.let(::removeView)
+        commitSpinner = null
+        commitSurfaceBusy = false
+        retainCommitSurface = false
+        isEnabled = true
+        scroll.isEnabled = true
+        content.isEnabled = true
+        column.isEnabled = true
         val enteredAccessibilityToRestore = enteredAccessibility.toList()
         enteredAccessibility.clear()
         presentationGeneration++
@@ -1444,7 +1471,7 @@ internal class AndroidRecoveryOverlay(
         val progress = NativeSetupProgress(context, step)
         progress.update(fraction)
         val control = nativeSecretWordClose(activity, resources.getString(R.string.native_wallet_back), ground, heading) {
-            if (!closed) close()
+            if (!closed && !commitSurfaceBusy) close()
         }.apply {
             id = R.id.vault_native_recovery_close
             setImageResource(R.drawable.vault_icon_back)
@@ -1471,6 +1498,43 @@ internal class AndroidRecoveryOverlay(
             setMargins(side, dp(16), side, dockBottomMargin())
         })
         control.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateEntryLayout() }
+    }
+
+    private fun showCommitBusy() {
+        updateKeepAwake()
+        if (commitSurfaceBusy) return
+        val action = checkNotNull(primary)
+        // Keep the verified page mounted while native publication owns its
+        // existing submission and cleanup fence. Only user input is blocked.
+        commitSurfaceBusy = true
+        val fill = action.background.current.mutate()
+        val ink = action.currentTextColor
+        fun disable(view: View) {
+            view.isEnabled = false
+            if (view is ViewGroup) repeat(view.childCount) { disable(view.getChildAt(it)) }
+        }
+        disable(this)
+        action.background = fill
+        action.setTextColor(ink)
+        action.setPadding(dp(40), action.paddingTop, dp(12), action.paddingBottom)
+        action.stateDescription = resources.getString(R.string.native_recovery_protecting_title)
+        val spinner = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
+            isIndeterminate = true
+            indeterminateTintList = ColorStateList.valueOf(ink)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            isSaveEnabled = false
+        }
+        commitSpinner = spinner
+        addView(spinner, LayoutParams(dp(20), dp(20), Gravity.TOP or Gravity.LEFT))
+        fun placeSpinner() {
+            spinner.translationX = action.left + action.width / 2f -
+                action.paint.measureText(action.text.toString()) / 2f - dp(14) - spinner.left
+            spinner.translationY = action.top + (action.height - dp(20)) / 2f - spinner.top
+        }
+        action.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeSpinner() }
+        spinner.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeSpinner() }
+        placeSpinner()
+        action.announceForAccessibility(action.stateDescription)
     }
 
     private fun renderStatus(
@@ -1556,7 +1620,7 @@ internal class AndroidRecoveryOverlay(
         ground,
         heading,
     ) {
-        if (!closed) close()
+        if (!closed && !commitSurfaceBusy) close()
     }.apply { id = R.id.vault_native_recovery_close }
 
     private inner class WordView(
@@ -1613,7 +1677,7 @@ internal class AndroidRecoveryOverlay(
         setPadding(dp(12), dp(12), dp(12), dp(12))
         isSaveEnabled = false
         filterTouchesWhenObscured = true
-        setOnClickListener { if (!closed) action() }
+        setOnClickListener { if (!closed && !commitSurfaceBusy) action() }
     }
 
     private fun updateProtectVaultEnabled(button: Button, enabled: Boolean) {
