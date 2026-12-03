@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart';
+import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/badge_note.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/result_badge.dart';
@@ -24,46 +26,62 @@ class SetupBackupIntroductionScreen extends StatelessWidget {
   final bool showBiometricReminder;
 
   @override
-  Widget build(BuildContext context) => StepScaffold(
-    progress: SetupStage.backup.at(.08),
-    title: 'Your secret passphrase',
-    titleMaxWidth: _PublicWidth.maxWidth,
-    subtitle: 'Write these 24 words on paper, in order.',
-    showBack: onBack != null,
-    onBack: onBack,
-    handlesSystemBack: false,
-    content: [
-      _PublicWidth(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (showBiometricReminder) ...[
-              const BadgeNote(
-                mark: WarnMark(),
-                text: 'You can turn this on later in Settings › Unlock method.',
-              ),
-              const SizedBox(height: 16),
+  Widget build(BuildContext context) {
+    final protectionInScroll =
+        MediaQuery.textScalerOf(context).scale(16) > 20 ||
+        MediaQuery.sizeOf(context).height < 700;
+    const protection = BadgeNote(
+      icon: VaultIcons.shield,
+      text: 'Never type these words into another phone or app.',
+    );
+    return StepScaffold(
+      progress: SetupStage.backup.at(.08),
+      title: 'Your secret passphrase',
+      titleMaxWidth: _PublicWidth.maxWidth,
+      subtitle: 'Write these 24 words on paper, in order.',
+      showBack: onBack != null,
+      onBack: onBack,
+      handlesSystemBack: false,
+      content: [
+        _PublicWidth(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showBiometricReminder) ...[
+                const BadgeNote(
+                  mark: WarnMark(),
+                  text:
+                      'You can turn this on later in Settings › Unlock method.',
+                ),
+                const SizedBox(height: 16),
+              ],
+              const _ConcealedPreview(),
+              if (protectionInScroll) ...[
+                const SizedBox(height: 16),
+                protection,
+              ],
             ],
-            const BadgeNote(
-              mark: WarnMark(),
-              text: 'Never type these words into another phone or app.',
+          ),
+        ),
+      ],
+      actions: [
+        if (!protectionInScroll)
+          const _PublicWidth(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: VaultSpace.sm),
+              child: protection,
             ),
-            const SizedBox(height: 20),
-            const _ConcealedPreview(),
-          ],
+          ),
+        _PublicWidth(
+          child: VaultButton(
+            identifier: VaultSemanticIds.setupBackupRevealWords,
+            label: 'Show words',
+            onPressed: onShowWords,
+          ),
         ),
-      ),
-    ],
-    actions: [
-      _PublicWidth(
-        child: VaultButton(
-          identifier: VaultSemanticIds.setupBackupRevealWords,
-          label: 'Show words',
-          onPressed: onShowWords,
-        ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 class SetupBackupExhaustedScreen extends StatelessWidget {

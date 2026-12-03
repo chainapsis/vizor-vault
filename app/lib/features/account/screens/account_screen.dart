@@ -170,7 +170,7 @@ class _AccountScreenState extends State<AccountScreen> {
                 ),
               ),
             ),
-          const SizedBox(height: 12),
+          SizedBox(height: controller.hasTimedAccountDisplay ? 12 : 20),
           GroupCard(
             key: const ValueKey('account-share-metadata'),
             dividerIndent: 18,

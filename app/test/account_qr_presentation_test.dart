@@ -882,6 +882,45 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  for (final timed in [false, true]) {
+    testWidgets(
+      'account metadata follows its QR controls with design room $timed',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: '375-light',
+          size: const Size(375, 812),
+          textScale: 1,
+          brightness: Brightness.light,
+        ), safeArea: true);
+        if (!timed) rig.lifetime = const UntimedQrLifetime();
+        try {
+          await rig.reveal();
+          await tester.pumpWidget(_host(rig));
+          await _pump(tester);
+          final controls = find.widgetWithText(
+            TextButton,
+            ScreenCopy.scanNotWorking,
+          );
+          final metadata = find.byKey(const ValueKey('account-share-metadata'));
+          expect(controls, findsOneWidget);
+          expect(metadata, findsOneWidget);
+          // The prototype separates its QR region from metadata by 20pt.
+          // The native timed presentation retains its compact 12pt variant.
+          expect(
+            tester.getRect(metadata).top - tester.getRect(controls).bottom,
+            timed ? 12 : 20,
+          );
+          expect(rig.presentation.begins, hasLength(1));
+          expect(rig.presentation.ends, isEmpty);
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(rig.app.closeAccountReveal);
+        }
+      },
+    );
+  }
+
   for (final viewport in captureViewports.where(
     (value) =>
         const {'390-light', '390-dark', '320-200-light'}.contains(value.name),
