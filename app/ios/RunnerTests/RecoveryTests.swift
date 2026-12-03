@@ -1775,7 +1775,7 @@ final class RecoveryTests: XCTestCase {
       busyButton = proceed
     }
     let busyShown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      self.onMainValue {
+      self.onMain {
         NativeRecoveryTestUI.descendants(busyButton).compactMap { $0 as? UIActivityIndicatorView }
           .contains { $0.isAnimating && !$0.isHidden && $0.window != nil &&
             ($0.layer.presentation()?.opacity ?? $0.layer.opacity) >= 0.99 }
