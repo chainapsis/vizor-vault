@@ -8784,6 +8784,10 @@ class RecoveryInstrumentation : Instrumentation() {
                         mainNow { activity.recoveryCommitBarrier = null }
                     }
                     await { recovery() == null && !activity.nativeVault.isBusy }
+                    awaitFlutterScreen(FlutterScreenId.HOME)
+                    awaitGeneratedBaseWalletName()
+                    dismissHomeIntroduction()
+                    awaitFlutterActions(FlutterControlId.ACTION_SCAN_REQUEST)
                     mainNow {
                         check(!AndroidVaultStorageGate.process.hasCleanupFault)
                         check(!AndroidVaultStorageGate.process.hasForeignOwner(null))
@@ -8793,6 +8797,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         .put("busy_surface", "actual_flutter_confirmed_with_disabled_save")
                         .put("accepted_native_worker_held", true)
                         .put("synthetic_publication_and_cleanup_completed", true)
+                        .put("actual_usable_home_observed", true)
                         .put("fresh_authorization_requested", false)
                     java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
                     report.putString("polishCatalogDirectory", directory.absolutePath)
