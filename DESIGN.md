@@ -467,8 +467,10 @@ design and keep their recovery presentation.
   viewing and sending on the second phone, keeping keys and signing on this
   phone, and the QR-only exchange. The additional-vault introduction instead
   shows the avatar strip, capacity of five and unique-credential guidance.
-  Welcome with an interruption notice or an explicit Back action keeps its
-  existing responsive artwork, text and action layout.
+  Welcome with an interruption notice uses the shared warning-result layout,
+  retaining the exact outcome text, setup actions and any exposure-guide row.
+  Welcome with only an explicit Back action keeps its existing responsive
+  artwork, text and action layout.
 - Both setup paths follow **Prepare**, **Lock**, and **Back up**. In **Prepare this phone**,
   put **Vault checks** above **You confirm** and enable **Check this phone**
   after the checklist is complete. Show the readiness badge and heading

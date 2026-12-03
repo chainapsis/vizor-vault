@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
@@ -25,9 +27,9 @@ void main() {
       brightness: Brightness.light,
     ),
   ]) {
-    for (final notice in [null, AppCopy.message(AppMessage.walletRemoved)]) {
+    for (final withBack in [false, true]) {
       testWidgets(
-        'draft Welcome actions and status at ${viewport.name} notice=${notice != null}',
+        'Welcome entry and addition actions at ${viewport.name} back=$withBack',
         (t) async {
           configureCaptureViewport(t, viewport, safeArea: true);
           final semantics = t.ensureSemantics();
@@ -39,7 +41,7 @@ void main() {
                 home: WelcomeScreen(
                   onCreate: () => actions.add('create'),
                   onRestore: () => actions.add('restore'),
-                  notice: notice,
+                  onBack: withBack ? () => actions.add('back') : null,
                 ),
               ),
             );
@@ -62,7 +64,7 @@ void main() {
             );
             expect(mark, findsOneWidget);
             expect(subtitle, findsOneWidget);
-            final artworkFrame = notice == null
+            final artworkFrame = !withBack
                 ? find.ancestor(of: mark, matching: find.byType(FittedBox))
                 : mark;
             if (t.getSize(artworkFrame).height > 0) {
@@ -94,12 +96,6 @@ void main() {
               t.getSemantics(find.text('Vizor Vault')).flagsCollection.isHeader,
               isTrue,
             );
-            if (notice != null) {
-              expect(
-                t.getRect(find.text(notice)).bottom,
-                lessThan(t.getRect(create).top),
-              );
-            }
             expect(
               t.getRect(create).center.dx,
               closeTo(viewport.size.width / 2, .01),
@@ -108,7 +104,7 @@ void main() {
               t.getRect(restore).center.dx,
               closeTo(viewport.size.width / 2, .01),
             );
-            if (notice == null &&
+            if (!withBack &&
                 viewport.textScale == 1 &&
                 viewport.size.height >= 812) {
               expect(create.hitTestable(), findsOneWidget);
@@ -188,6 +184,164 @@ void main() {
       );
     }
   }
+  for (final viewport in [
+    ...captureViewports,
+    (
+      name: '320-100-light',
+      size: const Size(320, 740),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ),
+  ]) {
+    for (final message in [
+      AppMessage.setupInterrupted,
+      AppMessage.recoveryInterrupted,
+      AppMessage.recoveryScreenshotDiscarded,
+      AppMessage.recoveryScreenshotExposure,
+    ]) {
+      testWidgets('Welcome outcome $message at ${viewport.name}', (t) async {
+        configureCaptureViewport(t, viewport, safeArea: true);
+        final semantics = t.ensureSemantics();
+        try {
+          final events = <String>[];
+          final exposure = message == AppMessage.recoveryScreenshotExposure;
+          final boundary = GlobalKey();
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(viewport.brightness),
+              debugShowCheckedModeBanner: false,
+              home: RepaintBoundary(
+                key: boundary,
+                child: WelcomeScreen(
+                  notice: AppCopy.message(message),
+                  onCreate: () => events.add('create'),
+                  onRestore: () => events.add('restore'),
+                  onReviewExposure: exposure
+                      ? () => events.add('exposure')
+                      : null,
+                ),
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          expect(find.byType(ResultScaffold), findsOneWidget);
+          expect(find.byType(VaultLogoMetal), findsNothing);
+          expect(find.text('Setup needs attention'), findsOneWidget);
+          expect(find.text(AppCopy.message(message)), findsOneWidget);
+          var messageNode = t.getSemantics(find.text(AppCopy.message(message)));
+          while (!messageNode.flagsCollection.isLiveRegion &&
+              messageNode.parent != null) {
+            messageNode = messageNode.parent!;
+          }
+          expect(messageNode.flagsCollection.isLiveRegion, isTrue);
+          expect(
+            find.bySemanticsIdentifier(VaultSemanticIds.screenWelcome),
+            findsOneWidget,
+          );
+          final guide = find.widgetWithText(
+            VaultListRow,
+            'Secret passphrase may be exposed',
+          );
+          expect(guide, exposure ? findsOneWidget : findsNothing);
+          expect(find.text('Nothing was signed.'), findsNothing);
+          await captureDesignSurface(
+            t,
+            boundaryKey: boundary,
+            scenario: 'welcome-${message.name}',
+            viewport: viewport,
+            primaryControls: const [
+              'Set up new vault',
+              'Restore from secret passphrase',
+            ],
+          );
+          final scrollables = find.byType(Scrollable);
+          if (scrollables.evaluate().isNotEmpty) {
+            final scroll = t.state<ScrollableState>(scrollables.first);
+            if (scroll.position.maxScrollExtent > 0) {
+              scroll.position.jumpTo(scroll.position.maxScrollExtent);
+              await t.pumpAndSettle();
+              await captureDesignSurface(
+                t,
+                boundaryKey: boundary,
+                scenario: 'welcome-${message.name}-bottom',
+                viewport: viewport,
+                primaryControls: const [
+                  'Set up new vault',
+                  'Restore from secret passphrase',
+                ],
+              );
+            }
+          }
+          if (exposure) {
+            await t.ensureVisible(guide);
+            await t.pumpAndSettle();
+            expect(
+              t
+                  .getSemantics(find.text('Secret passphrase may be exposed'))
+                  .getSemanticsData()
+                  .hasAction(SemanticsAction.tap),
+              isTrue,
+            );
+            await t.tap(guide);
+            expect(events, ['exposure']);
+          }
+          for (final (id, event) in [
+            (VaultSemanticIds.setupCreate, 'create'),
+            (VaultSemanticIds.setupRestore, 'restore'),
+          ]) {
+            final control = vaultControl(id);
+            await t.ensureVisible(control);
+            await t.pumpAndSettle();
+            expect(control.hitTestable(), findsOneWidget);
+            await t.tap(control);
+            expect(events.last, event);
+          }
+          expect(t.takeException(), isNull);
+        } finally {
+          semantics.dispose();
+        }
+      });
+    }
+  }
+  testWidgets(
+    'Welcome outcome keeps disabled setup callbacks and supplied Back',
+    (t) async {
+      var backs = 0;
+      final semantics = t.ensureSemantics();
+      try {
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: WelcomeScreen(
+              notice: AppCopy.message(AppMessage.recoveryInterrupted),
+              onCreate: null,
+              onRestore: null,
+              onBack: () => backs++,
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        for (final id in [
+          VaultSemanticIds.setupCreate,
+          VaultSemanticIds.setupRestore,
+        ]) {
+          final control = vaultControl(id);
+          expect(
+            t
+                .getSemantics(control)
+                .getSemanticsData()
+                .hasAction(SemanticsAction.tap),
+            isFalse,
+          );
+        }
+        await t.tap(vaultControl(VaultSemanticIds.actionBack));
+        expect(backs, 1);
+        expect(t.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
   testWidgets('Welcome hides Testnet chrome for a fixture and keeps Back', (
     t,
   ) async {
