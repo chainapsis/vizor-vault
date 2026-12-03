@@ -1163,7 +1163,7 @@ final class RecoveryTests: XCTestCase {
         let introTitle = try XCTUnwrap(NativeRecoveryTestUI.descendants(intro)
           .compactMap { $0 as? UILabel }.first { $0.text == IOSNativeCopy.setupPhraseTitle })
         XCTAssertEqual(introTitle.font.fontName,
-          IOSVaultFoundation.title.font(compatibleWith: introTitle.traitCollection).fontName)
+          IOSVaultFoundation.title2.font(compatibleWith: introTitle.traitCollection).fontName)
         XCTAssertTrue(introTitle.font.fontDescriptor.symbolicTraits.contains(.traitBold))
         ui.controller.view.layoutIfNeeded()
         let notice = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
@@ -1231,7 +1231,7 @@ final class RecoveryTests: XCTestCase {
       try ui.click(IOSNativeCopy.showSetupWords)
       RunLoop.main.run(until: Date().addingTimeInterval(0.43))
       for (width, category, columns) in [(393.0, UIContentSizeCategory.large, 3),
-                                          (320.0, .accessibilityExtraExtraLarge, 2)] {
+                                          (320.0, .accessibilityExtraExtraLarge, 1)] {
         let controller = ui.controller
         if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = category }
         controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 740)
@@ -1251,13 +1251,13 @@ final class RecoveryTests: XCTestCase {
         }
         let card = try XCTUnwrap(grid.superview as? IOSSeedPhraseCard)
         XCTAssertEqual(card.layer.cornerRadius, 28)
-        XCTAssertEqual(card.directionalLayoutMargins.leading, 18)
-        XCTAssertEqual(card.directionalLayoutMargins.top, 24)
+        XCTAssertEqual(card.directionalLayoutMargins.leading, 12)
+        XCTAssertEqual(card.directionalLayoutMargins.top, 12)
         XCTAssertEqual((grid.accessibilityElements as? [UIView])?.compactMap(\.accessibilityIdentifier), ids)
         let scroll = try XCTUnwrap(descendants.compactMap { $0 as? UIScrollView }.first)
         grid.layoutIfNeeded()
         controller.view.layoutIfNeeded()
-        if columns == 2 { XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height) }
+        if columns < 3 { XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height) }
         let last = try XCTUnwrap(cells.last)
         let rect = last.convert(last.bounds, to: scroll)
         XCTAssertFalse(rect.isEmpty)
@@ -1645,6 +1645,59 @@ final class RecoveryTests: XCTestCase {
       cell.setCurrentInput(true); XCTAssertEqual(cell.layer.borderWidth, 2)
       cell.setCurrentInput(false); XCTAssertEqual(cell.layer.borderWidth, 1)
       XCTAssertEqual(cell.accessibilityValue, "abandon"); XCTAssertEqual(cell.accessibilityIdentifier, identifier)
+    }
+  }
+
+  func testBackupAndCommittingAfterAt375Points() throws {
+    let profile = NativePolishCapture.Profile(
+      name: "375-light", width: 375, height: 812, style: .light, category: .large)
+    let shown = expectation(description: "public backup shown")
+    let done = expectation(description: "public backup cleaned up")
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let committer = ManualRecoveryCommitter()
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .create, native: native,
+        committer: committer, capture: { .safe }) { _ in done.fulfill() }
+      controller.overrideUserInterfaceStyle = .light
+      if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = .large }
+      ui = try NativeRecoveryTestUI(controller) { shown.fulfill() }
+    }
+    wait(for: [shown], timeout: 8)
+    NativePolishCapture.awaitEntryEndpoint(controller: ui.controller, test: self)
+    defer {
+      onMain { ui.hide(); committer.cleanup?(.success(())) }
+      wait(for: [done], timeout: 8)
+    }
+    try onMain {
+      try NativePolishCapture.record("backup-covered", profile: profile,
+        controller: ui.controller, test: self)
+      try ui.showSetupWordsIfNeeded()
+      ui.controller.view.layoutIfNeeded()
+      let descendants = NativeRecoveryTestUI.descendants(ui.controller.view)
+      let cells = descendants.compactMap { $0 as? IOSSecretWordCell }
+      XCTAssertEqual(cells.count, 24)
+      XCTAssertEqual(cells.map(\.accessibilityValue), Array(repeating: "abandon", count: 23) + ["art"])
+      let scroll = try XCTUnwrap(descendants.compactMap { $0 as? IOSNativeOverflowScrollView }.first)
+      let warning = try XCTUnwrap(descendants.compactMap { $0 as? UILabel }.first {
+        $0.text == IOSNativeCopy.setupPhraseNotice })
+      XCTAssertLessThanOrEqual(warning.convert(warning.bounds, to: ui.controller.view).maxY,
+        scroll.convert(scroll.bounds, to: ui.controller.view).maxY - 32)
+      XCTAssertFalse(descendants.compactMap { $0 as? UILabel }.contains {
+        $0.text == IOSNativeCopy.recoveryCardTotal })
+      try NativePolishCapture.record("backup-revealed", profile: profile,
+        controller: ui.controller, test: self)
+      try ui.startBackupQuiz()
+      try finishPublicQuiz(ui)
+      try ui.click(IOSNativeCopy.saveWallet)
+      let spinner = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UIActivityIndicatorView }.first)
+      XCTAssertTrue(spinner.isAnimating)
+      let title = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
+        .compactMap { $0 as? UILabel }.first { $0.text == IOSNativeCopy.protectingVault })
+      XCTAssertEqual(title.font, IOSVaultFoundation.title.font(compatibleWith: title.traitCollection))
+      try NativePolishCapture.record("committing", profile: profile,
+        controller: ui.controller, test: self)
     }
   }
 
@@ -2445,6 +2498,18 @@ final class RecoveryTests: XCTestCase {
     committer.cleanup?(.success(()))
     XCTAssertEqual(closed, 2)
     XCTAssertEqual(session.phase, .closed)
+  }
+
+  func testCompactNoticeBadgeDoesNotCoverTheWarningText() throws {
+    try onMain {
+      try IOSRecoveryStyle.registerFonts()
+      let notice = IOSNativeDashedNotice(text: IOSNativeCopy.passphraseTypoNote, compact: true)
+      notice.frame = CGRect(x: 0, y: 0, width: 327, height: 100)
+      notice.layoutIfNeeded()
+      let label = try XCTUnwrap(notice.subviews.compactMap { $0 as? UILabel }.first)
+      let badge = try XCTUnwrap(notice.subviews.first { !($0 is UILabel) })
+      XCTAssertLessThanOrEqual(badge.frame.maxY, label.frame.minY)
+    }
   }
 
   func testInitiallyCapturedOrUnknownUIHasNoDraftOrSecretControls() throws {

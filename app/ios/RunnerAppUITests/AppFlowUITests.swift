@@ -4347,14 +4347,29 @@ final class AppFlowUITests: XCTestCase {
     if finishSetup { recordDesignScreen("create-readiness") }
     tap(identifier: "vault.setup.create")
     enterSetupPIN("123456", capture: true)
-    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your secret passphrase")
     XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
     XCTAssertTrue(element("Never type these words into another phone or app.").isHittable)
-    XCTAssertFalse(element(identifier: "vault.native.recovery.word.1").exists)
+    for position in 1...24 {
+      let cell = element(identifier: "vault.native.recovery.word.\(position)")
+      XCTAssertTrue(cell.exists, "The covered recovery grid must retain all 24 cells")
+      XCTAssertTrue(cell.label == "Word \(position)", "A covered cell must expose only its ordinal")
+      let value = cell.value
+      XCTAssertTrue(value == nil || (value as? String)?.isEmpty == true,
+                    "A covered recovery cell must not publish a word value")
+    }
+    let maskInspection = "com.keplr.vizor.vault.masked-recovery-e2e.inspect"
+    let fullyCovered = DarwinSignal(test: self, name: maskInspection + ".passed")
+    DarwinSignal.post(maskInspection)
+    wait(for: [fullyCovered.expectation], timeout: 10)
+    let maskedHierarchy = app.debugDescription
+    XCTAssertNil(maskedHierarchy.range(of: "\\b(?:abandon|art)\\b",
+                                        options: [.regularExpression, .caseInsensitive]),
+                   "The covered recovery hierarchy must not publish a public fixture word")
     XCTAssertFalse(element(identifier: "vault.native.recovery.backup_written").exists)
     recordDesignScreen("pilot-create-words-hidden")
     tap(identifier: "vault.native.recovery.show_words")
-    XCTAssertTrue(element("Your Secret Passphrase").isHittable)
+    XCTAssertTrue(element("Your secret passphrase").isHittable)
     XCTAssertEqual((1...24).filter {
       element(identifier: "vault.native.recovery.word.\($0)").exists
     }.count, 24)
@@ -4401,7 +4416,7 @@ final class AppFlowUITests: XCTestCase {
     runSetupReadinessCheck(expectedAction: "Create Wallet")
     tap(identifier: "vault.setup.create")
     enterSetupPIN("123456", capture: true)
-    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your secret passphrase")
     XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
     recordDesignScreen("pilot-pin-backup")
     tap(identifier: "vault.native.recovery.cancel")
@@ -4413,7 +4428,7 @@ final class AppFlowUITests: XCTestCase {
     runSetupReadinessCheck(expectedAction: "Create Wallet")
     tap(identifier: "vault.setup.create")
     enterSetupPassword("Password1!", restoring: false)
-    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your secret passphrase")
     XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
     recordDesignScreen("vault-password-backup")
     tap(identifier: "vault.native.recovery.cancel")
@@ -4435,12 +4450,13 @@ final class AppFlowUITests: XCTestCase {
     enterFlowMotionPIN("123456")
     wait("Confirm PIN")
     enterFlowMotionPIN("123456")
-    wait(identifier: "native.wallet.setup.biometrics.use")
-    XCTAssertEqual(element(identifier: "native.wallet.setup.biometrics.use").label, "Use Face ID")
-    assertSetupLockProgress()
-    recordDesignScreen("vault-biometric-opt-in")
-    tap(identifier: "native.wallet.setup.biometrics.not_now")
-    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    let faceID = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    if faceID.waitForExistence(timeout: 3) {
+      let cancel = faceID.buttons["Cancel"]
+      if cancel.exists { cancel.tap() }
+    }
+    XCTAssertFalse(element(identifier: "native.wallet.setup.biometrics.use").exists)
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your secret passphrase")
     tap(identifier: "vault.native.recovery.cancel")
   }
 
@@ -4487,7 +4503,8 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.settings.lock_wallet")
     wait("Choose how to unlock")
     recordDesignScreen("vault-password-locked-method")
-    app.segmentedControls.buttons["Password"].tap()
+    tap(identifier: "native.wallet.setup.method.password")
+    tap(identifier: "native.wallet.setup.method.continue")
     wait("Enter a vault’s password")
     recordDesignScreen("vault-password-unlock")
     enterVaultPassword("WrongFixture2!")
@@ -5315,7 +5332,7 @@ final class AppFlowUITests: XCTestCase {
     }
     flowMotionEvent("repeat-pin-action-start")
     enterFlowMotionPIN("123456")
-    wait("Your Secret Passphrase")
+    wait("Your secret passphrase")
     tap(identifier: "vault.native.recovery.show_words")
     XCTAssertEqual(
       readNativeWordGrid(expectedPublic: true),
@@ -5612,7 +5629,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("addition-native-create-start")
     tap(identifier: "vault.setup.create")
     enterSetupPIN("234567")
-    wait("Your Secret Passphrase")
+    wait("Your secret passphrase")
     flowMotionEvent("addition-native-create-ready")
     tap(identifier: "vault.native.recovery.cancel")
     wait("Enter a vault’s PIN")
@@ -5824,9 +5841,10 @@ final class AppFlowUITests: XCTestCase {
 
   private func unlockPublicFixtureWithPIN(_ pin: String) {
     wait("Choose how to unlock")
-    let method = app.segmentedControls["native.wallet.credential.method"].buttons["6-digit PIN"]
+    let method = element(identifier: "native.wallet.setup.method.pin")
     XCTAssertTrue(method.isHittable && method.isEnabled)
     method.tap()
+    tap(identifier: "native.wallet.setup.method.continue")
     wait("Enter a vault’s PIN")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     enterFlowMotionPIN(pin)

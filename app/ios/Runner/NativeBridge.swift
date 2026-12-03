@@ -1082,11 +1082,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             if self.testSetupBiometricPresentation != nil { return true }
             #endif
             #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-            return IOSVaultBiometrics.isAvailable() || ProcessInfo.processInfo.arguments.contains(
-              "--vault-setup-biometrics-available-e2e")
-            #else
-            return IOSVaultBiometrics.isAvailable()
+            if ProcessInfo.processInfo.arguments.contains("--vault-setup-biometrics-available-e2e") {
+              return true
+            }
             #endif
+            return nil
           }(),
           setupBiometricPresentation: {
             #if DEBUG
