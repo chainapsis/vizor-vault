@@ -221,12 +221,11 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (online && widget.connections.settingsFailure == null)
+              if (online &&
+                  _hasDetectedNetwork &&
+                  widget.connections.settingsFailure == null)
                 ConnectionSignalPanel(
-                  signal: _hasDetectedNetwork
-                      ? ConnectionSignal.active
-                      : ConnectionSignal.manual,
-                  currentUi: !_hasDetectedNetwork,
+                  signal: ConnectionSignal.active,
                   height: 144,
                   surface: context.colors.canvas,
                 )

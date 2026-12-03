@@ -131,7 +131,10 @@ void main() {
             ios ? findsOneWidget : findsNothing,
           );
           expect(find.byType(VaultFloatingSheet), findsOneWidget);
-          expect(find.byType(ConnectionSignalPanel), findsOneWidget);
+          expect(
+            find.byType(ConnectionSignalPanel),
+            ios ? findsOneWidget : findsNothing,
+          );
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
