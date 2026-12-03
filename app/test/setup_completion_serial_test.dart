@@ -242,7 +242,7 @@ void main() {
     await launchRecoveryThroughLock(app, RecoveryMode.create);
 
     expect(app.stage, AppStage.protection);
-    expect(app.recoveryMessage, AppMessage.setupCancelled);
+    expect(app.recoveryMessage, isNull);
   });
 
   for (final outcome in [
@@ -273,12 +273,7 @@ void main() {
               ? AppStage.protection
               : AppStage.welcome,
         );
-        expect(
-          app.recoveryMessage,
-          outcome == RecoveryOutcome.cancelled
-              ? AppMessage.setupCancelled
-              : null,
-        );
+        expect(app.recoveryMessage, isNull);
       },
     );
   }
@@ -596,7 +591,7 @@ void main() {
   }
 
   for (final message in [
-    AppMessage.setupCancelled,
+    AppMessage.setupInterrupted,
     AppMessage.custodyCleanupUncertain,
     AppMessage.setupUnverified,
   ]) {

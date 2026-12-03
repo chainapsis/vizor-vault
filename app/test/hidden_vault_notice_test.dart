@@ -11,6 +11,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_toast_notice.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
@@ -112,8 +113,6 @@ void main() {
     ('vault_unavailable', AppMessage.passphraseUnavailable),
     ('passphrase_not_supported', AppMessage.passphraseUnavailable),
     ('vault_expired', AppMessage.passphraseExpired),
-    ('vault_cancelled', AppMessage.passphraseCancelled),
-    ('vault_denied', AppMessage.passphraseCancelled),
   ]) {
     testWidgets(
       'Settings presents the terminal hidden-vault result for $code',
@@ -146,7 +145,46 @@ void main() {
     );
   }
 
-  testWidgets('Settings replaces opening success with explicit closure', (
+  for (final code in ['vault_cancelled', 'vault_denied']) {
+    testWidgets(
+      'Settings stays quiet after deliberate opening cancellation $code',
+      (tester) async {
+        final rig = await mountSettings(tester);
+        rig.passphrase.onLaunch = () => Future.error(NativeFailure(code));
+        await tapHiddenVault(tester);
+        expect(rig.passphrase.launches, hasLength(1));
+        expect(rig.app.passphraseMessage, isNull);
+        expect(rig.app.hasPassphraseWallet, isFalse);
+        expect(find.bySemanticsIdentifier('vault.toast'), findsNothing);
+        expect(find.text('Opening cancelled.'), findsNothing);
+        await rig.app.refreshInventory();
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsIdentifier('vault.toast'), findsNothing);
+        expect(find.text('Opening cancelled.'), findsNothing);
+      },
+    );
+  }
+
+  testWidgets('a diagnosed opening cancellation keeps actionable guidance', (
+    tester,
+  ) async {
+    final rig = await mountSettings(tester);
+    final diagnostic = NativeSupportDiagnostic.tryParse({
+      'version': 1,
+      'phase': 'protected-postcheck',
+      'reason': 'viewing-internal',
+    });
+    expect(diagnostic, isNotNull);
+    rig.passphrase.onLaunch = () =>
+        Future.error(NativeFailure('vault_cancelled', diagnostic: diagnostic));
+    await tapHiddenVault(tester);
+    expect(rig.app.passphraseMessage, AppMessage.walletChangeFailed);
+    expect(rig.app.hasPassphraseWallet, isFalse);
+    await expectVisibleNotice(tester, AppMessage.walletChangeFailed);
+    expect(find.text('Opening cancelled.'), findsNothing);
+  });
+
+  testWidgets('Settings returns quietly after explicit hidden-vault closure', (
     tester,
   ) async {
     final rig = await mountSettings(tester);
@@ -170,18 +208,16 @@ void main() {
       find.text(AppCopy.message(AppMessage.passphraseOpened)),
       findsNothing,
     );
-    await expectVisibleNotice(tester, AppMessage.passphraseClosed);
+    expect(rig.app.passphraseMessage, isNull);
+    expect(find.bySemanticsIdentifier('vault.toast'), findsNothing);
     expect(find.text('Close now'), findsNothing);
     expect(vaultControl(VaultSemanticIds.passphraseEntry), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     await rig.app.refreshInventory();
     await tester.pumpAndSettle();
-    expect(
-      find.text(AppCopy.message(AppMessage.passphraseClosed)),
-      findsNothing,
-    );
-    expect(rig.app.passphraseMessage, AppMessage.passphraseClosed);
+    expect(find.text('Hidden vault closed.'), findsNothing);
+    expect(rig.app.passphraseMessage, isNull);
   });
 
   testWidgets('Settings retires opening success after native context changes', (

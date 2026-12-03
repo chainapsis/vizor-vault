@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
@@ -280,11 +279,7 @@ void main() {
             expect(app.retirementMessage, AppMessage.removalCancelled);
             expect(find.byType(VaultShortStatusLayout), findsNothing);
             final toast = find.bySemanticsIdentifier(VaultSemanticIds.toast);
-            expect(toast, findsOneWidget);
-            expect(
-              tester.getSemantics(toast).label,
-              AppCopy.message(AppMessage.removalCancelled),
-            );
+            expect(toast, findsNothing);
             expect(find.text('Removal cancelled'), findsNothing);
             expect(
               find.text('Your vault remains on this phone.'),
@@ -306,10 +301,6 @@ void main() {
               tester.getRect(dock).bottom,
               lessThanOrEqualTo(compact ? 720 : 844),
             );
-            await tester.tap(
-              find.text(AppCopy.message(AppMessage.removalCancelled)),
-            );
-            await tester.pumpAndSettle();
             expect(toast, findsNothing);
             await app.refreshInventory();
             await tester.pumpAndSettle();
