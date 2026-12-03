@@ -1537,6 +1537,8 @@ class AppController extends ChangeNotifier {
     return signer.capability?.preferredRecoveryProfile;
   }
 
+  bool get isActive => !_disposed && _active;
+
   void setActive(bool active) {
     if (_disposed) return;
     _active = active;
@@ -1681,13 +1683,13 @@ class AppController extends ChangeNotifier {
     final revision = ++_walletSecuritySettingsRevision;
     walletSecurityMessage = null;
     notifyListeners();
-    bool isCurrent() =>
+    bool ownsCurrent() =>
         !_disposed &&
-        _active &&
         _operationIsCurrent(lease) &&
         epoch == walletPresentationEpoch &&
         revision == _walletSecuritySettingsRevision &&
         route == _state.stamp;
+    bool isCurrent() => _active && ownsCurrent();
     var outcome = PrivateCloseOutcome.released;
     var reload = false;
     try {
@@ -1705,7 +1707,7 @@ class AppController extends ChangeNotifier {
           _entryInspectionFailure = _EntryInspectionFailure.fromNative(failure);
           _dispatch(AppEvent.storageFault, from: route);
         }
-      } else if (isCurrent()) {
+      } else if (ownsCurrent()) {
         if (!info.cancelled) {
           walletSecurityMessage = AppMessage.vaultBiometricsChangeFailed;
           rethrow;
