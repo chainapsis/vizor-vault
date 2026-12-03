@@ -27,6 +27,7 @@ import 'support/vault_semantic_finders.dart';
 
 class _RecheckService extends ConnectionFake {
   bool failed = false;
+  Stream<ConnectionObservation> Function()? onWatch;
 
   @override
   Future<ConnectionObservation> read() async {
@@ -36,6 +37,7 @@ class _RecheckService extends ConnectionFake {
 
   @override
   Stream<ConnectionObservation> watchPath(int generation) =>
+      onWatch?.call() ??
       Stream.value(failed ? ConnectionObservation.unknown(support) : result);
 }
 
@@ -152,14 +154,13 @@ void main() {
         find.text(ScreenCopy.setPhoneOffline),
         sample.detected ? findsNothing : findsOneWidget,
       );
-      final signal = tester.widget<ConnectionSignalPanel>(
-        find.byType(ConnectionSignalPanel),
-      );
-      expect(
-        signal.signal,
-        sample.detected ? ConnectionSignal.active : ConnectionSignal.manual,
-      );
-      expect(signal.currentUi, !sample.detected);
+      final panel = find.byType(ConnectionSignalPanel);
+      expect(panel, sample.detected ? findsOneWidget : findsNothing);
+      if (sample.detected) {
+        final signal = tester.widget<ConnectionSignalPanel>(panel);
+        expect(signal.signal, ConnectionSignal.active);
+        expect(signal.currentUi, isFalse);
+      }
       expect(rig.app.homeConnectionBlocked, isTrue);
       expect(rig.app.ignoredOfflineRisk, isFalse);
       expect(
@@ -185,11 +186,138 @@ void main() {
     });
   }
 
+  for (final detected in [false, true]) {
+    for (final viewport in captureViewports.where((v) => v.textScale == 1)) {
+      testWidgets(
+        'checking ${detected ? 'detected network' : 'settings-only unknown'} ${viewport.name}',
+        (tester) async {
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          final service = _RecheckService()
+            ..support = detected
+                ? ConnectionSupport.iosPath
+                : ConnectionSupport.observed
+            ..result = detected
+                ? const ConnectionObservation.networkPath(
+                    NetworkConnectionStatus.detected,
+                    {ConnectionInterface.wifi},
+                    ConnectionSetting.off,
+                  )
+                : const ConnectionObservation(
+                    support: ConnectionSupport.observed,
+                    airplaneMode: ConnectionSetting.on,
+                    wifi: ConnectionSetting.on,
+                    bluetooth: ConnectionSetting.unknown,
+                    locationServices: ConnectionSetting.off,
+                    usbDebugging: UsbDebuggingSetting.unknown,
+                  );
+          final connections = ConnectionStateController(service)
+            ..onLifecycle(AppLifecycleState.resumed);
+          final native = CustodyObservationNative();
+          final rig = RetirementRig(native: native, connections: connections);
+          final pending = Completer<ConnectionObservation>();
+          addTearDown(() async {
+            if (!pending.isCompleted) pending.complete(service.result);
+            await rig.dispose();
+            connections.dispose();
+          });
+          await rig.app.refreshInventory();
+          await connections.refresh();
+          final boundary = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: buildAppTheme(viewport.brightness),
+                home: ProductShell(
+                  controller: rig.app,
+                  connectionState: connections,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          if (find.byType(BottomSheet).evaluate().isEmpty) {
+            await tester.tap(
+              vaultControl(VaultSemanticIds.homeConnectionWarning),
+            );
+            await tester.pumpAndSettle();
+          }
+          final panel = find.byType(ConnectionSignalPanel);
+          expect(panel, detected ? findsOneWidget : findsNothing);
+          final initialPanel = detected ? tester.getRect(panel) : null;
+          final probes = native.probeCalls;
+          service.onRead = () => pending.future;
+          service.onWatch = () => Stream.fromFuture(pending.future);
+          await tester.tap(find.text(ScreenCopy.checkAgain));
+          await tester.pumpAndSettle();
+          expect(find.text(ScreenCopy.homeCheckingConnection), findsOneWidget);
+          expect(panel, detected ? findsOneWidget : findsNothing);
+          if (detected) {
+            final signal = tester.widget<ConnectionSignalPanel>(panel);
+            expect(signal.signal, ConnectionSignal.active);
+            expect(signal.currentUi, isFalse);
+            expect(tester.getRect(panel), initialPanel);
+          }
+          expect(
+            find.text('This phone is connected to a network'),
+            detected ? findsOneWidget : findsNothing,
+          );
+          expect(
+            find.text(ScreenCopy.setPhoneOffline),
+            detected ? findsNothing : findsOneWidget,
+          );
+          expect(
+            tester
+                .widget<VaultSheetContents>(find.byType(VaultSheetContents))
+                .showTitle,
+            isFalse,
+          );
+          expect(find.text('Open connection settings'), findsNothing);
+          expect(find.text('Open location settings'), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.homeIgnoreConnectionWarning)
+                .hitTestable(),
+            findsOneWidget,
+          );
+          expect(rig.app.homeConnectionBlocked, isTrue);
+          expect(rig.app.ignoredOfflineRisk, isFalse);
+          expect(native.probeCalls, probes);
+          if (!detected) {
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: 'home-connection-checking-settings-only',
+              viewport: viewport,
+              primaryControls: const [
+                'Checking…',
+                'Ignore until Vizor Vault locks',
+              ],
+              evidence: const {
+                'publicFixturesOnly': true,
+                'observedNetwork': false,
+                'hero': false,
+              },
+            );
+          }
+          pending.complete(service.result);
+          await tester.pumpAndSettle();
+          expect(
+            find.text(ScreenCopy.checkAgain).hitTestable(),
+            findsOneWidget,
+          );
+          expect(rig.app.homeConnectionBlocked, isTrue);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   for (final viewport in remainingScreenViewports.where(
     (viewport) => viewport.size.width != 375,
   )) {
     testWidgets(
-      'active hero pins controls and suppresses old results during Check ${viewport.name}',
+      'settings-only warning pins controls and suppresses old results during Check ${viewport.name}',
       (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
         final service = _RecheckService()
@@ -237,8 +365,7 @@ void main() {
         expect(find.text('Set this phone offline'), findsOneWidget);
         expect(find.text('This phone is connected to a network'), findsNothing);
         final orb = find.byType(ConnectionSignalPanel);
-        expect(tester.getSize(orb).height, 144);
-        final orbBounds = tester.getRect(orb);
+        expect(orb, findsNothing);
         final check = find.text('Check again');
         final ignore = find.text('Ignore until Vizor Vault locks');
         final checkBounds = tester.getRect(check);
@@ -253,7 +380,7 @@ void main() {
         );
         scroll.position.jumpTo(scroll.position.maxScrollExtent);
         await tester.pumpAndSettle();
-        expect(tester.getRect(orb), orbBounds);
+        expect(orb, findsNothing);
         expect(tester.getRect(check), checkBounds);
         expect(tester.getRect(ignore), ignoreBounds);
         final probes = native.probeCalls;
@@ -272,7 +399,7 @@ void main() {
         expect(find.text('Open connection settings'), findsNothing);
         expect(find.text('Open location settings'), findsNothing);
         expect(ignore.hitTestable(), findsOneWidget);
-        expect(tester.getSize(orb).height, 144);
+        expect(orb, findsNothing);
         pending.complete(service.result);
         await tester.pumpAndSettle();
         service.onRead = null;

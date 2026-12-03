@@ -702,7 +702,7 @@ void main() {
             );
             expect(
               tester.getSemantics(button).getSemanticsData().tooltip,
-              ScreenCopy.cancelScan,
+              ScreenCopy.close,
             );
           }
           final retry = vaultControl(VaultSemanticIds.actionRetry);
@@ -717,7 +717,7 @@ void main() {
                 'Open Settings',
                 purpose == UnifiedScanPurpose.address
                     ? ScreenCopy.backToHomeAfterScan
-                    : ScreenCopy.cancelScan,
+                    : ScreenCopy.close,
               ],
             );
             final scroll = tester.state<ScrollableState>(
@@ -735,7 +735,7 @@ void main() {
                   'Open Settings',
                   purpose == UnifiedScanPurpose.address
                       ? ScreenCopy.backToHomeAfterScan
-                      : ScreenCopy.cancelScan,
+                      : ScreenCopy.close,
                 ],
               );
             }
