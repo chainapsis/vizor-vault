@@ -232,9 +232,8 @@ class _PaymentCollectionItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      output.memo?.kind == ReviewMemoKind.arbitrary ||
-          (kind == CollectionReviewKind.transactions &&
-              output.pool == SpendPool.transparent)
+      kind == CollectionReviewKind.transactions &&
+          output.pool == SpendPool.transparent
       ? _currentPresentation(context)
       : _prototypePresentation(context);
 
