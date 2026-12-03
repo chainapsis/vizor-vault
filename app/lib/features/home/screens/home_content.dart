@@ -8,6 +8,7 @@ import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
 import '../../../core/design/haptics.dart';
+import '../../../core/copy/shell_copy.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
@@ -20,6 +21,7 @@ import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_toast.dart';
 import '../native/home_presentation_client.dart';
 import '../motion/home_motion.dart';
@@ -78,6 +80,7 @@ class HomeContent extends StatefulWidget {
     this.warning,
     this.autoShowWarning = true,
     this.admittedWithRisk = false,
+    this.scanBusy = false,
   });
 
   final String name;
@@ -92,6 +95,7 @@ class HomeContent extends StatefulWidget {
   final VoidCallback? warning;
   final bool autoShowWarning;
   final bool admittedWithRisk;
+  final bool scanBusy;
 
   final bool firstRun, isHidden;
   final VoidCallback? onArrivalComplete;
@@ -1473,7 +1477,24 @@ class _HomeContentState extends State<HomeContent>
         SizedBox(
           height: _actionHeight,
           child: Swap(
-            child: blocked
+            child: widget.scanBusy
+                ? Center(
+                    key: const ValueKey('home-scan-busy'),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox.square(
+                          dimension: 16,
+                          child: VaultMotion.reduced(context)
+                              ? const VaultIcon(VaultGlyph.hourglass, size: 16)
+                              : const CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 10),
+                        const Text(ShellCopy.loading),
+                      ],
+                    ),
+                  )
+                : blocked
                 ? Center(
                     key: const ValueKey('online'),
                     child: widget.firstRun && !_arrivalFinished

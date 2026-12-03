@@ -29,6 +29,7 @@ abstract final class ShellCopy {
   static const cancelRemainingRequestsContinuation =
       'Cancel remaining requests';
   static const settings = 'Settings';
+  static const notice = 'Notice';
   static const back = 'Back';
   static const openingYourWallet = 'Opening your wallet…';
   static const stayInThisAppWhileYourPhoneChecksAccess =

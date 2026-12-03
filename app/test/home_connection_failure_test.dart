@@ -9,6 +9,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
+import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -24,6 +25,10 @@ import 'support/design_capture.dart';
 
 void main() {
   setUpAll(loadCaptureFonts);
+  setUp(() {
+    ConnectionSignalPanel.debugDisableMotion = true;
+    addTearDown(() => ConnectionSignalPanel.debugDisableMotion = false);
+  });
   testWidgets(
     'a pending recheck does not offer the same active warning again',
     (tester) async {
