@@ -5524,6 +5524,13 @@ final class MultiWalletTests: XCTestCase {
           toggle.setOn(true, animated: false)
           toggle.sendActions(for: .valueChanged)
         }
+      }
+      if name.hasPrefix("password-") {
+        XCTAssertTrue(NativePolishCapture.keyboardVisible(controller, true),
+          "Password captures wait for the software keyboard layout")
+      }
+      try NativePolishCapture.main {
+        let views = self.descendants(controller.view)
         controller.view.layoutIfNeeded()
         let scroll = try XCTUnwrap(controller.testPhaseContent.first as? UIScrollView)
         if name == "pin-delay" {
