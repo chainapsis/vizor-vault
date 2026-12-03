@@ -388,6 +388,11 @@ abstract final class ScreenCopy {
   static const noTransparentMemo = 'None (transparent)';
   static const checkedAddress = 'Checked address';
 
+  // Storage and address outcome family.
+  static const screenRecordingOrMirroringIsOn =
+      'Screen recording or mirroring is on';
+  static const addressCannotBeShown = 'Address can’t be shown';
+
   // Recovery-word viewing and recovery guidance.
   static const recoveryWords = 'Secret passphrase';
   static const viewInPrivate = 'View in private';

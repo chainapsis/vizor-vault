@@ -191,7 +191,7 @@ void main() {
 
   for (final hasReason in [false, true]) {
     testWidgets(
-      'unavailable address centers its reason and retains scope reason=$hasReason',
+      'unavailable address shows its reason and one bottom exit reason=$hasReason',
       (tester) async {
         final service = RecordingAddressService();
         final controller = AddressController(
@@ -229,14 +229,9 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final block = tester.widget<VaultStatusBlock>(
-            find.byType(VaultStatusBlock),
-          );
           final body = hasReason
               ? controllerMessageText(controller.message!)
               : ScreenCopy.scanAddressAgain;
-          expect(block.body, body);
-          expect(block.liveRegion, hasReason);
           expect(find.text(body), findsOneWidget);
           expect(
             tester.widget<Text>(find.text(body)).textAlign,
@@ -245,12 +240,11 @@ void main() {
           if (hasReason) {
             expect(find.text(ScreenCopy.scanAddressAgain), findsNothing);
           }
-          final scope = find.byKey(const ValueKey('address-account-network'));
-          expect(scope, findsOneWidget);
           expect(
-            tester.getRect(scope).top,
-            tester.getRect(find.byType(AppBar)).bottom + 20,
+            find.byKey(const ValueKey('address-account-network')),
+            findsNothing,
           );
+          expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
           expect(
             vaultControl(VaultSemanticIds.actionPageClose),
             findsOneWidget,
@@ -362,7 +356,8 @@ void main() {
     expect(find.text('This address belongs to Travel vault'), findsOneWidget);
     expect(
       find.bySemanticsIdentifier(VaultSemanticIds.actionClose),
-      findsOneWidget,
+      findsNothing,
+      reason: 'The completed result exits only through its bottom Done action.',
     );
     expect(
       find.bySemanticsIdentifier(VaultSemanticIds.responseHideHome),
@@ -516,7 +511,7 @@ void main() {
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
-        'address verdict keeps whole words and body scale at $scale ${brightness.name}',
+        'address outcome retains scaled copy and complete values at $scale ${brightness.name}',
         (tester) async {
           tester.view
             ..physicalSize = Size(scale == 2 ? 320 : 390, 740)
@@ -557,21 +552,15 @@ void main() {
             find.descendant(of: body, matching: find.byType(RichText)),
           );
           final roles = tester.element(body).type;
-          expect(bodyParagraph.text.style!.fontSize, roles.body.fontSize);
+          expect(bodyParagraph.text.style!.fontSize, roles.lead.fontSize);
           expect(
             tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
             ResultTone.warn,
           );
-          expect(
-            tester.widget<ResultBadge>(find.byType(ResultBadge)).size,
-            scale == 2 ? 44 : 68,
-          );
-          expect(find.byType(CurrentAddressBlock), findsOneWidget);
-          expect(find.byType(AddressBlock), findsNothing);
-          expect(
-            tester.widget<VaultPage>(find.byType(VaultPage)).horizontalInset,
-            16,
-          );
+          expect(tester.widget<ResultBadge>(find.byType(ResultBadge)).size, 72);
+          expect(find.byType(CurrentAddressBlock), findsNothing);
+          expect(find.byType(AddressBlock), findsOneWidget);
+          expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
           expect(bodyParagraph.textScaler.scale(1), scale);
           expect(titleParagraph.textScaler.scale(1), scale);
           expect(titleParagraph.text.style!.fontSize, greaterThanOrEqualTo(16));

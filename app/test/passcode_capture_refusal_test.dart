@@ -212,7 +212,10 @@ void main() {
         if (code == 'vault_screen_capture_active') {
           expect(find.text(_captureMessage), findsOneWidget);
           expect(find.text('Storage could not be checked'), findsNothing);
-          expect(find.text(ScreenCopy.enterWalletPasscode), findsOneWidget);
+          expect(
+            find.text(ScreenCopy.screenRecordingOrMirroringIsOn),
+            findsOneWidget,
+          );
           expect(app.storageProblem.entryInspectionCode, code);
           expect(
             app.storageProblem.entryInspectionDiagnostic?.reason,

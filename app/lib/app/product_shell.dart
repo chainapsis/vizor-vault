@@ -25,8 +25,8 @@ import '../core/wallet/signer_network_client.dart';
 import '../features/account/screens/account_screen.dart';
 import '../features/settings/screens/offline_update_screen.dart';
 import '../features/account/screens/receive_address_screen.dart';
+import '../features/wallet/native/vault_client.dart' show VaultInspectionCode;
 import '../features/wallet/screens/account_avatar_picker.dart';
-import '../core/design/widgets/action_dock.dart';
 import '../features/address_check/screens/address_screen.dart';
 import 'app_controller.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
@@ -56,6 +56,9 @@ import 'storage/vault_problem_details.dart';
 import '../features/setup/screens/welcome_screen.dart';
 import '../core/design/theme/design_tokens.dart';
 import '../core/design/widgets/vault_components.dart';
+import '../core/design/widgets/result_scaffold.dart';
+import '../core/design/widgets/result_badge.dart';
+import '../core/design/widgets/vault_button.dart' as foundation;
 import '../core/design/widgets/vault_sheet.dart' show VaultSheetContents;
 import '../core/design/motion/vault_motion.dart';
 import '../core/design/widgets/task_components.dart';
@@ -732,97 +735,84 @@ class StorageScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final loading = controller.stage == AppStage.loading;
     final problem = controller.storageProblem;
-    return Scaffold(
-      appBar: loading
-          ? null
-          : vaultAppBar(
-              context,
-              leadingWidth: 68,
-              leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
-              title: const SizedBox.shrink(),
+    if (loading) {
+      return const Scaffold(
+        body: SafeArea(
+          child: VaultPage(
+            horizontalInset: 16,
+            child: VaultDelayedIndicator(
+              reducedChild: _StorageLoadingContents(),
+              child: _StorageLoadingContents(),
             ),
-      body: SafeArea(
-        child: VaultPage(
-          horizontalInset: 16,
-          child: Builder(
-            builder: (context) {
-              // Delay the whole presentation while the existing inventory work
-              // continues. Reduced motion uses the same hierarchy and delay.
-              if (loading) {
-                return const VaultDelayedIndicator(
-                  reducedChild: _StorageLoadingContents(),
-                  child: _StorageLoadingContents(),
-                );
-              }
-              final content = VaultStatusPanel(
-                centerContent: true,
-                icon: VaultGlyph.shieldAlert,
-                title: problem.title,
-                message: problem.description,
-                primary: const SizedBox.shrink(),
-                supplement:
-                    controller.inventory?.recoveryEligible != true &&
-                        !problem.canInspect
-                    ? null
-                    : VaultSurface(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Column(
-                          children: [
-                            if (controller.inventory?.recoveryEligible ==
-                                true) ...[
-                              VaultListRow(
-                                label: ShellCopy.viewRecoveryWords,
-                                semanticsIdentifier:
-                                    VaultSemanticIds.phraseEntry,
-                                showChevron: controller.canViewRecoveryWords,
-                                onTap: controller.canViewRecoveryWords
-                                    ? controller.openPhraseView
-                                    : null,
-                              ),
-                            ],
-                            if (problem.canInspect) ...[
-                              if (controller.inventory?.recoveryEligible ==
-                                  true)
-                                const Divider(height: 1),
-                              VaultListRow(
-                                label: ShellCopy.reviewRecoverySteps,
-                                semanticsIdentifier:
-                                    VaultSemanticIds.recoverySteps,
-                                onTap: controller.canOpenRecoveryGuide
-                                    ? () => controller.openRecoveryGuide(
-                                        topic: RecoveryTopic.deviceFault,
-                                      )
-                                    : null,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                supportDetails: VaultProblemDetails.content(problem),
-              );
-              return content;
-            },
           ),
         ),
+      );
+    }
+    final recoveryPrimary = problem.requiresRestart || !problem.canInspect;
+    final explained =
+        problem.isPasscodeCaptureRefusal ||
+        problem.isPasscodeInactiveRefusal ||
+        problem.kind == VaultProblemKind.networkMismatch ||
+        (problem.kind == VaultProblemKind.inconsistent &&
+            problem.inspectionCode == VaultInspectionCode.iosMarkerMissing);
+    final support = explained ? null : VaultProblemDetails.content(problem);
+    return ResultScaffold(
+      showBack: false,
+      handlesSystemBack: false,
+      hero: ResultBadge(
+        tone:
+            problem.kind == VaultProblemKind.missing ||
+                problem.kind == VaultProblemKind.corrupt
+            ? ResultTone.danger
+            : ResultTone.warn,
       ),
-      bottomNavigationBar: loading || problem.requiresRestart
-          ? null
-          : VaultActionDock(
-              key: const ValueKey('storage-primary-action-dock'),
-              child: VaultButton(
-                label: problem.canInspect
-                    ? ShellCopy.checkAgain
-                    : ShellCopy.reviewRecoverySteps,
-                onPressed: problem.canInspect
-                    ? controller.busy
-                          ? null
-                          : controller.inspectStorage
-                    : controller.canOpenRecoveryGuide
-                    ? controller.openRecoveryGuide
-                    : null,
-                semanticsIdentifier: VaultSemanticIds.settingsRecheck,
-              ),
+      title: problem.title,
+      detail: problem.description,
+      actions: [
+        if (controller.inventory?.recoveryEligible == true)
+          VaultListRow(
+            label: ShellCopy.viewRecoveryWords,
+            semanticsIdentifier: VaultSemanticIds.phraseEntry,
+            showChevron: controller.canViewRecoveryWords,
+            onTap: controller.canViewRecoveryWords
+                ? controller.openPhraseView
+                : null,
+          ),
+        if (support != null)
+          VaultListRow(
+            label: ScreenCopy.detailsForSupport,
+            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
+            onTap: () => showVaultDetailsSheet<void>(
+              context,
+              title: ScreenCopy.detailsForSupport,
+              child: support,
             ),
+          ),
+        foundation.VaultButton(
+          key: const ValueKey('storage-primary-action-dock'),
+          label: recoveryPrimary
+              ? ShellCopy.reviewRecoverySteps
+              : ShellCopy.checkAgain,
+          identifier: problem.requiresRestart
+              ? VaultSemanticIds.recoverySteps
+              : VaultSemanticIds.settingsRecheck,
+          onPressed: recoveryPrimary
+              ? controller.canOpenRecoveryGuide
+                    ? controller.openRecoveryGuide
+                    : null
+              : controller.busy
+              ? null
+              : controller.inspectStorage,
+        ),
+        if (!recoveryPrimary)
+          foundation.VaultButton.plain(
+            label: ShellCopy.reviewRecoverySteps,
+            identifier: VaultSemanticIds.recoverySteps,
+            onPressed: controller.canOpenRecoveryGuide
+                ? controller.openRecoveryGuide
+                : null,
+          ),
+      ],
     );
   }
 }

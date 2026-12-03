@@ -50,6 +50,56 @@ class _Presentation implements QrPresentationClient {
 }
 
 void main() {
+  testWidgets(
+    'failed receive reveal has one Close and does not replay disclosure',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final signer = VaultController(CustodyObservationNative());
+      final account = RecordingAccountService()
+        ..onReceiveAddressReveal = () async =>
+            throw const NativeFailure('vault_unavailable');
+      final controller = AppController(
+        signer,
+        passphraseService: PassphraseFake(),
+        accountService: account,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: RecoveryProfile.androidStrongBox.wireId,
+        ),
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+        signer.dispose();
+        await account.privacy.close();
+      });
+      await controller.refreshInventory();
+      controller.openReceiveAddress();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ListenableBuilder(
+            listenable: controller,
+            builder: (_, _) => ReceiveAddressScreen(controller: controller),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(ScreenCopy.addressCannotBeShown), findsOneWidget);
+      expect(find.text(ScreenCopy.showMyAddress), findsNothing);
+      expect(find.text(ScreenCopy.checkAnAddress), findsNothing);
+      expect(find.text(ScreenCopy.done), findsNothing);
+      expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
+      expect(vaultControl(VaultSemanticIds.actionPageClose), findsOneWidget);
+      expect(account.receiveAddressReveals, hasLength(1));
+      await tester.tap(vaultControl(VaultSemanticIds.actionPageClose));
+      await tester.pumpAndSettle();
+      expect(controller.stage, AppStage.shell);
+      expect(account.receiveAddressReveals, hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test(
     'bound address receipts reject foreign network, URI and extra fields',
     () {
