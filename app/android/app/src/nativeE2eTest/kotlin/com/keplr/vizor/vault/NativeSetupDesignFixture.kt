@@ -27,6 +27,7 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
     private var editor: AndroidRecoverySession? = null
     private lateinit var directory: File
     private val frames = JSONArray()
+    private var componentCover: SetupFrameCover? = null
     private var stage = "startup"
     private val lifecycle = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityStopped(value: Activity) { if (value === activity) overlay?.interrupt() }
@@ -57,9 +58,6 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
             main { check(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) }
             if (!restoreOnly) {
             create(AndroidRecoverySession.Mode.CREATE)
-            capture("create-covered")
-            scrollBody(true); capture("create-covered-bottom"); scrollBody(false)
-            click(R.id.vault_native_recovery_show_words)
             SystemClock.sleep(65)
             capture("create-revealing", settle = false)
             SystemClock.sleep(400)
@@ -74,8 +72,7 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
             capture("quiz-retry")
             repeat(2) { answer(2); SystemClock.sleep(550) }
             check(editor?.phase == AndroidRecoverySession.Phase.EXHAUSTED)
-            capture("retry")
-            scrollBody(true); capture("retry-bottom"); scrollBody(false)
+            check(mainResult { checkNotNull(overlay).isPubliclyDetached })
             close()
             }
             create(AndroidRecoverySession.Mode.RESTORE)
@@ -131,7 +128,7 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
             close()
             File(directory, "receipt.json").writeText(JSONObject()
                 .put("schema", "vault.native-setup-view-render.v1")
-                .put("publicFixtureOnly", true).put("profile", profile)
+                .put("publicFixtureOnly", true).put("profile", profile).put("secretComponentOnly", true)
                 .put("captureMethod", "actual Android View.draw(Canvas(bitmap))")
                 .put("secureWindowRetained", true)
                 .put("systemKeyboardPixelsIncluded", false)
@@ -161,8 +158,17 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
             val native = activity.createRecoveryNative { false }
             val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode)
             editor = session
-            overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, activity.nativeVault) {}
+            overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, activity.nativeVault,
+                publicPhase = { _, _ ->
+                    componentCover?.close()
+                    componentCover = SetupFrameCover(activity.findViewById(android.R.id.content)) { overlay!!.detachForPublic() }
+                }) {}
             overlay!!.present(activity.findViewById(android.R.id.content))
+            if (mode == AndroidRecoverySession.Mode.CREATE) {
+                // Direct secret-component catalog; public pages belong to the Flutter actor.
+                check(checkNotNull(componentCover).acknowledge())
+                overlay!!.continuePublicBackup("revealWords")
+            }
         }
         SystemClock.sleep(500)
         actor.waitForIdleSync()
@@ -179,7 +185,7 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
     }
 
     private fun close() {
-        main { overlay?.close() }
+        main { overlay?.close(); componentCover?.close(); componentCover = null }
         actor.waitForIdleSync()
         check(editor?.phase == AndroidRecoverySession.Phase.CLOSED)
         overlay = null; editor = null

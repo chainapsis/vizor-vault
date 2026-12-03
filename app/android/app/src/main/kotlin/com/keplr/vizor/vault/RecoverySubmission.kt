@@ -9,6 +9,7 @@ internal class AndroidRecoverySubmission(
     private val retryHandler: (VaultFailureCode, () -> Boolean) -> Unit,
 ) {
     private var ownsCustody = false
+    val hasAcceptedWork get() = ownsCustody
     private var closing = false
     private var closed: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()

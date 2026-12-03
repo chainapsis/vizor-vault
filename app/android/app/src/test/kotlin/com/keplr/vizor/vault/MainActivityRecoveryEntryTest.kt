@@ -185,6 +185,16 @@ class MainActivityRecoveryEntryTest {
         assertEquals(1, activity.revokes)
         assertNotNull(AndroidVaultStorageGate.process.observationTicket())
         assertEquals(cancelled, command("readSetupFlow", first).value)
+        val terminalWait = Reply()
+        activity.handleSetupFlow("awaitSetupCompletion", mapOf("version" to 1, "id" to first["id"],
+            "generation" to first["generation"], "revision" to cancelled["revision"]), terminalWait)
+        await(terminalWait)
+        assertEquals(cancelled, terminalWait.value)
+        val futureWait = Reply()
+        activity.handleSetupFlow("awaitSetupCompletion", mapOf("version" to 1, "id" to first["id"],
+            "generation" to first["generation"], "revision" to (cancelled["revision"] as Long) + 1), futureWait)
+        await(futureWait)
+        assertEquals("vault_cancelled", futureWait.error)
         val next = begin("cd".repeat(32))
         assertEquals("absent", (command("cancelSetupFlow", first).value as Map<*, *>)["phase"])
         assertEquals(1, activity.revokes)

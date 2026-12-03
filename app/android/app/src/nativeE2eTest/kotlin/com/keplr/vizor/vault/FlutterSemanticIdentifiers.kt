@@ -10,6 +10,9 @@ internal enum class FlutterControlId(override val value: String) : FlutterContro
     SETUP_LOCK_METHOD_PASSWORD("vault.setup.lock.method.password"),
     SETUP_LOCK_BIOMETRICS_SWITCH("vault.setup.lock.biometrics.switch"),
     SETUP_LOCK_CONTINUE("vault.setup.lock.continue"),
+    SETUP_BACKUP_REVEAL_WORDS("vault.setup.backup.reveal_words"),
+    SETUP_BACKUP_SHOW_WORDS_AGAIN("vault.setup.backup.show_words_again"),
+    SETUP_BACKUP_SAVE("vault.setup.backup.save"),
     SETUP_CREATE("vault.setup.create"),
     SETUP_RESTORE("vault.setup.restore"),
     SETUP_HOW_CONTINUE("vault.setup.how_continue"),
@@ -114,6 +117,9 @@ internal class FlutterIndexedControlId private constructor(
 
 internal enum class FlutterScreenId(val value: String) {
     SETUP_LOCK("vault.screen.setup_lock"),
+    SETUP_BACKUP_INTRODUCTION("vault.screen.setup_backup_introduction"),
+    SETUP_BACKUP_EXHAUSTED("vault.screen.setup_backup_exhausted"),
+    SETUP_BACKUP_CONFIRMED("vault.screen.setup_backup_confirmed"),
     WELCOME("vault.screen.welcome"),
     HOME("vault.screen.home"),
     SETTINGS("vault.screen.settings"),

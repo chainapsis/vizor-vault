@@ -133,11 +133,16 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             main {
                 val session = AndroidRecoverySession(activity.createRecoveryNative { false },
                     SystemClock::elapsedRealtime, AndroidRecoverySession.Mode.CREATE)
-                val view = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, activity.nativeVault) {}
-                view.present(root()); surface = view; cleanup = view::close
+                lateinit var view: AndroidRecoveryOverlay
+                var cover: SetupFrameCover? = null
+                view = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, activity.nativeVault,
+                    publicPhase = { _, _ -> cover = SetupFrameCover(root()) { view.detachForPublic() } }) {}
+                view.present(root())
+                check(checkNotNull(cover).acknowledge())
+                // Render only the real native secret component, never a synthetic public page.
+                view.continuePublicBackup("revealWords")
+                surface = view; cleanup = { view.close(); cover?.close() }
             }
-            capture("11-backup-covered")
-            main { check(checkNotNull(surface).findViewById<View>(R.id.vault_native_recovery_show_words).performClick()) }
             capture("11-backup-revealed")
             if (backupOnly) {
                 main {
@@ -148,15 +153,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 }
                 capture("11-backup-large-bottom")
             }
-            main {
-                val view = checkNotNull(surface)
-                AndroidRecoveryOverlay::class.java.getDeclaredMethod("clearColumn").apply { isAccessible = true }.invoke(view)
-                AndroidRecoveryOverlay::class.java.declaredMethods.single { it.name == "renderStatus" }
-                    .apply { isAccessible = true }.invoke(view,
-                        activity.getString(R.string.native_recovery_protecting_title), null,
-                        NativeVizorGlyph.LOCK, NativeVizorStyle(activity).heading, false, null, true)
-            }
-            capture("committing"); close()
+            close()
             }
             File(directory, "receipt.json").writeText(JSONObject()
                 .put("publicFixtureOnly", true).put("protectedReadOrCommitInvoked", false)
