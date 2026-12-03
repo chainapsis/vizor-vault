@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -302,4 +305,58 @@ void main() {
       }
     },
   );
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final brightness in Brightness.values) {
+      testWidgets('name read retry guidance is fully painted at 200% '
+          '${platform.name} ${brightness.name}', (tester) async {
+        tester.view.physicalSize = const Size(320, 740);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher
+          ..textScaleFactorTestValue = 2
+          ..platformBrightnessTestValue = brightness;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          final names = ProductAccountDisplayNameStore(
+            stored: AccountDisplayName.fromLocalInput('Main'),
+          )..failLoads = true;
+          await pumpLockedProduct(tester, names);
+          await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+          await pumpProductFrames(tester);
+
+          final retry = find.text('Couldn’t load. Tap to retry.');
+          expect(retry, findsOneWidget);
+          final paragraph = tester.renderObject<RenderParagraph>(retry);
+          expect(
+            paragraph.didExceedMaxLines,
+            isFalse,
+            reason:
+                'the visible recovery instruction must include Tap to retry',
+          );
+          expect(tester.takeException(), isNull);
+
+          names.failLoads = false;
+          await Scrollable.ensureVisible(
+            tester.element(_settingsProfile),
+            alignment: .5,
+          );
+          await tester.pumpAndSettle();
+          expect(_settingsProfile.hitTestable(), findsOneWidget);
+          await tester.tap(_settingsProfile);
+          await pumpProductFrames(tester);
+          expect(names.loads, 2);
+          expect(find.byType(WalletNamePage), findsOneWidget);
+          expect(tester.widget<TextField>(_nameInput).controller!.text, 'Main');
+          expect(tester.takeException(), isNull);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      });
+    }
+  }
 }
