@@ -4129,10 +4129,10 @@ class RecoveryInstrumentation : Instrumentation() {
             window = activity.window.decorView
             waitForIdleSync()
             await {
-                descendants(window).any { it is WalletCredentialChoiceOverlay && it.isShown } ||
+                descendants(window).any { it is WalletPasscodeOverlay && it.isShown } ||
                     flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true
             }
-            if (descendants(window).any { it is WalletCredentialChoiceOverlay && it.isShown }) {
+            if (descendants(window).any { it is WalletPasscodeOverlay && it.isShown }) {
                 selectWalletCredential(window, "Password")
                 enterPassword(password)
             }
@@ -4158,7 +4158,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitFlutterScreenText(FlutterScreenId.SETTINGS, "Settings")
         clickFlutter(FlutterControlId.SETTINGS_LOCK_WALLET)
-        await { descendants(window).filterIsInstance<WalletCredentialChoiceOverlay>().any { it.isShown } }
+        await { descendants(window).filterIsInstance<WalletPasscodeOverlay>().any { it.isShown } }
         capture("locked-method")
         selectWalletCredential(window, "Password")
         await { descendants(window).filterIsInstance<WalletPasswordOverlay>().any { it.isShown } }
@@ -9395,7 +9395,21 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun selectWalletCredential(window: View, title: String, biometrics: Boolean = false) = mainNow {
-        val overlay = descendants(window).filterIsInstance<WalletCredentialChoiceOverlay>().single { it.isShown }
+        val overlay = descendants(window).filterIsInstance<WalletCredentialChoiceOverlay>().singleOrNull { it.isShown }
+        if (overlay == null) {
+            check(!biometrics)
+            val pin = descendants(window).filterIsInstance<WalletPasscodeOverlay>().singleOrNull { it.isShown }
+            val password = descendants(window).filterIsInstance<WalletPasswordOverlay>().singleOrNull { it.isShown }
+            val current: View = when (title) {
+                "Password" -> { if (password != null) return@mainNow; checkNotNull(pin) }
+                "6-digit PIN" -> { if (pin != null) return@mainNow; checkNotNull(password) }
+                else -> error("Unknown public credential fixture method")
+            }
+            check(descendants(current).filterIsInstance<Button>().single {
+                it.isShown && it.text.toString() == (if (title == "Password") "Use a password" else "Use a 6-digit PIN")
+            }.performClick())
+            return@mainNow
+        }
         check(descendants(overlay).single {
             it.isShown && it.isClickable && it.contentDescription?.toString()?.startsWith("$title.") == true
         }.performClick())
