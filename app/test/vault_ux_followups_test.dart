@@ -219,7 +219,7 @@ void main() {
       );
       expect(find.text(ScreenCopy.backToHome), findsNothing);
       expect(find.byType(VaultSheetContents), findsOneWidget);
-      expect(find.byTooltip(ScreenCopy.cancelRequest), findsOneWidget);
+      expect(find.byTooltip(ScreenCopy.close), findsOneWidget);
       expect(
         vaultControl(VaultSemanticIds.requestCancel).hitTestable(),
         findsOneWidget,
@@ -227,11 +227,11 @@ void main() {
       final header = tester.widget<VaultSheetContents>(
         find.byType(VaultSheetContents),
       );
-      expect(header.closeLabel, ScreenCopy.cancelRequest);
+      expect(header.closeLabel, ScreenCopy.close);
       expect(header.onClose, isNotNull);
       await capture('request-camera-permission', [
         ScreenCopy.openSettings,
-        ScreenCopy.cancelRequest,
+        ScreenCopy.close,
       ]);
       final settings = vaultControl(VaultSemanticIds.actionOpenSettings);
       await tester.ensureVisible(settings);

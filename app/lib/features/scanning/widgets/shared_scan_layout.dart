@@ -122,7 +122,7 @@ class SharedScanPresentation extends StatelessWidget {
           title: title,
           message: permissionPending ? ScreenCopy.allowCameraAccess : message,
           denied: cameraDenied,
-          closeLabel: cancelLabel,
+          closeLabel: ScreenCopy.close,
           closeIdentifier: cancelIdentifier,
           onClose: cancelEnabled ? () => onCancel() : null,
           action: permissionPending ? null : bottomNavigationBar,
