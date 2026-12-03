@@ -1714,11 +1714,11 @@ final class IOSNativeDashedNotice: UIView {
       badge.centerXAnchor.constraint(equalTo: centerXAnchor),
       badge.topAnchor.constraint(equalTo: topAnchor),
       badge.widthAnchor.constraint(equalToConstant: 44),
-      badge.heightAnchor.constraint(equalToConstant: 28),
+      badge.heightAnchor.constraint(equalToConstant: compact ? 20 : 28),
       shield.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
       shield.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
-      shield.widthAnchor.constraint(equalToConstant: 28),
-      shield.heightAnchor.constraint(equalToConstant: 28),
+      shield.widthAnchor.constraint(equalToConstant: compact ? 20 : 28),
+      shield.heightAnchor.constraint(equalToConstant: compact ? 20 : 28),
     ])
   }
 

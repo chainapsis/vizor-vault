@@ -2500,6 +2500,18 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(session.phase, .closed)
   }
 
+  func testCompactNoticeBadgeDoesNotCoverTheWarningText() throws {
+    try onMain {
+      try IOSRecoveryStyle.registerFonts()
+      let notice = IOSNativeDashedNotice(text: IOSNativeCopy.passphraseTypoNote, compact: true)
+      notice.frame = CGRect(x: 0, y: 0, width: 327, height: 100)
+      notice.layoutIfNeeded()
+      let label = try XCTUnwrap(notice.subviews.compactMap { $0 as? UILabel }.first)
+      let badge = try XCTUnwrap(notice.subviews.first { !($0 is UILabel) })
+      XCTAssertLessThanOrEqual(badge.frame.maxY, label.frame.minY)
+    }
+  }
+
   func testInitiallyCapturedOrUnknownUIHasNoDraftOrSecretControls() throws {
     let scene = try waitForForegroundScene()
     for state in [IOSRecoveryViewController.CaptureState.captured, .unknown] {

@@ -413,8 +413,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       backing.heightAnchor.constraint(equalToConstant: 24 * 0.62),
       glyph.centerXAnchor.constraint(equalTo: container.centerXAnchor),
       glyph.centerYAnchor.constraint(equalTo: container.topAnchor, constant: 10),
-      glyph.widthAnchor.constraint(equalToConstant: 24),
-      glyph.heightAnchor.constraint(equalToConstant: 24),
+      glyph.widthAnchor.constraint(equalToConstant: 20),
+      glyph.heightAnchor.constraint(equalToConstant: 20),
     ])
     return container
   }

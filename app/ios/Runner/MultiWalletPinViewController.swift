@@ -268,6 +268,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private var scrollToKeyboardBottom: NSLayoutConstraint!
   private var scrollToPasswordContinue: NSLayoutConstraint?
   private var passwordContinueBottom: NSLayoutConstraint!
+  private var passwordContinueRestingBottom: NSLayoutConstraint!
   private var scrollToMethodContinue: NSLayoutConstraint!
   private var methodContinueBottom: NSLayoutConstraint!
   private var keypadWidth: NSLayoutConstraint!
@@ -380,6 +381,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
       return
     }
     view.accessibilityViewIsModal = true
+    view.keyboardLayoutGuide.followsUndockedKeyboard = true
     header.axis = .horizontal
     header.alignment = .center
     header.translatesAutoresizingMaskIntoConstraints = false
@@ -708,14 +710,16 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
       let preferredWidth = passwordContinue.widthAnchor.constraint(equalTo: column.widthAnchor)
       preferredWidth.priority = .defaultHigh
       passwordContinueBottom = passwordContinue.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+      passwordContinueRestingBottom = passwordContinue.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
       NSLayoutConstraint.activate([
         preferredWidth,
         passwordContinue.centerXAnchor.constraint(equalTo: column.centerXAnchor),
         passwordContinue.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor),
         passwordContinue.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
         passwordContinue.heightAnchor.constraint(greaterThanOrEqualToConstant: 54),
-        passwordContinueBottom,
       ])
+      view.keyboardLayoutGuide.setConstraints([passwordContinueBottom], activeWhenAwayFrom: .top)
+      view.keyboardLayoutGuide.setConstraints([passwordContinueRestingBottom], activeWhenNearEdge: .top)
       scrollToPasswordContinue = scroll.bottomAnchor.constraint(equalTo: passwordContinue.topAnchor, constant: -8)
     }
     let fillPasswordWidth = passwordArea.widthAnchor.constraint(equalTo: column.widthAnchor)
@@ -806,6 +810,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     let size: CGFloat = compact ? 48 : 76
     let keyboardVisible = view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + 1
     passwordContinueBottom.constant = keyboardVisible ? -16 : -max(16 - view.safeAreaInsets.bottom, 0)
+    passwordContinueRestingBottom.constant = -max(16 - view.safeAreaInsets.bottom, 0)
     let compactHeading = compact || countdownDeadline != nil ||
       (methodChosen && credentialMethod == .password && keyboardVisible)
     promptMarkHeight.constant = compactHeading ? 36 : 56
