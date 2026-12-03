@@ -13,9 +13,11 @@ use vault_protocol::{
 };
 
 use crate::{
-    native_vault::{VaultDraft, VaultMaterial, process_viewing_identity_from_raw_seed_for_test},
-    spend::{ReviewPool, SpendPolicy, bundle_sign_observer, reset_bundle_sign_observer},
+    native_vault::VaultDraft, native_vault::VaultMaterial,
+    native_vault::process_viewing_identity_from_raw_seed_for_test, spend::bundle_sign_observer,
+    spend::reset_bundle_sign_observer,
 };
+use vault_core::{spend::ReviewPool, spend::SpendPolicy};
 
 #[test]
 fn shielded_complete_zero_display_fact_preserves_legacy_round_binding() {
@@ -110,8 +112,8 @@ fn public_vault(network: NetworkId) -> VaultMaterial {
     draft.complete_restore().unwrap()
 }
 
-fn limits() -> NativeSigningRoundLimits {
-    NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+fn limits() -> SigningRoundLimits {
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
 }
 
 fn pool(
@@ -192,12 +194,12 @@ fn assert_complete_response(
     material: VaultMaterial,
     prepared: PreparedSigningRound,
 ) -> CompletedSigningRound {
-    let request = prepared.state.request.clone();
+    let request = prepared.request.clone();
     let aggregate_review = ReviewHash::new(*prepared.review().binding().as_bytes());
     let child_reviews = prepared
         .state
-        .members
-        .iter()
+        .members()
+        .map(|(_, member)| member)
         .zip(request.children())
         .map(|(member, child)| (child.global_ordinal(), *member.review_hash()))
         .collect::<Vec<_>>();
@@ -212,8 +214,8 @@ fn assert_complete_response(
     assert_eq!(accessor_reviews, child_reviews);
     let expected_locations = prepared
         .state
-        .members
-        .iter()
+        .members()
+        .map(|(_, member)| member)
         .map(|member| {
             member
                 .required_signatures()
@@ -509,7 +511,7 @@ fn public_bip39_vault_cancels_the_verified_linked_tex_intermediate() {
                 limits(),
             )
             .unwrap();
-        prepared.state.members[failing].invalidate_review_hash_for_test();
+        prepared.revalidation_failure = Some(failing);
         let binding = prepared.review().binding();
         let operation = prepared.approve(binding).unwrap();
         let lease = *operation.lease_bytes();
@@ -601,11 +603,11 @@ fn linked_tex_member_with_shielded_inputs_is_refused_before_review_or_signing() 
     let result = identity.signing_account().validate_member(
         SpendPolicy::provisional(NetworkId::Testnet),
         request.children()[0].request(),
-        crate::spend::SpendScope::Single,
+        vault_core::spend::SpendScope::Single,
     );
     assert!(matches!(
         result,
-        Err(crate::spend::SpendError::UnsupportedShape(
+        Err(vault_core::spend::SpendError::UnsupportedShape(
             "TEX transparent-only source"
         ))
     ));
@@ -727,23 +729,14 @@ fn linked_external_transparent_parents_cannot_move_to_a_future_round() {
                 vec![SigningRoundRequestChild::new(0, requests[0].clone())],
             )
             .unwrap();
-            skip_next_prepare_future_parent_guard_for_test();
-            let prepared = identity
-                .prepare_signing_round_zero(
+            reset_bundle_sign_observer();
+            assert!(matches!(
+                identity.prepare_signing_round_zero(
                     SpendPolicy::provisional(linked.network()),
                     round_zero,
                     limits(),
-                )
-                .unwrap();
-            let binding = prepared.review().binding();
-            let operation = prepared.approve(binding).unwrap();
-            let lease = *operation.lease_bytes();
-            reset_bundle_sign_observer();
-            assert!(matches!(
-                material.finish_signing_round(operation, &lease),
-                Err(crate::native_vault::VaultSigningRoundFinishError::Round(
-                    SigningRoundFinishError::BindingMismatch
-                ))
+                ),
+                Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
             ));
             assert_eq!(bundle_sign_observer(), 0);
         }

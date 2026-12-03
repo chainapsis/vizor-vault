@@ -1,16 +1,15 @@
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
-use vault_core::{
-    native_vault::{VaultDraft, VaultMaterial},
-    passphrase::NativePassphrase,
-};
 use vault_protocol::{
     AccountExport, Message, NetworkId, PoolId, RequestId, SigningRequest, UrMessageType,
     logical_manifest::{
         LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
     },
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
+};
+use vault_store::{
+    native_vault::VaultDraft, native_vault::VaultMaterial, passphrase::NativePassphrase,
 };
 use zeroize::Zeroizing;
 

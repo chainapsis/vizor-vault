@@ -16,8 +16,10 @@ getrandom = "0.4"
 hex = "0.4"
 # QR module matrices for account, receive-address and signing round response frames; no image backend. MIT OR Apache-2.0.
 qrcode = { version = "=0.14.1", default-features = false }
-# Native custody, multi-wallet storage, review and signing; native-vault enables the direct native surface. This workspace.
-vault-core = { path = "../vault-core", default-features = false, features = ["native-vault"] }
+# Custody-free transaction validation and reviews. This workspace.
+vault-core = { path = "../vault-core" }
+# Native custody, storage and secret signing. This workspace.
+vault-store = { path = "../vault-store" }
 # QR wire messages, UR transport and signing round codecs. This workspace.
 vault-protocol = { path = "../vault-protocol" }
 # Derives the bounded native review and display JSON contracts. serde-rs; MIT OR Apache-2.0.
@@ -40,7 +42,7 @@ pczt = { package = "zakura-pczt", version = "=0.1.0-rc9.1", default-features = f
 libc = "=0.2.189"
 # SHA-256 of fixture bytes in tests. RustCrypto; MIT OR Apache-2.0.
 sha2 = "=0.10.9"
-# Synthetic seed and PCZT fixture builders; also enables vault-core test-authorization for test builds only. This workspace.
+# Synthetic seed and PCZT fixture builders; also enables vault-store test-authorization for test builds only. This workspace.
 vault-test-host = { path = "../vault-test-host" }
 
 [lints.rust]

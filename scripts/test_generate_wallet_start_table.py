@@ -23,7 +23,7 @@ class WalletStartTableTests(unittest.TestCase):
     def test_committed_table_exactly_replays_the_pinned_public_source(self):
         root = Path(__file__).resolve().parents[1]
         source = root / "fixtures/wallet-start/mainnet-header-times.csv"
-        generated = root / "crates/vault-core/src/wallet_start/table.rs"
+        generated = root / "crates/vault-store/src/wallet_start/table.rs"
         self.assertEqual(table.render(table.read_source(source.read_bytes())), generated.read_text())
     def test_december_and_january_boundaries_have_fixed_expected_heights(self):
         root = Path(__file__).resolve().parents[1]

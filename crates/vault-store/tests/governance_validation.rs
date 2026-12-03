@@ -10,7 +10,7 @@ use vault_core::{
     spend::{SpendPolicy, SpendScope},
 };
 
-#[path = "support/governance.rs"]
+#[path = "../../test-support/governance/governance.rs"]
 mod support;
 use support::{bytes, context};
 
@@ -23,7 +23,7 @@ fn raw_pczt(value: Value) -> Vec<u8> {
         .serialize()
 }
 
-#[path = "support/governance_fixture.rs"]
+#[path = "../../test-support/governance/governance_fixture.rs"]
 mod fixture_support;
 use fixture_support::{FIXTURES, account, decorate};
 

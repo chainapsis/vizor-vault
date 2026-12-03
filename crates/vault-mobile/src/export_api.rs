@@ -2,7 +2,7 @@
 
 use super::*;
 #[cfg(test)]
-use vault_core::native_vault::VaultMaterial;
+use vault_store::native_vault::VaultMaterial;
 
 const EXPORT_INTENT_BYTES: usize = 32;
 const ACCOUNT_EXPORT_KIND: u32 = 1;
@@ -311,10 +311,10 @@ pub(crate) fn export_for_test(kind: u32) -> VaultNativeFinishResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_core::{native_vault::VaultDraft, passphrase::NativePassphrase};
+    use vault_store::{native_vault::VaultDraft, passphrase::NativePassphrase};
 
     fn material(last_word: u16) -> VaultMaterial {
-        let mut words = Zeroizing::new(vec![0; vault_core::native_vault::WORD_COUNT]);
+        let mut words = Zeroizing::new(vec![0; vault_store::native_vault::WORD_COUNT]);
         words[23] = last_word;
         let draft = VaultDraft::restore_for_network(words.as_slice(), selected_network()).unwrap();
 
@@ -333,12 +333,12 @@ mod tests {
 
     fn select_wallet_start_with_material(
         material: VaultMaterial,
-        origin: vault_core::multi_wallet::SetupOrigin,
+        origin: vault_store::multi_wallet::SetupOrigin,
         month: Option<&str>,
-        start: vault_core::multi_wallet::WalletStart,
+        start: vault_store::multi_wallet::WalletStart,
     ) {
         use crate::viewing_api::wallet_selection as selection;
-        use vault_core::multi_wallet::*;
+        use vault_store::multi_wallet::*;
         let root = RootRecord::generate().unwrap();
         let mut document = VaultDocument::empty(&root).unwrap();
         let clock = Clock {
@@ -371,16 +371,16 @@ mod tests {
     }
 
     fn select_wallet_start(
-        origin: vault_core::multi_wallet::SetupOrigin,
+        origin: vault_store::multi_wallet::SetupOrigin,
         month: Option<&str>,
-        start: vault_core::multi_wallet::WalletStart,
+        start: vault_store::multi_wallet::WalletStart,
     ) {
         select_wallet_start_with_material(material(102), origin, month, start);
     }
 
     #[test]
     fn selected_wallet_start_is_bound_to_the_actual_account_receipt() {
-        use vault_core::multi_wallet::{SetupOrigin::*, WalletStart};
+        use vault_store::multi_wallet::{SetupOrigin::*, WalletStart};
         let _guard = crate::global_c_abi_test_guard();
         for (origin, month, start, expected) in [
             (Created, Some("2026-11"), WalletStart::None, Some(3493200)),
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn wallet_start_never_leaks_to_testnet_hidden_or_a_retired_selection() {
         use crate::viewing_api::wallet_selection as selection;
-        use vault_core::multi_wallet::{SetupOrigin::*, WalletStart};
+        use vault_store::multi_wallet::{SetupOrigin::*, WalletStart};
         let _guard = crate::global_c_abi_test_guard();
         for (origin, month, start) in [
             (Created, Some("2026-11"), WalletStart::None),
@@ -476,7 +476,7 @@ mod tests {
             let session = selection::session().unwrap();
             assert_eq!(selection::wallet_start_preview(&session).unwrap(), None);
             // Product custody remains a Mainnet record after selecting Testnet.
-            let mut words = [0u16; vault_core::native_vault::WORD_COUNT];
+            let mut words = [0u16; vault_store::native_vault::WORD_COUNT];
             words[23] = 102;
             let payload = VaultDraft::restore_for_network(words.as_slice(), NetworkId::Mainnet)
                 .unwrap()
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn captured_wallet_start_does_not_survive_selection_retirement() {
-        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
         let _guard = crate::global_c_abi_test_guard();
         select_wallet_start(
             SetupOrigin::Restored,
@@ -522,7 +522,7 @@ mod tests {
 
     #[test]
     fn wallet_switch_without_lock_uses_only_the_new_wallet_start() {
-        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
         let _guard = crate::global_c_abi_test_guard();
         select_wallet_start(
             SetupOrigin::Restored,
@@ -549,7 +549,7 @@ mod tests {
 
     #[test]
     fn export_lease_blocks_hidden_open_and_restores_the_same_base_after_close() {
-        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
         let _guard = crate::global_c_abi_test_guard();
         select_wallet_start(
             SetupOrigin::Restored,
@@ -598,7 +598,7 @@ mod tests {
 
     #[test]
     fn wallet_start_height_is_omitted_for_an_injected_identity_mismatch() {
-        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
         let _guard = crate::global_c_abi_test_guard();
         select_wallet_start(
             SetupOrigin::Restored,
@@ -620,7 +620,7 @@ mod tests {
 
     #[test]
     fn selected_wallet_rejects_a_foreign_legacy_viewing_install() {
-        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
         let _guard = crate::global_c_abi_test_guard();
         select_wallet_start(
             SetupOrigin::Restored,
@@ -715,7 +715,7 @@ mod tests {
     #[test]
     fn receive_disclosure_uses_the_selected_viewing_context_and_plain_qr() {
         let _guard = crate::global_c_abi_test_guard();
-        use vault_core::multi_wallet::{SetupOrigin, WalletStart};
+        use vault_store::multi_wallet::{SetupOrigin, WalletStart};
         let network = selected_network();
         assert_ne!(
             export_for_test(RECEIVE_ADDRESS_EXPORT_KIND).status,

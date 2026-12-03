@@ -1,10 +1,7 @@
 use pczt::Pczt;
-use vault_core::{
-    SupportedConsensusBranch,
-    native_vault::VaultDraft,
-    spend::{SpendPolicy, SpendReview},
-};
+use vault_core::{SupportedConsensusBranch, spend::SpendPolicy, spend::SpendReview};
 use vault_protocol::{AccountExport, NetworkId, RequestId, SeedFingerprint, SigningRequest};
+use vault_store::native_vault::VaultDraft;
 use vault_test_host::{
     finalization::verify_and_finalize,
     fixture::{

@@ -64,7 +64,7 @@ impl ValidatedSigningMember {
         &self,
     ) -> Result<std::collections::BTreeSet<crate::spend::SaplingKeyScope>, MemberError> {
         match self {
-            Self::Payment(value) => value.sapling_scopes().map_err(MemberError::Spend),
+            Self::Payment(value) => value.sapling_key_scopes().map_err(MemberError::Spend),
             Self::VotingDelegation(_) => Ok(std::collections::BTreeSet::new()),
         }
     }
@@ -106,7 +106,6 @@ impl ValidatedSigningMember {
                 .map_err(MemberError::Voting),
         }
     }
-    #[cfg(feature = "native-vault")]
     pub(crate) fn purpose(&self) -> SigningPurpose {
         match self {
             Self::Payment(_) => SigningPurpose::Payment,
@@ -133,7 +132,6 @@ impl ValidatedSigningMember {
             Self::VotingDelegation(value) => value.required_signatures(),
         }
     }
-    #[cfg(feature = "native-vault")]
     pub(crate) fn canonical_review_bytes(&self) -> Result<Vec<u8>, MemberError> {
         match self {
             Self::Payment(value) => value.canonical_review_bytes().map_err(MemberError::Spend),
@@ -186,79 +184,11 @@ impl ValidatedSigningMember {
             }
         }
     }
-    #[cfg(all(test, feature = "native-vault"))]
+    #[cfg(test)]
     pub(crate) fn invalidate_review_hash_for_test(&mut self) {
         match self {
             Self::Payment(value) => value.invalidate_review_hash_for_test(),
             Self::VotingDelegation(value) => value.invalidate_review_hash_for_test(),
-        }
-    }
-    #[cfg(feature = "native-vault")]
-    pub(crate) fn revalidate(
-        self,
-        context: &SigningAccountContext,
-        signing: &crate::native_vault::FreshVaultSigningContext,
-    ) -> Result<RevalidatedSigningMember, MemberError> {
-        match self {
-            Self::Payment(value) => {
-                crate::spend::revalidate_bundle_member_with_context(*value, signing)
-                    .map(|value| RevalidatedSigningMember::Payment(Box::new(value)))
-                    .map_err(MemberError::Spend)
-            }
-            Self::VotingDelegation(value) => value
-                .revalidate(context, signing)
-                .map(|value| RevalidatedSigningMember::VotingDelegation(Box::new(value)))
-                .map_err(MemberError::Voting),
-        }
-    }
-}
-
-#[cfg(feature = "native-vault")]
-pub(crate) enum RevalidatedSigningMember {
-    Payment(Box<crate::spend::RevalidatedBundleMember>),
-    VotingDelegation(Box<ValidatedVotingDelegation>),
-}
-
-#[cfg(feature = "native-vault")]
-impl RevalidatedSigningMember {
-    pub(crate) fn collect_sapling_scopes(
-        &self,
-        scopes: &mut std::collections::BTreeSet<crate::spend::SaplingKeyScope>,
-    ) -> Result<(), MemberError> {
-        if let Self::Payment(value) = self {
-            value
-                .collect_sapling_scopes(scopes)
-                .map_err(MemberError::Spend)?;
-        }
-        Ok(())
-    }
-    pub(crate) fn sign(
-        self,
-        keys: &crate::native_vault::PreparedOperationSigningKeys,
-    ) -> Result<crate::spend::SignedSpend, MemberError> {
-        match self {
-            Self::Payment(value) => {
-                crate::spend::sign_revalidated_bundle_member_with_keys(*value, keys)
-                    .map_err(MemberError::Spend)
-            }
-            Self::VotingDelegation(value) => {
-                value.sign_revalidated(keys).map_err(MemberError::Voting)
-            }
-        }
-    }
-
-    pub(crate) fn collect_transparent_children(
-        &self,
-        children: &mut std::collections::BTreeSet<crate::transparent_inputs::TransparentChildId>,
-    ) {
-        if let Self::Payment(value) = self {
-            value.collect_transparent_children(children);
-        }
-    }
-    pub(crate) fn as_ref(&self) -> SigningMemberRef<'_> {
-        match self {
-            Self::Payment(value) => SigningMemberRef::Payment(value.validated()),
-            Self::VotingDelegation(value) => SigningMemberRef::VotingDelegation(value),
         }
     }
 }
@@ -267,15 +197,6 @@ impl RevalidatedSigningMember {
 pub(crate) enum SigningMemberRef<'a> {
     Payment(&'a ValidatedSpend),
     VotingDelegation(&'a ValidatedVotingDelegation),
-}
-#[cfg(feature = "native-vault")]
-impl SigningMemberRef<'_> {
-    pub(crate) fn required_signatures(&self) -> &[SignatureLocation] {
-        match self {
-            Self::Payment(value) => value.required_signatures(),
-            Self::VotingDelegation(value) => value.required_signatures(),
-        }
-    }
 }
 impl<'a> From<&'a ValidatedSigningMember> for SigningMemberRef<'a> {
     fn from(value: &'a ValidatedSigningMember) -> Self {

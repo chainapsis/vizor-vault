@@ -10,6 +10,13 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
 
+Finder sheetSurface() => find.descendant(
+  of: find.byType(VaultFloatingSheet),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is Material && widget.shape is RoundedSuperellipseBorder,
+  ),
+);
+
 void main() {
   testWidgets(
     'keyboard scroll-mode changes preserve a public draft and focus',
@@ -68,6 +75,22 @@ void main() {
         );
         expect(t.takeException(), isNull);
       }
+      for (final size in [const Size(568, 320), const Size(320, 568)]) {
+        t.view.physicalSize = size;
+        await t.pumpAndSettle();
+        final current = t.widget<EditableText>(find.byType(EditableText));
+        expect(current.controller, same(controller));
+        expect(current.controller.text, 'Unsaved public draft');
+        expect(current.focusNode, same(focus));
+        expect(focus.hasFocus, isTrue);
+        expect(
+          vaultControl(VaultSemanticIds.actionClose).hitTestable(),
+          findsOneWidget,
+        );
+        expect(t.getRect(sheetSurface()).left, 16);
+        expect(t.getRect(sheetSurface()).right, size.width - 16);
+        expect(t.takeException(), isNull);
+      }
     },
   );
 
@@ -97,7 +120,7 @@ void main() {
       );
       await t.tap(find.text('Open'));
       await t.pumpAndSettle();
-      final frame = t.getRect(find.byType(VaultFloatingSheet));
+      final frame = t.getRect(sheetSurface());
       final title = t.getRect(find.text('Sheet title'));
       final body = t.getRect(find.text('Sheet body'));
       final close = t.getRect(vaultControl(VaultSemanticIds.actionClose));
@@ -110,14 +133,14 @@ void main() {
       expect(circle.size, const Size.square(32));
       expect(close.size, const Size.square(48));
       if (direction == TextDirection.ltr) {
-        expect(title.left, 16);
-        expect(close.right, 382);
-        expect(circle.right, 374);
+        expect(title.left, frame.left + 16);
+        expect(close.right, frame.right - 8);
+        expect(circle.right, frame.right - 16);
         expect(title.right, lessThanOrEqualTo(close.left - 8));
       } else {
-        expect(title.right, 374);
-        expect(close.left, 8);
-        expect(circle.left, 16);
+        expect(title.right, frame.right - 16);
+        expect(close.left, frame.left + 8);
+        expect(circle.left, frame.left + 16);
         expect(title.left, greaterThanOrEqualTo(close.right + 8));
       }
       expect(t.takeException(), isNull);
@@ -198,113 +221,125 @@ void main() {
     }
   }
 
-  for (final view in [
-    (size: const Size(390, 844), scale: 1.0, keyboard: 0.0, top: 47.0),
-    (size: const Size(390, 844), scale: 1.0, keyboard: 260.0, top: 47.0),
-    (size: const Size(320, 740), scale: 2.0, keyboard: 0.0, top: 24.0),
-    (size: const Size(320, 740), scale: 2.0, keyboard: 260.0, top: 47.0),
-  ]) {
-    testWidgets('bottom sheet keeps fixed close above the keyboard $view', (
-      t,
-    ) async {
-      t.view.physicalSize = view.size;
-      t.view.devicePixelRatio = 1;
-      t.view.viewPadding = FakeViewPadding(top: view.top, bottom: 34);
-      t.view.padding = FakeViewPadding(
-        top: view.top,
-        bottom: view.keyboard == 0 ? 34 : 0,
-      );
-      t.view.viewInsets = FakeViewPadding(bottom: view.keyboard);
-      t.platformDispatcher.textScaleFactorTestValue = view.scale;
-      addTearDown(t.view.reset);
-      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
-      bool? result = true;
-      await t.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SafeArea(
-              child: Builder(
-                builder: (context) => TextButton(
-                  onPressed: () async {
-                    expect(MediaQuery.viewPaddingOf(context).top, 0);
-                    result = await showVaultDetailsSheet<bool>(
-                      context,
-                      title: 'Details',
-                      closeLabel: 'Keep signing',
-                      child: VaultSurface(
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < 30; i++) Text('Detail $i'),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                  child: const Text('Open'),
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final view in [
+      (size: const Size(390, 844), scale: 1.0, keyboard: 0.0, top: 47.0),
+      (size: const Size(390, 844), scale: 1.0, keyboard: 260.0, top: 47.0),
+      (size: const Size(320, 740), scale: 2.0, keyboard: 0.0, top: 24.0),
+      (size: const Size(320, 740), scale: 2.0, keyboard: 260.0, top: 47.0),
+    ]) {
+      testWidgets(
+        'floating sheet keeps fixed close above the keyboard $platform/$view',
+        (t) async {
+          t.view.physicalSize = view.size;
+          t.view.devicePixelRatio = 1;
+          t.view.viewPadding = FakeViewPadding(top: view.top, bottom: 34);
+          t.view.padding = FakeViewPadding(
+            top: view.top,
+            bottom: view.keyboard == 0 ? 34 : 0,
+          );
+          t.view.viewInsets = FakeViewPadding(bottom: view.keyboard);
+          t.platformDispatcher.textScaleFactorTestValue = view.scale;
+          addTearDown(t.view.reset);
+          addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+          bool? result = true;
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light)
+                  .copyWith(platform: platform),
+              home: Scaffold(
+                body: SafeArea(
+                  child: Builder(
+                    builder: (context) => TextButton(
+                      onPressed: () async {
+                        expect(MediaQuery.viewPaddingOf(context).top, 0);
+                        result = await showVaultDetailsSheet<bool>(
+                          context,
+                          title: 'Details',
+                          closeLabel: 'Keep signing',
+                          child: VaultSurface(
+                            child: Column(
+                              children: [
+                                for (var i = 0; i < 30; i++) Text('Detail $i'),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                      child: const Text('Open'),
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
+          );
+          await t.tap(find.text('Open'));
+          await t.pumpAndSettle();
+          final surface = find.byWidgetPredicate(
+            (w) =>
+                w is Material &&
+                w.shape is RoundedSuperellipseBorder &&
+                (w.shape! as RoundedSuperellipseBorder).borderRadius ==
+                    const BorderRadius.all(
+                      Radius.circular(VaultSheetTokens.radius),
+                    ),
+          );
+          final rect = t.getRect(surface);
+          expect(rect.left, 16);
+          expect(rect.right, view.size.width - 16);
+          final bottomGap = view.keyboard > 0
+              ? view.keyboard + 16
+              : platform == TargetPlatform.iOS
+              ? 16.0
+              : 34.0 + 16;
+          expect(rect.bottom, view.size.height - bottomGap);
+          expect(rect.top, view.top + 72);
+          expect(
+            t.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
+            isFalse,
+          );
+          expect(
+            find.descendant(
+              of: find.byType(VaultSurface),
+              matching: find.byType(Material),
+            ),
+            findsNothing,
+          );
+          final close = vaultControl(VaultSemanticIds.actionClose);
+          final closeRect = t.getRect(close);
+          expect(closeRect.top, rect.top + VaultSheetTokens.closeTop);
+          expect(closeRect.right, rect.right - VaultSheetTokens.closeEnd);
+          expect(closeRect.size, const Size.square(48));
+          final titleRect = t.getRect(find.text('Details'));
+          expect(titleRect.left, rect.left + 16);
+          expect(titleRect.right, lessThanOrEqualTo(closeRect.left - 8));
+          final topFade = find.byKey(const ValueKey('scroll-top-fade'));
+          final bottomFade = find.byKey(const ValueKey('scroll-bottom-fade'));
+          expect(t.getSize(topFade).height, 20);
+          expect(t.getSize(bottomFade).height, 28);
+          final bottomDecoration =
+              t.widget<DecoratedBox>(bottomFade).decoration as BoxDecoration;
+          final bottomGradient = bottomDecoration.gradient! as LinearGradient;
+          expect(
+            bottomGradient.colors.last,
+            Theme.of(t.element(bottomFade)).scaffoldBackgroundColor,
+          );
+          await t.drag(
+            find.byType(SingleChildScrollView),
+            const Offset(0, -500),
+          );
+          await t.pumpAndSettle();
+          expect(t.getRect(close), closeRect);
+          expect(t.getRect(find.text('Details')), titleRect);
+          await t.tap(close);
+          await t.pump();
+          expect(find.text('Detail 0'), findsNothing);
+          await t.pumpAndSettle();
+          expect(result, isNull); // Closing the prompt keeps the current flow.
+          expect(t.takeException(), isNull);
+        },
       );
-      await t.tap(find.text('Open'));
-      await t.pumpAndSettle();
-      final surface = find.byWidgetPredicate(
-        (w) =>
-            w is Material &&
-            w.shape is RoundedSuperellipseBorder &&
-            (w.shape! as RoundedSuperellipseBorder).borderRadius ==
-                const BorderRadius.vertical(
-                  top: Radius.circular(VaultSheetTokens.radius),
-                ),
-      );
-      final rect = t.getRect(surface);
-      expect(rect.left, 0);
-      expect(rect.right, view.size.width);
-      expect(rect.bottom, view.size.height - view.keyboard);
-      expect(rect.top, view.top + 72);
-      expect(
-        t.widget<BottomSheet>(find.byType(BottomSheet)).showDragHandle,
-        isFalse,
-      );
-      expect(
-        find.descendant(
-          of: find.byType(VaultSurface),
-          matching: find.byType(Material),
-        ),
-        findsNothing,
-      );
-      final close = vaultControl(VaultSemanticIds.actionClose);
-      final closeRect = t.getRect(close);
-      expect(closeRect.top, rect.top + VaultSheetTokens.closeTop);
-      expect(closeRect.right, rect.right - VaultSheetTokens.closeEnd);
-      expect(closeRect.size, const Size.square(48));
-      final titleRect = t.getRect(find.text('Details'));
-      expect(titleRect.left, 16);
-      expect(titleRect.right, lessThanOrEqualTo(closeRect.left - 8));
-      final topFade = find.byKey(const ValueKey('scroll-top-fade'));
-      final bottomFade = find.byKey(const ValueKey('scroll-bottom-fade'));
-      expect(t.getSize(topFade).height, 20);
-      expect(t.getSize(bottomFade).height, 28);
-      final bottomDecoration =
-          t.widget<DecoratedBox>(bottomFade).decoration as BoxDecoration;
-      final bottomGradient = bottomDecoration.gradient! as LinearGradient;
-      expect(
-        bottomGradient.colors.last,
-        Theme.of(t.element(bottomFade)).scaffoldBackgroundColor,
-      );
-      await t.drag(find.byType(SingleChildScrollView), const Offset(0, -500));
-      await t.pumpAndSettle();
-      expect(t.getRect(close), closeRect);
-      expect(t.getRect(find.text('Details')), titleRect);
-      await t.tap(close);
-      await t.pump();
-      expect(find.text('Detail 0'), findsNothing);
-      await t.pumpAndSettle();
-      expect(result, isNull); // Closing the prompt keeps the current flow.
-      expect(t.takeException(), isNull);
-    });
+    }
   }
 
   for (final brightness in Brightness.values) {
@@ -345,10 +380,12 @@ void main() {
           await t.tap(find.text('Open'));
           await t.pumpAndSettle();
           final floating = t.getRect(find.byType(VaultFloatingSheet));
+          final card = t.getRect(sheetSurface());
           final content = t.getRect(find.byKey(const ValueKey('short-detail')));
           expect(floating.height, lessThan(view.size.height - 47 - 72));
-          expect(content.left, 16);
-          expect(content.right, lessThanOrEqualTo(view.size.width - 16));
+          expect(content.left, card.left + 16);
+          expect(content.right, lessThanOrEqualTo(card.right - 16));
+          expect(content.bottom, card.bottom - VaultSheetTokens.bottom);
           final scroll = t.state<ScrollableState>(find.byType(Scrollable));
           expect(scroll.position.maxScrollExtent, 0);
           expect(t.takeException(), isNull);

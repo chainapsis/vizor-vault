@@ -24,20 +24,12 @@ pub mod spend;
 pub mod transparent_inputs;
 pub mod verified_facts;
 
-#[cfg(feature = "native-vault")]
-pub mod multi_wallet;
-#[cfg(feature = "native-vault")]
-pub mod wallet_start;
-
 mod verified_graph;
 
+pub mod round_validation;
 mod signing_member;
-#[cfg(feature = "test-authorization")]
-pub mod signing_round_capacity_fixture;
 pub mod signing_round_verification;
 
-#[cfg(any(test, feature = "native-vault"))]
-use orchard::keys::SpendingKey;
 use orchard::{
     keys::{FullViewingKey, Scope},
     pczt::VerifyError,
@@ -47,8 +39,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
 use zcash_address::unified::{Address as RawUnifiedAddress, Encoding, Fvk, Receiver, Ufvk};
-#[cfg(any(test, feature = "test-authorization"))]
-use zcash_keys::keys::UnifiedSpendingKey;
 use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
 use zcash_protocol::{
@@ -56,8 +46,6 @@ use zcash_protocol::{
     memo::{Memo, MemoBytes},
 };
 use zeroize::Zeroizing;
-#[cfg(any(test, feature = "native-vault", feature = "test-authorization"))]
-use zip32::AccountId;
 
 pub use vault_protocol::{
     AccountCommitment, ActionSignature, NetworkId, PoolId, RequestDigest, RequestId, ReviewHash,
@@ -131,15 +119,6 @@ impl From<NetworkId> for ReviewNetwork {
         }
     }
 }
-
-#[cfg(feature = "native-vault")]
-pub mod native_operation;
-
-#[cfg(feature = "native-vault")]
-pub mod passphrase;
-
-#[cfg(feature = "native-vault")]
-pub mod native_vault;
 
 #[derive(Clone)]
 pub struct AccountContext {
@@ -249,16 +228,15 @@ impl AccountContext {
         Ok(context)
     }
 
-    pub(crate) fn sapling_dfvk(&self) -> &sapling::zip32::DiversifiableFullViewingKey {
+    pub fn sapling_dfvk(&self) -> &sapling::zip32::DiversifiableFullViewingKey {
         &self.sapling_dfvk
     }
 
-    pub(crate) fn transparent_account_pubkey(&self) -> [u8; 65] {
+    pub fn transparent_account_pubkey(&self) -> [u8; 65] {
         self.transparent_account_pubkey
     }
 
-    #[cfg(feature = "native-vault")]
-    pub(crate) fn orchard_fvk_bytes(&self) -> [u8; 96] {
+    pub fn orchard_fvk_bytes(&self) -> [u8; 96] {
         self.orchard_fvk.to_bytes()
     }
 
@@ -269,87 +247,6 @@ impl AccountContext {
             .address_at(zip32::DiversifierIndex::from(index), Scope::External);
         orchard_only_address(self.network, &receiver)
     }
-
-    #[cfg(any(test, feature = "test-authorization"))]
-    pub fn from_synthetic_seed(network: NetworkId, seed: &[u8]) -> Result<Self, Error> {
-        validate_seed(seed)?;
-        let usk = UnifiedSpendingKey::from_seed(&network_params(network), seed, AccountId::ZERO)
-            .map_err(|e| Error::KeyDerivation(format!("{e:?}")))?;
-        let full = usk.to_unified_full_viewing_key();
-        let orchard = full.orchard().ok_or(Error::InvalidAccountContext(
-            "derived UFVK has no Orchard key".to_owned(),
-        ))?;
-        let transparent: [u8; 65] = full
-            .transparent()
-            .ok_or(Error::InvalidAccountContext(
-                "derived UFVK has no transparent key".to_owned(),
-            ))?
-            .serialize()
-            .try_into()
-            .map_err(|_| Error::InvalidAccountContext("invalid transparent key".to_owned()))?;
-        let canonical = Ufvk::try_from_items(vec![
-            Fvk::Orchard(orchard.to_bytes()),
-            Fvk::Sapling(
-                full.sapling()
-                    .ok_or(Error::InvalidAccountContext(
-                        "derived UFVK has no Sapling key".to_owned(),
-                    ))?
-                    .to_bytes(),
-            ),
-            Fvk::P2pkh(transparent),
-        ])
-        .map_err(|error| Error::InvalidAccountContext(error.to_string()))?
-        .encode(&network_params(network).network_type());
-        let commitment =
-            vault_protocol::compute_account_commitment(network, ACCOUNT_INDEX, &canonical)
-                .map_err(|e| Error::Protocol(format!("{e}")))?;
-        let context = Self::from_ufvk(network, &canonical, commitment)?;
-        #[cfg(test)]
-        let context = Self {
-            fixture_seed_fingerprint: Some(
-                zip32::fingerprint::SeedFingerprint::from_seed(seed)
-                    .ok_or(Error::InvalidSeedLength)?
-                    .to_bytes(),
-            ),
-            ..context
-        };
-        Ok(context)
-    }
-}
-
-#[cfg(test)]
-fn derive_matching_spending_key(
-    account: &AccountContext,
-    seed: &[u8],
-) -> Result<SpendingKey, Error> {
-    let sk = derive_spending_key(account.network, seed)?;
-    if FullViewingKey::from(&sk) != account.orchard_fvk {
-        return Err(Error::SeedDoesNotMatchAccount);
-    }
-    verify_matching_transparent_account_key(account, seed)?;
-    Ok(sk)
-}
-
-#[cfg(test)]
-fn verify_matching_transparent_account_key(
-    account: &AccountContext,
-    seed: &[u8],
-) -> Result<(), Error> {
-    let expected = account.transparent_account_pubkey;
-    let actual: [u8; 65] = transparent::keys::AccountPrivKey::from_seed(
-        &network_params(account.network),
-        seed,
-        AccountId::ZERO,
-    )
-    .map_err(|_| Error::SeedDoesNotMatchAccount)?
-    .to_account_pubkey()
-    .serialize()
-    .try_into()
-    .map_err(|_| Error::SeedDoesNotMatchAccount)?;
-    if actual != expected {
-        return Err(Error::SeedDoesNotMatchAccount);
-    }
-    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -438,102 +335,6 @@ fn orchard_only_address(network: NetworkId, recipient: &orchard::Address) -> Str
         .encode(&network_params(network).network_type())
 }
 
-#[cfg(feature = "native-vault")]
-fn derive_sapling_dfvk(
-    network: NetworkId,
-    seed: &[u8],
-) -> Result<sapling::zip32::DiversifiableFullViewingKey, Error> {
-    validate_seed(seed)?;
-    let key = sapling_key_slot::SaplingKeySlot::new(zcash_keys::keys::sapling::spending_key(
-        seed,
-        coin_type(network),
-        AccountId::ZERO,
-    ));
-    Ok(key.as_ref().to_diversifiable_full_viewing_key())
-}
-
-#[cfg(any(test, feature = "native-vault"))]
-fn derive_spending_key(network: NetworkId, seed: &[u8]) -> Result<SpendingKey, Error> {
-    SpendingKey::from_zip32_seed(seed, coin_type(network), AccountId::ZERO)
-        .map_err(|e| Error::KeyDerivation(format!("{e:?}")))
-}
-
-/// Produces the canonical Orchard-only account-0 address for test fixtures.
-#[cfg(test)]
-mod receive_issuance_tests {
-    use super::*;
-    use orchard::{
-        keys::PreparedIncomingViewingKey,
-        note::{ExtractedNoteCommitment, NoteVersion, Nullifier, RandomSeed, Rho},
-        note_encryption::{CompactAction, OrchardDomain, OrchardNoteEncryption},
-        value::NoteValue,
-    };
-    use zcash_note_encryption::{Domain, try_compact_note_decryption};
-
-    #[test]
-    fn restored_viewing_key_discovers_notes_at_both_previously_issued_receivers() {
-        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            let original = AccountContext::from_synthetic_seed(network, &[11; 64]).unwrap();
-            let restored = AccountContext::from_synthetic_seed(network, &[11; 64]).unwrap();
-            let foreign = AccountContext::from_synthetic_seed(network, &[12; 64]).unwrap();
-            let ivk =
-                PreparedIncomingViewingKey::new(&restored.orchard_fvk.to_ivk(Scope::External));
-            let foreign_ivk =
-                PreparedIncomingViewingKey::new(&foreign.orchard_fvk.to_ivk(Scope::External));
-            let indices = [[0x37; 11], [0xa2; 11]];
-            let addresses = indices.map(|index| original.orchard_receive_address(index));
-            assert_ne!(addresses[0], addresses[1]);
-            for (address, index) in addresses.iter().zip(indices) {
-                let result = address_check::verify_address(&restored, address, |_| true).unwrap();
-                assert_eq!(
-                    result.verdict(),
-                    address_check::AddressVerdict::OwnedReceive
-                );
-                let recipient = original
-                    .orchard_fvk
-                    .address_at(zip32::DiversifierIndex::from(index), Scope::External);
-                assert_eq!(orchard_only_address(network, &recipient), *address);
-                let nullifier = Nullifier::from_bytes(&[1; 32]).unwrap();
-                let rho = Rho::from_bytes(&nullifier.to_bytes()).unwrap();
-                let rseed = (1u8..25)
-                    .find_map(|byte| Option::from(RandomSeed::from_bytes([byte; 32], &rho)))
-                    .unwrap();
-                let note = orchard::Note::from_parts(
-                    recipient,
-                    NoteValue::from_raw(42),
-                    rho,
-                    rseed,
-                    NoteVersion::V2,
-                )
-                .unwrap();
-                let encryption = OrchardNoteEncryption::new(None, note, [0u8; 512]);
-                let action = CompactAction::from_parts(
-                    nullifier,
-                    ExtractedNoteCommitment::from(note.commitment()),
-                    OrchardDomain::epk_bytes(encryption.epk()),
-                    encryption.encrypt_note_plaintext()[..52]
-                        .try_into()
-                        .unwrap(),
-                );
-                let domain = OrchardDomain::for_compact_action(&action);
-                assert_eq!(
-                    try_compact_note_decryption(&domain, &ivk, &action),
-                    Some((note, recipient)),
-                );
-                assert!(try_compact_note_decryption(&domain, &foreign_ivk, &action).is_none());
-            }
-        }
-    }
-}
-
-#[cfg(any(test, feature = "native-vault", feature = "test-authorization"))]
-fn validate_seed(seed: &[u8]) -> Result<(), Error> {
-    if !(32..=252).contains(&seed.len()) {
-        return Err(Error::InvalidSeedLength);
-    }
-    Ok(())
-}
-
 fn transaction_effect_hash(pczt: Pczt) -> Result<[u8; 32], Error> {
     let effects = pczt
         .into_effects()
@@ -610,3 +411,10 @@ mod tests {
         assert_ne!(first.request_digest, second.request_digest);
     }
 }
+
+#[cfg(test)]
+extern crate self as vault_core;
+
+#[cfg(test)]
+#[path = "../../test-support/public_test_contexts.rs"]
+mod public_test_contexts;

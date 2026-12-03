@@ -1,7 +1,7 @@
 //! Public viewing-only address vectors through the current address verifier.
 use orchard::keys::{FullViewingKey, Scope, SpendingKey};
 use vault_core::{
-    AccountContext, NetworkId,
+    NetworkId,
     address_check::{AddressCheckError, AddressVerdict, verify_address},
 };
 use zcash_keys::address::UnifiedAddress;
@@ -40,7 +40,8 @@ fn address(
 #[test]
 fn public_external_and_internal_addresses_keep_their_exact_derivation_and_verdict() {
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-        let context = AccountContext::from_synthetic_seed(network, &PUBLIC_SEED).unwrap();
+        let context =
+            vault_store::synthetic_account::account_context(network, &PUBLIC_SEED).unwrap();
         for index in [0u32, 7, 42, u32::MAX] {
             let external = address(
                 network,
@@ -76,7 +77,8 @@ fn public_external_and_internal_addresses_keep_their_exact_derivation_and_verdic
 }
 #[test]
 fn public_address_checks_keep_account_network_and_input_bounds() {
-    let context = AccountContext::from_synthetic_seed(NetworkId::Testnet, &PUBLIC_SEED).unwrap();
+    let context =
+        vault_store::synthetic_account::account_context(NetworkId::Testnet, &PUBLIC_SEED).unwrap();
     for other in [
         address(
             NetworkId::Testnet,

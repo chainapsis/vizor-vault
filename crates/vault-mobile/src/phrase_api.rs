@@ -1,7 +1,7 @@
 //! Native-only, one-use recovery viewing after protected vault retrieval.
 
 use super::*;
-use vault_core::native_vault::{PAYLOAD_BYTES, VerifiedVaultCustody, WORD_COUNT};
+use vault_store::native_vault::{PAYLOAD_BYTES, VerifiedVaultCustody, WORD_COUNT};
 
 const WORD_BYTES: usize = WORD_COUNT * 2;
 
@@ -221,7 +221,7 @@ pub(super) fn deliver_phrase_packet<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vault_core::native_vault::VaultDraft;
+    use vault_store::native_vault::VaultDraft;
 
     fn payload() -> Zeroizing<[u8; PAYLOAD_BYTES]> {
         let mut words = Zeroizing::new([0u16; WORD_COUNT]);

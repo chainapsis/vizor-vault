@@ -10,10 +10,10 @@ use vault_protocol::{
 
 macro_rules! fixture {
     ($name:literal, $($index:literal),+) => { Fixture {
-        manifest: include_str!(concat!("../../../../fixtures/governance-bip39-v1/", $name, "/manifest.json")),
-        pairing: include_bytes!(concat!("../../../../fixtures/governance-bip39-v1/", $name, "/account-export.cbor")),
-        pczts: &[$(include_bytes!(concat!("../../../../fixtures/governance-bip39-v1/", $name, "/bundle-", $index, ".pczt"))),+],
-        signatures: &[$(include_bytes!(concat!("../../../../fixtures/governance-bip39-v1/", $name, "/bundle-", $index, "-reference-signature.bin"))),+],
+        manifest: include_str!(concat!("../../../fixtures/governance-bip39-v1/", $name, "/manifest.json")),
+        pairing: include_bytes!(concat!("../../../fixtures/governance-bip39-v1/", $name, "/account-export.cbor")),
+        pczts: &[$(include_bytes!(concat!("../../../fixtures/governance-bip39-v1/", $name, "/bundle-", $index, ".pczt"))),+],
+        signatures: &[$(include_bytes!(concat!("../../../fixtures/governance-bip39-v1/", $name, "/bundle-", $index, "-reference-signature.bin"))),+],
     } };
 }
 

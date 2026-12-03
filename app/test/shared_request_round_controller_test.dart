@@ -282,10 +282,8 @@ void main() {
     await _pumpWidgetFrames(tester);
 
     expect(controller.hasTimedResponseDeadline, isTrue);
-    // Timed responses retain their original native presentation and wording.
-    final instruction = find.text(
-      'Screen stays awake. Scan this with Vizor to send.',
-    );
+    // The shared response layout keeps its geometry across density changes.
+    final instruction = find.text(ScreenCopy.responseInstruction);
     final plate = find.byKey(const ValueKey('qr-plate-square'));
     final fallback = find.text(ScreenCopy.scanNotWorking);
     expect(find.text('Part 1 of 1').hitTestable(), findsNothing);

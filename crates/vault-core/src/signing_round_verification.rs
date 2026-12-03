@@ -28,8 +28,9 @@ impl Drop for BoundMemberResponse {
 pub use crate::signing_member::{SigningMemberReview, SigningPurpose};
 use crate::{
     governance::prefix::{ComputedVotingPrefix, compute_voting_prefix},
+    round_validation::ValidatedMember,
     signing_account::SigningAccountContext,
-    signing_member::{MemberError, SigningMemberRef, ValidatedSigningMember},
+    signing_member::{MemberError, SigningMemberRef},
     spend::{OutputRole, ReviewPool, SpendError, SpendPolicy, transparent_change_index_unusual},
     transparent_inputs::TransparentOutputClassification,
     verified_graph::prefix::{ComputedNativePrefix, PrefixError, compute_prefix_round},
@@ -54,6 +55,10 @@ pub struct SigningRoundLimits {
 }
 
 impl SigningRoundLimits {
+    pub fn max_review_bytes(&self) -> usize {
+        self.max_review_bytes
+    }
+
     pub fn new(
         max_members: usize,
         max_facts: usize,
@@ -297,7 +302,6 @@ impl ComputedPurposePrefix {
             Self::VotingDelegation(value) => value.digest(),
         }
     }
-    #[cfg(feature = "native-vault")]
     pub(crate) fn canonical_cbor(&self) -> &[u8] {
         match self {
             Self::Payment(value) => value.canonical_cbor(),
@@ -332,11 +336,10 @@ impl CustodyFreeVerifiedPrefix {
 
 pub(crate) struct PreparedRoundState {
     pub(crate) request: SigningRoundRequest,
-    pub(crate) members: Vec<ValidatedSigningMember>,
+    pub(crate) members: Vec<ValidatedMember>,
     pub(crate) candidate: ComputedPurposePrefix,
     pub(crate) prior: Option<Arc<RoundPrefixState>>,
     pub(crate) review: SigningRoundReview,
-    #[cfg(feature = "native-vault")]
     pub(crate) limits: SigningRoundLimits,
 }
 
@@ -496,7 +499,7 @@ pub(crate) fn prepare_round(
         .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
     for child in request.children() {
         members.push(
-            ValidatedSigningMember::validate(context, policy, child.request())
+            ValidatedMember::validate(context, policy, child.request())
                 .map_err(map_member_prepare_error)?,
         );
     }
@@ -536,7 +539,6 @@ pub(crate) fn prepare_round(
         candidate,
         prior,
         review,
-        #[cfg(feature = "native-vault")]
         limits,
     })
 }
@@ -606,9 +608,7 @@ impl PreparedRoundState {
         // or nsk, and grants no signing/key authority.
         let keys = scopes
             .into_iter()
-            .map(|scope| {
-                vault_protocol::ScopedSaplingProofKey::from_bytes(scope.wire_scope(), &[0; 64])
-            })
+            .map(|scope| vault_protocol::ScopedSaplingProofKey::from_bytes(scope, &[0; 64]))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| SigningRoundProjectionError::Protocol)?;
         let response = SigningRoundResponse::new_with_sapling_proof_keys(
@@ -657,7 +657,6 @@ impl PreparedRoundState {
         }
         if scopes
             .into_iter()
-            .map(|scope| scope.wire_scope())
             .ne(response.sapling_proof_keys().iter().map(|key| key.scope()))
         {
             return Err(SigningRoundVerificationError::Binding);
@@ -713,7 +712,7 @@ impl PreparedRoundState {
 }
 
 pub(crate) fn member_resource_bytes(
-    members: &[ValidatedSigningMember],
+    members: &[ValidatedMember],
 ) -> Result<usize, SigningRoundPrepareError> {
     members
         .iter()
@@ -837,7 +836,7 @@ pub(crate) fn enforce_future_parent_ownership(
     round: &LogicalManifestRound,
     facts: &RetainedGraphFacts,
 ) -> Result<(), SigningRoundPrepareError> {
-    #[cfg(all(test, feature = "native-vault"))]
+    #[cfg(test)]
     if SKIP_NEXT_PREPARE_FUTURE_PARENT_GUARD.with(|skip| skip.replace(false)) {
         return Ok(());
     }
@@ -947,12 +946,12 @@ pub(crate) fn compute_candidate_review(
     }
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 thread_local! {
     static SKIP_NEXT_PREPARE_FUTURE_PARENT_GUARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-#[cfg(all(test, feature = "native-vault"))]
+#[cfg(test)]
 pub(crate) fn skip_next_prepare_future_parent_guard_for_test() {
     SKIP_NEXT_PREPARE_FUTURE_PARENT_GUARD.with(|skip| skip.set(true));
 }
@@ -1277,5 +1276,142 @@ mod budget_tests {
         let output = internal_change(1_001);
         assert!(terminal_transparent_change_index_unusual(&output, false));
         assert!(!terminal_transparent_change_index_unusual(&output, true));
+    }
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+    use vault_protocol::{NetworkId, RequestId, logical_manifest::LogicalManifestRound};
+    #[test]
+    fn future_round_parents_require_current_verified_ownership() {
+        use crate::spend::OutputRole;
+        use crate::{
+            transparent_inputs::ReviewedTransparentOutput,
+            transparent_inputs::TransparentOutputClassification,
+        };
+        use crate::{
+            verified_graph::RetainedGraphFacts, verified_graph::RetainedShieldedOutput,
+            verified_graph::RetainedTransparentOutput,
+        };
+        use vault_protocol::{
+            AccountCommitment, PoolId, RequestDigest,
+            logical_manifest::{LogicalManifestChild, LogicalManifestEdge, LogicalOperationId},
+        };
+        let account = AccountCommitment([3; 32]);
+        let children = vec![
+            LogicalManifestChild::new(0, RequestId::new([1; 32]), RequestDigest::new([2; 32])),
+            LogicalManifestChild::new(1, RequestId::new([4; 32]), RequestDigest::new([5; 32])),
+        ];
+        let make_manifest = |pool| {
+            LogicalSigningManifest::new(
+                LogicalOperationId::new([9; 32]),
+                NetworkId::Testnet,
+                account,
+                children.clone(),
+                vec![
+                    LogicalManifestRound::new(0, 0, 1),
+                    LogicalManifestRound::new(1, 1, 2),
+                ],
+                vec![LogicalManifestEdge::new(0, pool, 0, 1, pool, 0)],
+            )
+            .unwrap()
+        };
+        let mut facts = RetainedGraphFacts {
+            operation_id: LogicalOperationId::new([9; 32]),
+            manifest_digest: make_manifest(PoolId::Transparent).digest(),
+            network: NetworkId::Testnet,
+            account_commitment: account,
+            next_ordinal: 1,
+            shielded_inputs: vec![],
+            shielded_outputs: vec![],
+            transparent_inputs: vec![],
+            transparent_outputs: vec![RetainedTransparentOutput {
+                ordinal: 0,
+                parent_effect_hash: [7; 32],
+                fact: ReviewedTransparentOutput {
+                    action_index: 0,
+                    value_zat: 50,
+                    script_pubkey: vec![0x51],
+                    classification: TransparentOutputClassification::External,
+                },
+            }],
+            consumed_outputs: vec![],
+        };
+        let transparent = make_manifest(PoolId::Transparent);
+        assert_eq!(
+            reject_unproven_future_transparent_parents(
+                &transparent,
+                &transparent.rounds()[0],
+                &facts
+            ),
+            Err(SigningRoundPrepareError::FutureTransparentDependencyUnproven)
+        );
+        facts.transparent_outputs[0].fact.classification =
+            TransparentOutputClassification::OwnedExternal {
+                pubkey: [2; 33],
+                child_index: 0,
+            };
+        assert!(
+            reject_unproven_future_transparent_parents(
+                &transparent,
+                &transparent.rounds()[0],
+                &facts
+            )
+            .is_ok()
+        );
+
+        let orchard = make_manifest(PoolId::Orchard);
+        facts.transparent_outputs.clear();
+        facts.shielded_outputs.push(RetainedShieldedOutput {
+            ordinal: 0,
+            pool: PoolId::Orchard,
+            action_index: 0,
+            value_zat: 50,
+            receiver: Some([8; 43]),
+            role: Some(OutputRole::ExternalPayment),
+            note_commitment: [6; 32],
+        });
+        assert_eq!(
+            reject_unproven_future_transparent_parents(&orchard, &orchard.rounds()[0], &facts),
+            Err(SigningRoundPrepareError::Graph)
+        );
+        facts.shielded_outputs[0].role = Some(OutputRole::OwnedExternalPayment);
+        assert!(
+            reject_unproven_future_transparent_parents(&orchard, &orchard.rounds()[0], &facts)
+                .is_ok()
+        );
+    }
+}
+
+#[cfg(test)]
+mod mapping_tests {
+    use super::*;
+    #[test]
+    fn signing_round_preserves_resource_classification() {
+        for error in [
+            SpendError::ResourceBytes("bounded test".into()),
+            SpendError::ResourceCollections,
+            SpendError::ResourceActions,
+            SpendError::ResourceSignatures,
+            SpendError::ResourceReviewItems,
+            SpendError::ResourceReviewBytes,
+            SpendError::ResourceAddress,
+        ] {
+            assert_eq!(
+                map_member_prepare_error(MemberError::Spend(error)),
+                SigningRoundPrepareError::ResourceLimit
+            );
+        }
+        for error in [
+            PrefixError::EncodingBound,
+            PrefixError::GrowthOverflow,
+            PrefixError::Graph(GraphCheckError::GrowthOverflow),
+        ] {
+            assert_eq!(
+                map_prefix_prepare_error(error),
+                SigningRoundPrepareError::ResourceLimit
+            );
+        }
     }
 }

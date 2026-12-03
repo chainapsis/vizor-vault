@@ -1,7 +1,7 @@
 //! Native-only volatile recovery drafts and authenticated vault payload access.
 
 use super::*;
-use vault_core::native_vault::{
+use vault_store::native_vault::{
     BackupQuizSnapshot, PAYLOAD_BYTES, VaultDraft, VaultError, VaultMaterial, WORD_COUNT,
     english_word,
 };
@@ -621,7 +621,7 @@ pub(super) fn material_for_network(
     payload: &[u8],
     network: NetworkId,
 ) -> Result<VaultMaterial, VaultNativeStatus> {
-    vault_core::native_vault::VerifiedVaultCustody::from_protected_payload(payload)
+    vault_store::native_vault::VerifiedVaultCustody::from_protected_payload(payload)
         .map(|custody| custody.derive_network_material(network))
         .map_err(|_| VaultNativeStatus::InvalidInput)
 }
@@ -673,7 +673,7 @@ pub unsafe extern "C" fn vault_custody_validate(input: *const u8, len: usize) ->
         }
         // SAFETY: The exact length was checked above, and the caller contract
         // keeps this region valid and unchanged without concurrent mutation.
-        match vault_core::native_vault::VerifiedVaultCustody::from_protected_payload(unsafe {
+        match vault_store::native_vault::VerifiedVaultCustody::from_protected_payload(unsafe {
             std::slice::from_raw_parts(input, len)
         }) {
             Ok(_) => VaultNativeStatus::Ok,
@@ -788,7 +788,7 @@ mod tests {
         }
         assert_eq!(
             state[1],
-            vault_core::native_vault::BackupQuizOutcome::Complete as u8
+            vault_store::native_vault::BackupQuizOutcome::Complete as u8
         );
     }
 

@@ -9,10 +9,6 @@ use pczt::Pczt;
 use secp256k1::{Message as SecpMessage, PublicKey, SecretKey};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-#[cfg(feature = "test-authorization")]
-use vault_core::signing_round_capacity_fixture::{
-    SigningRoundCapacityShape, signing_round_capacity_fixture,
-};
 use vault_core::{
     NetworkId,
     signing_account::SigningAccountContext,
@@ -34,6 +30,10 @@ use vault_protocol::{
         AcceptedPrefixDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
         SigningRoundResponseItem,
     },
+};
+#[cfg(feature = "test-authorization")]
+use vault_store::signing_round_capacity_fixture::{
+    SigningRoundCapacityShape, signing_round_capacity_fixture,
 };
 
 const CASES: [&str; 8] = [

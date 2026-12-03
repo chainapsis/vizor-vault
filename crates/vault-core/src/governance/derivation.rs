@@ -249,14 +249,13 @@ fn note_rcm_v3(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orchard::keys::SpendingKey;
     use pasta_curves::group::Group;
 
     #[test]
     fn governance_padding_rejects_invalid_slots_and_identity_without_panicking() {
-        // Public synthetic test key; never stored or used for signing.
-        let sk = Option::<SpendingKey>::from(SpendingKey::from_bytes([0x42; 32])).unwrap();
-        let fvk = FullViewingKey::from(&sk);
+        let account =
+            crate::public_test_contexts::account(vault_protocol::NetworkId::Testnet, "payment");
+        let fvk = FullViewingKey::from_bytes(&account.orchard_fvk_bytes()).unwrap();
         for slot in [0, NOTE_SLOTS, usize::MAX] {
             assert_eq!(
                 padding(&fvk, slot, [0; 32], [0; 32]),

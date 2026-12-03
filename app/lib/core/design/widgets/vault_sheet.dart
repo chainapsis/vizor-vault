@@ -166,6 +166,15 @@ class VaultFloatingSheet extends StatelessWidget {
     );
   }
 
+  static double bottomGapFor(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    if (keyboard > 0) return keyboard + VaultSheetTokens.margin;
+    return VaultSheetTokens.margin +
+        (Theme.of(context).platform == TargetPlatform.iOS
+            ? 0
+            : MediaQuery.viewPaddingOf(context).bottom);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -173,14 +182,16 @@ class VaultFloatingSheet extends StatelessWidget {
       constraints: BoxConstraints(maxHeight: maxHeight),
       child: Padding(
         padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
+          left: VaultSheetTokens.margin,
+          right: VaultSheetTokens.margin,
+          bottom: bottomGapFor(context),
         ),
         child: Material(
           key: surfaceKey,
           color: theme.scaffoldBackgroundColor,
           shape: const RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.vertical(
-              top: Radius.circular(VaultSheetTokens.radius),
+            borderRadius: BorderRadius.all(
+              Radius.circular(VaultSheetTokens.radius),
             ),
           ),
           clipBehavior: Clip.antiAlias,
@@ -191,12 +202,9 @@ class VaultFloatingSheet extends StatelessWidget {
                 child: _SheetExitRetirement(
                   child: Stack(
                     children: [
-                      Padding(
-                        // The sheet reaches the bottom edge, so its content
-                        // keeps clear of the home indicator itself.
-                        padding: EdgeInsets.only(
-                          bottom: MediaQuery.paddingOf(context).bottom,
-                        ),
+                      MediaQuery.removePadding(
+                        context: context,
+                        removeBottom: true,
                         child: child,
                       ),
                       Positioned(

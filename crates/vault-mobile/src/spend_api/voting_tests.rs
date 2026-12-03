@@ -11,9 +11,9 @@ use vault_protocol::{
     },
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
-#[path = "../../../vault-core/tests/support/governance_fixture.rs"]
+#[path = "../../../test-support/governance/governance_fixture.rs"]
 mod fixtures;
-#[path = "../../../vault-core/tests/support/governance.rs"]
+#[path = "../../../test-support/governance/governance.rs"]
 mod support;
 
 fn prepared(f: &fixtures::Fixture) -> rounds::PreparedCustodyFreeRound {

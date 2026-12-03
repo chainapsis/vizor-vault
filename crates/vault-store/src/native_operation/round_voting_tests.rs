@@ -1,19 +1,21 @@
 use super::*;
 use crate::{
-    RequestId, SigningRequest,
-    governance::{GovernanceContext, PaddingOpening, RealNoteOpening, context_key},
-    native_vault::{VaultDraft, VaultMaterial, process_viewing_identity_from_raw_seed_for_test},
-    signing_account::SigningAccountContext,
-    signing_round_verification::{self as rounds, SigningPurpose},
-    spend::{bundle_sign_observer, reset_bundle_sign_observer},
+    native_vault::VaultDraft, native_vault::VaultMaterial,
+    native_vault::process_viewing_identity_from_raw_seed_for_test, spend::bundle_sign_observer,
+    spend::reset_bundle_sign_observer,
+};
+use vault_core::{
+    RequestId, SigningRequest, governance::GovernanceContext, governance::PaddingOpening,
+    governance::RealNoteOpening, governance::context_key, signing_account::SigningAccountContext,
+    signing_round_verification as rounds, signing_round_verification::SigningPurpose,
 };
 use vault_protocol::logical_manifest::{
     LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
 };
 use vault_protocol::signing_round::SigningRoundRequestChild;
-#[path = "../../tests/support/governance_fixture.rs"]
+#[path = "../../../test-support/governance/governance_fixture.rs"]
 mod fixtures;
-#[path = "../../tests/support/governance.rs"]
+#[path = "../../../test-support/governance/governance.rs"]
 mod support;
 
 mod recoverable {
@@ -40,8 +42,8 @@ mod recoverable {
     ];
 }
 
-fn limits() -> NativeSigningRoundLimits {
-    NativeSigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
+fn limits() -> SigningRoundLimits {
+    SigningRoundLimits::new(64, 4096, 64, 256 * 1024, 256 * 1024, 64).unwrap()
 }
 fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
     let account = fixtures::account(f);
@@ -144,10 +146,17 @@ fn voting_round_rejects_an_unobserved_review_binding() {
     let request = request(f);
     let policy = SpendPolicy::provisional(request.network());
     let prepared = identity
-        .prepare_signing_round_zero(policy, request, limits())
+        .prepare_signing_round_zero(policy, request.clone(), limits())
         .unwrap();
-    let mut wrong = prepared.review().binding();
-    wrong.0[0] ^= 1;
+    let wrong = identity
+        .prepare_signing_round_zero(
+            policy,
+            crate::test_support::different_round_request(&request),
+            limits(),
+        )
+        .unwrap()
+        .review()
+        .binding();
     assert!(matches!(
         prepared.approve(wrong),
         Err(SigningRoundApprovalError::BindingMismatch)
@@ -167,7 +176,7 @@ fn voting_round_revalidates_every_member_before_the_first_signature() {
         let mut prepared = identity
             .prepare_signing_round_zero(policy, request.clone(), limits())
             .unwrap();
-        prepared.state.members[changed].invalidate_review_hash_for_test();
+        prepared.revalidation_failure = Some(changed);
         let binding = prepared.review().binding();
         let operation = prepared.approve(binding).unwrap();
         let lease = *operation.lease_bytes();
@@ -192,9 +201,10 @@ fn voting_round_prefix_byte_limit_accepts_exact_and_rejects_one_less() {
     let prepared = identity
         .prepare_signing_round_zero(policy, request.clone(), limits())
         .unwrap();
-    let bytes = prepared.state.candidate.canonical_cbor().len();
+    let (_, _, candidate, _, _, _) = prepared.state.into_parts();
+    let bytes = candidate.canonical_cbor().len();
     for (bound, pass) in [(bytes, true), (bytes - 1, false)] {
-        let limits = NativeSigningRoundLimits::new(64, 4096, 64, bound, 256 * 1024, 64).unwrap();
+        let limits = SigningRoundLimits::new(64, 4096, 64, bound, 256 * 1024, 64).unwrap();
         let result = identity.prepare_signing_round_zero(policy, request.clone(), limits);
         if pass {
             assert!(result.is_ok());

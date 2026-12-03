@@ -21,8 +21,8 @@ struct IndependentRounds {
     second: SigningRequest,
 }
 
-fn limits() -> NativeSigningRoundLimits {
-    NativeSigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
+fn limits() -> SigningRoundLimits {
+    SigningRoundLimits::new(64, 4096, 64, 8 * 1024 * 1024, 8 * 1024 * 1024, 64).unwrap()
 }
 
 fn fragments(request: &SigningRoundRequest) -> Vec<String> {
@@ -961,7 +961,7 @@ fn typed_resource_failure_retires_only_the_linked_intake() {
     let _guard = crate::lock_process_owner_for_test();
     let _selection = install_base_selection();
     let request = retained_round_fixture(RetainedRoundCase::Ordinary).request;
-    let constrained = NativeSigningRoundLimits::new(1, 1, 1, 1, 1, 1).unwrap();
+    let constrained = SigningRoundLimits::new(1, 1, 1, 1, 1, 1).unwrap();
     let begun = scan_begin(
         SpendPolicy::provisional(crate::selected_network()),
         constrained,
@@ -1334,7 +1334,7 @@ fn scan_reservation_keeps_explicit_policy_and_all_six_limits() {
     let _selection = install_base_selection();
     let mut policy = SpendPolicy::provisional(crate::selected_network());
     policy.max_review_cbor_bytes -= 1;
-    let explicit_limits = NativeSigningRoundLimits::new(7, 701, 31, 900_001, 700_003, 29).unwrap();
+    let explicit_limits = SigningRoundLimits::new(7, 701, 31, 900_001, 700_003, 29).unwrap();
     let begun = scan_begin(policy, explicit_limits).unwrap();
     {
         let owner = crate::OWNER.get().unwrap().lock().unwrap();

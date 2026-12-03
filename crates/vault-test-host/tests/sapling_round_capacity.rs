@@ -11,9 +11,8 @@ use transparent::{
     keys::{NonHardenedChildIndex, TransparentKeyScope},
 };
 use vault_core::{
-    native_operation::NativeSigningRoundLimits, native_vault::VaultDraft,
-    signing_account::SigningAccountContext, signing_round_verification::prepare_round_zero,
-    spend::SpendPolicy,
+    signing_account::SigningAccountContext, signing_round_verification::SigningRoundLimits,
+    signing_round_verification::prepare_round_zero, spend::SpendPolicy,
 };
 use vault_protocol::{
     NetworkId, RequestId, SaplingProofKeyScope, SigningRequest,
@@ -22,6 +21,7 @@ use vault_protocol::{
     },
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
+use vault_store::native_vault::VaultDraft;
 use vault_test_host::{
     fixture::{SYNTHETIC_VAULT_SEED, signer_view_bytes, synthetic_nu6_3_target_height},
     sapling_signing_measurement::{Destination, build_public},
@@ -179,7 +179,7 @@ fn actual_96_signature_round_projects_both_sapling_scopes_before_approval() {
         SigningRoundRequest::decode(&request.encode().unwrap()).unwrap(),
         request
     );
-    let limits = NativeSigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap();
+    let limits = SigningRoundLimits::new(40, 5120, 96, 71680, 2787347, 40).unwrap();
     let prepared = identity
         .prepare_signing_round_zero(SpendPolicy::provisional(network), request.clone(), limits)
         .unwrap();

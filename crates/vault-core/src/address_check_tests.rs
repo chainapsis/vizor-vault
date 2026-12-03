@@ -6,9 +6,8 @@ use zcash_address::{
     ToAddress,
     unified::{Encoding, Fvk, Receiver, Ufvk},
 };
-use zcash_keys::keys::{UnifiedFullViewingKey, UnifiedSpendingKey};
+use zcash_keys::keys::UnifiedFullViewingKey;
 use zcash_protocol::consensus::Parameters as _;
-use zip32::AccountId;
 
 struct Fixture {
     account: AccountContext,
@@ -16,20 +15,11 @@ struct Fixture {
     net: NetworkType,
 }
 impl Fixture {
-    fn new(network: NetworkId, seed: &[u8]) -> Self {
+    fn new(network: NetworkId, label: &str) -> Self {
         let params = network_params(network);
-        let full = UnifiedSpendingKey::from_seed(&params, seed, AccountId::ZERO)
-            .unwrap()
-            .to_unified_full_viewing_key();
-        let encoded = Ufvk::try_from_items(vec![
-            Fvk::Orchard(full.orchard().unwrap().to_bytes()),
-            Fvk::Sapling(full.sapling().unwrap().to_bytes()),
-            Fvk::P2pkh(full.transparent().unwrap().serialize().try_into().unwrap()),
-        ])
-        .unwrap()
-        .encode(&params.network_type());
-        let commitment = vault_protocol::compute_account_commitment(network, 0, &encoded).unwrap();
-        let account = AccountContext::from_ufvk(network, &encoded, commitment).unwrap();
+        let export = crate::public_test_contexts::export(network, label);
+        let full = UnifiedFullViewingKey::decode(&params, &export.canonical_ufvk).unwrap();
+        let account = AccountContext::from_account_export(&export).unwrap();
         Self {
             account,
             full,
@@ -91,7 +81,7 @@ impl Fixture {
 fn fixtures() -> impl Iterator<Item = Fixture> {
     [NetworkId::Mainnet, NetworkId::Testnet]
         .into_iter()
-        .map(|net| Fixture::new(net, &[0x51; 64]))
+        .map(|net| Fixture::new(net, "address"))
 }
 fn other(code: u32, length: usize) -> Receiver {
     Receiver::Unknown {
@@ -264,7 +254,7 @@ fn orchard_receive_change_foreign_and_transparent_foreign_is_inconclusive() {
         ] {
             assert_eq!(f.check(&f.ua(vec![f.o(scope)])).verdict(), expected);
         }
-        let foreign = Fixture::new(f.account.network(), &[0x72; 64]);
+        let foreign = Fixture::new(f.account.network(), "foreign-address");
         assert_eq!(
             f.check(&foreign.ua(vec![foreign.o(Scope::External)]))
                 .verdict(),
@@ -314,7 +304,7 @@ fn sapling_receive_change_and_foreign_are_exact() {
                 assert_eq!(result.evidence().unsupported_mask, 0);
             }
         }
-        let foreign = Fixture::new(f.account.network(), &[0x72; 64]);
+        let foreign = Fixture::new(f.account.network(), "foreign-address");
         let address = foreign.ua(vec![foreign.s(Scope::External)]);
         let result = f.check(&address);
         assert_eq!(result.verdict(), AddressVerdict::Foreign);
@@ -324,7 +314,7 @@ fn sapling_receive_change_and_foreign_are_exact() {
 #[test]
 fn multi_receiver_truth_matrix_preserves_all_coverage() {
     for f in fixtures() {
-        let foreign = Fixture::new(f.account.network(), &[0x72; 64]);
+        let foreign = Fixture::new(f.account.network(), "foreign-address");
         let t = |scope, index| Receiver::P2pkh(f.hash(scope, index));
         let cases = vec![
             (
@@ -437,7 +427,7 @@ fn recognized_address_formats_are_not_generic_unknown() {
 }
 #[test]
 fn syntax_failure_does_not_retain_network_or_receiver_metadata() {
-    let f = Fixture::new(NetworkId::Mainnet, &[0x51; 64]);
+    let f = Fixture::new(NetworkId::Mainnet, "address");
     let address = f.ua(vec![f.o(Scope::External)]);
     let mut bad = address.clone().into_bytes();
     let last = bad.last_mut().unwrap();
@@ -493,7 +483,7 @@ fn raw_input_edges_and_nearest_valid_size_boundaries_are_separate() {
         recognize_address(&"x".repeat(4097)),
         Err(AddressCheckError::ResourceLimit)
     );
-    let f = Fixture::new(NetworkId::Mainnet, &[0x51; 64]);
+    let f = Fixture::new(NetworkId::Mainnet, "address");
     let mut below = None;
     let mut above = None;
     let mut recognition_below = None;
@@ -558,7 +548,7 @@ fn raw_input_edges_and_nearest_valid_size_boundaries_are_separate() {
 }
 #[test]
 fn cancellation_before_work_each_chunk_and_before_completion_returns_no_result() {
-    let f = Fixture::new(NetworkId::Mainnet, &[0x51; 64]);
+    let f = Fixture::new(NetworkId::Mainnet, "address");
     let full_miss = f.t(0, 256);
     for boundary in [0, 8, 16, 256, 264, 512] {
         let mut observed = 0;
@@ -586,7 +576,7 @@ fn cancellation_before_work_each_chunk_and_before_completion_returns_no_result()
 }
 #[test]
 fn orchard_only_account_context_is_rejected_before_address_checks() {
-    let f = Fixture::new(NetworkId::Mainnet, &[0x51; 64]);
+    let f = Fixture::new(NetworkId::Mainnet, "address");
     let o = Ufvk::try_from_items(vec![Fvk::Orchard(f.full.orchard().unwrap().to_bytes())])
         .unwrap()
         .encode(&f.net);
@@ -641,7 +631,7 @@ fn evidence_rejects_impossible_states_and_never_verifies_unsupported_coverage() 
             }
         }
     }
-    let f = Fixture::new(NetworkId::Mainnet, &[0x51; 64]);
+    let f = Fixture::new(NetworkId::Mainnet, "address");
     let mut e = *f.check(&f.ua(vec![f.o(Scope::External)])).evidence();
     e.unsupported_mask = OTHER;
     assert_eq!(e.verdict(), Err(AddressCheckError::InvalidEvidence));
@@ -667,15 +657,10 @@ fn states_match_presence(
         && (mask & P2PKH == 0 || t.owned())
 }
 
-#[cfg(feature = "native-vault")]
 #[test]
 fn active_public_passphrase_context_is_not_replaced_by_base_context() {
-    let mnemonic=bip39::Mnemonic::parse_in_normalized(bip39::Language::English,"abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about").unwrap();
-    let base = Fixture::new(NetworkId::Mainnet, &mnemonic.to_seed_normalized(""));
-    let hidden = Fixture::new(
-        NetworkId::Mainnet,
-        &mnemonic.to_seed_normalized("public-address-fixture"),
-    );
+    let base = Fixture::new(NetworkId::Mainnet, "passphrase-base");
+    let hidden = Fixture::new(NetworkId::Mainnet, "passphrase-hidden");
     assert_eq!(
         hidden.check(&hidden.t(0, 0)).verdict(),
         AddressVerdict::OwnedReceive
@@ -722,7 +707,7 @@ fn standard_ua_lengths_are_from_real_encodings_on_both_networks() {
 
 #[test]
 fn invalid_public_key_is_unavailable_not_partial_or_foreign() {
-    let mut f = Fixture::new(NetworkId::Mainnet, &[0x51; 64]);
+    let mut f = Fixture::new(NetworkId::Mainnet, "address");
     let address = f.ua(vec![f.o(Scope::External), Receiver::P2pkh(f.hash(0, 0))]);
     f.account.transparent_account_pubkey = [0; 65];
     assert!(matches!(
@@ -733,7 +718,7 @@ fn invalid_public_key_is_unavailable_not_partial_or_foreign() {
 
 #[test]
 fn invalid_known_receiver_payloads_do_not_become_foreign_or_supported() {
-    let f = Fixture::new(NetworkId::Mainnet, &[0x51; 64]);
+    let f = Fixture::new(NetworkId::Mainnet, "address");
     for receiver in [Receiver::Orchard([255; 43]), Receiver::Sapling([255; 43])] {
         let address = f.ua(vec![receiver]);
         let recognized = recognize_address(&address).unwrap();

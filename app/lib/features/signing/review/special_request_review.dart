@@ -10,7 +10,6 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/pool_badge.dart';
 import 'review_presentation.dart';
-import 'current_review_parts.dart';
 import 'review_route.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -140,7 +139,7 @@ class SpecialRequestReview extends StatelessWidget {
             ],
           ),
           sectionGap,
-          CurrentDetailsLink(
+          DetailsLink(
             label: ScreenCopy.delegationDetails,
             identifier: VaultSemanticIds.reviewDelegationDetails,
             onPressed: openDetails,
@@ -149,26 +148,7 @@ class SpecialRequestReview extends StatelessWidget {
       );
     }
 
-    final consolidation = kind == SpecialRequestKind.saplingConsolidation;
     final shielding = kind == SpecialRequestKind.shielding;
-    Widget detailRow({
-      required String label,
-      String? value,
-      Widget? valueContent,
-      bool emphasis = false,
-    }) => consolidation
-        ? CurrentDetailRow(
-            label: label,
-            value: value,
-            valueContent: valueContent,
-            emphasis: emphasis,
-          )
-        : DetailRow(
-            label: label,
-            value: value,
-            valueContent: valueContent,
-            emphasis: emphasis,
-          );
     final fromPool = switch (kind) {
       SpecialRequestKind.shielding => ScreenCopy.transparent,
       SpecialRequestKind.migration => ScreenCopy.orchard,
@@ -191,17 +171,14 @@ class SpecialRequestReview extends StatelessWidget {
         ? round.shieldedValueIncreaseZat
         : round.internalOutputZat;
     final facts = <Widget>[
-      if (!consolidation) KindRow(shielding ? 'Shielding' : 'Migration'),
-      detailRow(
+      KindRow(shielding ? 'Shielding' : 'Migration'),
+      DetailRow(
         label: 'Moves',
         valueContent: Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: 6,
           children: [
-            if (consolidation)
-              Text(fromPool)
-            else
-              _MovementPoolTag(fromPool, transparent: shielding),
+            _MovementPoolTag(fromPool, transparent: shielding),
             Semantics(
               key: const ValueKey('review-pool-direction'),
               label: ScreenCopy.to,
@@ -211,18 +188,18 @@ class SpecialRequestReview extends StatelessWidget {
                 size: 20,
               ),
             ),
-            if (consolidation) Text(toPool) else _MovementPoolTag(toPool),
+            _MovementPoolTag(toPool),
           ],
         ),
       ),
-      detailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
+      DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
       if (round.feeAboveStandard) const NetworkFeeWarning(),
-      detailRow(label: 'Stays in', value: walletName),
+      DetailRow(label: 'Stays in', value: walletName),
       if (round.members.any((member) => member.review.review.expiryHeight == 0))
-        detailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
+        DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewTotalDebit,
-        child: detailRow(
+        child: DetailRow(
           label: 'Total leaving',
           value: formatZat(round.totalLeavingZat),
           emphasis: true,
@@ -243,63 +220,33 @@ class SpecialRequestReview extends StatelessWidget {
               if (round.network == SpendNetwork.testnet)
                 ' · ${ScreenCopy.zcashTestnet}',
             ].join('\n'),
-            child: consolidation
-                ? CurrentAmountHero(
-                    amount: formatReviewZecAmount(amount),
-                    unit: unit,
-                    chip: KindChip(label: 'Migration', icon: VaultIcons.layers),
-                    caption: notes == null
-                        ? null
-                        : notes == 1
-                        ? '1 note in one transaction'
-                        : '$notes notes in one transaction',
-                  )
-                : AmountHero(
-                    amount: formatReviewZecAmount(amount),
-                    unit: unit,
-                    caption: notes == null
-                        ? null
-                        : notes == 1
-                        ? '1 note in one transaction'
-                        : '$notes notes in one transaction',
-                  ),
+            child: AmountHero(
+              amount: formatReviewZecAmount(amount),
+              unit: unit,
+              caption: notes == null
+                  ? null
+                  : notes == 1
+                  ? '1 note in one transaction'
+                  : '$notes notes in one transaction',
+            ),
           ),
         ),
-        if (consolidation)
-          sectionGap
-        else
-          SizedBox(
-            height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24,
-          ),
+        SizedBox(height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24),
         if (kind == SpecialRequestKind.saplingToIronwood) ...[
           const Note(ScreenCopy.saplingToIronwoodPrivacy, tone: NoteTone.warn),
           const SizedBox(height: 16),
         ],
-        if (consolidation)
-          CurrentSection(children: facts)
-        else
-          Section(children: facts),
+        Section(children: facts),
         if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
-        if (consolidation)
-          sectionGap
-        else
-          SizedBox(
-            height: kind == SpecialRequestKind.saplingToIronwood ? 16 : 24,
-          ),
-        if (consolidation)
-          CurrentDetailsLink(
-            label: ScreenCopy.transactionDetails,
-            subtitle: ScreenCopy.transactionDetailsContents,
-            identifier: VaultSemanticIds.reviewTransactionDetails,
-            onPressed: openDetails,
-          )
-        else
-          DetailsLink(
-            label: ScreenCopy.transactionDetails,
-            subtitle: ScreenCopy.transactionDetailsContents,
-            identifier: VaultSemanticIds.reviewTransactionDetails,
-            onPressed: openDetails,
-          ),
+        SizedBox(
+          height: kind == SpecialRequestKind.saplingToIronwood ? 16 : 24,
+        ),
+        DetailsLink(
+          label: ScreenCopy.transactionDetails,
+          subtitle: ScreenCopy.transactionDetailsContents,
+          identifier: VaultSemanticIds.reviewTransactionDetails,
+          onPressed: openDetails,
+        ),
       ],
     );
   }

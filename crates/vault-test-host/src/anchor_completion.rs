@@ -114,7 +114,8 @@ fn load_nodes() -> (AccountContext, LoadedNode, LoadedNode) {
     let canonical =
         crate::round_fixture::account_from_seed(NetworkId::Testnet, &PUBLIC_SDK_SEED).unwrap();
     assert_eq!(pairing, canonical);
-    let account = AccountContext::from_synthetic_seed(NetworkId::Testnet, &[0; 32]).unwrap();
+    let account =
+        vault_store::synthetic_account::account_context(NetworkId::Testnet, &[0; 32]).unwrap();
     assert_eq!(account.network(), NetworkId::Testnet);
 
     let parent = load_node(

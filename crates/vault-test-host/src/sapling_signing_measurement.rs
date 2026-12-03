@@ -21,9 +21,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shardtree::{ShardTree, store::memory::MemoryShardStore};
 use vault_core::{
-    native_operation::NativeSigningRoundLimits, native_vault::VaultDraft,
-    signing_account::SigningAccountContext, signing_round_verification::prepare_round_zero,
-    spend::SpendPolicy,
+    signing_account::SigningAccountContext, signing_round_verification::SigningRoundLimits,
+    signing_round_verification::prepare_round_zero, spend::SpendPolicy,
 };
 use vault_protocol::{
     NetworkId, PoolId, RequestId, SaplingProofKeyScope, SigningRequest,
@@ -32,6 +31,7 @@ use vault_protocol::{
     },
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
+use vault_store::native_vault::VaultDraft;
 use zcash_client_backend::fees::StandardFeeRule;
 use zcash_primitives::transaction::{
     TxVersion,
@@ -942,14 +942,13 @@ fn apply_verified_original(
     Ok(signed)
 }
 
-fn product_limits() -> NativeSigningRoundLimits {
+fn product_limits() -> SigningRoundLimits {
     let members = 40;
     let facts = members * 128;
     let prefix = vault_protocol::MAX_ENVELOPE_BYTES;
     let member = members * 65536 + vault_protocol::MAX_PCZT_BYTES + 164 * members + 5 * 96;
     let aggregate = prefix + members * 65536 + 164 * members + 5 * 96 + 3 * 49 + facts * 17;
-    NativeSigningRoundLimits::new(members, facts, 96, prefix, member.max(aggregate), members)
-        .unwrap()
+    SigningRoundLimits::new(members, facts, 96, prefix, member.max(aggregate), members).unwrap()
 }
 
 fn debug_error(error: impl std::fmt::Debug) -> anyhow::Error {

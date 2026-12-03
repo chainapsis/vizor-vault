@@ -606,7 +606,7 @@ pub(crate) fn public_orchard_address(
     index: [u8; 11],
 ) -> Result<String, vault_core::Error> {
     Ok(
-        vault_core::AccountContext::from_synthetic_seed(network, seed)?
+        vault_store::synthetic_account::account_context(network, seed)?
             .orchard_receive_address(index),
     )
 }
@@ -616,7 +616,7 @@ mod tests {
     use super::*;
 
     fn account_for(network: NetworkId) -> vault_protocol::AccountExport {
-        use vault_core::native_vault::{VaultDraft, WORD_COUNT};
+        use vault_store::native_vault::{VaultDraft, WORD_COUNT};
         let mut words = [0; WORD_COUNT];
         words[23] = 102;
         let draft = VaultDraft::restore_for_network(&words, network).unwrap();
@@ -680,7 +680,7 @@ mod tests {
         let mut words = [0; 24];
         words[23] = 102;
         let material =
-            vault_core::native_vault::VaultDraft::restore_for_network(&words, selected_network())
+            vault_store::native_vault::VaultDraft::restore_for_network(&words, selected_network())
                 .unwrap()
                 .complete_restore()
                 .unwrap();

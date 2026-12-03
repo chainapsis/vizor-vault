@@ -43,11 +43,11 @@ abstract final class VaultRadii {
 
 /// Floating modal values shared with Vizor's mobile modal surface.
 abstract final class VaultSheetTokens {
-  /// Sheets attach to the bottom edge; only the keyboard lifts them.
-  static const margin = 0.0;
+  /// Equal side and bottom clearance for the floating card.
+  static const margin = 16.0;
 
-  /// Top corners only.
-  static const radius = 28.0;
+  /// Continuous corners on every edge of the card.
+  static const radius = 32.0;
   static const top = 32.0;
   static const bottom = 24.0;
   static const side = 16.0;

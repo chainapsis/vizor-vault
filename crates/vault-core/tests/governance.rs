@@ -17,7 +17,7 @@ const FIXTURES: [&str; 8] = [
     include_str!("../../../fixtures/governance-v3/testnet-10.json"),
 ];
 
-#[path = "support/governance.rs"]
+#[path = "../../test-support/governance/governance.rs"]
 mod support;
 use support::{bytes, context};
 

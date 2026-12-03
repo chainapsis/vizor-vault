@@ -513,7 +513,7 @@ void main() {
       await app.requests.approve();
       await tester.pump();
 
-      expect(find.text('Sign next round').hitTestable(), findsOneWidget);
+      expect(find.text('Scan next request').hitTestable(), findsOneWidget);
       expect(find.text('Done').hitTestable(), findsOneWidget);
       expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
 

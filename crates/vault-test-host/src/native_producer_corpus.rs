@@ -21,10 +21,11 @@ use pczt::{
     },
 };
 use vault_core::{
-    native_vault::{VaultDraft, VaultMaterial},
-    spend::{OutputRole, ReviewPool, SpendPolicy, SpendReview, ValidatedSpend},
+    spend::OutputRole, spend::ReviewPool, spend::SpendPolicy, spend::SpendReview,
+    spend::ValidatedSpend,
 };
 use vault_protocol::{AccountExport, ActionSignature, Message, NetworkId, PoolId, SigningRequest};
+use vault_store::{native_vault::VaultDraft, native_vault::VaultMaterial};
 
 use crate::{
     fixture::txid_from_io_finalized_pczt,
