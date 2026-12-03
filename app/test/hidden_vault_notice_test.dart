@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -7,6 +8,7 @@ import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_toast_notice.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -21,6 +23,21 @@ Future<
   ({AppController app, PassphraseFake passphrase, MemoryVaultService vault})
 >
 mountSettings(WidgetTester tester) async {
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    PlatformCapabilityClient.channel,
+    (call) async {
+      if (call.method == 'recommendedToastTimeout') {
+        return {'version': 1, 'milliseconds': 4000};
+      }
+      throw MissingPluginException();
+    },
+  );
+  addTearDown(() {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      PlatformCapabilityClient.channel,
+      null,
+    );
+  });
   final passphrase = PassphraseFake();
   final signer = VaultController(CustodyObservationNative());
   final vault = MemoryVaultService(
@@ -40,15 +57,11 @@ mountSettings(WidgetTester tester) async {
   await app.refreshInventory();
   expect(app.stage, AppStage.shell);
   expect(app.canManagePassphraseWallet, isTrue);
+  app.selectSection(AppSection.settings);
   await tester.pumpWidget(
     MaterialApp(
       theme: buildAppTheme(Brightness.light),
-      home: Scaffold(
-        body: ListenableBuilder(
-          listenable: app,
-          builder: (_, _) => SettingsScreen(controller: app),
-        ),
-      ),
+      home: ProductShell(controller: app),
     ),
   );
   await tester.pumpAndSettle();
@@ -70,8 +83,15 @@ Future<void> expectVisibleNotice(
 ) async {
   final text = find.text(AppCopy.message(message));
   expect(text, findsOneWidget);
-  await Scrollable.ensureVisible(tester.element(text), alignment: .5);
-  await tester.pumpAndSettle();
+  if (isVaultToastCode(message)) {
+    expect(find.bySemanticsIdentifier('vault.toast'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 351));
+    await tester.pump();
+  } else {
+    await Scrollable.ensureVisible(tester.element(text), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsIdentifier('vault.toast'), findsNothing);
+  }
   expect(text.hitTestable(), findsOneWidget);
   expect(
     find.ancestor(
@@ -94,23 +114,35 @@ void main() {
     ('vault_cancelled', AppMessage.passphraseCancelled),
     ('vault_denied', AppMessage.passphraseCancelled),
   ]) {
-    testWidgets('Settings shows the terminal hidden-vault result for $code', (
-      tester,
-    ) async {
-      final rig = await mountSettings(tester);
-      rig.passphrase.onLaunch = () => Future.error(NativeFailure(code));
-      await tapHiddenVault(tester);
-      expect(rig.passphrase.launches, hasLength(1));
-      expect(
-        rig.vault.inspections,
-        code == 'passphrase_not_supported' ? equals(1) : greaterThan(1),
-      );
-      expect(rig.app.passphraseMessage, message);
-      await expectVisibleNotice(tester, message);
-      await rig.app.refreshInventory();
-      await tester.pumpAndSettle();
-      await expectVisibleNotice(tester, message);
-    });
+    testWidgets(
+      'Settings presents the terminal hidden-vault result for $code',
+      (tester) async {
+        final rig = await mountSettings(tester);
+        rig.passphrase.onLaunch = () => Future.error(NativeFailure(code));
+        await tapHiddenVault(tester);
+        expect(rig.passphrase.launches, hasLength(1));
+        expect(
+          rig.vault.inspections,
+          code == 'passphrase_not_supported' ? equals(1) : greaterThan(1),
+        );
+        expect(rig.app.passphraseMessage, message);
+        await expectVisibleNotice(tester, message);
+        await rig.app.refreshInventory();
+        await tester.pumpAndSettle();
+        await expectVisibleNotice(tester, message);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        if (isVaultToastCode(message)) {
+          expect(find.text(AppCopy.message(message)), findsNothing);
+          await rig.app.refreshInventory();
+          await tester.pumpAndSettle();
+          expect(find.text(AppCopy.message(message)), findsNothing);
+          expect(rig.app.passphraseMessage, message);
+        } else {
+          await expectVisibleNotice(tester, message);
+        }
+      },
+    );
   }
 
   testWidgets('Settings replaces opening success with explicit closure', (
@@ -121,6 +153,14 @@ void main() {
     expect(rig.passphrase.launches, hasLength(1));
     expect(rig.app.hasPassphraseWallet, isTrue);
     await expectVisibleNotice(tester, AppMessage.passphraseOpened);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await rig.app.refreshInventory();
+    await tester.pumpAndSettle();
+    expect(
+      find.text(AppCopy.message(AppMessage.passphraseOpened)),
+      findsNothing,
+    );
 
     await tapHiddenVault(tester);
     final close = find.text('Close now').hitTestable();
@@ -134,6 +174,17 @@ void main() {
       findsNothing,
     );
     await expectVisibleNotice(tester, AppMessage.passphraseClosed);
+    expect(find.text('Close now'), findsNothing);
+    expect(vaultControl(VaultSemanticIds.passphraseEntry), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await rig.app.refreshInventory();
+    await tester.pumpAndSettle();
+    expect(
+      find.text(AppCopy.message(AppMessage.passphraseClosed)),
+      findsNothing,
+    );
+    expect(rig.app.passphraseMessage, AppMessage.passphraseClosed);
   });
 
   testWidgets('Settings retires opening success after native context changes', (

@@ -3,6 +3,7 @@
 /// Call sites choose a closed role explicitly. Display copy, wallet data, and
 /// protocol values must never be used to derive an identifier.
 abstract final class VaultSemanticIds {
+  static const toast = 'vault.toast';
   static const screenWelcome = 'vault.screen.welcome';
   static const screenHome = 'vault.screen.home';
   static const screenOfflineUpdate = 'vault.screen.offline_update';

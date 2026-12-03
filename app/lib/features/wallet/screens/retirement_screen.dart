@@ -21,6 +21,7 @@ import '../../../app/storage/vault_problem.dart';
 import '../../../app/storage/vault_problem_details.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/design/widgets/vault_toast_notice.dart';
 
 class RetirementScreen extends StatefulWidget {
   const RetirementScreen({
@@ -49,7 +50,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
   Widget build(BuildContext context) {
     if (controller.retirementBusy ||
         controller.canCheckRetirement ||
-        controller.retirementMessage != null ||
+        (controller.retirementMessage != null &&
+            !isVaultToastCode(controller.retirementMessage)) ||
         controller.retirementDiagnostic != null) {
       return _currentBuild(context);
     }
@@ -188,7 +190,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
                         const SizedBox(height: 16),
                         LinearProgressIndicator(color: context.plumForeground),
                       ],
-                      if (controller.retirementMessage case final message?) ...[
+                      if (controller.retirementMessage case final message?
+                          when !isVaultToastCode(message)) ...[
                         const SizedBox(height: 16),
                         Semantics(
                           liveRegion: true,
@@ -401,7 +404,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
                     const SizedBox(height: 16),
                     LinearProgressIndicator(color: context.plumForeground),
                   ],
-                  if (controller.retirementMessage case final message?) ...[
+                  if (controller.retirementMessage case final message?
+                      when !isVaultToastCode(message)) ...[
                     const SizedBox(height: 16),
                     Semantics(
                       liveRegion: true,
