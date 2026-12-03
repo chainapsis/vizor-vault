@@ -109,6 +109,7 @@ enum Operation {
     Change(Authorization),
     Remove(WalletAction),
     Reauthorize(WalletAction, [u8; 33]),
+    VerifyAccountReveal(WalletAction, crate::export_api::AccountRevealAuthorization),
 }
 #[derive(Clone, Copy)]
 enum AdditionLifetime {
@@ -148,6 +149,7 @@ enum Publication {
     AdditionAuthorization(selection::SetupTicket, PreparedAddition, AdditionLifetime),
     AdditionRetry(MultiWalletError, selection::SetupTicket),
     ReadAuthorization(ReadAuthorization),
+    AccountRevealVerified(WalletAction, crate::export_api::AccountRevealAuthorization),
     Changed(WalletAction, SelectedWallet, Proof),
     Removal(selection::PreparedRemoval),
     RemovalDraining(selection::CommittedRemoval),
@@ -168,6 +170,7 @@ impl Publication {
             Self::ReadAuthorization(authorization) => {
                 Some(authorization.action.credential_identity())
             }
+            Self::AccountRevealVerified(action, _) => Some(action.credential_identity()),
             Self::Removal(removal) => Some(removal.credential_identity()),
             _ => None,
         }
@@ -383,7 +386,7 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
         [6] | [6, 1] | [4] => AttemptKind::Duplicate,
         [3] => AttemptKind::Change,
         [5] => AttemptKind::Delete,
-        [7] => AttemptKind::Reauthorize,
+        [7] | [8] => AttemptKind::Reauthorize,
         _ => return Err(MultiWalletError::InvalidInput),
     };
     let mut gate = gate()?;
@@ -462,12 +465,25 @@ fn reserve(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
             }
             Operation::Reauthorize(action, read_intent.ok_or(MultiWalletError::InvalidInput)?)
         }
+        [8] => {
+            let action = selection::begin_read_authorization(f[6])?;
+            if !selection::document_is_current(&action, &document) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            let export = crate::export_api::capture_account_authorization(f[4])
+                .map_err(|_| MultiWalletError::StaleSelection)?;
+            if !selection::action_is_current(&action) {
+                return Err(MultiWalletError::StaleSelection);
+            }
+            Operation::VerifyAccountReveal(action, export)
+        }
         _ => return Err(MultiWalletError::InvalidDocument),
     };
     let handle = token()?;
     let result = response(OK, 0, handle, reservation.checkpoint(), &[], &[]);
     gate.entry_deadline = Some(match &operation {
         Operation::Change(auth) => auth.deadline,
+        Operation::VerifyAccountReveal(_, export) => export.deadline(),
         _ => Instant::now() + SESSION_TIMEOUT,
     });
     gate.entry = Some((
@@ -757,6 +773,15 @@ fn probe(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                     Err(error) => Publication::Failure(error, None),
                 }
             }
+            Operation::VerifyAccountReveal(action, export) => {
+                match document.verify_selected_passcode(action.selection(), &pin, &mut attempt) {
+                    Ok(()) if selection::document_is_current(&action, &document) => {
+                        Publication::AccountRevealVerified(action, export)
+                    }
+                    Ok(()) => Publication::Failure(MultiWalletError::StaleSelection, None),
+                    Err(error) => Publication::Failure(error, None),
+                }
+            }
         };
         match reserved.budget.complete(attempt, clock(f[5])?) {
             Ok(()) => {}
@@ -948,6 +973,21 @@ fn acknowledge(f: [&[u8]; 8]) -> Result<Vec<u8>, MultiWalletError> {
                 gate.busy = false;
                 gate.entry_deadline = None;
                 return Ok(reply);
+            }
+            Publication::AccountRevealVerified(action, export) => {
+                if !selection::action_is_current(&action) {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                // Serialize publication with exact wallet-attempt invalidation,
+                // as with a read grant, without creating any read authority.
+                let gate = gate()?;
+                if gate.epoch != epoch || !gate.busy {
+                    return Err(MultiWalletError::StaleSelection);
+                }
+                crate::export_api::authorize_account(export)
+                    .map_err(|_| MultiWalletError::StaleSelection)?;
+                drop(gate);
+                VaultNativeStatus::Ok
             }
             Publication::Failure(error, retry) => {
                 if error == MultiWalletError::Full {
@@ -1996,6 +2036,179 @@ mod tests {
             "selected secret material must not be returned without fresh passcode approval"
         );
         assert!(unsigned.extra.is_empty());
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    fn reveal_prepared(root: &[u8], added: &Reply, pin: &[u8], lease: &[u8]) -> Reply {
+        let now = clock();
+        let selected = call(15, [&[]; 8]);
+        let reserved = call(
+            2,
+            [
+                root,
+                &added.doc,
+                &added.counter,
+                &[],
+                lease,
+                &now,
+                &selected.extra,
+                &[8],
+            ],
+        );
+        assert_eq!(reserved.code, OK);
+        let prepared = call(
+            3,
+            [
+                root,
+                &added.doc,
+                &reserved.counter,
+                pin,
+                &[],
+                &now,
+                &reserved.token,
+                &[],
+            ],
+        );
+        assert_eq!(prepared.code, PENDING);
+        assert_eq!(prepared.extra.len(), 17);
+        prepared
+    }
+
+    fn reveal_ack(prepared: &Reply) -> Reply {
+        call(
+            4,
+            [
+                &[],
+                &prepared.doc,
+                &prepared.counter,
+                &[],
+                &[],
+                &[],
+                &prepared.token,
+                &[],
+            ],
+        )
+    }
+
+    #[test]
+    fn account_reveal_verifies_both_methods_without_a_read_grant_and_is_one_use() {
+        let _serial = crate::global_c_abi_test_guard();
+        for pin in [b"012345".as_slice(), b"ExactCase1!".as_slice()] {
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, done) = round(&root, &empty, &[], pin, material().as_slice(), 6, &[]);
+            assert_eq!(done.code, OK);
+            let intent = [0x61; 32];
+            // SAFETY: The fixed public intent is readable for this call.
+            let begun =
+                unsafe { crate::vault_custody_export_begin(1, intent.as_ptr(), intent.len()) };
+            assert_eq!(begun.status, VaultNativeStatus::Ok);
+            let denied = crate::vault_custody_export_finish(begun.lease);
+            assert_eq!(denied.status, VaultNativeStatus::InvalidLease);
+            assert!(denied.response.data.is_null());
+            let prepared = reveal_prepared(&root, &added, pin, &begun.lease.bytes);
+            assert!(gate().unwrap().read.is_none());
+            let ack = reveal_ack(&prepared);
+            assert_eq!(ack.code, OK);
+            assert!(ack.token.iter().all(|b| *b == 0));
+            assert!(ack.extra.is_empty() && ack.doc.is_empty() && ack.counter.is_empty());
+            assert!(gate().unwrap().read.is_none());
+            for token in [&prepared.token, &ack.token] {
+                let read = call(5, [&root, &added.doc, &[], &[], &[], &[], token, &[]]);
+                assert_eq!(read.code, STALE);
+                assert!(read.extra.is_empty());
+            }
+            assert_eq!(reveal_ack(&prepared).code, STALE);
+            let finished = crate::vault_custody_export_finish(begun.lease);
+            assert_eq!(finished.status, VaultNativeStatus::Ok);
+            assert!(!finished.response.data.is_null());
+            // SAFETY: Finish transfers its unique native buffer to the caller.
+            unsafe { crate::vault_mobile_free(finished.response) };
+            assert_eq!(
+                crate::vault_custody_export_finish(begun.lease).status,
+                VaultNativeStatus::InvalidLease
+            );
+        }
+        assert_eq!(call(6, [&[]; 8]).code, OK);
+    }
+
+    #[test]
+    fn account_reveal_rejects_foreign_receive_cancelled_tampered_and_late_claims() {
+        let _serial = crate::global_c_abi_test_guard();
+        for failure in 0..7 {
+            assert_eq!(call(6, [&[]; 8]).code, OK);
+            let root = call(0, [&[]; 8]).extra;
+            let empty = call(1, [&root, &[], &[], &[], &[], &[], &[], &[]]).doc;
+            let (added, _) = round(&root, &empty, &[], b"012345", material().as_slice(), 6, &[]);
+            let intent = [0x62; 32];
+            let kind = if failure == 0 { 2 } else { 1 };
+            // SAFETY: The fixed public intent is readable for this call.
+            let begun =
+                unsafe { crate::vault_custody_export_begin(kind, intent.as_ptr(), intent.len()) };
+            assert_eq!(begun.status, VaultNativeStatus::Ok);
+            if failure <= 1 {
+                let selected = call(15, [&[]; 8]);
+                let foreign = [0xFF; 32];
+                let lease = if failure == 0 {
+                    &begun.lease.bytes
+                } else {
+                    &foreign
+                };
+                let rejected = call(
+                    2,
+                    [
+                        &root,
+                        &added.doc,
+                        &added.counter,
+                        &[],
+                        lease,
+                        &clock(),
+                        &selected.extra,
+                        &[8],
+                    ],
+                );
+                assert_ne!(rejected.code, OK);
+                if failure == 0 {
+                    let received = crate::vault_custody_export_finish(begun.lease);
+                    assert_eq!(received.status, VaultNativeStatus::Ok);
+                    // SAFETY: Finish transfers this unique buffer to the caller.
+                    unsafe { crate::vault_mobile_free(received.response) };
+                } else {
+                    assert_eq!(
+                        crate::vault_custody_export_cancel(begun.lease),
+                        VaultNativeStatus::Ok
+                    );
+                }
+                continue;
+            }
+            let mut prepared = reveal_prepared(&root, &added, b"012345", &begun.lease.bytes);
+            match failure {
+                2 => assert_eq!(
+                    crate::vault_custody_export_cancel(begun.lease),
+                    VaultNativeStatus::Ok
+                ),
+                3 => prepared.counter[0] ^= 1,
+                4 => gate().unwrap().entry_deadline = Some(Instant::now() - Duration::from_secs(1)),
+                5 => {
+                    assert_eq!(call(6, [&[]; 8]).code, OK);
+                }
+                6 => {
+                    assert_eq!(
+                        call(10, [&[], &[], &[], &[], &[], &[], &prepared.token, &[]]).code,
+                        OK
+                    );
+                }
+                _ => unreachable!(),
+            }
+            assert_ne!(reveal_ack(&prepared).code, OK);
+            assert!(gate().unwrap().read.is_none());
+            assert_eq!(
+                crate::vault_custody_export_finish(begun.lease).status,
+                VaultNativeStatus::InvalidLease
+            );
+            let _ = crate::vault_custody_export_cancel(begun.lease);
+        }
         assert_eq!(call(6, [&[]; 8]).code, OK);
     }
 

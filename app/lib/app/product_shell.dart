@@ -1042,7 +1042,10 @@ class _HomeScreenState extends State<HomeScreen> {
           return VaultSheetContents(
             title: ShellCopy.detailsForSupport,
             onClose: onClose,
-            child: Text(ShellCopy.supportCode(code)),
+            child: ResultSupportContents(
+              support: Text(ShellCopy.supportCode(code)),
+              onClose: onClose,
+            ),
           );
         },
       );

@@ -14,15 +14,24 @@ internal interface VaultProtectedRead : AutoCloseable {
     ): ByteArray
 }
 
+/** Exact selected-vault credential verification; no protected-read authority is implied. */
+internal interface VaultSelectedAuthorization : AutoCloseable {
+    fun prepareWithCredential(
+        credential: ByteArray,
+        lifetime: AndroidVaultLifetime,
+        ticket: AndroidVaultLifetime.Ticket,
+    ): VaultCredentialAttempt
+}
+
 /** Selected-wallet secret read that reserves and verifies the shared PIN budget on submit. */
-internal interface VaultSelectedRead : VaultProtectedRead {
+internal interface VaultSelectedRead : VaultProtectedRead, VaultSelectedAuthorization {
     fun finishWithPasscode(
         passcode: ByteArray,
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket,
     ): ByteArray
 
-    fun prepareWithCredential(
+    override fun prepareWithCredential(
         credential: ByteArray,
         lifetime: AndroidVaultLifetime,
         ticket: AndroidVaultLifetime.Ticket,
@@ -86,6 +95,8 @@ internal interface VaultProtectedStore {
     fun prepareCreation(profile: AndroidVaultProfile, passcode: ByteArray): VaultProtectedCreation
     fun prepareAuthorizedCreation(authorization: ByteArray): VaultProtectedCreation =
         throw VaultFailure(VaultFailureCode.NATIVE)
+    fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =
+        throw VaultFailure(VaultFailureCode.UNAVAILABLE)
     fun preparePhraseReveal(handle: ByteArray): VaultProtectedRead
     fun prepareRoundSigning(
         lease: ByteArray,

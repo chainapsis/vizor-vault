@@ -511,7 +511,7 @@ void main() {
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
-        'address outcome retains scaled copy and complete values at $scale ${brightness.name}',
+        'address outcome retains capped headings, full body scale and complete values at $scale ${brightness.name}',
         (tester) async {
           tester.view
             ..physicalSize = Size(scale == 2 ? 320 : 390, 740)
@@ -562,7 +562,7 @@ void main() {
           expect(find.byType(AddressBlock), findsOneWidget);
           expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
           expect(bodyParagraph.textScaler.scale(1), scale);
-          expect(titleParagraph.textScaler.scale(1), scale);
+          expect(titleParagraph.textScaler.scale(1), scale > 1.5 ? 1.5 : scale);
           expect(titleParagraph.text.style!.fontSize, greaterThanOrEqualTo(16));
           if (scale == 1) {
             expect(titleParagraph.text.style!.fontSize, roles.title.fontSize);

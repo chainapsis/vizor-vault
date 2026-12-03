@@ -144,8 +144,9 @@ def verify_basic_authentication_events(raw):
     )
     expected_sources = [
         # RecoveryInstrumentation resets evidence after restore/network setup.
-        # Account QR and receive-address checks are keyless; phrase viewing
-        # covers denial, hide, Back, background and callback isolation.
+        # Receive-address checks are keyless; phrase viewing covers denial,
+        # hide, Back, background and callback isolation. The separate current
+        # ACCOUNT fixture reports its credential verification independently.
         "deny", "allow", "allow", "allow", "allow",
     ]
     if len(captures) != 1 or len(captures[0].encode()) > 4096 or reads != [str(len(expected_sources))]:
@@ -160,6 +161,40 @@ def verify_basic_authentication_events(raw):
     if events != expected:
         raise RuntimeError("Basic-flow authentication evidence is reordered or substituted")
     return events
+
+
+def verify_account_disclosure_events(raw):
+    captures = re.findall(
+        r"^INSTRUMENTATION_RESULT: accountDisclosureAuthenticationEvents=([^\r\n]+)$",
+        raw,
+        re.MULTILINE,
+    )
+    root_loads = re.findall(
+        r"^INSTRUMENTATION_RESULT: accountDisclosureProtectedReads=([^\r\n]+)$",
+        raw,
+        re.MULTILINE,
+    )
+    selected_reads = re.findall(
+        r"^INSTRUMENTATION_RESULT: accountDisclosureSelectedPayloadReads=([^\r\n]+)$",
+        raw,
+        re.MULTILINE,
+    )
+    if len(captures) != 1 or len(captures[0].encode()) > 4096 or root_loads != ["5"] or selected_reads != ["0"]:
+        raise RuntimeError("Missing exact ACCOUNT credential verification and read ownership evidence")
+    events = json.loads(captures[0])
+    expected = []
+    for sequence, source in enumerate(("cancel", "passcode", "passcode"), start=1):
+        expected += [
+            {"sequence": sequence, "event": "presented"},
+            {"sequence": sequence, "event": "resolved", "source": source},
+        ]
+    if not isinstance(events, list) or any(
+        not isinstance(event, dict) or type(event.get("sequence")) is not int for event in events
+    ) or events != expected:
+        raise RuntimeError("ACCOUNT credential evidence is reordered or substituted")
+    # One cancelled preparation and two fresh successful verifications open
+    # the OS root envelope five times; ACCOUNT never performs a C5 secret read.
+    return {"authenticationEvents": events, "rootEnvelopeLoads": 5, "selectedPayloadReads": 0}
 
 
 def verify_response_chrome(raw, profile="ordinary_send_v1"):
@@ -378,6 +413,7 @@ def main():
     if args.app_flow:
         verify_undelivered_scan_cleanup(raw)
         verify_basic_authentication_events(raw)
+        report["accountDisclosure"] = verify_account_disclosure_events(raw)
         retirement_capture = re.search(r"^INSTRUMENTATION_RESULT: nativeRetirementCases=([^\r\n]{1,2048})$", raw, re.MULTILINE)
         if retirement_capture is None:
             raise RuntimeError("Missing native retirement lifecycle evidence")
@@ -455,7 +491,7 @@ def main():
         run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-pairing-context-frames",
              qr_output / "decoded-frames.json", pairing_cbor], timeout=180)
         report["verified"].remove("modal touch isolation")
-        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the strict protected pairing-context CBOR", "hide releases native display before a second protected reveal",
+        report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the strict protected pairing-context CBOR", "fresh native credential verification for each ACCOUNT reveal with no C5 secret read; hide releases its exact display before a second reveal",
                                "no request review, signing operation or signing response in the basic app lane"]
         report["verified"] += ["plain-address inputs generated as QR pixels and independently decoded by macOS Vision",
                                "native address scan purpose and stop acknowledgement before keyless viewing-context verification",

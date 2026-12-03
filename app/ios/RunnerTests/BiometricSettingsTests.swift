@@ -19,6 +19,7 @@ private final class BiometricSettingsHarness {
   let clock = BiometricSettingsClock()
 
   var foreground = true
+  var selectionCurrent = true
   var captureState = IOSBiometricSettingsOperation.CaptureState.safe
   var enabled = false
   var providerRead: (() -> Void)?
@@ -30,7 +31,7 @@ private final class BiometricSettingsHarness {
   var releasedAuthorizations: [Data] = []
   var operation: IOSBiometricSettingsOperation!
 
-  init() throws {
+  init(signingPolicyUpdate: ((@escaping () -> Bool) throws -> Void)? = nil) throws {
     var bytes = [UInt8](repeating: 0x42, count: 17)
     bytes[0] = IOSWalletCredentialMethod.pin.rawValue
     identity = try bytes.withUnsafeBufferPointer { try IOSWalletCredentialIdentity($0) }
@@ -77,8 +78,9 @@ private final class BiometricSettingsHarness {
       owner: owner, use: use, identity: identity,
       lifetime: lifetime, deadline: deadline,
       presenter: presenter, worker: worker, provider: provider,
-      selectionIsCurrent: { [weak self] in self != nil },
+      selectionIsCurrent: { [weak self] in self?.selectionCurrent == true },
       foregroundAdmission: { [weak self] in self?.foreground == true },
+      signingPolicyUpdate: signingPolicyUpdate,
       authorization: Data(repeating: 0xA5, count: 32),
       releaseAuthorization: { [weak self] authorization in
         self?.releasedAuthorizations.append(authorization)
@@ -94,6 +96,26 @@ private final class BiometricSettingsHarness {
 }
 
 final class BiometricSettingsTests: XCTestCase {
+  func testSigningPolicyChannelRequestRejectsSubstitutedFieldsAndTypes() {
+    XCTAssertEqual(IOSSigningAuthorizationPolicy.request([
+      "version": 1, "policy": "credential"]), .credential)
+    XCTAssertEqual(IOSSigningAuthorizationPolicy.request([
+      "version": 1, "policy": "credentialThenBiometrics"]), .credentialThenBiometrics)
+    let invalid: [Any?] = [
+      nil, [String: Any](),
+      ["version": true, "policy": "credential"],
+      ["version": 1.0, "policy": "credential"],
+      ["version": "1", "policy": "credential"],
+      ["version": 2, "policy": "credential"],
+      ["version": 1, "policy": "pin"],
+      ["version": 1, "policy": NSNull()],
+      ["version": 1, "policy": "credential", "skipBiometrics": true],
+    ]
+    for arguments in invalid {
+      XCTAssertNil(IOSSigningAuthorizationPolicy.request(arguments))
+    }
+  }
+
   private enum Interruption: CaseIterable {
     case background, capture, cancel, expiry
   }
@@ -117,6 +139,234 @@ final class BiometricSettingsTests: XCTestCase {
       return
     }
     XCTAssertEqual(failure, .cancelled, file: file, line: line)
+  }
+
+  func testSigningPolicyUpdateBypassesEnrollmentConfirmationAndPreservesEnrollment() throws {
+    let updated = expectation(description: "policy writer called")
+    let completed = expectation(description: "policy update completed")
+    var writes = 0
+    let harness = try onMain { try BiometricSettingsHarness(signingPolicyUpdate: { current in
+      XCTAssertTrue(current())
+      writes += 1
+      updated.fulfill()
+    }) }
+    defer { onMain { harness.closeWindow() } }
+    harness.enabled = true
+    harness.providerRead = { XCTFail("A policy update must not read or toggle enrollment") }
+    harness.configureStarted = { _, _ in XCTFail("A policy update must not configure enrollment") }
+    harness.operation.testConfirmation = { _, _, _ in XCTFail("Save must not open another confirmation") }
+    var result: Result<Void, IOSVaultFailure>?
+    onMain { harness.operation.start { result = $0; completed.fulfill() } }
+    wait(for: [updated, completed], timeout: 8)
+    guard case .success? = result else { return XCTFail("Expected policy update success") }
+    XCTAssertEqual(writes, 1)
+    XCTAssertTrue(harness.enabled)
+    XCTAssertTrue(harness.retiredIdentities.isEmpty)
+    XCTAssertEqual(harness.releasedAuthorizations, [Data(repeating: 0xA5, count: 32)])
+    let successor = try harness.gate.reserveOwner()
+    successor.close()
+  }
+
+  func testSigningPolicyWaitsForForegroundAndPublishesOnlyOnce() throws {
+    let prepared = expectation(description: "policy preparation drained")
+    let completed = expectation(description: "foreground policy completed")
+    var writes = 0
+    let harness = try onMain { try BiometricSettingsHarness(signingPolicyUpdate: { current in
+      XCTAssertTrue(current()); writes += 1
+    }) }
+    defer { onMain { harness.closeWindow() } }
+    harness.foreground = false
+    harness.operation.testConfirmation = { _, _, _ in XCTFail("Unexpected enrollment confirmation") }
+    onMain {
+      harness.operation.start { result in
+        guard case .success = result else { return XCTFail("Expected foreground success") }
+        completed.fulfill()
+      }
+      harness.worker.async { DispatchQueue.main.async { prepared.fulfill() } }
+    }
+    wait(for: [prepared], timeout: 8)
+    XCTAssertEqual(writes, 0)
+    assertBusy(harness.gate)
+    onMain {
+      harness.foreground = true
+      harness.operation.resume()
+      harness.operation.resume()
+    }
+    wait(for: [completed], timeout: 8)
+    XCTAssertEqual(writes, 1)
+    XCTAssertTrue(harness.retiredIdentities.isEmpty)
+  }
+
+  func testWaitingSigningPolicyRevocationCannotWriteOrRetireEnrollment() throws {
+    for interruption in Interruption.allCases {
+      let prepared = expectation(description: "policy preparation drained \(interruption)")
+      let completed = expectation(description: "waiting policy cancelled \(interruption)")
+      var writes = 0
+      let harness = try onMain { try BiometricSettingsHarness(signingPolicyUpdate: { _ in writes += 1 }) }
+      defer { onMain { harness.closeWindow() } }
+      harness.enabled = true
+      harness.foreground = false
+      var result: Result<Void, IOSVaultFailure>?
+      onMain {
+        harness.operation.start { result = $0; completed.fulfill() }
+        harness.worker.async { DispatchQueue.main.async { prepared.fulfill() } }
+      }
+      wait(for: [prepared], timeout: 8)
+      assertBusy(harness.gate)
+      onMain {
+        switch interruption {
+        case .background, .cancel: harness.operation.revoke()
+        case .capture:
+          harness.captureState = .captured
+          harness.operation.captureProtectionChanged()
+        case .expiry:
+          harness.clock.now = harness.deadline
+          harness.operation.resume()
+        }
+      }
+      wait(for: [completed], timeout: 8)
+      assertCancelled(result)
+      XCTAssertEqual(writes, 0)
+      XCTAssertTrue(harness.enabled)
+      XCTAssertTrue(harness.retiredIdentities.isEmpty)
+      let successor = try harness.gate.reserveOwner()
+      successor.close()
+    }
+  }
+
+  func testQueuedSigningPolicyRetainsOwnerUntilWorkerDrainsAfterRevocation() throws {
+    for interruption in Interruption.allCases {
+      let workerHeld = expectation(description: "policy worker held \(interruption)")
+      let prepared = expectation(description: "policy work admitted \(interruption)")
+      let completed = expectation(description: "queued policy cancelled \(interruption)")
+      let release = DispatchSemaphore(value: 0)
+      var writes = 0
+      let harness = try onMain { try BiometricSettingsHarness(signingPolicyUpdate: { _ in writes += 1 }) }
+      defer { onMain { harness.closeWindow() } }
+      harness.enabled = true
+      var result: Result<Void, IOSVaultFailure>?
+      onMain {
+        harness.operation.start { result = $0; completed.fulfill() }
+        // Preparation queues its main callback before this serial blocker;
+        // the callback admits policy work behind the blocker.
+        harness.worker.async {
+          workerHeld.fulfill()
+          DispatchQueue.main.async { prepared.fulfill() }
+          if release.wait(timeout: .now() + 8) != .success { XCTFail("Policy worker was not released") }
+        }
+      }
+      wait(for: [workerHeld, prepared], timeout: 8)
+      onMain {
+        switch interruption {
+        case .background:
+          harness.foreground = false
+          harness.operation.revoke()
+        case .capture:
+          harness.captureState = .captured
+          harness.operation.captureProtectionChanged()
+        case .cancel: harness.operation.revoke()
+        case .expiry:
+          harness.clock.now = harness.deadline
+          harness.operation.resume()
+        }
+      }
+      assertBusy(harness.gate)
+      XCTAssertNil(result)
+      release.signal()
+      wait(for: [completed], timeout: 8)
+      assertCancelled(result)
+      XCTAssertEqual(writes, 0)
+      XCTAssertTrue(harness.enabled)
+      XCTAssertTrue(harness.retiredIdentities.isEmpty)
+      XCTAssertEqual(harness.releasedAuthorizations, [Data(repeating: 0xA5, count: 32)])
+      let successor = try harness.gate.reserveOwner()
+      successor.close()
+    }
+  }
+
+  func testHeldSigningPolicySelectionChangePreventsWriteAndRetainsOwnerUntilDrain() throws {
+    let entered = expectation(description: "policy writer entered")
+    let completed = expectation(description: "held policy cancelled")
+    let release = DispatchSemaphore(value: 0)
+    var writes = 0
+    let harness = try onMain { try BiometricSettingsHarness(signingPolicyUpdate: { current in
+      XCTAssertTrue(current())
+      entered.fulfill()
+      guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
+      guard current() else { throw IOSVaultFailure.cancelled }
+      writes += 1
+    }) }
+    defer { onMain { harness.closeWindow() } }
+    harness.enabled = true
+    var result: Result<Void, IOSVaultFailure>?
+    onMain { harness.operation.start { result = $0; completed.fulfill() } }
+    wait(for: [entered], timeout: 8)
+    assertBusy(harness.gate)
+    XCTAssertNil(result)
+    // Do not close the deadline while the serial commit owns its lock.
+    // Changing selection invalidates the writer's supplied currentness check.
+    onMain { harness.selectionCurrent = false }
+    release.signal()
+    wait(for: [completed], timeout: 8)
+    assertCancelled(result)
+    XCTAssertEqual(writes, 0)
+    XCTAssertTrue(harness.enabled)
+    XCTAssertTrue(harness.retiredIdentities.isEmpty)
+    let successor = try harness.gate.reserveOwner()
+    successor.close()
+  }
+
+  func testHeldSigningPolicyLateCompletionCannotAcknowledgeAfterInterruptionOrRetireEnrollment() throws {
+    for interruption in Interruption.allCases {
+      let entered = expectation(description: "policy write held \(interruption)")
+      let completed = expectation(description: "late policy completion drained \(interruption)")
+      let release = DispatchSemaphore(value: 0)
+      let interruptionStarted = DispatchSemaphore(value: 0)
+      var writes = 0
+      let harness = try onMain { try BiometricSettingsHarness(signingPolicyUpdate: { current in
+        XCTAssertTrue(current())
+        entered.fulfill()
+        guard release.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
+        // Model an already accepted noninteractive publication returning late.
+        // The operation must check authority again after the writer returns.
+        writes += 1
+      }) }
+      defer { onMain { harness.closeWindow() } }
+      harness.enabled = true
+      var result: Result<Void, IOSVaultFailure>?
+      onMain { harness.operation.start { result = $0; completed.fulfill() } }
+      wait(for: [entered], timeout: 8)
+      assertBusy(harness.gate)
+      XCTAssertNil(result)
+      DispatchQueue.global().async {
+        if interruptionStarted.wait(timeout: .now() + 8) != .success {
+          XCTFail("Interruption was not admitted")
+        }
+        release.signal()
+      }
+      onMain {
+        switch interruption {
+        case .background: harness.foreground = false
+        case .capture: harness.captureState = .captured
+        case .cancel: break
+        case .expiry: harness.clock.now = harness.deadline
+        }
+        // close() serializes against the writer's recursive deadline commit.
+        // A worker releases the publication so main never waits on itself.
+        interruptionStarted.signal()
+        if interruption == .capture { harness.operation.captureProtectionChanged() }
+        else if interruption == .expiry { harness.operation.resume() }
+        else { harness.operation.revoke() }
+      }
+      wait(for: [completed], timeout: 8)
+      assertCancelled(result)
+      XCTAssertEqual(writes, 1)
+      XCTAssertTrue(harness.enabled)
+      XCTAssertTrue(harness.retiredIdentities.isEmpty)
+      XCTAssertEqual(harness.releasedAuthorizations, [Data(repeating: 0xA5, count: 32)])
+      let successor = try harness.gate.reserveOwner()
+      successor.close()
+    }
   }
 
   func testInterruptedEnableRetainsOwnerThroughLateSuccessAndExactRetirement() throws {

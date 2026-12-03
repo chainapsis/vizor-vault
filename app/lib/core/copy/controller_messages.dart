@@ -1,4 +1,11 @@
+import '../native/biometric_policy_change.dart';
+
 enum ControllerMessageCode {
+  biometricPolicyChangedFaceId,
+  biometricPolicyChangedTouchId,
+  biometricPolicyChangedOpticId,
+  biometricPolicyChangedFingerprint,
+  biometricPolicyChangedBiometrics,
   addressCheckClosed,
   addressCheckExpired,
   addressCleanupUnconfirmed,
@@ -73,6 +80,20 @@ enum ControllerMessageCode {
 enum ControllerNetworkLabel { mainnet, testnet, unknown }
 
 final class ControllerMessage {
+  factory ControllerMessage.biometricPolicyChanged(
+    BiometricPolicyChange change,
+  ) => ControllerMessage(switch (change) {
+    BiometricPolicyChange.faceId =>
+      ControllerMessageCode.biometricPolicyChangedFaceId,
+    BiometricPolicyChange.touchId =>
+      ControllerMessageCode.biometricPolicyChangedTouchId,
+    BiometricPolicyChange.opticId =>
+      ControllerMessageCode.biometricPolicyChangedOpticId,
+    BiometricPolicyChange.fingerprint =>
+      ControllerMessageCode.biometricPolicyChangedFingerprint,
+    BiometricPolicyChange.biometrics =>
+      ControllerMessageCode.biometricPolicyChangedBiometrics,
+  });
   const ControllerMessage(this.code) : network = null;
 
   const ControllerMessage.addressTooLongWrongNetwork(this.network)
@@ -90,3 +111,12 @@ final class ControllerMessage {
   @override
   int get hashCode => Object.hash(code, network);
 }
+
+bool isBiometricPolicyChangeControllerMessage(ControllerMessage? message) =>
+    const {
+      ControllerMessageCode.biometricPolicyChangedFaceId,
+      ControllerMessageCode.biometricPolicyChangedTouchId,
+      ControllerMessageCode.biometricPolicyChangedOpticId,
+      ControllerMessageCode.biometricPolicyChangedFingerprint,
+      ControllerMessageCode.biometricPolicyChangedBiometrics,
+    }.contains(message?.code);

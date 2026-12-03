@@ -77,6 +77,39 @@ class WalletCredentialDurabilityTest {
         assertEquals(1, blocks)
     }
 
+    @Test fun exactReadbackMismatchBlocksWithoutClaimingThePolicyWasSaved() {
+        val (_, path, staged) = paths()
+        var blocks = 0
+        val failure = runCatching {
+            AndroidVaultBiometrics.writeRecordDurably(path, staged, byteArrayOf(1, 2, 3),
+                syncDirectory = {},
+                stage = { if (it == AndroidVaultBiometrics.RecordWriteStage.DIRECTORY_SYNCED)
+                    Files.write(path, byteArrayOf(4, 5, 6)) },
+                blockCustody = { blocks++ })
+        }.exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.STORAGE, failure.code)
+        assertEquals(1, blocks)
+        assertFalse(Files.exists(staged))
+    }
+
+    @Test fun cancellationBeforeReplacementLeavesTheCurrentRecordIntact() {
+        val (_, path, staged) = paths()
+        Files.createDirectories(path.parent)
+        Files.write(path, byteArrayOf(1))
+        var current = true
+        var blocks = 0
+        val failure = runCatching {
+            AndroidVaultBiometrics.writeRecordDurably(path, staged, byteArrayOf(2),
+                syncDirectory = {},
+                stage = { if (it == AndroidVaultBiometrics.RecordWriteStage.FILE_SYNCED) current = false },
+                blockCustody = { blocks++ }, current = { current })
+        }.exceptionOrNull() as VaultFailure
+        assertEquals(VaultFailureCode.CANCELLED, failure.code)
+        assertArrayEquals(byteArrayOf(1), Files.readAllBytes(path))
+        assertEquals(0, blocks)
+        assertFalse(Files.exists(staged))
+    }
+
     @Test fun deletedRecordIsNotReportedGoneWhenDirectorySyncFails() {
         val (_, path, _) = paths()
         Files.createDirectories(path.parent)

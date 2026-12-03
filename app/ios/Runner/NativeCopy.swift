@@ -97,6 +97,7 @@ enum IOSNativeCopy {
   static var walletPINUnlockDetail: String { text("native_multi_wallet_pin_unlock_detail") }
   static var walletPINAuthorizePrompt: String { text("native_multi_wallet_pin_authorize_prompt") }
   static var walletPINSignDetail: String { text("native_multi_wallet_pin_sign_detail") }
+  static var walletPINAccountDetail: String { text("native_multi_wallet_pin_account_detail") }
   static func walletPINSignPaymentDetail(amount: String, address: String) -> String {
     format("native_multi_wallet_pin_sign_payment_detail", amount, address)
   }

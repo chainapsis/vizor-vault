@@ -967,11 +967,11 @@ impl VaultDocument {
         }
         Ok(index)
     }
-    fn probe(
+    fn probe_validated<T>(
         &self,
         keys: &[u8; DERIVED_BYTES],
-        credential_method: CredentialMethod,
-    ) -> Result<Option<UnlockedWallet>, MultiWalletError> {
+        matched: impl Fn(WalletSelection, WalletPlaintext, &[u8; 32]) -> T,
+    ) -> Result<Option<T>, MultiWalletError> {
         let mut found = None;
         let mut count = 0;
         let mut malformed = false;
@@ -994,24 +994,7 @@ impl VaultDocument {
                     count += 1;
                     match WalletPlaintext::parse(&plaintext) {
                         Ok(plaintext) => {
-                            let mut owned = zero_box();
-                            owned.copy_from_slice(key);
-                            found = Some(UnlockedWallet {
-                                selected: SelectedWallet {
-                                    selection: self.selection(i),
-                                    occupied_count: self.occupied() as u8,
-                                    key: owned,
-                                    activity_key: security_log::derive_key(
-                                        &plaintext,
-                                        self.selection(i),
-                                        &self.activity_context,
-                                    ),
-                                    document: self.commitment(),
-                                    presentation: plaintext.presentation(),
-                                    credential_method,
-                                },
-                                plaintext,
-                            });
+                            found = Some(matched(self.selection(i), plaintext, key));
                         }
                         Err(_) => malformed = true,
                     }
@@ -1027,6 +1010,32 @@ impl VaultDocument {
             return Err(MultiWalletError::Ambiguous);
         }
         Ok(found)
+    }
+    fn probe(
+        &self,
+        keys: &[u8; DERIVED_BYTES],
+        credential_method: CredentialMethod,
+    ) -> Result<Option<UnlockedWallet>, MultiWalletError> {
+        self.probe_validated(keys, |selection, plaintext, key| {
+            let mut owned = zero_box();
+            owned.copy_from_slice(key);
+            UnlockedWallet {
+                selected: SelectedWallet {
+                    selection,
+                    occupied_count: self.occupied() as u8,
+                    key: owned,
+                    activity_key: security_log::derive_key(
+                        &plaintext,
+                        selection,
+                        &self.activity_context,
+                    ),
+                    document: self.commitment(),
+                    presentation: plaintext.presentation(),
+                    credential_method,
+                },
+                plaintext,
+            }
+        })
     }
     pub fn unlock(
         &mut self,
@@ -1053,10 +1062,12 @@ impl VaultDocument {
         self.check_selection(selected)?;
         let found = self
             .keys(pin)
-            .and_then(|keys| self.probe(&keys, pin.method()));
+            // Verification discards every validated plaintext immediately. It does not
+            // construct an unlocked wallet, activity key or seed.
+            .and_then(|keys| self.probe_validated(&keys, |selection, _plaintext, _key| selection));
         attempt.finish()?;
         let found = found?.ok_or(MultiWalletError::PasscodeMismatch)?;
-        if found.selection() != selected {
+        if found != selected {
             return Err(MultiWalletError::PasscodeMismatch);
         }
         attempt.valid_credential();

@@ -46,6 +46,7 @@ import '../features/settings/state/one_time_address_verification_controller.dart
 export 'navigation/app_state.dart' show AppStage;
 import '../features/signing/state/request_phase.dart' show RequestPhase;
 import 'vault_controller.dart';
+import '../core/native/biometric_policy_change.dart';
 import '../features/signing/state/shared_request_controller.dart';
 import '../features/address_check/state/address_controller.dart';
 import '../features/scanning/state/unified_scan_controller.dart';
@@ -584,7 +585,8 @@ class AppController extends ChangeNotifier {
   bool get walletEntryBusy =>
       _privateOwner.isKind(PrivateOperationKind.walletLock) ||
       _privateOwner.isKind(PrivateOperationKind.passcodeChange) ||
-      _privateOwner.isKind(PrivateOperationKind.vaultBiometrics);
+      _privateOwner.isKind(PrivateOperationKind.vaultBiometrics) ||
+      _privateOwner.isKind(PrivateOperationKind.vaultSigningSettings);
   final SignerNetworkClient _network;
   final RecoveryClient _recovery;
   final PhraseViewClient _phrase;
@@ -953,6 +955,8 @@ class AppController extends ChangeNotifier {
   VaultSetupMetadata? get accountStartMetadata =>
       hasPassphraseWallet ? null : _accountStartMetadata;
   AppMessage? accountMessage;
+  bool get accountBiometricPolicyChanged =>
+      isBiometricPolicyChangeAppMessage(accountMessage);
   String? _accountId;
   int _accountEpoch = 0;
   Timer? _accountTimeout;
@@ -978,6 +982,7 @@ class AppController extends ChangeNotifier {
   var _active = true;
   bool _backgrounded = false;
   int _seenSigningReadSerial = 0;
+  int _seenBiometricPolicyChangeSerial = 0;
   Completer<void>? _resume;
   RecoveryProfile? _expectedCreatedProfile;
   int _setupCompletionSerial = 0;
@@ -1485,6 +1490,9 @@ class AppController extends ChangeNotifier {
       !unified.busy;
 
   AppMessage? walletSecurityMessage;
+  int _walletSecuritySettingsRevision = 0;
+
+  int get walletSecuritySettingsRevision => _walletSecuritySettingsRevision;
 
   bool get canManageWalletSecurity =>
       canManageWallet && section == AppSection.settings && !hasPassphraseWallet;
@@ -1492,17 +1500,88 @@ class AppController extends ChangeNotifier {
   Future<VaultUnlockSettings?> readVaultUnlockSettings() async {
     if (!canManageWalletSecurity) return null;
     final epoch = walletPresentationEpoch;
+    final revision = _walletSecuritySettingsRevision;
     final route = _state.stamp;
     try {
       final settings = await _vault.readUnlockSettings();
       return canManageWalletSecurity &&
               epoch == walletPresentationEpoch &&
+              revision == _walletSecuritySettingsRevision &&
               route == _state.stamp
           ? settings
           : null;
     } on NativeFailure {
       return null;
     }
+  }
+
+  Future<VaultSigningSettings?> readVaultSigningSettings() async {
+    if (!canManageWalletSecurity) return null;
+    final epoch = walletPresentationEpoch;
+    final revision = _walletSecuritySettingsRevision;
+    final route = _state.stamp;
+    try {
+      final settings = await _vault.readSigningSettings();
+      return canManageWalletSecurity &&
+              epoch == walletPresentationEpoch &&
+              revision == _walletSecuritySettingsRevision &&
+              route == _state.stamp
+          ? settings
+          : null;
+    } on NativeFailure {
+      return null;
+    }
+  }
+
+  Future<VaultSigningSettings?> configureVaultSigningSettings(
+    VaultSigningPolicy policy,
+  ) async {
+    if (!canManageWalletSecurity) return null;
+    final lease = _beginOperation(PrivateOperationKind.vaultSigningSettings);
+    if (lease == null) return null;
+    final epoch = walletPresentationEpoch;
+    final route = _state.stamp;
+    final revision = ++_walletSecuritySettingsRevision;
+    walletSecurityMessage = null;
+    notifyListeners();
+    bool isCurrent() =>
+        !_disposed &&
+        _active &&
+        _operationIsCurrent(lease) &&
+        epoch == walletPresentationEpoch &&
+        revision == _walletSecuritySettingsRevision &&
+        route == _state.stamp;
+    var outcome = PrivateCloseOutcome.released;
+    var reload = false;
+    try {
+      await _vault.configureSigningSettings(policy);
+      reload = isCurrent();
+    } on NativeFailure catch (failure) {
+      final info = NativeFailureInfo(failure);
+      if (info.scope != NativeFaultScope.operation || !info.terminal) {
+        outcome = PrivateCloseOutcome.failed;
+        if (isCurrent()) {
+          _ownCustodyFault = CustodyFault.fromCode(
+            failure.code,
+            diagnostic: failure.diagnostic,
+          );
+          _entryInspectionFailure = _EntryInspectionFailure.fromNative(failure);
+          _dispatch(AppEvent.storageFault, from: route);
+        }
+      } else if (isCurrent()) {
+        if (!info.cancelled) rethrow;
+        reload = true;
+      }
+    } finally {
+      _settleOperation(lease, outcome);
+      if (!_disposed) notifyListeners();
+    }
+    return reload &&
+            epoch == walletPresentationEpoch &&
+            revision == _walletSecuritySettingsRevision &&
+            route == _state.stamp
+        ? readVaultSigningSettings()
+        : null;
   }
 
   Future<void> changeVaultCredential() => _configureWalletSecurity();
@@ -1519,6 +1598,7 @@ class AppController extends ChangeNotifier {
     );
     if (lease == null) return;
     final operationId = biometrics ? null : newPrivateOperationId();
+    ++_walletSecuritySettingsRevision;
     final route = _state.stamp;
     walletSecurityMessage = null;
     notifyListeners();
@@ -2895,6 +2975,12 @@ class AppController extends ChangeNotifier {
 
   bool get _nativeModalOwnsPresentation =>
       _inventoryAuthenticating ||
+      (_privateOwner.isKind(PrivateOperationKind.account) &&
+          _privateOwner.current!.phase == PrivateOperationPhase.nativeOwned &&
+          !_showReceiveAddress &&
+          _accountId != null &&
+          accountDisplay == null &&
+          _pendingAccountDisplay == null) ||
       // Native wallet-selection retirement remains authoritative for actual
       // background/lock. A full-screen native controller can hide or pause its
       // Flutter host without surrendering the operation it is presenting.
@@ -2906,6 +2992,7 @@ class AppController extends ChangeNotifier {
         PrivateOperationKind.retirement,
         PrivateOperationKind.passcodeChange,
         PrivateOperationKind.vaultBiometrics,
+        PrivateOperationKind.vaultSigningSettings,
       }.contains(_privateOwner.current?.kind);
 
   /// Conceals transient Flutter feedback while an existing native presenter owns
@@ -3317,7 +3404,10 @@ class AppController extends ChangeNotifier {
   }
 
   void acknowledgeAccount(bool value) {
-    if (busy || stage != AppStage.accountReveal || accountDisplay != null) {
+    if (busy ||
+        accountBiometricPolicyChanged ||
+        stage != AppStage.accountReveal ||
+        accountDisplay != null) {
       return;
     }
     accountAcknowledged = value;
@@ -3326,6 +3416,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> revealAccount() async {
     if (busy ||
+        accountBiometricPolicyChanged ||
         !hasLockedVault ||
         !hasViewingContext ||
         (!accountAcknowledged && !_showReceiveAddress) ||
@@ -3439,12 +3530,19 @@ class AppController extends ChangeNotifier {
         }
         if (failure is CustodyFault) _ownCustodyFault ??= failure;
         if (failure.code == 'vault_storage') _setupCleanupFault = true;
-        accountMessage = switch (failure.code) {
-          'vault_expired' => _accountExpiredMessage,
-          'vault_denied' || 'vault_cancelled' => AppMessage.accountQrCancelled,
-          'vault_storage' => AppMessage.custodyCleanupUncertain,
-          _ => AppMessage.accountRevealStorage,
-        };
+        final policyChange = BiometricPolicyChange.fromCode(failure.code);
+        if (policyChange != null) {
+          ++_walletSecuritySettingsRevision;
+        }
+        accountMessage = policyChange != null
+            ? biometricPolicyChangeAppMessage(policyChange)
+            : switch (failure.code) {
+                'vault_expired' => _accountExpiredMessage,
+                'vault_denied' ||
+                'vault_cancelled' => AppMessage.accountQrCancelled,
+                'vault_storage' => AppMessage.custodyCleanupUncertain,
+                _ => AppMessage.accountRevealStorage,
+              };
       } else if (failure is CustodyFault) {
         await _latePrivateFault(read, failure, phrase: false);
       }
@@ -4223,6 +4321,11 @@ class AppController extends ChangeNotifier {
 
   void _forwardSignerChange() {
     if (_disposed) return;
+    if (_seenBiometricPolicyChangeSerial !=
+        requests.biometricPolicyChangeSerial) {
+      _seenBiometricPolicyChangeSerial = requests.biometricPolicyChangeSerial;
+      ++_walletSecuritySettingsRevision;
+    }
     if (_seenSigningReadSerial != requests.protectedReadSerial) {
       _seenSigningReadSerial = requests.protectedReadSerial;
       _pendingInventory ??= (

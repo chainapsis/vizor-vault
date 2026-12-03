@@ -273,6 +273,16 @@
         }
       }
     },
+    "native_multi_wallet_pin_account_detail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To show this vault’s account QR."
+          }
+        }
+      }
+    },
     "native_multi_wallet_pin_sign_detail": {
       "localizations": {
         "en": {

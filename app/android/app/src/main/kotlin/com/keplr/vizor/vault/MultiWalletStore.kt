@@ -736,15 +736,18 @@ internal class AndroidMultiWalletStore(
         purpose: Byte,
         operation: ByteArray,
         begin: (() -> ByteArray)? = null,
+        verificationOnly: Boolean = false,
         body: (ByteArray, ByteArray?) -> ByteArray,
     ): VaultSelectedRead {
-        if (purpose !in 1.toByte()..4.toByte() || operation.size != 32 ||
+        if ((!verificationOnly && purpose !in 1.toByte()..4.toByte()) ||
+            (verificationOnly && purpose != 8.toByte()) || operation.size != 32 ||
             operation.all { it == 0.toByte() }) throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         val use = acquireUse()
         var ownedIntent: ByteArray? = null
         var ownedSession: ByteArray? = null
         try {
-            val intent = (byteArrayOf(purpose) + operation).also { ownedIntent = it }
+            val intent = (if (verificationOnly) operation.copyOf() else byteArrayOf(purpose) + operation)
+                .also { ownedIntent = it }
             val session = selectedSession().also { ownedSession = it }
             val (cipher, envelope) = prepareRootRead()
             return object : VaultSelectedRead {
@@ -799,7 +802,7 @@ internal class AndroidMultiWalletStore(
                         reconcileAuthenticated(openedRoot, initial)
                         val reserved = wallet.call(
                             2, openedRoot, originalDocument, initial.counter ?: ByteArray(0),
-                            ByteArray(0), intent, clock(), session, byteArrayOf(7),
+                            ByteArray(0), intent, clock(), session, byteArrayOf(if (verificationOnly) 8 else 7),
                         )
                         reserved.use {
                             if (reserved.outcome != 0) {
@@ -872,6 +875,14 @@ internal class AndroidMultiWalletStore(
                                                 if (authorized.outcome != 0) throw walletRefusal(authorized)
                                                 acknowledged = true
                                                 if (binding == null) rejectMissingCredentialIdentity()
+                                                if (verificationOnly) {
+                                                    if (authorized.token.any { it != 0.toByte() } || authorized.extra.isNotEmpty() ||
+                                                        authorized.counter.isNotEmpty() || authorized.document.isNotEmpty())
+                                                        throw VaultFailure(VaultFailureCode.NATIVE)
+                                                    lifetime.requireActive(ticket)
+                                                    closed.set(true)
+                                                    return ByteArray(0)
+                                                }
                                                 grant = authorized.token.copyOf()
                                             }
                                             lifetime.requireActive(ticket)
@@ -1020,6 +1031,11 @@ internal class AndroidMultiWalletStore(
             }
         }
     }
+
+    override fun prepareAccountDisclosureAuthorization(lease: ByteArray): VaultSelectedAuthorization =
+        selectedAuthorizedRead(8, lease, verificationOnly = true) { _, _ ->
+            throw VaultFailure(VaultFailureCode.INVALID_INPUT)
+        }
 
     override fun preparePhraseReveal(handle: ByteArray) =
         selectedAuthorizedRead(4, handle) { payload, _ ->

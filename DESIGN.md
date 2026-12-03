@@ -261,7 +261,10 @@ radius and a 3-point stroke.
   for a real previous step. Quiet result actions use 16/22 semibold text and
   at least 44-point targets, growing when words wrap. Optional sanitized support
   uses the existing floating sheet and its unchanged header, with Close at the
-  end of the body. Keep typed causes, retry admission and exit/cleanup guards.
+  end of the body. ResultSupportContents supplies the shared diagnostic body
+  and final Close for result and Home-attention support routes; its caller
+  retains sheet dismissal and retirement. Keep typed causes, retry admission
+  and exit/cleanup guards.
   Review leads with the amount, its unit on a separate line and 44 points of
   vertical room. Use a separate recipient card, then a 20-point gap before
   message, fee and total facts. Put caveated types among those facts; ordinary
@@ -374,13 +377,15 @@ An unequal confirmation shows the mismatch on its field. Show how to switch
 input methods while locked. Approval, credential change, and removal
 ask for the selected vault's PIN or password. On removal with a PIN, use
 **Enter this vault’s PIN** as the only heading, with the vault in the detail.
-If biometrics are enabled, use the operating-system prompt after the credential
+Unlock, credential change and removal retain the enrolled biometric check.
+Signing and account-QR reveal follow **Ask before signing**; when that choice
+requires biometrics, use the operating-system prompt after the credential
 succeeds. Use the reported Face ID, Touch ID, or Optic ID name and a neutral
 label for an unknown type. Ask for optional biometrics once on the method
 page. After the PIN or password is confirmed and checked, proceed directly
-to the OS prompt. On cancellation
-or temporary failure, continue without enrollment and explain that it can be
-enabled later in Settings. Keep storage and cleanup failures blocked. Put
+to the OS prompt. If optional setup enrollment is cancelled or temporarily
+unavailable, continue without enrollment and explain that it can be enabled
+later in Settings. Keep storage and cleanup failures blocked. Put
 an **Unlock method** row with the selected credential in Settings. Its page offers a change of that credential and biometric control.
 Keep interactive content centered at a readable width on iPad and scroll it
 when the keyboard or a narrow window reduces space.
@@ -579,6 +584,15 @@ even when every personal checkbox is checked.
   Both open native authorization for the exact selected vault. After a
   confirmed biometric enrollment change, explain that the extra check was
   turned off and can be enabled again in Settings.
+- **Ask before signing** lives under Security and shows the selected native
+  policy. Its page uses the existing large selection cards for two choices:
+  **PIN** (or **Password**, matching the vault) and **PIN, then Face ID** (or
+  the corresponding password and reported biometric name). The credential-only
+  choice is the default. There is no biometric-only choice. When Extra security
+  is off for this vault, dim the second card and show **Face ID is off for this
+  vault.**, using the reported biometric name. Preserve a readable disabled
+  reason at full text scale. The same choice applies before **Show account
+  QR**; changing it uses native authorization and the authoritative readback.
 - **Security log** follows **Unlock method** in Security and shows the selected
   vault's event count. Its page uses the compact, centred 17-point headline
   beside Back in the shared scaffold's navigation bar, without a duplicate
@@ -614,7 +628,10 @@ even when every personal checkbox is checked.
   then **Show account QR** on this phone, then scan and pick when the vault
   started on the second phone. Put the viewing-access disclosure before the
   QR action and move it into the scroll body at large text. The action
-  explicitly acknowledges viewing access and opens the QR directly.
+  explicitly acknowledges viewing access, then opens native credential
+  authorization following **Ask before signing**. Show the account QR only
+  after that exact reveal succeeds. Cancellation or failed authentication
+  returns without displaying a QR.
 - Open **Connect Vizor Wallet** from Home or Settings. On the account QR,
   **Done** conceals the QR and returns to the originating section. Completion
   confirms the local display ended. Keep viewing-QR metadata
@@ -800,9 +817,12 @@ The actual hidden-vault mismatch retains its 16/22 medium message and 34-point
 reserve. Other native input, composition, limit and finishing statuses retain
 their existing row metrics. The exact-space warning keeps its existing native
 label treatment; exact comparison alone does not supply a designed warning.
-Designed result titles and factual rows reflow and scroll at full system scale.
-Native-only status and removal titles retain the existing VaultStatusTitle
-scale cap of 1.5; their body copy retains the system scaler.
+ResultScaffold titles keep title30/36 at normal size and scale up to 1.5x,
+matching the existing native-only VaultStatusTitle ceiling. These headings
+are already large; the shared ceiling keeps complete title words within the
+272-point reading width of a 320-point phone. BalancedText never narrows below
+a fitting word. Body, facts, assurance and actions retain full system scaling,
+reflow and scrolling. Do not add screen-specific title fitting or size overrides.
 
 ### Blocking results and recovery guidance
 
@@ -810,8 +830,9 @@ Blocking request outcomes and refusals use ResultScaffold: the hero
 stands 28 pt above a centered title30/36 and lead20/26 medium detail with20pt
 between, and the hero and words are centered together in the room above the foot,
 at least 24 pt below the bar; then plain green 18/24 semibold assurance with26pt
-shield and36pt clearance above actions. Measure full-scaled words; scale only
-artwork into remaining room, or stack and scroll all body content. Update uses
+shield and36pt clearance above actions. Measure titles with the shared heading
+ceiling and other words at full system scale; scale only artwork into remaining
+room, or stack and scroll all body content. Update uses
 logo176. Optional navigation context
 stays in the bar. Only a confirmed pre-approval refusal receives Nothing was signed.
 A signed/uncertain response, storage fault or phrase failure never inherits it.

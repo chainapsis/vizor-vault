@@ -5,6 +5,8 @@ import Security
 
 enum IOSVaultFailure: Error, Equatable {
   case inactive, busy, cancelled, expired, denied, unavailable
+  case biometricPolicyChangedFaceID, biometricPolicyChangedTouchID
+  case biometricPolicyChangedOpticID, biometricPolicyChangedBiometrics
   case recoveryInterrupted, phraseInterrupted, screenCaptureActive, recoveryScreenshotExposure
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
   case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, oneTimeAddressVerificationDisabled
@@ -14,9 +16,20 @@ enum IOSVaultFailure: Error, Equatable {
   case custodyMissing, custodyCorrupt
   /// Request or native-selected transaction network mismatch.
   case networkMismatch
+  var isBiometricPolicyChange: Bool {
+    switch self {
+    case .biometricPolicyChangedFaceID, .biometricPolicyChangedTouchID,
+         .biometricPolicyChangedOpticID, .biometricPolicyChangedBiometrics: return true
+    default: return false
+    }
+  }
   var channelCode: String {
     switch self {
     case .custodyMissing: return "vault_custody_missing"
+    case .biometricPolicyChangedFaceID: return "vault_biometric_policy_changed_face_id"
+    case .biometricPolicyChangedTouchID: return "vault_biometric_policy_changed_touch_id"
+    case .biometricPolicyChangedOpticID: return "vault_biometric_policy_changed_optic_id"
+    case .biometricPolicyChangedBiometrics: return "vault_biometric_policy_changed_biometrics"
     case .custodyCorrupt: return "vault_custody_corrupt"
     case .alreadyExists: return "vault_already_exists"
     case .resourceLimit: return "vault_resource_limit"
@@ -751,6 +764,17 @@ private final class IOSAccountExportOwner {
     return (result, publish)
   }
 
+  func authorizationLease() -> Data? {
+    lock.lock(); defer { lock.unlock() }
+    guard kind == .account, phase == .owned, !cancelRequested else { return nil }
+    return withUnsafeBytes(of: token) { Data($0) }
+  }
+
+  var permitsAuthorization: Bool {
+    lock.lock(); defer { lock.unlock() }
+    return phase == .owned && !cancelRequested
+  }
+
   /// Requests cancellation without racing a finish that already owns the C
   /// call. In that case the worker waits for finish, suppresses its output and
   /// acknowledges cleanup only afterwards.
@@ -806,6 +830,13 @@ struct IOSSelectedReauthorizationRequest {
   let purpose: IOSSelectedReauthorizationPurpose
   let intent: Data
   let displayDetail: String?
+  let deadline: TimeInterval?
+}
+
+struct IOSAccountRevealAuthorizationRequest {
+  let lease: Data
+  let deadline: TimeInterval
+  let isCurrent: () -> Bool
 }
 
 final class IOSViewingInstallOwner {
@@ -1739,6 +1770,10 @@ final class IOSVaultCoordinator {
     IOSSelectedReauthorizationRequest,
     @escaping (Result<Data, IOSVaultFailure>) -> Void
   ) -> Void
+  typealias AccountRevealAuthorizationHandler = (
+    IOSAccountRevealAuthorizationRequest,
+    @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) -> Void
   typealias Completion = (Result<IOSVaultDisplayBuffer?, IOSVaultFailure>) -> Void
   typealias PhraseCompletion = (Result<IOSPhraseWords, IOSVaultFailure>) -> Void
   typealias AddressCompletion = (Result<IOSAddressVerificationResult, IOSVaultFailure>) -> Void
@@ -1792,6 +1827,7 @@ final class IOSVaultCoordinator {
     var delivered = false
     var responseStage = ResponseStage.raw
     var selectedGrantCleanupPending = false
+    var accountAuthorizationPending = false
     var deferredRetirement: (failure: IOSVaultFailure?, invalidateViewing: Bool)?
 
     init(ticket: IOSVaultLifetime.Ticket, intent: Intent, custody: Custody,
@@ -1890,6 +1926,7 @@ final class IOSVaultCoordinator {
   private var passphraseCloseInFlight = false
   private var selectedPassphraseId: String?
   private var selectedReauthorization: SelectedReauthorizationHandler?
+  private var accountRevealAuthorization: AccountRevealAuthorizationHandler?
   private static let passphraseCloseBudget: TimeInterval = 120
   private static let passphraseActionBudget: TimeInterval = 120
 
@@ -1960,8 +1997,14 @@ final class IOSVaultCoordinator {
     selectedReauthorization = handler
   }
 
+  func installAccountRevealAuthorization(_ handler: @escaping AccountRevealAuthorizationHandler) {
+    precondition(Thread.isMainThread)
+    accountRevealAuthorization = handler
+  }
+
   private func selectedReauthorizationRequest(
-    for intent: IOSVaultReadIntent
+    for intent: IOSVaultReadIntent,
+    deadline: TimeInterval?
   ) -> IOSSelectedReauthorizationRequest? {
     let purpose: IOSSelectedReauthorizationPurpose
     let token: VaultNativeToken?
@@ -1980,7 +2023,8 @@ final class IOSVaultCoordinator {
     }
     guard var token,
           withUnsafeBytes(of: token, { $0.contains(where: { $0 != 0 }) }) else {
-      return IOSSelectedReauthorizationRequest(purpose: purpose, intent: Data(), displayDetail: nil)
+      return IOSSelectedReauthorizationRequest(
+        purpose: purpose, intent: Data(), displayDetail: nil, deadline: deadline)
     }
     defer {
       withUnsafeMutableBytes(of: &token) {
@@ -1988,7 +2032,8 @@ final class IOSVaultCoordinator {
       }
     }
     return IOSSelectedReauthorizationRequest(
-      purpose: purpose, intent: purpose.intent(token: token), displayDetail: displayDetail)
+      purpose: purpose, intent: purpose.intent(token: token),
+      displayDetail: displayDetail, deadline: deadline)
   }
 
   /// Returns whether this exact phrase read or display is still owned.
@@ -2224,10 +2269,15 @@ final class IOSVaultCoordinator {
   func willResignActive(allowIdleReset: Bool = true) {
     precondition(Thread.isMainThread)
     let preserveSelectedAuthorization: Bool
-    if let operation, !operation.delivered,
-       case .read(let intent) = operation.intent,
-       selectedReauthorizationRequest(for: intent) != nil {
-      preserveSelectedAuthorization = true
+    if let operation, !operation.delivered {
+      if operation.accountAuthorizationPending {
+        preserveSelectedAuthorization = true
+      } else if case .read(let intent) = operation.intent {
+        preserveSelectedAuthorization = selectedReauthorizationRequest(
+          for: intent, deadline: operation.ticket.deadline) != nil
+      } else {
+        preserveSelectedAuthorization = false
+      }
     } else {
       preserveSelectedAuthorization = false
     }
@@ -2698,41 +2748,104 @@ final class IOSVaultCoordinator {
     let operation = Operation(ticket: ticket, intent: .exportAccount(owner),
       custody: custody, completion: completion)
     start(operation)
-    worker.async {
-      let result: Result<IOSVaultReadResult, IOSVaultFailure> = {
-        guard self.lifetime.isCurrent(ticket), custody.isCurrent,
-              self.admission.isCurrent(admissionTicket), self.now() < owner.deadline
-        else { return .failure(.cancelled) }
-        guard let finished = owner.finish({ self.sessions.finishAccountExport($0) })
-        else { return .failure(.cancelled) }
-        let pairing = IOSNativeVaultBuffer(finished.result)
-        guard finished.publish else { return .failure(.cancelled) }
-        guard pairing.status == 0 else { return pairing.publicResult() }
-        if owner.kind == .receiveAddress {
+    let dispatchExport: () -> Void = {
+      self.worker.async {
+        let result: Result<IOSVaultReadResult, IOSVaultFailure> = {
           guard self.lifetime.isCurrent(ticket), custody.isCurrent,
                 self.admission.isCurrent(admissionTicket), self.now() < owner.deadline
           else { return .failure(.cancelled) }
-          return pairing.publicResult(maximumBytes: 96 * 1024)
-        }
-        defer { pairing.close() }
-        return pairing.withBytes { bytes in
-          guard self.lifetime.isCurrent(ticket), custody.isCurrent,
-                self.admission.isCurrent(admissionTicket), self.now() < owner.deadline
+          guard let finished = owner.finish({ self.sessions.finishAccountExport($0) })
           else { return .failure(.cancelled) }
-          let display = IOSNativeVaultBuffer(self.sessions.renderAccount(bytes))
-          guard self.lifetime.isCurrent(ticket), custody.isCurrent,
-                self.admission.isCurrent(admissionTicket), self.now() < owner.deadline
-          else { display.close(); return .failure(.cancelled) }
-          return display.publicResult(maximumBytes: 96 * 1024)
-        } ?? .failure(.native)
-      }()
-      DispatchQueue.main.async {
-        guard self.operation === operation else {
-          (try? result.get())?.closePresentation(); return
+          let pairing = IOSNativeVaultBuffer(finished.result)
+          guard finished.publish else { return .failure(.cancelled) }
+          guard pairing.status == 0 else { return pairing.publicResult() }
+          if owner.kind == .receiveAddress {
+            guard self.lifetime.isCurrent(ticket), custody.isCurrent,
+                  self.admission.isCurrent(admissionTicket), self.now() < owner.deadline
+            else { return .failure(.cancelled) }
+            return pairing.publicResult(maximumBytes: 96 * 1024)
+          }
+          defer { pairing.close() }
+          return pairing.withBytes { bytes in
+            guard self.lifetime.isCurrent(ticket), custody.isCurrent,
+                  self.admission.isCurrent(admissionTicket), self.now() < owner.deadline
+            else { return .failure(.cancelled) }
+            let display = IOSNativeVaultBuffer(self.sessions.renderAccount(bytes))
+            guard self.lifetime.isCurrent(ticket), custody.isCurrent,
+                  self.admission.isCurrent(admissionTicket), self.now() < owner.deadline
+            else { display.close(); return .failure(.cancelled) }
+            return display.publicResult(maximumBytes: 96 * 1024)
+          } ?? .failure(.native)
+        }()
+        DispatchQueue.main.async {
+          guard self.operation === operation else {
+            (try? result.get())?.closePresentation(); return
+          }
+          operation.ready = result
+          self.deliver(operation, result)
         }
-        operation.ready = result
-        self.deliver(operation, result)
       }
+    }
+    guard owner.kind == .account else { dispatchExport(); return }
+
+    operation.accountAuthorizationPending = true
+    let completed: (Result<Void, IOSVaultFailure>) -> Void = { result in
+      // Admission still owns its transition lock when a synchronous handler
+      // returns. Retire the single export owner only after leaving that lock.
+      DispatchQueue.main.async {
+        guard self.operation === operation, operation.accountAuthorizationPending else { return }
+        operation.accountAuthorizationPending = false
+        var authorizationFailure: IOSVaultFailure?
+        if case .failure(let failure) = result {
+          authorizationFailure = failure.custodyReadFailure
+          if failure == .storage { self.latchCleanupFault(custody) }
+        }
+        if let deferred = operation.deferredRetirement {
+          operation.deferredRetirement = nil
+          let failure = authorizationFailure?.isBiometricPolicyChange == true && deferred.failure != .storage
+            ? authorizationFailure : (deferred.failure ?? .cancelled)
+          let invalidate = authorizationFailure.map {
+            self.protectedCustodyFault(operation.intent, $0)
+          } ?? false
+          self.retire(operation, failure: failure,
+            invalidateViewing: deferred.invalidateViewing || invalidate)
+          return
+        }
+        guard self.lifetime.isCurrent(ticket), custody.isCurrent,
+              self.admission.isCurrent(admissionTicket), owner.permitsAuthorization,
+              self.now() < owner.deadline else {
+          self.retire(operation, failure: .cancelled)
+          return
+        }
+        switch result {
+        case .success: dispatchExport()
+        case .failure(let failure):
+          let failed: Result<IOSVaultReadResult, IOSVaultFailure> = .failure(failure.custodyReadFailure)
+          operation.ready = failed
+          self.deliver(operation, failed)
+        }
+      }
+    }
+    guard let lease = owner.authorizationLease(), lease.count == 32,
+          lease.contains(where: { $0 != 0 }), let accountRevealAuthorization else {
+      completed(.failure(.unavailable))
+      return
+    }
+    let request = IOSAccountRevealAuthorizationRequest(
+      lease: lease, deadline: min(owner.deadline, ticket.deadline ?? owner.deadline),
+      isCurrent: { [lifetime = self.lifetime, admission = self.admission] in
+        lifetime.isCurrent(ticket) && custody.isCurrent &&
+          admission.isCurrent(admissionTicket) && owner.permitsAuthorization
+      })
+    // The handler may inspect its exact admission ticket before showing UI.
+    // Leave the current transition's nonrecursive mutex before invoking it.
+    DispatchQueue.main.async {
+      guard self.operation === operation, operation.accountAuthorizationPending,
+            request.isCurrent() else {
+        completed(.failure(.cancelled))
+        return
+      }
+      accountRevealAuthorization(request, completed)
     }
   }
 
@@ -3151,7 +3264,7 @@ final class IOSVaultCoordinator {
         }
       }
     }
-    guard let request = selectedReauthorizationRequest(for: intent) else {
+    guard let request = selectedReauthorizationRequest(for: intent, deadline: ticket.deadline) else {
       dispatchRead(Data(), Data())
       return
     }
@@ -3239,8 +3352,10 @@ final class IOSVaultCoordinator {
     result: Result<Data, IOSVaultFailure>
   ) {
     switch result {
-    case .failure:
-      retire(operation, failure: lifetime.currentFailure(operation.ticket) ?? .cancelled)
+    case .failure(let failure):
+      if failure == .storage { latchCleanupFault(operation.custody) }
+      retire(operation, failure: failure.isBiometricPolicyChange ? failure :
+        (lifetime.currentFailure(operation.ticket) ?? .cancelled))
     case .success(let grant):
       guard grant.count == 32, grant.contains(where: { $0 != 0 }) else {
         latchCleanupFault(operation.custody)
@@ -3476,6 +3591,8 @@ final class IOSVaultCoordinator {
     case .read(.signingRoundFinish),
          .read(.phrase), .read(.viewingInstall), .read(.passphrase):
       performsFreshProtectedRead = true
+    case .exportAccount(let owner):
+      performsFreshProtectedRead = owner.kind == .account
     default:
       performsFreshProtectedRead = false
     }
@@ -3489,7 +3606,8 @@ final class IOSVaultCoordinator {
     invalidateViewing: Bool = false
   ) {
     guard self.operation === operation else { return }
-    if operation.selectedGrantCleanupPending {
+    if operation.selectedGrantCleanupPending || operation.accountAuthorizationPending {
+      if operation.accountAuthorizationPending { lifetime.cancel(operation.ticket) }
       if let deferred = operation.deferredRetirement {
         operation.deferredRetirement = (
           failure: deferred.failure ?? failure,

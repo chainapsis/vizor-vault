@@ -130,7 +130,8 @@ class MainActivitySecretLockTest {
             io.flutter.plugin.common.MethodChannel.Result::class.java,
             WalletCredentialBinding::class.java,
             Boolean::class.javaPrimitiveType,
-        ).apply { isAccessible = true }.newInstance(result, binding, true)
+            WalletSigningPolicy::class.java,
+        ).apply { isAccessible = true }.newInstance(result, binding, true, null)
         set(f.activity, "isForeground", true)
         set(f.activity, "biometricConfiguration", owner)
 
@@ -143,6 +144,140 @@ class MainActivitySecretLockTest {
         assertNull(MainActivity::class.java.getDeclaredField("biometricConfiguration")
             .apply { isAccessible = true }.get(f.activity))
         assertFalse(f.activity.isFinishing)
+    }
+
+    @Test fun signingPolicySaveWithEnrolledBiometricCancellationDoesNotWritePolicy() {
+        for (method in WalletCredentialMethod.entries) {
+            val f = Fixture()
+            val walletId = ByteArray(16) { (it + 1).toByte() }
+            val identity = byteArrayOf(method.wire) + walletId
+            LockTestDictionaryBridge.selectedCredential = identity.copyOf()
+            val directory = f.activity.noBackupFilesDir.toPath().resolve("vault-biometric-v1")
+            java.nio.file.Files.createDirectories(directory)
+            val marker = directory.resolve(walletId.joinToString("") { "%02x".format(it.toInt() and 255) })
+            val enrolled = ByteBuffer.allocate(78).put(3).put(WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS.wire)
+                .put(ByteArray(16) { 7 }).put(ByteArray(12) { 8 }).put(ByteArray(48) { 9 }).array()
+            java.nio.file.Files.write(marker, enrolled)
+            val gate = AndroidVaultStorageGate()
+            val owner = gate.reserveOwner()
+            var firstFactors = 0
+            var commits = 0
+            var attemptsClosed = 0
+            var preparedClosed = 0
+            var biometricPresentations = 0
+            var biometricResult: ((AndroidVaultBiometrics.Outcome) -> Unit)? = null
+            val action = object : VaultCredentialAction {
+                override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket): ByteArray = error("Must prepare before enrolled BIO")
+                override fun prepareFirstFactor(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                    ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt {
+                    lifetime.requireActive(ticket)
+                    firstFactors++
+                    return object : VaultCredentialAttempt {
+                        override val binding = WalletCredentialBinding(method, walletId.copyOf())
+                        override fun commit(lifetime: AndroidVaultLifetime,
+                            ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                            commits++
+                            error("BIO cancellation must never commit credential authorization")
+                        }
+                        override fun close() { attemptsClosed++; binding.close() }
+                    }
+                }
+                override fun close() { preparedClosed++ }
+            }
+            val store = Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
+                arrayOf(VaultProtectedStore::class.java)) { _, called, arguments ->
+                check(called.name == "prepareWalletAction")
+                assertEquals(3, arguments!![0])
+                assertArrayEquals(if (method == WalletCredentialMethod.PIN) "123456".encodeToByteArray()
+                    else "PublicFixture1!".encodeToByteArray(), arguments[1] as ByteArray)
+                action
+            } as VaultProtectedStore
+            val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+                arrayOf(VaultNativeSessions::class.java)) { _, called, _ ->
+                check(called.name == "beginPassphraseClose")
+                ByteBuffer.allocate(36).putInt(15).array()
+            } as VaultNativeSessions
+            val biometric = object : WalletBiometricPresenter {
+                override fun captureSigningAuthorization(): WalletSigningAuthorization =
+                    error("Settings authorization must ignore the signing factor policy")
+                override fun isConfigured(binding: WalletCredentialBinding): Boolean {
+                    assertEquals(method, binding.method)
+                    assertArrayEquals(walletId, binding.walletId)
+                    return AndroidVaultBiometrics.isConfigured(f.activity, binding.walletId)
+                }
+                override fun present(binding: WalletCredentialBinding,
+                    completed: (AndroidVaultBiometrics.Outcome) -> Unit): AutoCloseable {
+                    biometricPresentations++
+                    biometricResult = completed
+                    return AutoCloseable { biometricResult = null }
+                }
+            }
+            val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
+                sessions, { owner }, {}, nativeAccess = SyntheticVaultNative(), biometricPresenter = biometric)
+            set(f.activity, "nativeVault\$delegate", lazyOf(coordinator))
+            set(f.activity, "isForeground", true)
+            f.scheduler.clock = android.os.SystemClock.elapsedRealtime()
+            coordinator.resume()
+            var value: Any? = null
+            var error: String? = null
+            var replies = 0
+            val delivered = CountDownLatch(1)
+            val reply = object : io.flutter.plugin.common.MethodChannel.Result {
+                override fun success(result: Any?) { value = result; replies++; delivered.countDown() }
+                override fun error(code: String, message: String?, details: Any?) {
+                    error = code; replies++; delivered.countDown()
+                }
+                override fun notImplemented() = fail("Signing policy Save handler must exist")
+            }
+            try {
+                MainActivity::class.java.getDeclaredMethod("configureVaultBiometrics",
+                    io.flutter.plugin.common.MethodChannel.Result::class.java, WalletSigningPolicy::class.java)
+                    .apply { isAccessible = true }.invoke(f.activity, reply, WalletSigningPolicy.CREDENTIAL)
+                val content = f.activity.findViewById<ViewGroup>(android.R.id.content)
+                if (method == WalletCredentialMethod.PIN) {
+                    val pin = descendants(content).filterIsInstance<WalletPasscodeOverlay>().single()
+                    for (digit in 1..6) descendants(pin).filterIsInstance<android.widget.Button>()
+                        .single { it.text.toString() == digit.toString() }.performClick()
+                } else {
+                    val password = descendants(content).filterIsInstance<WalletPasswordOverlay>().single()
+                    descendants(password).filterIsInstance<EditText>().single().setText("PublicFixture1!")
+                    descendants(password).filterIsInstance<android.widget.Button>()
+                        .single { it.text.toString() == "Continue" }.performClick()
+                }
+                f.scheduler.drain()
+                assertEquals(1, firstFactors)
+                assertEquals(1, biometricPresentations)
+                assertNotNull(biometricResult)
+                assertEquals(0, commits)
+                assertEquals(0, replies)
+                checkNotNull(biometricResult).invoke(AndroidVaultBiometrics.Outcome.CANCELLED)
+                f.scheduler.drain()
+                await(delivered)
+                assertNull(error)
+                assertEquals(mapOf("version" to 1, "status" to "cancelled"), value)
+                assertEquals(1, replies)
+                assertEquals(0, commits)
+                assertEquals(1, attemptsClosed)
+                assertEquals(1, preparedClosed)
+                assertArrayEquals(enrolled, java.nio.file.Files.readAllBytes(marker))
+                assertFalse(java.nio.file.Files.exists(marker.resolveSibling(marker.fileName.toString() + ".new")))
+                assertEquals(WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS to true,
+                    AndroidVaultBiometrics.signingSettings(f.activity, walletId))
+                assertNull(MainActivity::class.java.getDeclaredField("biometricConfiguration")
+                    .apply { isAccessible = true }.get(f.activity))
+                assertFalse(coordinator.isBusy)
+                assertFalse(coordinator.hasCleanupFault)
+            } finally {
+                coordinator.cancel()
+                f.scheduler.drain()
+                owner.close()
+                java.nio.file.Files.deleteIfExists(marker)
+                LockTestDictionaryBridge.selectedCredential?.fill(0)
+                LockTestDictionaryBridge.selectedCredential = null
+            }
+        }
     }
 
     @Test fun explicitPhraseBackAndProgrammaticCloseKeepDistinctCancellationOrigins() {
@@ -502,12 +637,16 @@ class MainActivitySecretLockTest {
 @Implements(value = NativeBridge::class, isInAndroidSdk = false)
 class LockTestDictionaryBridge {
     @Implementation fun walletCall(command:Int,input:ByteBuffer,length:Int):ByteArray {
-        check(command==6 && input.isDirect && length==32)
-        return ByteBuffer.allocate(60).putInt(0).putInt(0).putLong(0).put(ByteArray(32)).putInt(0).putInt(0).putInt(0).array()
+        check(input.isDirect && length == 32)
+        val extra = if (command == 22) checkNotNull(selectedCredential).copyOf()
+            else ByteArray(0).also { check(command == 6) }
+        return ByteBuffer.allocate(60 + extra.size).putInt(0).putInt(0).putLong(0).put(ByteArray(32))
+            .putInt(0).putInt(0).putInt(extra.size).put(extra).array()
     }
 
     @Implementation fun vaultDictionary(): ByteArray = SyntheticRecoveryNative().dictionary()
     companion object {
+        var selectedCredential: ByteArray? = null
         @JvmStatic @Implementation fun __staticInitializer__() {
             val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }
             ReflectionHelpers.setStaticField(NativeBridge::class.java, "INSTANCE", constructor.newInstance())

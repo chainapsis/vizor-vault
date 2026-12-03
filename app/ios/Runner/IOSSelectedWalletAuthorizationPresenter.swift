@@ -19,6 +19,36 @@ protocol IOSSelectedWalletAuthorizationHost: AnyObject {
 /// Owns the one native PIN/password presentation that can produce a selected-
 /// wallet continuation grant. It never consumes the grant or reads custody.
 final class IOSSelectedWalletAuthorizationPresenter {
+  private enum Request {
+    case protectedRead(IOSSelectedReauthorizationRequest)
+    case accountReveal(IOSAccountRevealAuthorizationRequest)
+
+    var material: Data {
+      switch self {
+      case .protectedRead(let request): return request.intent
+      case .accountReveal(let request): return request.lease
+      }
+    }
+    var deadline: TimeInterval? {
+      switch self {
+      case .protectedRead(let request): return request.deadline
+      case .accountReveal(let request): return request.deadline
+      }
+    }
+    var isReveal: Bool {
+      if case .accountReveal = self { return true }
+      return false
+    }
+    var isPhrase: Bool {
+      if case .protectedRead(let request) = self { return request.purpose == .phrase }
+      return false
+    }
+    var isCurrent: Bool {
+      if case .accountReveal(let request) = self { return request.isCurrent() }
+      return true
+    }
+  }
+
   final class GrantCleanup {
     private let lock = NSLock()
     private var token = Data()
@@ -63,6 +93,9 @@ final class IOSSelectedWalletAuthorizationPresenter {
   private let store: IOSMultiWalletStore
   private let worker: DispatchQueue
   private var flow: IOSWalletPINAttemptFlow?
+  private var currentnessWatch: DispatchSourceTimer?
+
+  deinit { currentnessWatch?.cancel() }
 
   init(host: IOSSelectedWalletAuthorizationHost,
        store: IOSMultiWalletStore,
@@ -76,16 +109,45 @@ final class IOSSelectedWalletAuthorizationPresenter {
     _ request: IOSSelectedReauthorizationRequest,
     completion: @escaping (Result<Data, IOSVaultFailure>) -> Void
   ) {
+    authorize(.protectedRead(request), completion: completion)
+  }
+
+  func authorizeAccountReveal(
+    _ request: IOSAccountRevealAuthorizationRequest,
+    completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
+  ) {
+    authorize(.accountReveal(request)) { result in
+      switch result {
+      case .success(let value) where value.isEmpty: completion(.success(()))
+      case .success: completion(.failure(.storage))
+      case .failure(let failure): completion(.failure(failure))
+      }
+    }
+  }
+
+  private func authorize(
+    _ request: Request,
+    completion: @escaping (Result<Data, IOSVaultFailure>) -> Void
+  ) {
     precondition(Thread.isMainThread)
-    guard flow == nil, request.intent.count == 33,
+    guard flow == nil, request.material.count == (request.isReveal ? 32 : 33),
           let host, host.selectedAuthorizationCanStart() else {
       completion(.failure(.busy)); return
     }
+    guard let deadline = request.deadline, deadline.isFinite,
+          IOSMonotonicClock.now() < deadline else {
+      completion(.failure(.expired)); return
+    }
+    guard request.isCurrent else { completion(.failure(.cancelled)); return }
     let selectedSession: IOSWalletSelectionSession
     let credentialMethod: IOSWalletCredentialMethod
+    let policy: IOSSigningAuthorizationPolicy
     do {
       selectedSession = try store.selectionSession()
-      credentialMethod = try store.selectedCredentialIdentity().method
+      let identity = try store.selectedCredentialIdentity()
+      credentialMethod = identity.method
+      policy = request.isPhrase ? .credential :
+        try store.signingPolicy(for: identity, selectedSession: selectedSession)
     } catch {
       completion(.failure((error as? IOSVaultFailure) ?? .storage)); return
     }
@@ -99,6 +161,8 @@ final class IOSSelectedWalletAuthorizationPresenter {
     let mutationTicket = host.selectedAuthorizationMutationTicket()
     let current = { [weak host] in
       guard let host,
+            request.isCurrent,
+            IOSMonotonicClock.now() < deadline,
             host.selectedAuthorizationIsCurrent(
               mutationTicket, selectedSession: selectedSession) else {
         return false
@@ -106,11 +170,13 @@ final class IOSSelectedWalletAuthorizationPresenter {
       return true
     }
     let detail: String
-    if request.purpose == .phrase {
+    if request.isPhrase {
       detail = host.selectedAuthorizationPhrasePresenter()?.pinWalletName(for: selectedSession)
         .map(IOSNativeCopy.walletPINNamedPhraseDetail) ?? IOSNativeCopy.walletPINPhraseDetail
+    } else if case .protectedRead(let read) = request {
+      detail = read.displayDetail ?? IOSNativeCopy.walletPINSignDetail
     } else {
-      detail = request.displayDetail ?? IOSNativeCopy.walletPINSignDetail
+      detail = IOSNativeCopy.walletPINAccountDetail
     }
     let cleanup = GrantCleanup()
     let next = IOSWalletPINAttemptFlow(
@@ -127,22 +193,56 @@ final class IOSSelectedWalletAuthorizationPresenter {
         presenter.present(controller, animated: false)
       },
       attempt: { [store] pin, attemptCurrent in
-        let result = try store.reauthorizeSelected(
-          pin: pin, intent: request.intent,
-          selectedSession: selectedSession,
-          current: { current() && attemptCurrent() })
+        let result: IOSWalletAttemptResult
+        if request.isReveal {
+          result = try store.verifyAccountReveal(
+            pin: pin, lease: request.material, selectedSession: selectedSession,
+            policy: policy, deadline: deadline,
+            current: { current() && attemptCurrent() })
+        } else {
+          result = try store.reauthorizeSelected(
+            pin: pin, intent: request.material, selectedSession: selectedSession,
+            policy: policy, deadline: deadline,
+            current: { current() && attemptCurrent() })
+        }
         return cleanup.retainGrant(from: result)
       },
       revokedSuccessCleanup: { [store] in
+        // ACCOUNT has no read grant. Its custodian retains the original export
+        // lease until this flow settles, then verifies exact export cancellation.
         try cleanup.release(using: { try store.releasePending($0) })
       })
     flow = next
+    // The parent can expire or revoke while the credential UI is waiting for
+    // input, before any worker can observe the supplied currentness closure.
+    let watch = DispatchSource.makeTimerSource(queue: .main)
+    currentnessWatch = watch
+    watch.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
+    watch.setEventHandler { [weak self, weak next] in
+      guard let self, let next, self.flow === next else { return }
+      if !current() {
+        self.currentnessWatch?.cancel(); self.currentnessWatch = nil
+        next.cancel()
+      }
+    }
+    watch.resume()
     next.start { [weak self, weak next, weak host] result in
       guard let self else { completion(.failure(.cancelled)); return }
-      if self.flow === next { self.flow = nil }
+      if self.flow === next {
+        self.currentnessWatch?.cancel(); self.currentnessWatch = nil
+        self.flow = nil
+      }
       switch result {
       case .success(let value) where value.outcome == .ok:
         var grant = cleanup.transfer()
+        if request.isReveal {
+          guard grant.isEmpty else {
+            grant.resetBytes(in: grant.startIndex..<grant.endIndex)
+            completion(.failure(.storage)); return
+          }
+          completion(.success(Data()))
+          return
+        }
         guard grant.count == 32, grant.contains(where: { $0 != 0 }) else {
           grant.resetBytes(in: grant.startIndex..<grant.endIndex)
           completion(.failure(.storage)); return
@@ -163,6 +263,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
 
   func cancel() {
     precondition(Thread.isMainThread)
+    currentnessWatch?.cancel(); currentnessWatch = nil
     flow?.cancel()
   }
 }
