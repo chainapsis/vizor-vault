@@ -133,12 +133,6 @@ internal enum class OneTimeAddressVerificationStoreFaultPoint {
     BEFORE_COMMIT_DIRECTORY_SYNC,
 }
 
-internal enum class VaultSetupOrigin(val wire: Byte) { CREATED(0), RESTORED(1) }
-
-internal data class VaultSetupMetadata(val origin: VaultSetupOrigin, val month: String) {
-    init { require(VaultSetupMonth.isCanonical(month)) }
-}
-
 internal object VaultSetupMonth {
     fun local(clock: Clock = Clock.systemDefaultZone()): String = YearMonth.now(clock).toString()
     fun isCanonical(value: String): Boolean =

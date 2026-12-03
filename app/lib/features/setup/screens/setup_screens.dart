@@ -688,6 +688,16 @@ class _WalletNamePageState extends State<WalletNamePage> {
                     child: TextField(
                       controller: _name,
                       focusNode: _focus,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      enableIMEPersonalizedLearning: false,
+                      smartQuotesType: SmartQuotesType.disabled,
+                      smartDashesType: SmartDashesType.disabled,
+                      spellCheckConfiguration:
+                          const SpellCheckConfiguration.disabled(),
+                      autofillHints: null,
+                      enableInteractiveSelection: false,
+                      contextMenuBuilder: null,
                       textAlign: TextAlign.center,
                       textInputAction: TextInputAction.done,
                       textCapitalization: TextCapitalization.words,

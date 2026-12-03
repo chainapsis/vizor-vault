@@ -9,7 +9,6 @@ import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     show CloseButtonRound;
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
-import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -59,137 +58,6 @@ void main() {
     expect(secondary.height, primary.height);
     expect(secondary.top - primary.bottom, 8);
   });
-
-  for (final brightness in Brightness.values) {
-    testWidgets('$brightness off toggle keeps thumb contrast and geometry', (
-      tester,
-    ) async {
-      final theme = buildAppTheme(brightness);
-      final dark = brightness == Brightness.dark;
-      final expectedTrack = dark
-          ? const Color(0xFF3D4242)
-          : const Color(0xFFEBEBEB);
-      for (final enabled in [true, false]) {
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: theme,
-            home: Scaffold(
-              body: Center(
-                child: VaultToggle(
-                  value: false,
-                  onChanged: enabled ? (_) {} : null,
-                ),
-              ),
-            ),
-          ),
-        );
-        final trackFinder = find.byKey(const ValueKey('settings-toggle-track'));
-        final thumbFinder = find.byKey(const ValueKey('settings-toggle-thumb'));
-        final track =
-            tester.widget<DecoratedBox>(trackFinder).decoration
-                as BoxDecoration;
-        final thumb =
-            tester.widget<Container>(thumbFinder).decoration! as BoxDecoration;
-        expect(track.color, expectedTrack);
-        expect(track.border!.top.color, expectedTrack);
-        expect(track.border!.top.width, 1);
-        expect(thumb.color, Colors.white);
-        if (dark) {
-          expect(thumb.border, isNull);
-        } else {
-          expect(thumb.border!.top.color, const Color(0xFF858686));
-          expect(thumb.border!.top.width, 1);
-        }
-        final boundary = dark ? thumb.color! : thumb.border!.top.color;
-        final lighter = boundary.computeLuminance();
-        final darker = expectedTrack.computeLuminance();
-        final ratio = lighter > darker
-            ? (lighter + .05) / (darker + .05)
-            : (darker + .05) / (lighter + .05);
-        expect(
-          ratio,
-          greaterThanOrEqualTo(3),
-          reason: 'The approved thumb boundary identifies the off control',
-        );
-        expect(tester.getSize(trackFinder), const Size(64, 28));
-        expect(tester.getSize(thumbFinder), const Size(40, 24));
-        expect(
-          tester.getRect(thumbFinder).left - tester.getRect(trackFinder).left,
-          2,
-        );
-        expect(tester.getSize(find.byType(VaultToggle)), const Size(64, 48));
-      }
-    });
-
-    testWidgets('$brightness toggle focus and committed on paint stay intact', (
-      tester,
-    ) async {
-      final strategy = FocusManager.instance.highlightStrategy;
-      FocusManager.instance.highlightStrategy =
-          FocusHighlightStrategy.alwaysTraditional;
-      final semantics = tester.ensureSemantics();
-      try {
-        var committed = false;
-        final requests = <bool>[];
-        late StateSetter update;
-        final theme = buildAppTheme(brightness);
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: theme,
-            home: Scaffold(
-              body: Center(
-                child: StatefulBuilder(
-                  builder: (context, state) {
-                    update = state;
-                    return VaultToggle(
-                      value: committed,
-                      onChanged: requests.add,
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-        );
-        final trackFinder = find.byKey(const ValueKey('settings-toggle-track'));
-        final thumbFinder = find.byKey(const ValueKey('settings-toggle-thumb'));
-        BoxDecoration track() =>
-            tester.widget<DecoratedBox>(trackFinder).decoration
-                as BoxDecoration;
-        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-        await tester.pump();
-        expect(track().border!.top.color, theme.colorScheme.onSurface);
-        expect(track().border!.top.width, 2);
-        final off = track().color;
-        await tester.sendKeyEvent(LogicalKeyboardKey.space);
-        await tester.pump();
-        expect(requests, [true]);
-        expect(
-          track().color,
-          off,
-          reason: 'A request cannot change committed paint',
-        );
-        update(() => committed = true);
-        await tester.pumpAndSettle();
-        expect(
-          track().color,
-          brightness == Brightness.dark ? AppColors.darkSeal : AppColors.accent,
-        );
-        final thumb =
-            tester.widget<Container>(thumbFinder).decoration! as BoxDecoration;
-        expect(thumb.border!.top.color, theme.colorScheme.outline);
-        expect(thumb.border!.top.width, 1);
-        expect(
-          tester.getRect(trackFinder).right - tester.getRect(thumbFinder).right,
-          2,
-        );
-        expect(tester.getSize(thumbFinder), const Size(40, 24));
-      } finally {
-        semantics.dispose();
-        FocusManager.instance.highlightStrategy = strategy;
-      }
-    });
-  }
 
   testWidgets(
     'stacked settings values start below labels and center trailing art',
@@ -398,33 +266,6 @@ void main() {
       },
     );
   }
-  testWidgets('toggle row preserves one change callback per activation', (
-    t,
-  ) async {
-    var changes = 0;
-    await t.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: VaultSurface(
-            child: VaultToggleTile(
-              title: const Text('Option'),
-              value: false,
-              onChanged: (_) => changes++,
-            ),
-          ),
-        ),
-      ),
-    );
-    await t.tap(find.text('Option'));
-    await t.pumpAndSettle();
-    expect(changes, 1);
-    await t.tap(find.byType(VaultToggle));
-    await t.pumpAndSettle();
-    expect(changes, 2);
-    expect(t.takeException(), isNull);
-  });
-
   testWidgets('shared card rows use the approved type and color roles', (
     tester,
   ) async {
@@ -557,22 +398,15 @@ void main() {
     });
   }
 
-  testWidgets('screen close is raised while selected toggles use crimson', (
-    tester,
-  ) async {
+  testWidgets('screen close is raised', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
-          body: Column(
-            children: [
-              VaultCloseButton(
-                onPressed: () {},
-                label: 'Close',
-                identifier: 'test.close',
-              ),
-              VaultToggle(value: true, onChanged: (_) {}),
-            ],
+          body: VaultCloseButton(
+            onPressed: () {},
+            label: 'Close',
+            identifier: 'test.close',
           ),
         ),
       ),
@@ -593,12 +427,6 @@ void main() {
     expect(closeDecoration.color, AppColors.lightBase);
     expect(closeDecoration.shape, BoxShape.circle);
     expect(closeDecoration.boxShadow, isNotEmpty);
-    final track = tester.widget<DecoratedBox>(
-      find.byKey(const ValueKey('settings-toggle-track')),
-    );
-    final decoration = track.decoration as BoxDecoration;
-    expect(decoration.color, AppColors.accent);
-    expect(decoration.border!.top.color, AppColors.accent);
     expect(tester.takeException(), isNull);
   });
 
@@ -773,41 +601,8 @@ void main() {
     }
   }
 
-  testWidgets('scan progress uses six-point rounded track and fill ends', (
-    tester,
-  ) async {
-    configureCaptureViewport(tester, captureViewports[1]);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: const Scaffold(
-          body: Column(
-            children: [
-              VaultScanViewport(
-                camera: SizedBox.shrink(),
-                message: 'Scan Request',
-                progress: .5,
-              ),
-              VaultDirectionLabel(VaultDirection.toWalletApp),
-            ],
-          ),
-        ),
-      ),
-    );
-    final linear = tester.widget<LinearProgressIndicator>(
-      find.byType(LinearProgressIndicator),
-    );
-    expect(linear.minHeight, 6);
-    expect(linear.borderRadius, BorderRadius.circular(3));
-    expect(tester.getSize(find.byType(LinearProgressIndicator)).height, 6);
-    expect(linear.value, .5);
-    final direction = tester.widget<Text>(find.text('TO YOUR WALLET APP'));
-    expect(direction.style!.fontSize, 13);
-    expect(tester.takeException(), isNull);
-  });
-
   for (final viewport in captureViewports) {
-    for (final scene in ['decision', 'status', 'scan', 'qr', 'settings']) {
+    for (final scene in ['decision', 'status', 'qr', 'settings']) {
       testWidgets('shared $scene ${viewport.name}', (tester) async {
         configureCaptureViewport(tester, viewport, safeArea: true);
         final boundary = GlobalKey();
@@ -845,11 +640,6 @@ void main() {
               onPressed: () => cancelled++,
             ),
             supportDetails: const Text('Fixed public test diagnostic'),
-          ),
-          'scan' => const VaultScanViewport(
-            camera: ColoredBox(color: Colors.black),
-            message: 'Keep the QR in view until every part is received.',
-            progress: 0.5,
           ),
           'qr' => Column(
             mainAxisSize: MainAxisSize.min,

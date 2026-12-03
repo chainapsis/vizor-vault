@@ -394,10 +394,8 @@ void main() {
         );
         if (scenario == 'migration-immediate-single-review') {
           expect(renderedCaption, ScreenCopy.slideToSign);
-          expect(find.byType(AmountHero), findsNothing);
-          final hero = tester.widget<CurrentAmountHero>(
-            find.byType(CurrentAmountHero),
-          );
+          expect(find.byType(CurrentAmountHero), findsNothing);
+          final hero = tester.widget<AmountHero>(find.byType(AmountHero));
           expect(hero.amount, exactAmount);
           expect(hero.unit, 'TAZ');
         } else if (scenario == 'voting-round-2-review') {

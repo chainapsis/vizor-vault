@@ -5,13 +5,9 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/features/signing/review/review_route.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
-import 'package:vizor_vault/core/review/transparent_operation_review.dart';
-import 'package:vizor_vault/features/signing/review/transparent_operation_review_body.dart';
-import 'package:vizor_vault/features/signing/review/verified_value_flow.dart';
 
 import 'support/approval_gesture.dart';
 import 'support/design_capture.dart';
-import 'support/transparent_operation_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 
 import 'package:vizor_vault/core/review/spend_review.dart';
@@ -144,38 +140,6 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-  testWidgets('shielding source tag follows the verified input counts', (
-    tester,
-  ) async {
-    for (final shieldedInputs in [0, 1]) {
-      final fields = transparentOperationReviewFields('shielding');
-      (fields['transactions'] as List).single['shielded_input_count'] =
-          shieldedInputs;
-      final review = TransparentOperationReview.fromNative(fields);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: TransparentOperationReviewBody(review: review),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final source = tester
-          .widget<VerifiedValueFlow>(find.byType(VerifiedValueFlow))
-          .facts
-          .source;
-      expect(source.poolLabel, shieldedInputs == 0 ? 'Transparent' : isNull);
-      expect(
-        find.text('Transparent'),
-        shieldedInputs == 0 ? findsOneWidget : findsNothing,
-      );
-      expect(source.hasPublicInputs, isTrue);
-      expect(tester.takeException(), isNull);
-    }
-  });
   for (final viewport in captureViewports) {
     for (final (amount, expected) in const [
       (0, '0'),

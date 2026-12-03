@@ -541,11 +541,8 @@ even when every personal checkbox is checked.
   **This phone now**. Keep the offline update guide under About, with
   platform-specific numbered instructions and a pinned **Done**.
   Unknown observation details retain their grouped status cards and static signal.
-  Connection remediation keeps one modal owner while switching known observed
-  content to the designed sheet and manual, checking or failed reads to the
-  existing floating sheet. The latter uses a 120-point static signal and stops
-  ripple and presence controllers. Returning to known observations restores
-  the designed sheet without reopening the route or granting an override.
+  Connection remediation keeps one modal owner across observation changes,
+  without reopening the route or granting an override.
 - Use the selected vault's name and picture on the removal confirmation.
   State that removal affects this phone and that restoring needs the secret
   passphrase. Keep the danger badge and recessed slider, then require the
@@ -667,7 +664,16 @@ small text, and reserve the accent for symbols.
 
 Young Serif Medium is used for brand moments and figures. Use lining numerals
 for monetary values. Task headings and labels use the platform system face.
-Task sheets use continuous corners and retain their existing dismiss semantics.
+Task sheets attach to the bottom edge with 28-point continuous top corners, the
+canvas fill and a 36 × 5 grip. Every sheet has a semibold title at the start
+and a 32-point circular Close at the directional end, inside a 48-point hit
+target. Headers use 32-point top and 16-point side padding, with 16 points
+between the title and body and 24 points below the body. The title wraps at full
+system text scale and grows the fixed header while reserving space for Close.
+It stays visible while the body scrolls. When a short keyboard viewport cannot
+fit the title and body, they scroll together under the fixed Close. Content keeps clear
+of the bottom safe area, and only the keyboard lifts the sheet. Existing
+dismiss semantics are retained.
 
 ### Product language
 
@@ -700,9 +706,7 @@ authoritative.
 
 The connection panel uses source 164 pt height, 64 pt symbol, 4800 ms amber ripples
 and green ASCII texture. Manual/unknown is a separate neutral state. Stop its
-decorative clocks when inactive, concealed or reduced. Home's network warning
-uses a top-rounded sheet with fixed signal/grip/Close, scrolling centered copy
-and grouped native facts, and fixed source Dock actions. Ignore until Vizor Vault
+decorative clocks when inactive, concealed or reduced. Ignore until Vizor Vault
 locks retains the captured wallet epoch; unknown never becomes observed-off.
 The source check-result notice swaps in after the actual native refresh.
 
@@ -734,15 +738,17 @@ scale cap of 1.5; their body copy retains the system scaler.
 ### Blocking results and recovery guidance
 
 The four designed refusals (other vault, verified network mismatch, unsupported
-version and disabled one-time address verification) use ResultScaffold: source hero24 below the bar, independent
-centered title30/36 and lead20/26 medium detail with20pt between, then plain green
-18/24 semibold assurance with26pt shield and36pt clearance above actions. Measure
-full-scaled words; scale only artwork into remaining room, or stack and scroll
-all body content. Update uses logo176 and wordsDrop50. Optional navigation context
+version and disabled one-time address verification) use ResultScaffold: the hero
+stands 28 pt above a centered title30/36 and lead20/26 medium detail with20pt
+between, and the hero and words are centered together in the room above the foot,
+at least 24 pt below the bar; then plain green 18/24 semibold assurance with26pt
+shield and36pt clearance above actions. Measure full-scaled words; scale only
+artwork into remaining room, or stack and scroll all body content. Update uses
+logo176. Optional navigation context
 stays in the bar. Only a confirmed pre-approval refusal receives Nothing was signed.
 A signed/uncertain response, storage fault or phrase failure never inherits it.
 
-Support rows on the designed refusals belong to the measured Dock before the
+Optional support rows belong to the measured Dock before the
 corrective actions. Other refusals and inline diagnostic variants retain the
 existing StepScaffold, padded hero and unsigned-note pill. An unverified network
 does not establish the designed network-mismatch state. Preserve typed causes,

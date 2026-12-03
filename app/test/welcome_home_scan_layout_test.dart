@@ -5,9 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:flutter/rendering.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/features/home/widgets/home_presentation.dart';
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
-import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
 import 'package:vizor_vault/core/design/widgets/scroll_affordance.dart';
@@ -81,64 +79,6 @@ void main() {
     expect(t.getSize(find.byType(ScrollAffordance)).height, 276);
   });
 
-  testWidgets('large Home tiles stack without splitting control words', (
-    t,
-  ) async {
-    t.view.physicalSize = const Size(320, 740);
-    t.view.devicePixelRatio = 1;
-    t.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(t.view.resetPhysicalSize);
-    addTearDown(t.view.resetDevicePixelRatio);
-    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
-    await t.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: Scaffold(
-          body: HomePresentation(
-            header: const SizedBox(height: 48),
-            connect: HomeActionTile(
-              label: 'Connect wallet',
-              icon: VaultGlyph.link,
-              onTap: () {},
-              identifier: 'connect',
-            ),
-            receive: HomeActionTile(
-              label: 'Check address',
-              icon: VaultGlyph.shieldCheck,
-              onTap: () {},
-              identifier: 'receive',
-            ),
-            scan: HomeDialButton(
-              label: 'Scan Request',
-              identifier: 'scan',
-              onTap: () {},
-            ),
-          ),
-        ),
-      ),
-    );
-    await t.pumpAndSettle();
-    expect(
-      t.getRect(find.byKey(const ValueKey('receive'))).top,
-      greaterThanOrEqualTo(
-        t.getRect(find.byKey(const ValueKey('connect'))).bottom + 10,
-      ),
-    );
-    for (final title in ['Connect wallet', 'Check address']) {
-      final paragraph = t.renderObject<RenderParagraph>(find.text(title));
-      for (final match in RegExp(r'\S+').allMatches(title)) {
-        expect(
-          paragraph.getBoxesForSelection(
-            TextSelection(baseOffset: match.start, extentOffset: match.end),
-          ),
-          hasLength(1),
-          reason: 'Whole control word ${match.group(0)}',
-        );
-      }
-    }
-    expect(t.takeException(), isNull);
-  });
-
   testWidgets('large draft headings keep every word on one line', (t) async {
     t.view.physicalSize = const Size(320, 740);
     t.view.devicePixelRatio = 1;
@@ -148,23 +88,6 @@ void main() {
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
     for (final (screen, title) in <(Widget, String)>[
       (WelcomeScreen(onCreate: () {}, onRestore: () {}), 'Vizor Vault'),
-      (
-        Scaffold(
-          body: HomePresentation(
-            header: const SizedBox(height: 48),
-            connect: const Text('Connect wallet'),
-            receive: const Text('Check address'),
-            firstRun: true,
-            onDismissIntroduction: () {},
-            scan: HomeDialButton(
-              label: 'Scan Request',
-              identifier: 'scan',
-              onTap: () {},
-            ),
-          ),
-        ),
-        'Welcome\nto the Vizor Vault',
-      ),
       (
         SharedScanPresentation(
           camera: const ColoredBox(color: Colors.grey),

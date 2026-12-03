@@ -4,13 +4,8 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import java.nio.file.Path
-import java.security.Key
-import javax.crypto.SecretKey
 
 internal class VaultInventoryMismatch : Exception()
-
-internal fun requireInventoryKey(key: Key?): SecretKey =
-    (key as? SecretKey)?.takeIf { it.algorithm == "AES" } ?: throw VaultInventoryMismatch()
 
 internal enum class VaultInventoryState(val wire: String) {
     EMPTY("empty"), LOCKED("locked"), MISSING("missing"), INCONSISTENT("inconsistent"), CORRUPT("corrupt"), UNAVAILABLE("unavailable"),

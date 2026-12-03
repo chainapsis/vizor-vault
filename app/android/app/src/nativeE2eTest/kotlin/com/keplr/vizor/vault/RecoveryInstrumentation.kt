@@ -2226,6 +2226,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun openSigningRoundHiddenContext(activity: E2EMainActivity): JSONObject {
+        val baseWalletName = checkNotNull(currentBaseWalletName)
         val reads = E2EVaultKeys.protectedReads.get()
         val auth = activity.testAuth.snapshot().length()
         openFlutterSettings()
@@ -2254,6 +2255,9 @@ class RecoveryInstrumentation : Instrumentation() {
         check(E2EVaultKeys.protectedReads.get() == reads + 1)
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitLockedHome()
+        check(flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString() == "Hidden vault")
+        check(flutterNode(baseWalletName) == null)
+        check(flutterNode("Close hidden vault now")?.let { it.isVisibleToUser && it.isEnabled && it.isClickable } == true)
         return JSONObject()
             .put("protectedReads", 1)
             .put("passcodePresentations", 0)
@@ -5865,6 +5869,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun verifyPassphraseWallet(activity: E2EMainActivity, report: Bundle) {
+        val baseWalletName = checkNotNull(currentBaseWalletName)
         val publicPassphrase = " public café passphrase "
         val mismatch = "public cafe passphrase"
         E2EVaultKeys.protectedReads.set(0)
@@ -5941,6 +5946,9 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter selected passphrase account QR after hidden open"
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitLockedHome()
+        check(flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString() == "Hidden vault")
+        check(flutterNode(baseWalletName) == null)
+        check(flutterNode("Close hidden vault now")?.let { it.isVisibleToUser && it.isEnabled && it.isClickable } == true)
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Connect Vizor Wallet")
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
@@ -5972,6 +5980,9 @@ class RecoveryInstrumentation : Instrumentation() {
         await { activity.hasWindowFocus() }
         enterPublicTestWalletPasscode(activity, setPasscode = false, unlock = true)
         awaitLockedHome()
+        check(flutterNode(FlutterControlId.HOME_WALLET_NAME)?.contentDescription?.toString() == baseWalletName)
+        check(flutterNode("Hidden vault") == null)
+        check(flutterNode("Close hidden vault now") == null)
         check(E2EVaultKeys.protectedReads.get() > readsBeforeBackground)
         check(activity.testAuth.snapshot().toString() == authenticationBeforeBackground.toString())
 
@@ -6328,7 +6339,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun homeConnectionRemediationIsOpen(): Boolean =
         flutterNode(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING) != null ||
-            flutterNode("This phone now")?.let(::isVisibleAccessibilityNode) == true
+            flutterNode("Set this phone offline")?.let(::isVisibleAccessibilityNode) == true
 
     /** Done returns directly to a clean Home with its primary scan action usable. */
     private fun completeResponseToUsableHome() {

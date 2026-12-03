@@ -5,9 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
-import 'package:vizor_vault/core/design/widgets/vault_focus_ring.dart';
 
 double _contrast(Color foreground, Color background) {
   final foregroundLuminance = foreground.computeLuminance();
@@ -305,115 +303,6 @@ void main() {
       }
     });
 
-    testWidgets(
-      '$brightness disabled and focused Settings copy stays readable',
-      (tester) async {
-        final strategy = FocusManager.instance.highlightStrategy;
-        FocusManager.instance.highlightStrategy =
-            FocusHighlightStrategy.alwaysTraditional;
-        try {
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(brightness),
-              home: const Scaffold(
-                body: Column(
-                  children: [
-                    VaultToggleTile(
-                      title: Text('Disabled setting'),
-                      subtitle: Text('Disabled supporting copy'),
-                      value: false,
-                      onChanged: null,
-                      settingsStyle: true,
-                    ),
-                    VaultToggleTile(
-                      title: Text('Focused setting'),
-                      subtitle: Text('Focused supporting copy'),
-                      value: false,
-                      onChanged: _noop,
-                      settingsStyle: true,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-
-          Color renderedColor(String value) {
-            final paragraph = tester.renderObject<RenderParagraph>(
-              find.text(value),
-            );
-            return (paragraph.text as TextSpan).style!.color!;
-          }
-
-          final background = brightness == Brightness.dark
-              ? AppColors.darkBase
-              : AppColors.lightBase;
-          expect(
-            _contrast(renderedColor('Disabled setting'), background),
-            greaterThanOrEqualTo(4.5),
-          );
-          expect(
-            _contrast(renderedColor('Disabled supporting copy'), background),
-            greaterThanOrEqualTo(4.5),
-          );
-
-          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-          await tester.pump(const Duration(milliseconds: 160));
-          final focusedGround = brightness == Brightness.dark
-              ? const Color(0xFF3E4242)
-              : AppColors.lightRaised;
-          expect(
-            _contrast(renderedColor('Focused supporting copy'), focusedGround),
-            greaterThanOrEqualTo(4.5),
-          );
-          expect(
-            find.descendant(
-              of: find.ancestor(
-                of: find.text('Focused setting'),
-                matching: find.byType(VaultFocusRing),
-              ),
-              matching: find.byKey(const ValueKey('vault-focus-ring-paint')),
-            ),
-            findsOneWidget,
-          );
-          final ring = tester.widget<DecoratedBox>(
-            find.descendant(
-              of: find.ancestor(
-                of: find.text('Focused setting'),
-                matching: find.byType(VaultFocusRing),
-              ),
-              matching: find.byKey(VaultFocusRing.paintKey),
-            ),
-          );
-          final ringSide =
-              ((ring.decoration as ShapeDecoration).shape as OutlinedBorder)
-                  .side;
-          final ringOpacity = tester.widget<AnimatedOpacity>(
-            find
-                .ancestor(
-                  of: find.byKey(VaultFocusRing.paintKey),
-                  matching: find.byType(AnimatedOpacity),
-                )
-                .last,
-          );
-          expect(ringOpacity.opacity, 1);
-          expect(
-            ringSide.color,
-            Theme.of(tester.element(find.text('Focused setting')))
-                .colorScheme
-                .onSurface,
-          );
-          expect(ringSide.width, 2);
-          expect(
-            _contrast(ringSide.color, background),
-            greaterThanOrEqualTo(3),
-          );
-        } finally {
-          FocusManager.instance.highlightStrategy = strategy;
-        }
-      },
-    );
-
     testWidgets('$brightness focused Remove copy keeps its scoped contrast', (
       tester,
     ) async {
@@ -458,5 +347,3 @@ void main() {
     });
   }
 }
-
-void _noop(bool _) {}

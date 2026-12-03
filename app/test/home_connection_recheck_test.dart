@@ -142,14 +142,47 @@ void main() {
               findsOneWidget,
             );
             expect(find.text('Check manually'), findsWidgets);
-            expect(
-              tester
-                  .widget<ConnectionSignalPanel>(
-                    find.byType(ConnectionSignalPanel),
-                  )
-                  .signal,
-              ConnectionSignal.manual,
-            );
+            expect(find.text('Open connection settings'), findsNothing);
+            expect(find.text('Open location settings'), findsNothing);
+            if (ios) {
+              expect(
+                find.text('Open Control Center and turn on Airplane Mode.'),
+                findsOneWidget,
+              );
+              expect(
+                find.text(
+                  'Location Services is in Settings › Privacy & Security.',
+                ),
+                findsOneWidget,
+              );
+              expect(
+                find.text('Location Services: system location settings.'),
+                findsNothing,
+              );
+              expect(
+                find.text(
+                  'Airplane Mode, Wi-Fi & Bluetooth: system connection settings.',
+                ),
+                findsNothing,
+              );
+            } else {
+              expect(
+                find.text('Open Control Center and turn on Airplane Mode.'),
+                findsNothing,
+              );
+              expect(
+                find.text(
+                  'Airplane Mode, Wi-Fi & Bluetooth: system connection settings.',
+                ),
+                findsOneWidget,
+              );
+              expect(
+                find.text('Location Services: system location settings.'),
+                partial ? findsNothing : findsOneWidget,
+              );
+            }
+            expect(find.byType(ConnectionSignalPanel), findsNothing);
+            expect(find.text('Check this phone'), findsOneWidget);
             expect(connections.observation.homeBlockingCauses, isEmpty);
             expect(rig.app.homeConnectionBlocked, isFalse);
             expect(rig.app.ignoredOfflineRisk, isFalse);
@@ -165,6 +198,19 @@ void main() {
             expect(find.byType(BottomSheet), findsOneWidget);
             expect(rig.app.homeConnectionBlocked, isTrue);
             expect(rig.app.ignoredOfflineRisk, isFalse);
+            if (!ios) {
+              final notice = find.text('This phone is still not offline.');
+              expect(notice, findsOneWidget);
+              await tester.ensureVisible(notice);
+              await tester.pumpAndSettle();
+              expect(notice.hitTestable(), findsOneWidget);
+              expect(find.text('Check again').hitTestable(), findsOneWidget);
+              expect(
+                find.text('Ignore until Vizor Vault locks').hitTestable(),
+                findsOneWidget,
+              );
+              expect(tester.takeException(), isNull);
+            }
 
             service.result = ios
                 ? const ConnectionObservation.networkPath(

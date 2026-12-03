@@ -706,7 +706,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final fidelityReview =
           fidelitySinglePayment || collection != null || specialReview != null;
       final designedReview = specialReview != null
-          ? specialReview == SpecialRequestKind.vote
+          ? const {
+              SpecialRequestKind.vote,
+              SpecialRequestKind.migration,
+              SpecialRequestKind.saplingToIronwood,
+              SpecialRequestKind.shielding,
+            }.contains(specialReview)
           : (fidelitySinglePayment &&
                     !singleRoundReview.paymentDestinations.any(
                       (output) => output.memo?.kind == ReviewMemoKind.arbitrary,
@@ -724,10 +729,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final id = controller.operationId;
       final handle = controller.scanHandle;
       final showingResponse = response != null && source != null;
+      final designedResponse = specialReview == null
+          ? designedReview
+          : specialReview == SpecialRequestKind.vote ||
+                specialReview == SpecialRequestKind.migration;
       final currentResponse =
           showingResponse &&
           (controller.hasTimedResponseDeadline ||
-              !designedReview ||
+              !designedResponse ||
               (votingRound == null && controller.responseHasNextRound));
       final currentPresentation = showingResponse
           ? currentResponse

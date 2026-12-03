@@ -10,12 +10,10 @@ import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/step_scaffold.dart' show Dock;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../core/design/motion/swap.dart';
-import '../../../core/design/motion/shaker.dart';
 
 import '../native/connection_state_client.dart';
 import '../../../app/app_controller.dart';
 import 'connection_path_notice.dart';
-import 'connection_signal_panel.dart';
 import '../state/connection_state_controller.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/model_copy.dart';
@@ -29,6 +27,7 @@ import '../../../core/design/widgets/vault_components.dart';
 
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/widgets/vault_sheet.dart';
+import '../../../core/design/widgets/note.dart';
 import '../../../core/design/motion/vault_motion.dart' show VaultIosEdgeBack;
 
 bool homeConnectionWarningNeedsCurrentUi(ConnectionObservation observation) =>
@@ -168,72 +167,8 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           homeConnectionWarningNeedsCurrentUi(observation);
       widget.onCurrentUiChanged(useCurrent);
       if (useCurrent) return _currentFrame(context);
-      final android = observation.support == ConnectionSupport.observed;
-      final active = observation.homeBlockingCauses;
+      final online = observation.homeBlockingCauses.isNotEmpty;
       final c = context.colors;
-      final online = active.isNotEmpty;
-      final clean =
-          android &&
-          observation.wifi == ConnectionSetting.off &&
-          observation.bluetooth == ConnectionSetting.off &&
-          observation.locationServices == ConnectionSetting.off;
-      StatusRow radio(
-        String label,
-        ConnectionSetting state, {
-        bool attention = false,
-        bool safeWhenOn = false,
-      }) => StatusRow(
-        label: label,
-        state:
-            attention ||
-                (safeWhenOn
-                    ? state == ConnectionSetting.off
-                    : state == ConnectionSetting.on)
-            ? CheckState.warn
-            : (safeWhenOn
-                  ? state == ConnectionSetting.on
-                  : state == ConnectionSetting.off)
-            ? CheckState.ok
-            : CheckState.idle,
-        value: switch (state) {
-          ConnectionSetting.on => ShellCopy.on,
-          ConnectionSetting.off => ShellCopy.off,
-          ConnectionSetting.unknown => ShellCopy.checkManually,
-        },
-      );
-      final facts = GroupCard(
-        children: [
-          if (!android &&
-              observation.networkStatus == NetworkConnectionStatus.unknown)
-            const StatusRow(
-              label: ScreenCopy.networkConnection,
-              state: CheckState.idle,
-              value: ShellCopy.checkManually,
-            ),
-          radio(
-            ShellCopy.airplaneMode,
-            observation.airplaneMode,
-            safeWhenOn: true,
-          ),
-          radio(
-            ShellCopy.wiFi,
-            observation.wifi,
-            attention: active.contains(ConnectionWarningCause.wifiOn),
-          ),
-          radio(
-            ShellCopy.bluetooth,
-            observation.bluetooth,
-            attention: active.contains(ConnectionWarningCause.bluetoothOn),
-          ),
-          radio(
-            ScreenCopy.locationServices,
-            observation.locationServices,
-            attention: active.contains(
-              ConnectionWarningCause.locationServicesOn,
-            ),
-          ),
-        ],
-      );
       final notice = Swap(
         child: _misses == 0 || !online
             ? const SizedBox(key: ValueKey('none'), width: double.infinity)
@@ -253,109 +188,43 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 ),
               ),
       );
-      return ClipRSuperellipse(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        child: ColoredBox(
-          color: c.canvas,
+      return VaultFloatingSheet(
+        maxHeight: widget.maxHeight,
+        child: VaultSheetContents(
+          title: widget.connections.observation.homeBlockingCauses.isNotEmpty
+              ? ScreenCopy.setPhoneOffline
+              : ScreenCopy.checkThisPhone,
+          onClose: _close,
+          constrainBody: true,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ConnectionSignalPanel(
-                signal: online
-                    ? ConnectionSignal.active
-                    : clean
-                    ? ConnectionSignal.observedOff
-                    : ConnectionSignal.manual,
-                surface: c.canvas,
-                onClose: _close,
-              ),
               Flexible(
                 child: EdgeFade.whenScrollable(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(24, 22, 24, 16),
+                    padding: EdgeInsets.zero,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Swap(
-                          child: BalancedText(
-                            online
-                                ? 'This phone is connected to a network'
-                                : clean
-                                ? 'This phone is offline'
-                                : 'Check this phone',
-                            key: ValueKey((online, clean)),
-                            textAlign: TextAlign.center,
-                            style: context.type.title2.copyWith(color: c.ink),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: _currentContents(
+                            context,
+                            includeActions: false,
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Swap(
-                          child: BalancedText(
-                            online
-                                ? 'Turn on Airplane mode before you sign.'
-                                : clean
-                                ? 'Nothing is on. You can sign now.'
-                                : 'Confirm the settings this phone cannot read.',
-                            key: ValueKey((online, clean)),
-                            textAlign: TextAlign.center,
-                            style: context.type.callout.copyWith(
-                              color: c.inkSecondary,
-                            ),
-                          ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: VaultMotion.reduced(context)
+                              ? notice
+                              : AnimatedSize(
+                                  duration: VaultMotion.base,
+                                  curve: VaultMotion.easeOut,
+                                  alignment: Alignment.topCenter,
+                                  child: notice,
+                                ),
                         ),
-                        const SizedBox(height: 22),
-                        if (!android) ConnectionPathNotice(observation),
-                        if (VaultMotion.reduced(context))
-                          facts
-                        else
-                          Shaker(trigger: _misses, child: facts),
-                        const SizedBox(height: 16),
-                        if (android) ...[
-                          if (active.contains(ConnectionWarningCause.wifiOn) ||
-                              active.contains(
-                                ConnectionWarningCause.bluetoothOn,
-                              ))
-                            foundation.VaultButton.secondary(
-                              label: ShellCopy.openConnectionSettings,
-                              onPressed: widget.connections.openSettings,
-                            ),
-                          if (active.contains(
-                            ConnectionWarningCause.locationServicesOn,
-                          )) ...[
-                            const SizedBox(height: 8),
-                            foundation.VaultButton.secondary(
-                              label: ScreenCopy.openLocationSettings,
-                              onPressed: () => widget.connections.openSettings(
-                                target: ConnectionSettingsTarget.location,
-                              ),
-                            ),
-                          ],
-                        ] else ...[
-                          BalancedText(
-                            ScreenCopy.openControlCenterAdvice,
-                            style: context.type.callout.copyWith(
-                              color: c.inkSecondary,
-                            ),
-                          ),
-                          if (active.contains(
-                            ConnectionWarningCause.locationServicesOn,
-                          )) ...[
-                            const SizedBox(height: 8),
-                            BalancedText(
-                              ScreenCopy.locationSettingsAdvice,
-                              style: context.type.callout.copyWith(
-                                color: c.inkSecondary,
-                              ),
-                            ),
-                          ],
-                        ],
-                        if (widget.connections.settingsFailure
-                            case final failure?)
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(controllerMessageText(failure)),
-                          ),
                       ],
                     ),
                   ),
@@ -367,15 +236,6 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (VaultMotion.reduced(context))
-                        notice
-                      else
-                        AnimatedSize(
-                          duration: VaultMotion.base,
-                          curve: VaultMotion.easeOut,
-                          alignment: Alignment.topCenter,
-                          child: notice,
-                        ),
                       foundation.VaultButton(
                         label: ScreenCopy.checkAgain,
                         onPressed: _checking ? null : _check,
@@ -413,7 +273,9 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       child: VaultFloatingSheet(
         maxHeight: widget.maxHeight,
         child: VaultSheetContents(
-          title: ScreenCopy.thisPhoneNow,
+          title: widget.connections.observation.homeBlockingCauses.isNotEmpty
+              ? ScreenCopy.setPhoneOffline
+              : ScreenCopy.checkThisPhone,
           onClose: _close,
           child: _currentContents(context),
         ),
@@ -421,7 +283,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
     ),
   );
 
-  Widget _currentContents(BuildContext context) {
+  Widget _currentContents(BuildContext context, {bool includeActions = true}) {
     final observation = widget.connections.observation;
     final android = observation.support == ConnectionSupport.observed;
     final active = observation.homeBlockingCauses;
@@ -431,72 +293,200 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       ConnectionSetting.off => ShellCopy.off,
       ConnectionSetting.unknown => ShellCopy.checkManually,
     };
+    Widget fact(
+      String label,
+      ConnectionSetting state, {
+      bool safeWhenOn = false,
+    }) {
+      final unknown = state == ConnectionSetting.unknown;
+      final ok =
+          state == (safeWhenOn ? ConnectionSetting.on : ConnectionSetting.off);
+      final ink = unknown
+          ? context.colors.inkSecondary
+          : ok
+          ? context.colors.ok
+          : context.colors.warnInk;
+      return MergeSemantics(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              ExcludeSemantics(
+                child: SizedBox.square(
+                  dimension: 18,
+                  child: unknown
+                      ? Center(
+                          child: Text(
+                            '—',
+                            style: context.type.callout.copyWith(color: ink),
+                          ),
+                        )
+                      : VaultIcon(
+                          ok ? VaultGlyph.check : VaultGlyph.warning,
+                          size: 18,
+                          color: ink,
+                        ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  style: context.type.callout.copyWith(
+                    color: context.colors.ink,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 140),
+                child: Text(
+                  setting(state),
+                  textAlign: TextAlign.end,
+                  style: context.type.callout.copyWith(
+                    color: ink,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget settingsLink(String label, String help, VoidCallback onTap) =>
+        VaultRowPress(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: context.type.body.copyWith(
+                          color: context.colors.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        help,
+                        style: context.type.footnote.copyWith(
+                          color: context.colors.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                VaultIcon(
+                  VaultGlyph.chevronRight,
+                  size: 16,
+                  color: context.colors.inkTertiary,
+                ),
+              ],
+            ),
+          ),
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        ConnectionSignalPanel(
-          currentUi: true,
-          signal: active.isEmpty
-              ? ConnectionSignal.manual
-              : ConnectionSignal.active,
-          height: 120,
-        ),
-        if (!android) ConnectionPathNotice(observation),
-        if (!android &&
-            observation.networkStatus == NetworkConnectionStatus.unknown)
-          const ConnectionFactRow(
-            label: ScreenCopy.networkConnection,
-            value: ShellCopy.checkManually,
+        BalancedText(
+          active.isNotEmpty
+              ? ShellCopy.turnOnAirplaneModeBeforeSigning
+              : 'Confirm the settings this phone cannot read.',
+          style: context.type.callout.copyWith(
+            color: context.colors.inkSecondary,
           ),
-        ConnectionFactRow(
-          label: ShellCopy.airplaneMode,
-          value: setting(observation.airplaneMode),
         ),
-        ConnectionFactRow(
-          label: ShellCopy.wiFi,
-          value: setting(observation.wifi),
-          attention: active.contains(ConnectionWarningCause.wifiOn),
-        ),
-        ConnectionFactRow(
-          label: ShellCopy.bluetooth,
-          value: setting(observation.bluetooth),
-          attention: active.contains(ConnectionWarningCause.bluetoothOn),
-        ),
-        ConnectionFactRow(
-          label: ScreenCopy.locationServices,
-          value: setting(observation.locationServices),
-          attention: active.contains(ConnectionWarningCause.locationServicesOn),
+        if (!android && ModelCopy.connectionPath(observation) != null)
+          ConnectionPathNotice(observation),
+        GroupCard(
+          dividerIndent: 16,
+          children: [
+            if (!android &&
+                observation.networkStatus == NetworkConnectionStatus.unknown)
+              fact(ScreenCopy.networkConnection, ConnectionSetting.unknown),
+            fact(
+              ScreenCopy.homeTurnOnAirplaneMode,
+              observation.airplaneMode,
+              safeWhenOn: true,
+            ),
+            fact(ScreenCopy.turnOffWifi, observation.wifi),
+            fact(ScreenCopy.turnOffBluetooth, observation.bluetooth),
+            fact(
+              ScreenCopy.homeTurnOffLocationServices,
+              observation.locationServices,
+            ),
+          ],
         ),
         if (android) ...[
-          if (active.contains(ConnectionWarningCause.wifiOn) ||
-              active.contains(ConnectionWarningCause.bluetoothOn))
-            VaultButton(
-              label: ShellCopy.openConnectionSettings,
-              kind: VaultButtonKind.secondary,
-              onPressed: widget.connections.openSettings,
-            ),
-          if (active.contains(ConnectionWarningCause.locationServicesOn))
-            VaultButton(
-              label: ScreenCopy.openLocationSettings,
-              kind: VaultButtonKind.secondary,
-              onPressed: () => widget.connections.openSettings(
-                target: ConnectionSettingsTarget.location,
+          if (!active.contains(ConnectionWarningCause.wifiOn) &&
+              !active.contains(ConnectionWarningCause.bluetoothOn) &&
+              [
+                observation.airplaneMode,
+                observation.wifi,
+                observation.bluetooth,
+              ].contains(ConnectionSetting.unknown))
+            Text(
+              ScreenCopy.homeConnectionSettingsAdvice,
+              style: context.type.footnote.copyWith(
+                color: context.colors.inkSecondary,
               ),
+            ),
+          if (observation.locationServices == ConnectionSetting.unknown)
+            Text(
+              ScreenCopy.homeLocationSettingsAdvice,
+              style: context.type.footnote.copyWith(
+                color: context.colors.inkSecondary,
+              ),
+            ),
+          if (active.contains(ConnectionWarningCause.wifiOn) ||
+              active.contains(ConnectionWarningCause.bluetoothOn) ||
+              active.contains(ConnectionWarningCause.locationServicesOn))
+            GroupCard(
+              dividerIndent: 16,
+              children: [
+                if (active.contains(ConnectionWarningCause.wifiOn) ||
+                    active.contains(ConnectionWarningCause.bluetoothOn))
+                  settingsLink(
+                    ShellCopy.openConnectionSettings,
+                    '${ScreenCopy.airplaneMode}, ${ScreenCopy.wifi} & ${ScreenCopy.bluetooth}',
+                    widget.connections.openSettings,
+                  ),
+                if (active.contains(ConnectionWarningCause.locationServicesOn))
+                  settingsLink(
+                    ScreenCopy.openLocationSettings,
+                    ScreenCopy.locationServices,
+                    () => widget.connections.openSettings(
+                      target: ConnectionSettingsTarget.location,
+                    ),
+                  ),
+              ],
             ),
         ] else ...[
           const Text(ScreenCopy.openControlCenterAdvice),
-          if (active.contains(ConnectionWarningCause.locationServicesOn))
+          if (active.contains(ConnectionWarningCause.locationServicesOn) ||
+              observation.locationServices == ConnectionSetting.unknown)
             const Text(ScreenCopy.locationSettingsAdvice),
         ],
-        if (incomplete != null) Text(incomplete),
+        if (incomplete != null) Note(incomplete),
         if (widget.connections.settingsFailure case final failure?)
-          Text(controllerMessageText(failure)),
-        VaultButton(
-          label: ScreenCopy.checkAgain,
-          onPressed: _checking ? null : _check,
-        ),
-        if (active.isNotEmpty)
+          Note(controllerMessageText(failure), tone: NoteTone.danger),
+        if (includeActions)
+          VaultButton(
+            label: _checking
+                ? ScreenCopy.homeCheckingConnection
+                : ScreenCopy.checkAgain,
+            onPressed: _checking ? null : _check,
+          ),
+
+        if (includeActions && active.isNotEmpty)
           VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.homeIgnoreConnectionWarning,
             child: TextButton(
