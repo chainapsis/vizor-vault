@@ -224,14 +224,13 @@ final class AppFlowUITests: XCTestCase {
     if selected == "mismatch-save" {
       waitForLockedHome()
     } else if selected == "exhaust-restart" || selected == "show-again" {
-      // Cancelling a fresh, unexhausted draft is ordinary setup cancellation.
-      // Only closing the exhausted draft itself returns silently to Welcome.
-      wait("Readiness check result")
-      wait("This phone is ready to be a Vault")
-      wait("Vault setup cancelled.")
+      // Cancelling the fresh draft returns to its usable readiness page.
+      wait("This phone is ready for Vizor Vault")
+      XCTAssertTrue(waitForStableAction(identifier: "vault.setup.create"))
       let create = uniqueAction(identifier: "vault.setup.create")
-      XCTAssertEqual(create?.label, "Create Wallet")
+      XCTAssertEqual(create?.label, "Continue")
       XCTAssertTrue(create?.isEnabled == true && create?.isHittable == true)
+      XCTAssertFalse(element("Vault setup cancelled.").exists)
     } else {
       waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
       if selected == "exhaust-close" {
@@ -4903,8 +4902,13 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     wait("Close hidden vault")
     tap(identifier: "vault.passphrase.entry")
-    wait("Hidden vault closed.")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     wait("Open hidden vault")
+    XCTAssertTrue(waitForStableAction(identifier: "vault.passphrase.entry"))
+    let openHidden = element(identifier: "vault.passphrase.entry")
+    XCTAssertTrue(openHidden.isEnabled && openHidden.isHittable)
+    XCTAssertTrue(element(identifier: "vault.screen.settings").frame.contains(openHidden.frame))
+    XCTAssertFalse(element("Hidden vault closed.").exists)
     capturePassphraseEvidence("closed")
     tap(identifier: "vault.action.back")
     waitForLockedHome()
@@ -5129,15 +5133,29 @@ final class AppFlowUITests: XCTestCase {
     wait(identifier: "native.wallet.pin.back")
     XCTAssertFalse(element(identifier: "vault.screen.retirement").isHittable)
     tap(identifier: "native.wallet.pin.back")
-    wait("Removal cancelled. This vault is still on this phone.")
+    wait(identifier: "vault.screen.retirement")
     wait(identifier: "vault.retirement.approve")
+    XCTAssertTrue(waitForStableAction(identifier: "vault.retirement.approve"))
+    XCTAssertTrue(element(identifier: "vault.retirement.approve").isEnabled &&
+                  element(identifier: "vault.retirement.approve").isHittable)
+    XCTAssertTrue(element(identifier: "vault.screen.retirement").frame.contains(
+      element(identifier: "vault.retirement.approve").frame))
+    XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
+    XCTAssertFalse(element("Removal cancelled. This vault is still on this phone.").exists)
     // Retrying consent creates a fresh credential operation; Back must settle
     // its own cancelled receipt without a protected read or removal.
     slideToApprove(identifier: "vault.retirement.approve")
     wait(identifier: "native.wallet.pin.back")
     tap(identifier: "native.wallet.pin.back")
-    wait("Removal cancelled. This vault is still on this phone.")
+    wait(identifier: "vault.screen.retirement")
     wait(identifier: "vault.retirement.approve")
+    XCTAssertTrue(waitForStableAction(identifier: "vault.retirement.approve"))
+    XCTAssertTrue(element(identifier: "vault.retirement.approve").isEnabled &&
+                  element(identifier: "vault.retirement.approve").isHittable)
+    XCTAssertTrue(element(identifier: "vault.screen.retirement").frame.contains(
+      element(identifier: "vault.retirement.approve").frame))
+    XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
+    XCTAssertFalse(element("Removal cancelled. This vault is still on this phone.").exists)
     tap(identifier: "vault.retirement.keep")
     reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
     tap(identifier: "vault.phrase.entry"); slideToApprove(identifier: "vault.phrase.approve")
