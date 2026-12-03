@@ -235,6 +235,9 @@ radius and a 3-point stroke.
   the sunken surface and secondary ink, with activation removed. Fill, text
   and icon colors share one 120 ms ease-out interpolation on press and
   release; preserve the palette endpoints.
+  Give each Pressable its own semantics boundary so its label and action do
+  not become a page or sheet action. Preserve the visible name, identifier,
+  enabled/tap state, checked/selected role and enclosing MergeSemantics group.
 - **Grouped rows.** Use a leading section label, a grouped card and dividers
   between rows. Settings rows are at least 60 points tall. Separate the
   label, value and trailing navigation or status control. Use an ink check
