@@ -4526,6 +4526,8 @@ final class AppFlowUITests: XCTestCase {
     wait("Enter your password")
     enterVaultPassword("WrongFixture2!")
     wait("That password didn’t open a vault.")
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
+    recordDesignScreen("vault-password-unlock-mismatch", fullDisplay: true)
     enterVaultPassword(password)
     waitForLockedHome(selectFixtureNetwork: false)
     tap(identifier: "vault.home.connect_wallet")

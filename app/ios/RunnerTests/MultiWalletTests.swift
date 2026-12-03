@@ -684,6 +684,39 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [switched, elapsed], timeout: 3)
   }
 
+  func testPasswordFeedbackKeepsItsHeightWithTheKeyboardVisible() {
+    for purpose in [IOSWalletPINPurpose.unlock, .current] {
+      var controller: IOSWalletPINViewController!
+      onMain {
+        controller = IOSWalletPINViewController(purpose: purpose,
+          feedback: .mismatch, credentialMethod: .password) { _ in }
+        self.attachIfNeeded(controller)
+      }
+      let keyboard = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        self.onMain {
+          controller.view.layoutIfNeeded()
+          return controller.view.keyboardLayoutGuide.layoutFrame.height
+            > controller.view.safeAreaInsets.bottom + 1
+        }
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [keyboard], timeout: 4), .completed,
+        "Exercise the shortened viewport with the actual software keyboard")
+      onMain {
+        controller.view.layoutIfNeeded()
+        guard let label = self.descendants(controller.view).compactMap({ $0 as? UILabel }).first(where: {
+          $0.accessibilityIdentifier == "native.wallet.password.feedback" }) else {
+          XCTFail("Password feedback is missing"); controller.finishPresentation(); return
+        }
+        XCTAssertEqual(label.text, "That password didn’t open a vault.")
+        XCTAssertFalse(label.isHidden)
+        XCTAssertGreaterThan(label.bounds.height, 0)
+        XCTAssertGreaterThanOrEqual(label.bounds.height, label.intrinsicContentSize.height - 0.5,
+          "The scroll content must grow instead of compressing the feedback")
+        controller.finishPresentation()
+      }
+    }
+  }
+
   func testPasswordPurposeTitlesMatchAndroidAndKeepSelectedMethods() {
     onMain {
       for (purpose, title) in [(IOSWalletPINPurpose.unlock, "Enter your password"),

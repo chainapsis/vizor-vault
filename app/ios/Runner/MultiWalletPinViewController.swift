@@ -694,6 +694,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     }
     passwordArea.addArrangedSubview(passwordRules)
     passwordFeedback.accessibilityIdentifier = "native.wallet.password.feedback"
+    passwordFeedback.setContentCompressionResistancePriority(.required, for: .vertical)
+    passwordFeedback.setContentHuggingPriority(.required, for: .vertical)
     passwordArea.addArrangedSubview(passwordFeedback)
     column.insertArrangedSubview(passwordArea, at: column.arrangedSubviews.count - 1)
     column.addArrangedSubview(credentialSpacer)
