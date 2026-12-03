@@ -23,20 +23,22 @@ Future<Uint8List> raster(ui.PictureRecorder recorder, int pixels) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final modules in [21, 85, 93, 113, 117]) {
-    test(
-      'horizontal runs preserve every pixel of $modules-module matrices',
-      () async {
-        final value = modules == 85
-            ? publicQrFixture
-            : {
-                'size': modules,
-                'modules': List.generate(
-                  modules * modules,
-                  (i) => ((i * 13 + i ~/ modules) % 11 < 6) ? '1' : '0',
-                ).join(),
-              };
-        final frame = QrFrame.fromNative(value);
-        for (final side in [200.0, 272.0, 318.0, 319.5, 320.0, 375.0, 375.25]) {
+    final value = modules == 85
+        ? publicQrFixture
+        : {
+            'size': modules,
+            'modules': List.generate(
+              modules * modules,
+              (i) => ((i * 13 + i ~/ modules) % 11 < 6) ? '1' : '0',
+            ).join(),
+          };
+    // Keep all pixel comparisons, with each logical size under its own timeout.
+    for (final side in [200.0, 272.0, 318.0, 319.5, 320.0, 375.0, 375.25]) {
+      test(
+        'horizontal runs preserve every pixel of $modules-module matrices at $side logical pixels',
+        () async {
+          final frame = QrFrame.fromNative(value);
+          addTearDown(frame.close);
           for (final quiet in [0.0, 12.0, 20.0, 28.0]) {
             for (final dpr in [1.0, 2.0, 2.625, 2.75, 3.0]) {
               final a = ui.PictureRecorder();
@@ -58,19 +60,21 @@ void main() {
               );
             }
           }
-        }
-        frame.close();
-        final a = ui.PictureRecorder();
-        final b = ui.PictureRecorder();
-        BaselineQrMatrixPainter(frame)
-            .paint(ui.Canvas(a), const ui.Size.square(200));
-        QrMatrixPainter(frame).paint(ui.Canvas(b), const ui.Size.square(200));
-        expect(
-          await raster(b, 200),
-          await raster(a, 200),
-          reason: 'closed frame',
-        );
-      },
-    );
+        },
+      );
+    }
+    test('closed $modules-module frames preserve every pixel', () async {
+      final frame = QrFrame.fromNative(value)..close();
+      final a = ui.PictureRecorder();
+      final b = ui.PictureRecorder();
+      BaselineQrMatrixPainter(frame)
+          .paint(ui.Canvas(a), const ui.Size.square(200));
+      QrMatrixPainter(frame).paint(ui.Canvas(b), const ui.Size.square(200));
+      expect(
+        await raster(b, 200),
+        await raster(a, 200),
+        reason: 'closed frame',
+      );
+    });
   }
 }
