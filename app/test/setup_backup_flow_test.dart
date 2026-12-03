@@ -186,6 +186,82 @@ void main() {
     },
   );
 
+  test('completed saving wins lifecycle cancel and its late waiter cannot affect a successor', () async {
+    final client = BackupClient();
+    final flow = SetupFlowController(client);
+    addTearDown(flow.dispose);
+    final first = flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain);
+    await flush();
+    await flow.acknowledgeFrame(flow.publicFrame!);
+    client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
+    await flow.continueFlow();
+    await flow.acknowledgeFrame(flow.publicFrame!);
+    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
+    await flow.continueBackup(SetupBackupAction.revealWords);
+    await flow.acknowledgeFrame(flow.publicFrame!);
+    client.next = client.receipt(SetupFlowPhase.saving, 6);
+    await flow.continueBackup(SetupBackupAction.save);
+    final completed = client.receipt(SetupFlowPhase.completed, 7);
+    final oldWait = client.completion;
+    client.cancellation = completed;
+    await flow.cancel();
+    expect(await first, RecoveryOutcome.completed);
+    client.cancellation = null;
+    final second = flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain);
+    await flush();
+    final successor = flow.publicFrame!;
+    oldWait.complete(completed);
+    await flush();
+    expect(flow.publicFrame, same(successor));
+    expect(flow.cleanupUncertain, isFalse);
+    await flow.cancel();
+    expect(await second, RecoveryOutcome.cancelled);
+  });
+
+  test('missing saving result requires exact cleanup and storage failure blocks replacement', () async {
+    final client = BackupClient();
+    final flow = SetupFlowController(client);
+    addTearDown(flow.dispose);
+    final running = flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain);
+    final failed = expectLater(
+      running,
+      throwsA(
+        isA<NativeFailure>().having((e) => e.code, 'code', 'vault_storage'),
+      ),
+    );
+    await flush();
+    await flow.acknowledgeFrame(flow.publicFrame!);
+    client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
+    await flow.continueFlow();
+    await flow.acknowledgeFrame(flow.publicFrame!);
+    client.next = client.receipt(SetupFlowPhase.backupConfirmed, 5);
+    await flow.continueBackup(SetupBackupAction.revealWords);
+    await flow.acknowledgeFrame(flow.publicFrame!);
+    client.next = client.receipt(SetupFlowPhase.saving, 6);
+    await flow.continueBackup(SetupBackupAction.save);
+    client.cancellation = SetupFlowSnapshot(
+      id: client.owner.id,
+      generation: client.owner.generation,
+      revision: 7,
+      phase: SetupFlowPhase.failed,
+      code: 'vault_storage',
+    );
+    client.completion.complete(
+      SetupFlowSnapshot(
+        id: client.owner.id,
+        generation: client.owner.generation,
+        phase: SetupFlowPhase.absent,
+      ),
+    );
+    await failed;
+    expect(client.cancellations, 1);
+    expect(flow.cleanupUncertain, isTrue);
+    await expectLater(
+      flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain),
+      throwsA(isA<NativeFailure>()),
+    );
+  });
+
   test(
     'backup wire has closed notices, no extra secret data and exact actions',
     () async {
