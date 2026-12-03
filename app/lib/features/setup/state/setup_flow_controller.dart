@@ -7,7 +7,7 @@ import '../../../core/native/privacy_event_client.dart';
 import '../model/setup_lock_options.dart';
 import '../native/recovery_client.dart';
 
-/// Public Lock presentation inside one native-owned setup operation.
+/// Public presentation inside one native-owned setup and backup operation.
 final class SetupFlowController extends ChangeNotifier {
   SetupFlowController(this._client);
 
@@ -23,15 +23,27 @@ final class SetupFlowController extends ChangeNotifier {
   bool _acknowledged = false;
   SetupFlowSnapshot? _acknowledgingFrame;
   bool _cancelRequested = false;
+  bool _saveRequested = false;
+  bool get saving => active && _saveRequested;
   Future<void>? _cancellation;
   bool _disposed = false;
+  RecoveryMode? _mode;
   bool cleanupUncertain = false;
   SetupCredentialMethod method = SetupCredentialMethod.pin;
   bool useBiometrics = false;
 
-  bool get canContinue =>
-      _publicFrame != null && _acknowledged && !_cancelRequested;
-  bool get canEdit => _publicFrame != null && !_cancelRequested;
+  bool get canContinue => canEdit && _acknowledged;
+  bool get canEdit =>
+      _publicFrame?.phase == SetupFlowPhase.lockChoice && !_cancelRequested;
+  bool get canGoBack =>
+      !saving &&
+      _publicFrame != null &&
+      _publicFrame!.phase != SetupFlowPhase.saving &&
+      !_cancelRequested;
+  bool get canActOnBackup =>
+      canGoBack &&
+      _acknowledged &&
+      _publicFrame!.phase != SetupFlowPhase.lockChoice;
 
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -49,9 +61,11 @@ final class SetupFlowController extends ChangeNotifier {
     final result = terminal.future;
     result.ignore();
     _terminal = terminal;
+    _mode = mode;
     _owner = null;
     _publicFrame = null;
     _cancelRequested = false;
+    _saveRequested = false;
     _cancellation = null;
     _acknowledgingFrame = null;
     _nativeCovered = true;
@@ -127,7 +141,12 @@ final class SetupFlowController extends ChangeNotifier {
         _notify();
       }
     } catch (error) {
-      if (identical(_publicFrame, frame)) await _failAfterCleanup(error);
+      // A saving ACK is presentation only. Its lost deadline cannot cancel or
+      // restart accepted persistence; the single waiter owns the true terminal.
+      if (identical(_publicFrame, frame) &&
+          frame.phase != SetupFlowPhase.saving) {
+        await _failAfterCleanup(error);
+      }
     } finally {
       if (identical(_acknowledgingFrame, frame)) _acknowledgingFrame = null;
     }
@@ -135,26 +154,51 @@ final class SetupFlowController extends ChangeNotifier {
 
   Future<void> continueFlow() async {
     if (!canContinue) return;
-    final terminal = _terminal;
     final frame = _publicFrame!;
     final selectedMethod = method;
     final selectedBiometrics = useBiometrics;
+    await _continue(
+      () => _client.continueFlow(frame, selectedMethod, selectedBiometrics),
+    );
+  }
+
+  Future<void> continueBackup(SetupBackupAction action) async {
+    if (!canActOnBackup || _publicFrame!.phase != action.phase) return;
+    final frame = _publicFrame!;
+    // Block user navigation from the Save tap, including the accepted-reply
+    // handoff. Real lifecycle cancellation still joins the native operation.
+    if (action == SetupBackupAction.save) _saveRequested = true;
+    await _continue(() => _client.continueBackup(frame, action));
+  }
+
+  Future<void> _continue(Future<SetupFlowSnapshot> Function() invoke) async {
+    final terminal = _terminal;
     _publicFrame = null;
     _nativeCovered = true;
     _acknowledged = false;
     _notify();
     try {
-      final next = await _client.continueFlow(
-        frame,
-        selectedMethod,
-        selectedBiometrics,
-      );
+      final next = await invoke();
       if (!identical(_terminal, terminal) || terminal!.isCompleted) return;
       if (_cancelRequested && !next.phase.terminal) {
         await _cancelOwner();
       } else {
         _accept(next);
       }
+    } catch (error) {
+      if (identical(_terminal, terminal) && !terminal!.isCompleted) {
+        await _failAfterCleanup(error);
+      }
+    }
+  }
+
+  Future<void> _awaitCompletion(SetupFlowSnapshot saving) async {
+    final terminal = _terminal;
+    try {
+      final receipt = await _client.awaitCompletion(saving);
+      if (!identical(_terminal, terminal) || terminal!.isCompleted) return;
+      if (!receipt.phase.terminal) throw const NativeFailure('vault_storage');
+      _accept(receipt);
     } catch (error) {
       if (identical(_terminal, terminal) && !terminal!.isCompleted) {
         await _failAfterCleanup(error);
@@ -233,6 +277,18 @@ final class SetupFlowController extends ChangeNotifier {
       _fail(const NativeFailure('vault_storage'));
       return;
     }
+    if (_mode != RecoveryMode.create &&
+        const {
+          SetupFlowPhase.backupIntroduction,
+          SetupFlowPhase.backupExhausted,
+          SetupFlowPhase.backupConfirmed,
+          SetupFlowPhase.saving,
+        }.contains(frame.phase)) {
+      unawaited(
+        _failAfterCleanup(const NativeFailure('invalid_recovery_result')),
+      );
+      return;
+    }
     _owner = frame;
     switch (frame.phase) {
       case SetupFlowPhase.lockChoice:
@@ -242,6 +298,17 @@ final class SetupFlowController extends ChangeNotifier {
         method = frame.method!;
         useBiometrics = frame.useBiometrics!;
         _notify();
+      case SetupFlowPhase.backupIntroduction:
+      case SetupFlowPhase.backupExhausted:
+      case SetupFlowPhase.backupConfirmed:
+      case SetupFlowPhase.saving:
+        _publicFrame = frame;
+        _nativeCovered = false;
+        _acknowledged = false;
+        _notify();
+        if (frame.phase == SetupFlowPhase.saving) {
+          unawaited(_awaitCompletion(frame));
+        }
       case SetupFlowPhase.completed:
         terminal.complete(RecoveryOutcome.completed);
       case SetupFlowPhase.cancelled:

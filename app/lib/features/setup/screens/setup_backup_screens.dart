@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/badge_note.dart';
 import '../../../core/design/widgets/grouped.dart';
@@ -55,7 +56,11 @@ class SetupBackupIntroductionScreen extends StatelessWidget {
     ],
     actions: [
       _PublicWidth(
-        child: VaultButton(label: 'Show words', onPressed: onShowWords),
+        child: VaultButton(
+          identifier: VaultSemanticIds.setupBackupRevealWords,
+          label: 'Show words',
+          onPressed: onShowWords,
+        ),
       ),
     ],
   );
@@ -77,7 +82,11 @@ class SetupBackupExhaustedScreen extends StatelessWidget {
     handlesSystemBack: false,
     actions: [
       _PublicWidth(
-        child: VaultButton(label: 'Show my words', onPressed: onShowWords),
+        child: VaultButton(
+          identifier: VaultSemanticIds.setupBackupShowWordsAgain,
+          label: 'Show my words',
+          onPressed: onShowWords,
+        ),
       ),
     ],
   );

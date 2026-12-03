@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_button.dart';
 
@@ -17,9 +18,16 @@ class SetupCommitAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!busy) return VaultButton(label: _label, onPressed: onPressed);
+    if (!busy) {
+      return VaultButton(
+        identifier: VaultSemanticIds.setupBackupSave,
+        label: _label,
+        onPressed: onPressed,
+      );
+    }
     final c = context.colors;
     return Semantics(
+      identifier: VaultSemanticIds.setupCommitBusy,
       button: true,
       enabled: false,
       liveRegion: true,

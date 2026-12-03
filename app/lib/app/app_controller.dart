@@ -600,8 +600,10 @@ class AppController extends ChangeNotifier {
 
   bool get setupLockInteractive => _active && setupFlow.canEdit;
   bool get setupLockCanContinue => _active && setupFlow.canContinue;
+  bool get setupBackupCanAct => _active && setupFlow.canActOnBackup;
+  bool get setupFlowCanGoBack => _active && setupFlow.canGoBack;
 
-  Future<void> acknowledgeSetupLockFrame(SetupFlowSnapshot frame) async {
+  Future<void> acknowledgeSetupFrame(SetupFlowSnapshot frame) async {
     while (!_disposed && identical(setupFlow.publicFrame, frame)) {
       if (!_active) {
         _resume ??= Completer<void>();
@@ -4263,6 +4265,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> goBack() async {
     if (setupFlow.active) {
+      if (setupFlow.saving) return;
       await setupFlow.cancel();
       return;
     }

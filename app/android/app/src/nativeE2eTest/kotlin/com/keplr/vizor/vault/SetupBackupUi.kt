@@ -6,21 +6,21 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 /** Real Flutter public controls; no native phase, proof, action or ACK is injected. */
 internal class SetupBackupUi(private val actor: Instrumentation) {
-    fun introductionVisible() = node("vault.screen.setup_backup_introduction") != null
-    fun exhaustedVisible() = node("vault.screen.setup_backup_exhausted") != null
-    fun confirmedVisible() = node("vault.screen.setup_backup_confirmed") != null
+    fun introductionVisible() = node(FlutterScreenId.SETUP_BACKUP_INTRODUCTION.value) != null
+    fun exhaustedVisible() = node(FlutterScreenId.SETUP_BACKUP_EXHAUSTED.value) != null
+    fun confirmedVisible() = node(FlutterScreenId.SETUP_BACKUP_CONFIRMED.value) != null
     fun savingVisible() = node("vault.setup.commit.busy") != null
-    fun saveEnabled() = node("vault.setup.backup.save")?.isEnabled == true
-    fun revealWords() { await { introductionVisible() }; click("vault.setup.backup.reveal_words") }
-    fun showWordsAgain() { await { exhaustedVisible() }; click("vault.setup.backup.show_words_again") }
-    fun save() { await { confirmedVisible() }; click("vault.setup.backup.save") }
+    fun saveEnabled() = node(FlutterControlId.SETUP_BACKUP_SAVE.value)?.isEnabled == true
+    fun revealWords() { await { introductionVisible() }; click(FlutterControlId.SETUP_BACKUP_REVEAL_WORDS.value) }
+    fun showWordsAgain() { await { exhaustedVisible() }; click(FlutterControlId.SETUP_BACKUP_SHOW_WORDS_AGAIN.value) }
+    fun save() { await { confirmedVisible() }; click(FlutterControlId.SETUP_BACKUP_SAVE.value) }
     fun exit() {
         check(!savingVisible())
         if (exhaustedVisible()) {
             check(actor.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
         } else {
             check(introductionVisible() || confirmedVisible())
-            click("vault.action.back")
+            click(FlutterControlId.ACTION_BACK.value)
         }
         actor.waitForIdleSync()
     }
