@@ -28,6 +28,7 @@ local.properties
 *.dmp
 local-secrets/
 artifacts/
+pr-captures/
 
 # Version product/technical specifications and linked agent guides under docs/.
 # Goals, execution plans, review reports, and research notes stay local.
