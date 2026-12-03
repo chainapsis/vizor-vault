@@ -1502,6 +1502,8 @@ final class IOSMultiWalletStore {
       selectedSession: selectedSession, deadline: deadline,
       requiresBiometrics: intent[0] == IOSSelectedReauthorizationPurpose.phrase.rawValue ||
         policy == .credentialThenBiometrics,
+      rejectRetiredEnrollment: intent[0] != IOSSelectedReauthorizationPurpose.phrase.rawValue &&
+        policy == .credentialThenBiometrics,
       verificationOnly: false, current: current)
   }
 
@@ -1521,6 +1523,7 @@ final class IOSMultiWalletStore {
       pin: pin, material: lease, reservationKind: 8,
       selectedSession: selectedSession, deadline: deadline,
       requiresBiometrics: policy == .credentialThenBiometrics,
+      rejectRetiredEnrollment: policy == .credentialThenBiometrics,
       verificationOnly: true, current: current)
   }
 
@@ -1531,6 +1534,7 @@ final class IOSMultiWalletStore {
     selectedSession: IOSWalletSelectionSession,
     deadline: TimeInterval,
     requiresBiometrics: Bool,
+    rejectRetiredEnrollment: Bool,
     verificationOnly: Bool,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
@@ -1611,8 +1615,18 @@ final class IOSMultiWalletStore {
           commitSnapshot = try files.checkpoint(
             reservedSnapshot, bytes: prepared.counter, current: selectedCurrent)
           if requiresBiometrics {
+            if rejectRetiredEnrollment,
+               try signingPolicyReader(expectedIdentity) != .credentialThenBiometrics {
+              throw IOSVaultFailure.unavailable
+            }
             biometricEnrollmentRetired = try authenticateBiometricEnrollment(
               identity!, selectedCurrent)
+            if rejectRetiredEnrollment {
+              if biometricEnrollmentRetired { throw IOSVaultBiometrics.policyChangedFailure() }
+              guard try signingPolicyReader(expectedIdentity) == .credentialThenBiometrics else {
+                throw IOSVaultFailure.unavailable
+              }
+            }
           }
         }
         let committed = try files.commit(

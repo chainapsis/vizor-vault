@@ -43,6 +43,10 @@ final class IOSSelectedWalletAuthorizationPresenter {
       if case .protectedRead(let request) = self { return request.purpose == .phrase }
       return false
     }
+    var isCurrent: Bool {
+      if case .accountReveal(let request) = self { return request.isCurrent() }
+      return true
+    }
   }
 
   final class GrantCleanup {
@@ -89,6 +93,9 @@ final class IOSSelectedWalletAuthorizationPresenter {
   private let store: IOSMultiWalletStore
   private let worker: DispatchQueue
   private var flow: IOSWalletPINAttemptFlow?
+  private var currentnessWatch: DispatchSourceTimer?
+
+  deinit { currentnessWatch?.cancel() }
 
   init(host: IOSSelectedWalletAuthorizationHost,
        store: IOSMultiWalletStore,
@@ -131,6 +138,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
           IOSMonotonicClock.now() < deadline else {
       completion(.failure(.expired)); return
     }
+    guard request.isCurrent else { completion(.failure(.cancelled)); return }
     let selectedSession: IOSWalletSelectionSession
     let credentialMethod: IOSWalletCredentialMethod
     let policy: IOSSigningAuthorizationPolicy
@@ -153,6 +161,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
     let mutationTicket = host.selectedAuthorizationMutationTicket()
     let current = { [weak host] in
       guard let host,
+            request.isCurrent,
             IOSMonotonicClock.now() < deadline,
             host.selectedAuthorizationIsCurrent(
               mutationTicket, selectedSession: selectedSession) else {
@@ -199,12 +208,30 @@ final class IOSSelectedWalletAuthorizationPresenter {
         return cleanup.retainGrant(from: result)
       },
       revokedSuccessCleanup: { [store] in
+        // ACCOUNT has no read grant. Its custodian retains the original export
+        // lease until this flow settles, then verifies exact export cancellation.
         try cleanup.release(using: { try store.releasePending($0) })
       })
     flow = next
+    // The parent can expire or revoke while the credential UI is waiting for
+    // input, before any worker can observe the supplied currentness closure.
+    let watch = DispatchSource.makeTimerSource(queue: .main)
+    currentnessWatch = watch
+    watch.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
+    watch.setEventHandler { [weak self, weak next] in
+      guard let self, let next, self.flow === next else { return }
+      if !current() {
+        self.currentnessWatch?.cancel(); self.currentnessWatch = nil
+        next.cancel()
+      }
+    }
+    watch.resume()
     next.start { [weak self, weak next, weak host] result in
       guard let self else { completion(.failure(.cancelled)); return }
-      if self.flow === next { self.flow = nil }
+      if self.flow === next {
+        self.currentnessWatch?.cancel(); self.currentnessWatch = nil
+        self.flow = nil
+      }
       switch result {
       case .success(let value) where value.outcome == .ok:
         var grant = cleanup.transfer()
@@ -236,6 +263,7 @@ final class IOSSelectedWalletAuthorizationPresenter {
 
   func cancel() {
     precondition(Thread.isMainThread)
+    currentnessWatch?.cancel(); currentnessWatch = nil
     flow?.cancel()
   }
 }

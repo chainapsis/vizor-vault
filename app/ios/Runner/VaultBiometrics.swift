@@ -20,6 +20,16 @@ enum IOSSigningAuthorizationPolicy: UInt8, CaseIterable {
     default: return nil
     }
   }
+
+  static func request(_ arguments: Any?) -> Self? {
+    guard let value = arguments as? [String: Any],
+          Set(value.keys) == ["version", "policy"],
+          let version = value["version"] as? NSNumber,
+          CFGetTypeID(version) != CFBooleanGetTypeID(), version.doubleValue == 1,
+          !["f", "d"].contains(String(cString: version.objCType)),
+          let policy = value["policy"] as? String else { return nil }
+    return Self(wireValue: policy)
+  }
 }
 
 /// Optional per-vault second factor. Its Keychain items are independent of the
@@ -27,6 +37,15 @@ enum IOSSigningAuthorizationPolicy: UInt8, CaseIterable {
 /// a credential or the encrypted vault document.
 final class IOSVaultBiometrics {
   static let shared = IOSVaultBiometrics()
+
+  static func policyChangedFailure() -> IOSVaultFailure {
+    switch displayName() {
+    case "Face ID": return .biometricPolicyChangedFaceID
+    case "Touch ID": return .biometricPolicyChangedTouchID
+    case "Optic ID": return .biometricPolicyChangedOpticID
+    default: return .biometricPolicyChangedBiometrics
+    }
+  }
 
   struct Presentation: Equatable {
     let displayName: String
@@ -199,7 +218,13 @@ final class IOSVaultBiometrics {
   }
 
   func signingPolicy(_ identity: IOSWalletCredentialIdentity) throws -> IOSSigningAuthorizationPolicy {
-    try marker(identity)?.signingPolicy ?? .credential
+    try signingSettings(identity).policy
+  }
+
+  func signingSettings(_ identity: IOSWalletCredentialIdentity) throws
+    -> (policy: IOSSigningAuthorizationPolicy, biometricEnabled: Bool) {
+    guard let record = try marker(identity) else { return (.credential, false) }
+    return (record.signingPolicy, true)
   }
 
   func setSigningPolicy(
