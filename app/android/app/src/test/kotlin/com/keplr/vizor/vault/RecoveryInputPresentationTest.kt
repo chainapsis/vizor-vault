@@ -416,8 +416,11 @@ class RecoveryInputPresentationTest {
             assertEquals(2, announcements.size)
             fields.forEach { it.editableText.clear() }
             assertEquals(View.GONE, warning.visibility)
-            assertEquals(listOf("Extra word", "Enter it again"), fields.map { it.hint.toString() })
+            assertEquals(listOf("Extra word", "Enter it again"), fields.map {
+                ((it.parent as ViewGroup).getChildAt(0) as TextView).text.toString()
+            })
             fields.forEach { field ->
+                assertNull(field.hint)
                 assertTrue(field.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD != 0)
                 assertTrue(field.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
                 assertTrue(field.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
