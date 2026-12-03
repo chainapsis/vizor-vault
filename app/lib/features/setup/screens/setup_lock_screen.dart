@@ -1,3 +1,5 @@
+import '../../../core/design/accessibility/vault_semantic_ids.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
@@ -40,7 +42,7 @@ class SetupLockScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => VaultIdentifiedSemantics(
-    identifier: 'vault.screen.setup_lock',
+    identifier: VaultSemanticIds.screenSetupLock,
     child: StepScaffold(
       progress: SetupStage.lock.at(SetupLockProgress.unlockMethod),
       title: 'How do you want to unlock Vizor Vault?',
@@ -56,7 +58,7 @@ class SetupLockScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _MethodChoice(
-                  identifier: 'vault.setup.lock.method.pin',
+                  identifier: VaultSemanticIds.setupLockMethodPin,
                   title: '6-digit PIN',
                   detail: 'Fast to enter · 1 PIN per vault',
                   icon: VaultIcons.pin,
@@ -67,7 +69,7 @@ class SetupLockScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 _MethodChoice(
-                  identifier: 'vault.setup.lock.method.password',
+                  identifier: VaultSemanticIds.setupLockMethodPassword,
                   title: 'Password',
                   detail: 'Letters, numbers and symbols.',
                   icon: VaultIcons.password,
@@ -97,7 +99,7 @@ class SetupLockScreen extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _contentWidth),
             child: VaultButton(
-              identifier: 'vault.setup.lock.continue',
+              identifier: VaultSemanticIds.setupLockContinue,
               label: ScreenCopy.continueAction,
               onPressed: onContinue,
             ),
@@ -291,8 +293,10 @@ class _BiometricChoice extends StatelessWidget {
                       ),
                     ),
                     Semantics(
-                      key: const ValueKey('vault.setup.lock.biometrics.switch'),
-                      identifier: 'vault.setup.lock.biometrics.switch',
+                      key: const ValueKey(
+                        VaultSemanticIds.setupLockBiometricsSwitch,
+                      ),
+                      identifier: VaultSemanticIds.setupLockBiometricsSwitch,
                       label: 'Use $name after the PIN or password',
                       child: Switch.adaptive(
                         value: value,

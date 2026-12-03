@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'package:vizor_vault/core/copy/vault_copy.dart';
 
 import 'dart:async';
@@ -75,6 +77,7 @@ class RetirementRig {
   RetirementRig({
     QrAutoCloseClient? qrAutoCloseService,
     CustodyObservationNative? native,
+    RecoveryClient? recoveryClient,
     ConnectionStateController? connections,
     Future<void> Function()? waitForHiddenFrame,
   }) {
@@ -89,7 +92,7 @@ class RetirementRig {
       vaultService: vault,
       qrAutoCloseService: qrAutoCloseService,
       waitForHiddenFrame: waitForHiddenFrame,
-      recoveryService: recovery,
+      recoveryService: recoveryClient ?? recovery,
       phraseService: phrase,
       accountService: account,
       retirementService: retirement,
@@ -522,7 +525,7 @@ void main() {
       await rig.app.refreshInventory();
       await rig.prepare();
       rig.recovery.onLaunch = () async => RecoveryOutcome.completed;
-      await rig.app.launchRecovery(RecoveryMode.create);
+      await launchRecoveryThroughLock(rig.app, RecoveryMode.create);
       expect(rig.app.stage, AppStage.storageBlocked);
       rig.retirement.onLaunch = (_) async => RetirementStatus.removed;
       rig.app.openRetirement();

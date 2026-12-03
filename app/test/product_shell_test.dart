@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
@@ -356,6 +358,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+    await continueSetupLockThroughUi(tester);
     await tester.pumpAndSettle();
 
     expect(find.text('Two phones,\none wallet'), findsOneWidget);
@@ -560,6 +563,7 @@ void main() {
           findsNothing,
         );
         await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+        await continueSetupLockThroughUi(tester);
         await tester.pumpAndSettle();
         expect(recovery.calls, [
           (
@@ -587,6 +591,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+    await continueSetupLockThroughUi(tester);
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.actionBack));
     await tester.pumpAndSettle();
@@ -626,6 +631,7 @@ void main() {
           return entry.future;
         };
         await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+        await continueSetupLockThroughUi(tester);
         await tester.pumpAndSettle();
         expect(recovery.calls, hasLength(1));
         expect(
@@ -706,6 +712,7 @@ void main() {
           );
           await _reachProtection(tester);
           await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+          await continueSetupLockThroughUi(tester);
           await tester.pumpAndSettle();
           vault.state = VaultState.locked;
           vault.profile = RecoveryProfile.androidStrongBox.wireId;
@@ -788,6 +795,7 @@ void main() {
         await _reachProtection(tester, restoring: true);
         expect(recovery.calls, isEmpty);
         await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
+        await continueSetupLockThroughUi(tester);
         await tester.pumpAndSettle();
         expect(find.text('Your Vault is Ready'), findsNothing);
         expect(find.text('Name your vault'), findsNothing);
@@ -2572,6 +2580,7 @@ void main() {
             );
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.setupCreate));
+            await continueSetupLockThroughUi(tester);
             await tester.pumpAndSettle();
             await tester.tap(find.text('Continue'));
             await tester.pumpAndSettle();

@@ -6,6 +6,10 @@ internal sealed interface FlutterControlRole {
 }
 
 internal enum class FlutterControlId(override val value: String) : FlutterControlRole {
+    SETUP_LOCK_METHOD_PIN("vault.setup.lock.method.pin"),
+    SETUP_LOCK_METHOD_PASSWORD("vault.setup.lock.method.password"),
+    SETUP_LOCK_BIOMETRICS_SWITCH("vault.setup.lock.biometrics.switch"),
+    SETUP_LOCK_CONTINUE("vault.setup.lock.continue"),
     SETUP_CREATE("vault.setup.create"),
     SETUP_RESTORE("vault.setup.restore"),
     SETUP_HOW_CONTINUE("vault.setup.how_continue"),
@@ -109,6 +113,7 @@ internal class FlutterIndexedControlId private constructor(
 }
 
 internal enum class FlutterScreenId(val value: String) {
+    SETUP_LOCK("vault.screen.setup_lock"),
     WELCOME("vault.screen.welcome"),
     HOME("vault.screen.home"),
     SETTINGS("vault.screen.settings"),

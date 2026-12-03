@@ -28,6 +28,7 @@ import '../core/qr/qr_lifetime.dart';
 import '../features/recovery/native/phrase_view_client.dart';
 import '../features/wallet/native/passphrase_client.dart';
 import '../features/setup/native/recovery_client.dart';
+import '../features/setup/state/setup_flow_controller.dart';
 import '../features/wallet/native/retirement_client.dart';
 import '../core/native/retirement_diagnostic.dart';
 import '../features/signing/native/signing_round_client.dart';
@@ -298,7 +299,9 @@ class AppController extends ChangeNotifier {
          oneTimeAddressVerificationService ??
              PlatformOneTimeAddressVerificationClient(),
        ),
-       _recovery = recoveryService ?? PlatformRecoveryClient(),
+       setupFlow = SetupFlowController(
+         recoveryService ?? PlatformRecoveryClient(),
+       ),
        _phrase = phraseService ?? PlatformPhraseViewClient(),
        _passphrase = passphraseService ?? PlatformPassphraseClient(),
        _retirement = retirementService ?? PlatformRetirementClient(),
@@ -344,6 +347,7 @@ class AppController extends ChangeNotifier {
           hasLockedVault &&
           _walletContext == WalletContextKind.base,
     )..addListener(_forwardAccountNameChange);
+    setupFlow.addListener(_forwardSetupFlowChange);
     addListener(_recordHomeConnectionEvents);
     connections?.addListener(_recordHomeConnectionEvents);
     signer.addListener(_forwardSignerChange);
@@ -588,7 +592,31 @@ class AppController extends ChangeNotifier {
       _privateOwner.isKind(PrivateOperationKind.vaultBiometrics) ||
       _privateOwner.isKind(PrivateOperationKind.vaultSigningSettings);
   final SignerNetworkClient _network;
-  final RecoveryClient _recovery;
+  final SetupFlowController setupFlow;
+
+  void _forwardSetupFlowChange() {
+    if (!_disposed) notifyListeners();
+  }
+
+  bool get setupLockInteractive => _active && setupFlow.canEdit;
+  bool get setupLockCanContinue => _active && setupFlow.canContinue;
+
+  Future<void> acknowledgeSetupLockFrame(SetupFlowSnapshot frame) async {
+    while (!_disposed && identical(setupFlow.publicFrame, frame)) {
+      if (!_active) {
+        _resume ??= Completer<void>();
+        await _resume!.future;
+        continue;
+      }
+      await WidgetsBinding.instance.endOfFrame;
+      if (_disposed || !identical(setupFlow.publicFrame, frame)) return;
+      if (_active) {
+        await setupFlow.acknowledgeFrame(frame);
+        return;
+      }
+    }
+  }
+
   final PhraseViewClient _phrase;
   final PassphraseClient _passphrase;
   WalletContextKind _walletContext = WalletContextKind.unavailable;
@@ -922,7 +950,7 @@ class AppController extends ChangeNotifier {
   // This is presentation only: admission, cleanup and inventory are unchanged.
   bool get recoveryPresentationCovered =>
       _additionPresentationCovered ||
-      recoveryBusy ||
+      (recoveryBusy && setupFlow.publicFrame == null) ||
       (_expectedCreatedProfile != null &&
           const {AppStage.checklist, AppStage.protection}.contains(stage));
   bool get phraseBusy =>
@@ -2575,7 +2603,7 @@ class AppController extends ChangeNotifier {
     NativeFailure? presentationFailure;
     try {
       if (_disposed || !_active) return;
-      outcome = await _recovery.launch(mode, profile);
+      outcome = await setupFlow.run(mode, profile);
       final closedWithoutSaving =
           outcome == RecoveryOutcome.cancelled ||
           outcome == RecoveryOutcome.cancelledAfterBackupExhaustion;
@@ -2603,7 +2631,9 @@ class AppController extends ChangeNotifier {
       if (_recoveryPresentationFailureCodes.contains(failure.code)) {
         presentationFailure = failure;
       }
-      if (failure.code == 'vault_storage') _setupCleanupFault = true;
+      if (failure.code == 'vault_storage' || setupFlow.cleanupUncertain) {
+        _setupCleanupFault = true;
+      }
       if (!_disposed) {
         recoveryMessage = switch (failure.code) {
           'vault_expired' => AppMessage.setupExpired,
@@ -2991,8 +3021,8 @@ class AppController extends ChangeNotifier {
       // background/lock. A full-screen native controller can hide or pause its
       // Flutter host without surrendering the operation it is presenting.
       _cameraPermissionOwnsPresentation ||
+      (recoveryBusy && setupFlow.nativeCovered) ||
       const {
-        PrivateOperationKind.recovery,
         PrivateOperationKind.phrase,
         PrivateOperationKind.passphrase,
         PrivateOperationKind.retirement,
@@ -3009,6 +3039,7 @@ class AppController extends ChangeNotifier {
 
   void _retireWalletForBackground() {
     if (_disposed || _restartAfterBackground) return;
+    if (setupFlow.active) unawaited(setupFlow.cancel());
     _retirementAttempt?.backgrounded = true;
     _retirePrivateContextForBackground();
     if (stage == AppStage.accountReveal) unawaited(closeAccountReveal());
@@ -4231,6 +4262,10 @@ class AppController extends ChangeNotifier {
       (stage == AppStage.protection || stage == AppStage.checklist);
 
   Future<void> goBack() async {
+    if (setupFlow.active) {
+      await setupFlow.cancel();
+      return;
+    }
     _preparationSettingsVisit = null;
     if (stage == AppStage.welcome &&
         _additionWelcome &&
@@ -4403,6 +4438,8 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    setupFlow.removeListener(_forwardSetupFlowChange);
+    setupFlow.dispose();
     _pendingRetirementFrame?.acknowledgeFrame(rendered: false);
     _pendingRetirementFrame = null;
     ++_passphraseEpoch;

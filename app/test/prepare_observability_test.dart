@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -662,7 +664,7 @@ void main() {
         );
         expect(rig.vault.authenticatedInspections, nativeEntries);
         expect(rig.recovery.calls, isEmpty);
-        await rig.app.launchRecovery(rig.app.setupMode);
+        await launchRecoveryThroughLock(rig.app, rig.app.setupMode);
         expect(rig.recovery.calls, isEmpty);
         await tester.ensureVisible(
           vaultControl(VaultSemanticIds.setupCheckProtection),

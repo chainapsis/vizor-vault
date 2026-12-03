@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 
 import '../../../core/native/native_client.dart';
+import '../../../core/native/privacy_event_client.dart';
+import '../model/setup_lock_options.dart';
 
 enum RecoveryMode { create, restore }
 
@@ -20,69 +22,280 @@ enum RecoveryOutcome {
   capacityReached,
 }
 
-abstract interface class RecoveryClient {
-  Future<RecoveryOutcome> launch(RecoveryMode mode, RecoveryProfile profile);
+enum SetupFlowPhase {
+  lockChoice,
+  nativeFlow,
+  completed,
+  cancelled,
+  cancelledAfterBackupExhaustion,
+  failed,
+  absent;
+
+  bool get terminal => switch (this) {
+    completed || cancelled || cancelledAfterBackupExhaustion || failed => true,
+    _ => false,
+  };
 }
 
-/// Launches native secret UI independently of the serialized review channel.
-/// No words, draft tokens, confirmation answers or protected bytes are returned.
+const setupFailureCodes = {
+  'invalid_argument',
+  'vault_inactive',
+  'vault_busy',
+  'vault_expired',
+  'vault_denied',
+  'vault_unavailable',
+  'vault_already_exists',
+  'vault_missing',
+  'vault_corrupt',
+  'vault_storage',
+  'vault_native',
+  'vault_not_empty',
+  'vault_wallet_full',
+  'vault_recovery_interrupted',
+  'vault_screen_capture_active',
+  'vault_recovery_screenshot_exposure',
+};
+
+/// Public presentation receipt. It carries no native custody authority.
+final class SetupFlowSnapshot {
+  const SetupFlowSnapshot({
+    required this.id,
+    required this.generation,
+    required this.phase,
+    this.revision,
+    this.method,
+    this.useBiometrics,
+    this.biometricName,
+    this.biometricAvailability,
+    this.code,
+  });
+
+  final String id;
+  final int generation;
+  final int? revision;
+  final SetupFlowPhase phase;
+  final SetupCredentialMethod? method;
+  final bool? useBiometrics;
+  final String? biometricName;
+  final SetupBiometricAvailability? biometricAvailability;
+  final String? code;
+
+  static SetupFlowSnapshot parse(Object? value, String id, {int? generation}) {
+    Never invalid() => throw const NativeFailure('invalid_recovery_result');
+    if (value is! Map ||
+        value['version'] is! int ||
+        value['version'] != 1 ||
+        value['id'] != id ||
+        !isPrivateOperationId(id) ||
+        !_positiveInteger(value['generation']) ||
+        (generation != null && value['generation'] != generation)) {
+      invalid();
+    }
+    final phase = SetupFlowPhase.values
+        .where((p) => p.name == value['phase'])
+        .firstOrNull;
+    if (phase == null) invalid();
+    final keys = <String>{'version', 'id', 'generation', 'phase'};
+    if (phase != SetupFlowPhase.absent) {
+      keys.add('revision');
+      if (!_positiveInteger(value['revision'])) invalid();
+    }
+    SetupCredentialMethod? method;
+    SetupBiometricAvailability? availability;
+    if (phase == SetupFlowPhase.lockChoice) {
+      keys.addAll({
+        'method',
+        'useBiometrics',
+        'biometricName',
+        'biometricAvailability',
+      });
+      method = SetupCredentialMethod.values
+          .where((m) => m.name == value['method'])
+          .firstOrNull;
+      availability = SetupBiometricAvailability.values
+          .where((a) => a.name == value['biometricAvailability'])
+          .firstOrNull;
+      if (method == null ||
+          availability == null ||
+          value['useBiometrics'] is! bool ||
+          !const {
+            'Face ID',
+            'Touch ID',
+            'Optic ID',
+            'Fingerprint',
+            'Biometrics',
+          }.contains(value['biometricName']) ||
+          (value['useBiometrics'] == true &&
+              availability != SetupBiometricAvailability.available)) {
+        invalid();
+      }
+    } else if (phase == SetupFlowPhase.failed) {
+      keys.add('code');
+      if (!setupFailureCodes.contains(value['code'])) invalid();
+    }
+    if (value.length != keys.length || !value.keys.every(keys.contains)) {
+      invalid();
+    }
+    return SetupFlowSnapshot(
+      id: id,
+      generation: value['generation'] as int,
+      revision: value['revision'] as int?,
+      phase: phase,
+      method: method,
+      useBiometrics: value['useBiometrics'] as bool?,
+      biometricName: value['biometricName'] as String?,
+      biometricAvailability: availability,
+      code: value['code'] as String?,
+    );
+  }
+}
+
+bool _positiveInteger(Object? value) =>
+    value is int && value > 0 && value <= 0x7fffffffffffffff;
+
+abstract interface class RecoveryClient {
+  Future<SetupFlowSnapshot> begin(
+    String id,
+    RecoveryMode mode,
+    RecoveryProfile profile,
+  );
+  Future<SetupFlowSnapshot> continueFlow(
+    SetupFlowSnapshot frame,
+    SetupCredentialMethod method,
+    bool useBiometrics,
+  );
+  Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner);
+  Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot owner);
+  Future<void> acknowledgeFrame(SetupFlowSnapshot frame);
+}
+
+/// The bounded native setup seam; no credential, words or native token crosses it.
 class PlatformRecoveryClient implements RecoveryClient {
   static const _channel = PlatformCapabilityClient.channel;
 
+  Map<String, Object> _owner(SetupFlowSnapshot frame) => {
+    'version': 1,
+    'id': frame.id,
+    'generation': frame.generation,
+  };
+
+  Future<Object?> _invoke(String command, Map<String, Object> arguments) async {
+    try {
+      return await _channel.invokeMethod<Object?>(command, arguments);
+    } on PlatformException catch (error) {
+      throw NativeFailure(
+        setupFailureCodes.contains(error.code)
+            ? error.code
+            : 'recovery_unavailable',
+      );
+    } on NativeFailure {
+      rethrow;
+    } catch (_) {
+      throw const NativeFailure('recovery_unavailable');
+    }
+  }
+
   @override
-  Future<RecoveryOutcome> launch(
+  Future<SetupFlowSnapshot> begin(
+    String id,
     RecoveryMode mode,
     RecoveryProfile profile,
   ) async {
-    try {
-      final value = await _channel.invokeMapMethod<String, dynamic>(
-        'launchRecovery',
-        {'version': 1, 'mode': mode.name, 'profile': profile.wireId},
-      );
-      if (value == null ||
-          value.length != 2 ||
-          value['version'] is! int ||
-          value['version'] != 1) {
-        throw const NativeFailure('invalid_recovery_result');
-      }
-      return switch (value['status']) {
-        'completed' => RecoveryOutcome.completed,
-        'cancelled' => RecoveryOutcome.cancelled,
-        _ => throw const NativeFailure('invalid_recovery_result'),
-      };
-    } on NativeFailure {
-      rethrow;
-    } on PlatformException catch (error) {
-      if (error.code == 'vault_wallet_full') {
-        return RecoveryOutcome.capacityReached;
-      }
-      if (error.code == 'vault_backup_exhausted' &&
-          mode != RecoveryMode.restore) {
-        return RecoveryOutcome.cancelledAfterBackupExhaustion;
-      }
-      const allowed = {
-        'invalid_argument',
-        'vault_inactive',
-        'vault_busy',
-        'vault_expired',
-        'vault_denied',
-        'vault_unavailable',
-        'vault_already_exists',
-        'vault_missing',
-        'vault_corrupt',
-        'vault_storage',
-        'vault_native',
-        'vault_not_empty',
-        'vault_wallet_full',
-        'vault_recovery_interrupted',
-        'vault_screen_capture_active',
-        'vault_recovery_screenshot_exposure',
-      };
-      throw NativeFailure(
-        allowed.contains(error.code) ? error.code : 'recovery_unavailable',
-      );
-    } catch (_) {
-      throw const NativeFailure('recovery_unavailable');
+    if (!isPrivateOperationId(id)) {
+      throw const NativeFailure('invalid_argument');
+    }
+    final frame = SetupFlowSnapshot.parse(
+      await _invoke('beginSetupFlow', {
+        'version': 1,
+        'id': id,
+        'mode': mode.name,
+        'profile': profile.wireId,
+      }),
+      id,
+    );
+    if (frame.phase != SetupFlowPhase.lockChoice || frame.revision != 1) {
+      throw const NativeFailure('invalid_recovery_result');
+    }
+    return frame;
+  }
+
+  @override
+  Future<SetupFlowSnapshot> continueFlow(
+    SetupFlowSnapshot frame,
+    SetupCredentialMethod method,
+    bool useBiometrics,
+  ) async {
+    final result = SetupFlowSnapshot.parse(
+      await _invoke('continueSetupFlow', {
+        ..._owner(frame),
+        'revision': frame.revision!,
+        'method': method.name,
+        'useBiometrics': useBiometrics,
+      }),
+      frame.id,
+      generation: frame.generation,
+    );
+    if (result.revision != frame.revision! + 2 ||
+        !(result.phase.terminal || result.phase == SetupFlowPhase.lockChoice)) {
+      throw const NativeFailure('invalid_recovery_result');
+    }
+    return result;
+  }
+
+  Future<SetupFlowSnapshot> _observe(
+    String command,
+    SetupFlowSnapshot owner,
+  ) async {
+    final result = SetupFlowSnapshot.parse(
+      await _invoke(command, _owner(owner)),
+      owner.id,
+      generation: owner.generation,
+    );
+    if (result.revision != null && result.revision! < owner.revision!) {
+      throw const NativeFailure('invalid_recovery_result');
+    }
+    return result;
+  }
+
+  @override
+  Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner) =>
+      _observe('readSetupFlow', owner);
+
+  @override
+  Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot owner) async {
+    final result = await _observe('cancelSetupFlow', owner);
+    if (!result.phase.terminal && result.phase != SetupFlowPhase.absent) {
+      throw const NativeFailure('invalid_recovery_result');
+    }
+    return result;
+  }
+
+  @override
+  Future<void> acknowledgeFrame(SetupFlowSnapshot frame) async {
+    final result = await _invoke('acknowledgeSetupFrame', {
+      ..._owner(frame),
+      'revision': frame.revision!,
+    });
+    if (result is! Map ||
+        result.length != 5 ||
+        !result.keys.every(
+          const {
+            'version',
+            'id',
+            'generation',
+            'revision',
+            'acknowledged',
+          }.contains,
+        ) ||
+        result['version'] is! int ||
+        result['version'] != 1 ||
+        result['id'] != frame.id ||
+        result['generation'] is! int ||
+        result['generation'] != frame.generation ||
+        result['revision'] is! int ||
+        result['revision'] != frame.revision ||
+        result['acknowledged'] != true) {
+      throw const NativeFailure('invalid_recovery_result');
     }
   }
 }
