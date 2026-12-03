@@ -1,6 +1,36 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "native_open_settings": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": {
+        "state": "translated", "value": "Open Settings"
+      } } }
+    },
+    "native_biometric_setup_unavailable": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": {
+        "state": "translated", "value": "%@ isn't available for Vizor Vault right now. Check Settings."
+      } } }
+    },
+    "native_biometric_setup_not_enrolled": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": {
+        "state": "translated", "value": "Set up %@ in Settings to use this extra check."
+      } } }
+    },
+    "native_biometric_setup_locked_out": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": {
+        "state": "translated", "value": "%@ is temporarily locked. Unlock this device with its passcode, then try again."
+      } } }
+    },
+    "native_biometric_setup_skipped": {
+      "extractionState": "manual",
+      "localizations": { "en": { "stringUnit": {
+        "state": "translated", "value": "You can turn on %@ later in Settings › Unlock method."
+      } } }
+    },
     "native_recovery_word_placeholder" : {
       "localizations": {
         "en": {
@@ -256,7 +286,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Secret Passphrase"
+            "value": "Your secret passphrase"
           }
         }
       }
@@ -590,7 +620,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your secret passphrase plus an extra word opens a separate hidden vault. This is a BIP39 passphrase, sometimes called the 25th word. Vizor Vault doesn't store the extra word."
+            "value": "Your 24 words plus an extra word open a hidden vault. The extra word isn’t stored."
           }
         }
       }
@@ -1224,7 +1254,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Secret passphrase"
+            "value": "Your secret passphrase"
           }
         }
       }

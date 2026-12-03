@@ -689,6 +689,30 @@ private final class RetirementTestPresenter: UIViewController {
 }
 
 final class VaultTests: XCTestCase {
+  func testSetupBiometricAvailabilityDoesNotReuseAuthorizationFailurePolicy() {
+    func error(_ code: LAError.Code, domain: String = LAError.errorDomain) -> NSError {
+      NSError(domain: domain, code: code.rawValue)
+    }
+    XCTAssertEqual(IOSVaultBiometrics.setupAvailability(
+      type: .faceID, canEvaluate: true, error: nil), .available)
+    XCTAssertEqual(IOSVaultBiometrics.setupAvailability(
+      type: .faceID, canEvaluate: false, error: error(.biometryNotEnrolled)), .notEnrolled)
+    XCTAssertEqual(IOSVaultBiometrics.setupAvailability(
+      type: .touchID, canEvaluate: false, error: error(.biometryLockout)), .lockedOut)
+    XCTAssertEqual(IOSVaultBiometrics.setupAvailability(
+      type: .none, canEvaluate: false, error: error(.biometryNotAvailable)), .noHardware)
+    // Unavailable on known hardware must keep an explanatory, disabled control.
+    XCTAssertEqual(IOSVaultBiometrics.setupAvailability(
+      type: .faceID, canEvaluate: false, error: error(.biometryNotAvailable)), .unavailable)
+    for unknown in [nil, error(.invalidContext), error(.biometryNotAvailable, domain: "unexpected")] {
+      XCTAssertEqual(IOSVaultBiometrics.setupAvailability(
+        type: .none, canEvaluate: false, error: unknown), .unavailable)
+    }
+    XCTAssertEqual(IOSVaultBiometrics.policyAvailabilityDisposition(
+      error(.biometryNotAvailable), current: true), .storage,
+      "Display-only capability checks must not weaken selected-vault authorization")
+  }
+
   func testBiometricPolicyAvailabilityClassifiesOnlyKnownNonStorageFailures() {
     func error(_ code: LAError.Code, domain: String = LAError.errorDomain) -> NSError {
       NSError(domain: domain, code: code.rawValue)
@@ -1111,6 +1135,72 @@ final class VaultTests: XCTestCase {
   }
 
   #if VAULT_NATIVE_POLISH_CAPTURE
+  func testHiddenVaultEntryFitsAboveKeyboardAt375Points() throws {
+    let profile = NativePolishCapture.Profile(
+      name: "group-e-375-light", width: 375, height: 812, style: .light, category: .large)
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let shown = expectation(description: "hidden entry shown")
+    let done = expectation(description: "hidden entry cleaned up")
+    var window: UIWindow!, previous: UIWindow?, controller: IOSPassphraseViewController!
+    try polishOnMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      window = UIWindow(windowScene: scene); window.overrideUserInterfaceStyle = .light
+      let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
+      controller = IOSPassphraseViewController(id: "public-hidden-entry-layout", coordinator: coordinator,
+        storageOwner: try coordinator.storageGate.reserveOwner()) { _ in done.fulfill() }
+      controller.setTestCapture { .safe }; controller.testFocus = { _ in }
+      if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = .large }
+      presenter.present(controller, animated: false) { shown.fulfill() }
+    }
+    wait(for: [shown], timeout: 8)
+    defer {
+      onMain { controller.close() }
+      wait(for: [done], timeout: 8)
+      onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+    }
+    NativePolishCapture.awaitEntryEndpoint(controller: controller, test: self)
+    onMain {
+      NativePolishCapture.apply(profile, to: controller)
+      XCTAssertTrue(controller.testFirstField.becomeFirstResponder())
+    }
+    let keyboardShown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      var shown = false
+      self.onMain {
+        controller.view.layoutIfNeeded()
+        shown = controller.view.keyboardLayoutGuide.layoutFrame.height > controller.view.safeAreaInsets.bottom + 100
+      }
+      return shown
+    }, object: nil)
+    wait(for: [keyboardShown], timeout: 8)
+    try polishOnMain {
+      let scroll = controller.testScrollView
+      XCTAssertEqual(scroll.contentOffset.y, -scroll.adjustedContentInset.top, accuracy: 1)
+      for group in [controller.testFirstGroup, controller.testConfirmationGroup] {
+        XCTAssertGreaterThanOrEqual(group.bounds.height, 72)
+        XCTAssertEqual(group.bounds.width, 327, accuracy: 1)
+      }
+      let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
+      let warning = try XCTUnwrap(labels.first { $0.text == IOSNativeCopy.passphraseTypoNote })
+      let warningRect = warning.convert(warning.bounds, to: controller.view)
+      let submitRect = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
+      XCTAssertLessThanOrEqual(warningRect.maxY, scroll.frame.maxY)
+      XCTAssertLessThan(warningRect.maxY, submitRect.minY)
+      XCTAssertLessThanOrEqual(submitRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 16)
+      XCTAssertTrue(controller.testFirstField.isSecureTextEntry)
+      XCTAssertTrue(controller.testConfirmationField.isSecureTextEntry)
+      XCTAssertEqual(sessions.passphraseSubmits, 0)
+    }
+    try polishOnMain {
+      try NativePolishCapture.record("group-e-hidden-entry", profile: profile,
+        controller: controller, test: self)
+    }
+  }
+
   func testN1PassphraseCatalog() throws {
     for profile in NativePolishCapture.n1Profiles {
       let (coordinator, keychain, directory) = try actualMultiWalletCoordinator(
@@ -4367,7 +4457,9 @@ final class VaultTests: XCTestCase {
       controller.testFirstField.text = " public"; controller.testFirstField.sendActions(for: .editingChanged)
       XCTAssertTrue(controller.testSpaceWarningVisible); XCTAssertEqual(announcements, [IOSNativeCopy.passphraseSpaceWarning])
       let warning = try XCTUnwrap(controller.testSpaceWarningView.subviews.compactMap { $0 as? UILabel }.first)
-      XCTAssertEqual(warning.font.pointSize, IOSRecoveryStyle.font(14, "Medium").pointSize, accuracy: 0.01)
+      XCTAssertEqual(warning.font.pointSize,
+        UIFontMetrics(forTextStyle: .body).scaledValue(for: 16, compatibleWith: warning.traitCollection),
+        accuracy: 0.01)
       XCTAssertTrue(warning.adjustsFontForContentSizeCategory)
       XCTAssertEqual(warning.numberOfLines, 0)
       controller.testFirstField.text = " public fixture"; controller.testFirstField.sendActions(for: .editingChanged)
@@ -4470,7 +4562,7 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder())
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "Enter an extra word.")
-      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(14, "Medium").pointSize, accuracy: 0.01)
+      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(16, "Medium").pointSize, accuracy: 0.01)
       XCTAssertTrue(controller.testErrorLabel.adjustsFontForContentSizeCategory)
       XCTAssertEqual(sessions.passphraseSubmits, 0)
       XCTAssertEqual(keychain.readPolicies.count, baselineReads)
@@ -4488,7 +4580,7 @@ final class VaultTests: XCTestCase {
       controller.testConfirmationField.text = String(repeating: "a", count: 1025)
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "This extra word is too long. Enter a shorter one.")
-      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(14, "Medium").pointSize, accuracy: 0.01)
+      XCTAssertEqual(controller.testErrorLabel.font.pointSize, IOSRecoveryStyle.font(16, "Medium").pointSize, accuracy: 0.01)
       XCTAssertEqual(sessions.passphraseSubmits, 0)
     }
     let inputFocus = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in

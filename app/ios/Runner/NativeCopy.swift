@@ -10,6 +10,19 @@ enum IOSNativeCopy {
   static var walletLockUnconfirmed: String { text("native_wallet_lock_unconfirmed") }
   static var passphraseSpaceWarning: String { text("native_passphrase_space_warning") }
   static var passphraseTooLongRetry: String { text("native_passphrase_too_long_retry") }
+  static var openSettings: String { text("native_open_settings") }
+  static func biometricSetupUnavailable(_ name: String) -> String {
+    format("native_biometric_setup_unavailable", name)
+  }
+  static func biometricSetupNotEnrolled(_ name: String) -> String {
+    format("native_biometric_setup_not_enrolled", name)
+  }
+  static func biometricSetupLockedOut(_ name: String) -> String {
+    format("native_biometric_setup_locked_out", name)
+  }
+  static func biometricSetupSkipped(_ name: String) -> String {
+    format("native_biometric_setup_skipped", name)
+  }
 
   private static func text(_ key: String) -> String {
     Bundle.main.localizedString(forKey: key, value: nil, table: "Localizable")

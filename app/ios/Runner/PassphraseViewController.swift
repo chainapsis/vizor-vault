@@ -50,7 +50,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     size: 16, lineHeight: 22, weight: .medium, tracking: -0.31, tabular: false))
   private lazy var currentErrorLabel = IOSNativeTextLabel(size: 16, weight: "Medium", lineHeight: 22)
   private let errorGroup = UIStackView()
-  private var errorReserveHeight: NSLayoutConstraint?
   private var errorLeading: NSLayoutConstraint?
   private let errorReserve = UIView()
   private let spaceWarningGroup = UIStackView()
@@ -117,7 +116,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     }
     view.accessibilityViewIsModal = true
     column.axis = .vertical
-    column.spacing = 12
+    column.spacing = 10
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.alwaysBounceVertical = true
@@ -177,7 +176,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     explanation.textColor = IOSRecoveryStyle.body
     explanation.textAlignment = .center
     column.addArrangedSubview(explanation)
-    column.setCustomSpacing(28, after: explanation)
+    column.setCustomSpacing(12, after: explanation)
     configure(first, label: IOSNativeCopy.passphrase, placeholder: IOSNativeCopy.enterPassphrase)
     configure(confirmation, label: IOSNativeCopy.confirmPassphrase, placeholder: IOSNativeCopy.enterPassphraseAgain)
     first.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseInput
@@ -193,16 +192,14 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     errorGroup.addArrangedSubview(errorLabel)
     currentErrorLabel.numberOfLines = 0
     currentErrorLabel.textColor = IOSRecoveryStyle.role(0x963E49, 0xED9FA7)
-    currentErrorLabel.font = IOSRecoveryStyle.font(14, "Medium")
     currentErrorLabel.adjustsFontForContentSizeCategory = true
     currentErrorLabel.isHidden = true
     errorGroup.addArrangedSubview(currentErrorLabel)
     errorGroup.isHidden = true
     errorGroup.translatesAutoresizingMaskIntoConstraints = false
     errorReserve.addSubview(errorGroup)
-    let errorReserveHeight = errorReserve.heightAnchor.constraint(greaterThanOrEqualToConstant: 34)
+    let errorReserveHeight = errorReserve.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
     let errorLeading = errorGroup.leadingAnchor.constraint(equalTo: errorReserve.leadingAnchor, constant: 4)
-    self.errorReserveHeight = errorReserveHeight
     self.errorLeading = errorLeading
     NSLayoutConstraint.activate([
       errorReserveHeight,
@@ -212,11 +209,10 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       errorGroup.bottomAnchor.constraint(lessThanOrEqualTo: errorReserve.bottomAnchor),
     ])
     column.addArrangedSubview(errorReserve)
-    column.setCustomSpacing(0, after: errorReserve)
+    column.setCustomSpacing(8, after: errorReserve)
     spaceWarningGroup.axis = .horizontal; spaceWarningGroup.alignment = .top
     spaceWarningLabel.text = IOSNativeCopy.passphraseSpaceWarning
     spaceWarningLabel.numberOfLines = 0
-    spaceWarningLabel.font = IOSRecoveryStyle.font(14, "Medium")
     spaceWarningLabel.adjustsFontForContentSizeCategory = true
     spaceWarningLabel.textColor = IOSRecoveryStyle.heading
     spaceWarningGroup.addArrangedSubview(spaceWarningLabel)
@@ -325,7 +321,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     field.placeholder = placeholder
     field.font = IOSVaultFoundation.body.font(compatibleWith: traitCollection)
     updateFieldTypography(field)
-    let height = field.heightAnchor.constraint(equalToConstant: max(32, ceil(field.font!.pointSize * 24 / 17) + 8))
+    let height = field.heightAnchor.constraint(equalToConstant: ceil(field.font!.pointSize * 24 / 17))
     fieldHeights.append((field, height))
     height.isActive = true
     field.addTarget(self, action: #selector(inputChanged), for: .editingChanged)
@@ -372,7 +368,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private func inputGroup(label: UILabel, field: UITextField) -> UIStackView {
     let group = IOSHiddenInputCard(arrangedSubviews: [label, field])
     group.axis = .vertical
-    group.spacing = 0
+    group.spacing = 4
     group.isLayoutMarginsRelativeArrangement = true
     group.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 8, trailing: 8)
     group.backgroundColor = IOSRecoveryStyle.base
@@ -384,6 +380,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     group.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0 : 0.08
     group.layer.shadowRadius = 2
     group.layer.shadowOffset = CGSize(width: 0, height: 1)
+    group.heightAnchor.constraint(greaterThanOrEqualToConstant: 72).isActive = true
     return group
   }
 
@@ -537,7 +534,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     super.traitCollectionDidChange(previousTraitCollection)
     for (field, height) in fieldHeights {
       updateFieldTypography(field)
-      height.constant = max(32, ceil(field.font!.pointSize * 24 / 17) + 8)
+      height.constant = ceil(field.font!.pointSize * 24 / 17)
     }
     updateInputBorders()
   }
@@ -596,10 +593,9 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     currentErrorLabel.text = prototypeMismatch ? nil : message
     errorLabel.isHidden = !prototypeMismatch
     currentErrorLabel.isHidden = prototypeMismatch
-    errorReserveHeight?.constant = prototypeMismatch ? 34 : 0
     errorLeading?.constant = prototypeMismatch ? 4 : 0
-    column.setCustomSpacing(prototypeMismatch ? 0 : 12, after: confirmationGroup)
-    column.setCustomSpacing(prototypeMismatch ? 0 : 12, after: errorReserve)
+    column.setCustomSpacing(0, after: confirmationGroup)
+    column.setCustomSpacing(8, after: errorReserve)
     errorGroup.isHidden = false
     UIAccessibility.post(notification: .announcement, argument: message)
   }

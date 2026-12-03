@@ -4304,14 +4304,14 @@ final class AppFlowUITests: XCTestCase {
     if finishSetup { recordDesignScreen("create-readiness") }
     tap(identifier: "vault.setup.create")
     enterSetupPIN("123456", capture: true)
-    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your secret passphrase")
     XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
     XCTAssertTrue(element("Never type these words into another phone or app.").isHittable)
     XCTAssertFalse(element(identifier: "vault.native.recovery.word.1").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.backup_written").exists)
     recordDesignScreen("pilot-create-words-hidden")
     tap(identifier: "vault.native.recovery.show_words")
-    XCTAssertTrue(element("Your Secret Passphrase").isHittable)
+    XCTAssertTrue(element("Your secret passphrase").isHittable)
     XCTAssertEqual((1...24).filter {
       element(identifier: "vault.native.recovery.word.\($0)").exists
     }.count, 24)
@@ -4358,7 +4358,7 @@ final class AppFlowUITests: XCTestCase {
     runSetupReadinessCheck(expectedAction: "Create Wallet")
     tap(identifier: "vault.setup.create")
     enterSetupPIN("123456", capture: true)
-    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your secret passphrase")
     XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
     recordDesignScreen("pilot-pin-backup")
     tap(identifier: "vault.native.recovery.cancel")
@@ -4370,7 +4370,7 @@ final class AppFlowUITests: XCTestCase {
     runSetupReadinessCheck(expectedAction: "Create Wallet")
     tap(identifier: "vault.setup.create")
     enterSetupPassword("Password1!", restoring: false)
-    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your secret passphrase")
     XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
     recordDesignScreen("vault-password-backup")
     tap(identifier: "vault.native.recovery.cancel")
@@ -4397,7 +4397,7 @@ final class AppFlowUITests: XCTestCase {
     assertSetupLockProgress()
     recordDesignScreen("vault-biometric-opt-in")
     tap(identifier: "native.wallet.setup.biometrics.not_now")
-    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
+    waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your secret passphrase")
     tap(identifier: "vault.native.recovery.cancel")
   }
 
@@ -5245,7 +5245,7 @@ final class AppFlowUITests: XCTestCase {
     }
     flowMotionEvent("repeat-pin-action-start")
     enterFlowMotionPIN("123456")
-    wait("Your Secret Passphrase")
+    wait("Your secret passphrase")
     tap(identifier: "vault.native.recovery.show_words")
     XCTAssertEqual(
       readNativeWordGrid(expectedPublic: true),
@@ -5542,7 +5542,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("addition-native-create-start")
     tap(identifier: "vault.setup.create")
     enterSetupPIN("234567")
-    wait("Your Secret Passphrase")
+    wait("Your secret passphrase")
     flowMotionEvent("addition-native-create-ready")
     tap(identifier: "vault.native.recovery.cancel")
     wait("Enter a vault’s PIN")
