@@ -246,7 +246,11 @@ void main() {
       final state = await _mount(tester, scale: 2);
       state.focus.requestFocus();
       await tester.pump();
-      await _show(tester, state.pageContext, AppMessage.walletChangeFailed);
+      await _show(
+        tester,
+        state.pageContext,
+        AppMessage.vaultCredentialChangeFailed,
+      );
       await tester.pump(const Duration(milliseconds: 351));
       final card = tester.getRect(find.byKey(_cardKey));
       expect(
@@ -257,7 +261,7 @@ void main() {
         card.bottom,
         lessThanOrEqualTo(tester.getRect(find.byKey(_dockKey)).top - 8),
       );
-      final label = AppCopy.message(AppMessage.walletChangeFailed);
+      final label = AppCopy.message(AppMessage.vaultCredentialChangeFailed);
       final node = tester.getSemantics(
         find.bySemanticsIdentifier('vault.toast'),
       );
