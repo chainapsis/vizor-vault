@@ -170,8 +170,6 @@ abstract final class ScreenCopy {
       'Profile image could not be saved. Try again.';
   static const profileImagesUnavailable =
       'Profile images are unavailable in this vault. Close this sheet to continue.';
-  static const theme = 'Theme';
-  static const savingTheme = 'Saving theme';
   static String accountNameCounterSemantics(int count, int maximum) =>
       '$count of $maximum characters';
 

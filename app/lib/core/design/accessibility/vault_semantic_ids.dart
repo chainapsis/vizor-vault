@@ -58,7 +58,6 @@ abstract final class VaultSemanticIds {
   static const settingsName = 'vault.settings.name';
   static const settingsNameInput = 'vault.settings.name.input';
   static const settingsProfileImage = 'vault.settings.profile_image';
-  static const settingsTheme = 'vault.settings.theme';
   static const settingsProtection = 'vault.settings.protection';
   static const settingsProtectionDetails = 'vault.settings.protection_details';
   static const settingsProtectionRecheck =
@@ -77,9 +76,6 @@ abstract final class VaultSemanticIds {
   static const settingsBiometrics = 'vault.settings.biometrics';
   static const settingsLockWallet = 'vault.settings.lock_wallet';
   static const settingsAddWallet = 'vault.settings.add_wallet';
-  static const settingsThemeSystem = 'vault.settings.theme.system';
-  static const settingsThemeLight = 'vault.settings.theme.light';
-  static const settingsThemeDark = 'vault.settings.theme.dark';
   static const settingsNameSave = 'vault.settings.name.save';
   static const settingsQrAutoClose = 'vault.settings.qr_auto_close';
   static const settingsOneTimeAddressVerification =

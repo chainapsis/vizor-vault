@@ -1878,6 +1878,7 @@ class MultiWalletInstrumentation : Instrumentation() {
         )
         try {
             for (compact in listOf(false, true)) for (dark in listOf(false, true)) {
+                (if (dark) SystemAppearance.DARK else SystemAppearance.LIGHT).apply(this, activity)
                 runOnMainSync {
                     val configuration =
                         android.content.res.Configuration(activity.resources.configuration)
@@ -1886,10 +1887,6 @@ class MultiWalletInstrumentation : Instrumentation() {
                     activity.resources.updateConfiguration(
                         configuration,
                         activity.resources.displayMetrics
-                    )
-                    AppAppearance.write(
-                        activity,
-                        if (dark) AppAppearance.Theme.DARK else AppAppearance.Theme.LIGHT
                     )
                     val parent = activity.findViewById<ViewGroup>(android.R.id.content)
                     val density = activity.resources.displayMetrics.density

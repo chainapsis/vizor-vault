@@ -35,16 +35,16 @@ class CreationModeInstrumentation : Instrumentation() {
     private var activity: E2EMainActivity? = null
     private var backupChallengePositions = emptyList<Int>()
     private var accountQrFrameCount = 0
-    private var setupCaptureTheme: AppAppearance.Theme? = null
+    private var setupCaptureAppearance: SystemAppearance? = null
     private var activeWalletName: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         phase = arguments?.getString("phase") ?: error("Missing creation-mode phase")
         check(phase in setOf("create", "relaunch", "restore"))
-        setupCaptureTheme = arguments?.getString("setupCaptureAppearance")?.let { appearance ->
+        setupCaptureAppearance = arguments?.getString("setupCaptureAppearance")?.let { appearance ->
             check(phase != "relaunch" && appearance in setOf("light", "dark"))
-            checkNotNull(AppAppearance.Theme.parse(appearance))
+            checkNotNull(SystemAppearance.parse(appearance))
         }
         start()
     }
@@ -53,7 +53,7 @@ class CreationModeInstrumentation : Instrumentation() {
         val result = Bundle()
         try {
             check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
-            setupCaptureTheme?.let { AppAppearance.write(targetContext, it) }
+            setupCaptureAppearance?.apply(this)
             // Attach the accessibility service before the first Flutter frame.
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
@@ -207,7 +207,7 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitNativeText(owned, R.id.vault_native_recovery_title, "Enter your secret passphrase")
         assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
         captureSetupSurface(owned, "restore-entry")
-        if (setupCaptureTheme != null) {
+        if (setupCaptureAppearance != null) {
             repeat(24) { enterWord(owned, "abandon") }
             click(owned, R.id.vault_native_recovery_primary)
             awaitRestoreStatus(owned, "These words don't form a valid secret passphrase.")
@@ -261,7 +261,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     // Capture public restore words and non-secret creation screens only.
     private fun captureSetupSurface(owned: E2EMainActivity, name: String) {
-        if (setupCaptureTheme == null) return
+        if (setupCaptureAppearance == null) return
         val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
         mainNow { owned.window.clearFlags(secure) }
         try {
@@ -483,7 +483,7 @@ class CreationModeInstrumentation : Instrumentation() {
         if (captureSetupHome) {
             awaitFlutter(checkNotNull(activeWalletName))
             captureSetupSurface(owned, "$phase-home")
-            if (phase == "restore" && setupCaptureTheme != null) {
+            if (phase == "restore" && setupCaptureAppearance != null) {
                 check(NativeBridge.signerNetwork() == 1)
                 check(flutterTextNode("Testnet") == null)
                 clickFlutter(FlutterControlId.SETTINGS_ENTRY)

@@ -30,7 +30,7 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
         try {
             check(actor.targetContext.packageName == "com.keplr.vizor.vault.e2e")
             val restore = arguments.getString("mode") == "restore"
-            AppAppearance.write(actor.targetContext, AppAppearance.Theme.LIGHT)
+            SystemAppearance.LIGHT.apply(actor)
             val owned = actor.startActivitySync(Intent(actor.targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("vaultPublicRecoveryFixture", true)

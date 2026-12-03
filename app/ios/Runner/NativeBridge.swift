@@ -260,10 +260,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
   }
 
-  static func handlesAppAppearanceMethod(_ method: String) -> Bool {
-    method == "appAppearanceRead" || method == "appAppearanceWrite"
-  }
-
   #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
   static let shared = IOSAppE2E.makeBridge()
   #else
@@ -2454,18 +2450,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid connection settings request.")); return
       }
       result(IOSScreenLockAdvice.read())
-    case let method where Self.handlesAppAppearanceMethod(method):
-      guard let command = IOSAppAppearanceCommand.parse(method: call.method, arguments: call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid appearance setting.")); return
-      }
-      let store = IOSAppAppearanceStore.shared
-      if case .write(let theme) = command {
-        guard store.write(theme) else {
-          result(Self.flutterError(code: "app_appearance_unavailable", message: "Theme could not be saved.")); return
-        }
-      }
-      store.applyToWindows()
-      result(["version": 1, "theme": store.read().rawValue])
     case "startUnifiedScan":
       #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
       IOSFirstScanProbe.record("unifiedStartRequested", ["phase": "starting"])

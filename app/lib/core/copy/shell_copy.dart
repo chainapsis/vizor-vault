@@ -15,7 +15,6 @@ abstract final class ShellCopy {
   static const defaultProfileImage = 'Default';
   static const imageUnavailableTapToRetry =
       'Image unavailable. Tap for options.';
-  static const appearance = 'Appearance';
 
   static const vizorVault = 'Vizor Vault';
   static String? homeNotice(ControllerMessage? scan, AppMessage? recovery) =>

@@ -6261,7 +6261,6 @@ final class MultiWalletTests: XCTestCase {
           presenter.presentedViewController == nil else {
       throw XCTSkip("The key window is not displaying an available Flutter presenter")
     }
-    let configuredAppearance = IOSAppAppearanceStore.shared.read()
     let actualStyle = presenter.traitCollection.userInterfaceStyle
     guard actualStyle == .light || actualStyle == .dark else {
       throw XCTSkip("The actual Flutter root has no resolved light or dark appearance")
@@ -6289,7 +6288,6 @@ final class MultiWalletTests: XCTestCase {
     }
     stamp("flutter-host-ready-class=\(String(describing: type(of: presenter)))"
       + ";first-frame-displayed=\(presenter.isDisplayingFlutterUI)"
-      + ";configured-appearance=\(configuredAppearance.rawValue)"
       + ";resolved-appearance=\(appearanceName)", nil)
     pause(0.35)
     try awaitCaptureRecorder(
