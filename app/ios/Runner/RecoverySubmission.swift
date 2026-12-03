@@ -661,6 +661,8 @@ final class IOSRecoverySubmission {
   private let committer: IOSRecoveryCommitter
   private let now: () -> TimeInterval
   private var ownsCustody = false
+  private var acceptedWork = false
+  private(set) var completedPublication = false
   private var closing = false
   private var delivered = false
   private var closed: Result<Void, IOSVaultFailure>?
@@ -687,9 +689,13 @@ final class IOSRecoverySubmission {
     var admissionKnown = false
     var early: Result<Void, IOSVaultFailure>?
     func deliver(_ result: Result<Void, IOSVaultFailure>) {
-      guard !closing, !delivered else { return }
+      guard !delivered else { return }
       delivered = true
       ownsCustody = false
+      if acceptedWork, case .success = result { completedPublication = true }
+      // Cancellation still joins the accepted worker. Preserve its actual
+      // publication receipt for the closing controller instead of discarding it.
+      guard !closing else { return }
       completion(result)
     }
     func callback(_ result: Result<Void, IOSVaultFailure>) {
@@ -706,6 +712,7 @@ final class IOSRecoverySubmission {
         deadline: workDeadline, completion: callback)
     })
     ownsCustody = accepted
+    acceptedWork = accepted
     admissionKnown = true
     if let early { deliver(early) }
   }

@@ -1284,8 +1284,9 @@ final class IOSRecoveryViewController: UIViewController {
     idle.endSecret(owner: secretWakeOwner)
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     let complete: (Result<Void, IOSVaultFailure>) -> Void = { cleanup in
+      let published = self.submission?.completedPublication == true
       self.session = nil; self.submission = nil
-      if case .success = cleanup { self.finishResult = result }
+      if case .success = cleanup { self.finishResult = published ? .success(()) : result }
       else { self.cleanupFailure(); self.finishResult = .failure(.storage) }
       self.completeIfReady()
     }
