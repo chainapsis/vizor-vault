@@ -4669,9 +4669,25 @@ final class AppFlowUITests: XCTestCase {
     } else {
       let screen = element(identifier: "vault.screen.setup_lock")
       XCTAssertTrue(screen.exists)
-      let progress = screen.descendants(matching: .any)
-        .matching(NSPredicate(format: "label == %@", "Step 2 of 3: Lock")).firstMatch
-      XCTAssertTrue(progress.exists)
+      let windows = app.windows.allElementsBoundByIndex.filter { window in
+        window.exists && window.descendants(matching: .any).matching(
+          NSPredicate(format: "identifier == %@", "vault.screen.setup_lock")).count == 1
+      }
+      XCTAssertEqual(windows.count, 1)
+      guard let window = windows.first else { return }
+      XCTAssertNotNil(resolvedAction(identifier: "vault.setup.lock.continue",
+        ownerScreen: "vault.screen.setup_lock", requireButton: true))
+      // Flutter can expose this read-only progress label as a native AX peer.
+      // Keep its exact screen/window and visible geometry instead of assuming ancestry.
+      let progress = window.descendants(matching: .any).matching(
+        NSPredicate(format: "label == %@", "Step 2 of 3: Lock"))
+        .allElementsBoundByIndex.filter { item in
+          guard item.exists else { return false }
+          let frame = item.frame
+          return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+            screen.frame.contains(frame) && window.frame.contains(frame) && app.frame.contains(frame)
+        }
+      XCTAssertEqual(progress.count, 1)
     }
   }
 
