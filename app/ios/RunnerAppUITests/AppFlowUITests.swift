@@ -97,6 +97,7 @@ final class AppFlowUITests: XCTestCase {
      "testPublicPINSetupSegments", "testPublicPasswordSetupChoiceAndConfirmation",
      "testPublicBiometricOptInSetup", "testPublicUnlockSetupLandscape",
      "testPublicPasswordRestoreAndReauthorization", "testPublicPasswordFeedbackWithKeyboard",
+     "testPublicPasswordSigningPolicyAfterFaceID",
      "testPublicStandaloneUnlockMethodSwitch",
      "testPublicRecoveryDesign", "testReceiveAddressQRAndRotation",
      "testPublicSetupHomeThenConnectQR"]
@@ -845,6 +846,9 @@ final class AppFlowUITests: XCTestCase {
       app.launchArguments += ["-AppleInterfaceStyle", theme == "dark" ? "Dark" : "Light"]
     }
     if welcomeFlow { app.launchArguments += ["--vault-welcome-flow-e2e", "--vault-unified-scan-supplement"] }
+    if name.contains("testPublicPasswordSigningPolicyAfterFaceID") {
+      app.launchArguments += ["--vault-presentation-preferences-e2e", "--vault-presentation-fresh"]
+    }
     if isFlowMotionCapture {
       app.launchArguments += [
         "--vault-flow-motion-capture-e2e", "-AppleInterfaceStyle",
@@ -870,6 +874,7 @@ final class AppFlowUITests: XCTestCase {
         name.contains("testPublicBiometricOptInSetup") ||
         name.contains("testPublicUnlockSetupLandscape") ||
         name.contains("testPublicPasswordRestoreAndReauthorization") ||
+        name.contains("testPublicPasswordSigningPolicyAfterFaceID") ||
         name.contains("testPublicPasswordFeedbackWithKeyboard") ||
         name.contains("testPublicStandaloneUnlockMethodSwitch") {
       app.launchArguments += ["--vault-flow-motion-capture-e2e"]
@@ -4576,6 +4581,67 @@ final class AppFlowUITests: XCTestCase {
     recordDesignScreen("vault-password-removal-cancelled")
     tap(identifier: "vault.retirement.keep")
     wait(identifier: "vault.screen.settings")
+  }
+
+  func testPublicPasswordSigningPolicyAfterFaceID() throws {
+    let password = "Password1!"
+    restoreFixture(deferFixtureNetworkSelection: true, setupPassword: password)
+    openSettings()
+    tap(identifier: "vault.settings.unlock_method")
+    tap(identifier: "vault.settings.biometrics")
+    enterVaultPassword(password)
+    let turnOn = app.alerts.buttons["Turn on"]
+    XCTAssertTrue(turnOn.waitForExistence(timeout: 8))
+    turnOn.tap()
+    let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    if permission.waitForExistence(timeout: 3) {
+      let allow = permission.buttons.matching(NSPredicate(format: "label IN %@", ["Allow", "허용", "OK", "확인"])).firstMatch
+      if allow.exists { allow.tap() }
+    }
+    let match = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+    match.schedule(deadline: .now() + 1, repeating: .milliseconds(300))
+    match.setEventHandler {
+      DarwinSignal.post("com.apple.BiometricKit_Sim.pearl.match")
+      DarwinSignal.post("com.apple.BiometricKit_Sim.fingerTouch.match")
+    }
+    match.resume()
+    defer { match.cancel() }
+    let enabled = expectation(for: NSPredicate { _, _ in
+      let toggle = self.element(identifier: "vault.settings.biometrics")
+      return toggle.exists && (toggle.value as? String == "1" || toggle.label.contains("On"))
+    }, evaluatedWith: app)
+    wait(for: [enabled], timeout: 15)
+    tap(identifier: "vault.action.back")
+    tap(identifier: "vault.settings.signing")
+    tap(identifier: "vault.settings.signing.biometrics")
+    tap(identifier: "vault.settings.signing.save")
+    enterVaultPassword(password)
+    let saved = expectation(for: NSPredicate { _, _ in
+      self.element(identifier: "vault.settings.signing.save").exists &&
+        !self.element(identifier: "native.wallet.password.input").exists &&
+        self.element(identifier: "vault.settings.signing.save").isEnabled
+    }, evaluatedWith: app)
+    wait(for: [saved], timeout: 15)
+    tap(identifier: "vault.action.back")
+    let row = element(identifier: "vault.settings.signing")
+    XCTAssertTrue(row.label.contains("Password, then Face ID"), row.label)
+    XCTAssertFalse(row.label.contains("Loading"))
+    let capture = XCTAttachment(screenshot: app.screenshot())
+    capture.name = "password-signing-policy-face-id.png"
+    capture.lifetime = .keepAlways
+    add(capture)
+    app.terminate()
+    app.launchArguments.removeAll { $0 == "--vault-presentation-fresh" }
+    app.launchArguments.append("--vault-presentation-resume")
+    app.launch()
+    wait("Enter a vault’s PIN")
+    tap(identifier: "native.wallet.unlock.switch_method")
+    enterVaultPassword(password)
+    waitForLockedHome(selectFixtureNetwork: false)
+    openSettings()
+    let persisted = element(identifier: "vault.settings.signing")
+    XCTAssertTrue(persisted.label.contains("Password, then Face ID"), persisted.label)
+    XCTAssertFalse(persisted.label.contains("Loading"))
   }
 
   private func enterSetupPassword(_ password: String, restoring: Bool) {

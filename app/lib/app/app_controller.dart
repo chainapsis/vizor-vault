@@ -1569,7 +1569,10 @@ class AppController extends ChangeNotifier {
           _dispatch(AppEvent.storageFault, from: route);
         }
       } else if (isCurrent()) {
-        if (!info.cancelled) rethrow;
+        if (!info.cancelled) {
+          walletSecurityMessage = AppMessage.vaultBiometricsChangeFailed;
+          rethrow;
+        }
         reload = true;
       }
     } finally {
