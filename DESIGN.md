@@ -361,7 +361,9 @@ An unequal confirmation shows the mismatch on its field. Show how to switch
 input methods while locked. Approval, credential change, and removal
 ask for the selected vault's PIN or password. On removal with a PIN, use
 **Enter this vault’s PIN** as the only heading, with the vault in the detail.
-If biometrics are enabled, use the operating-system prompt after the credential
+Unlock, credential change and removal retain the enrolled biometric check.
+Signing and account-QR reveal follow **Ask before signing**; when that choice
+requires biometrics, use the operating-system prompt after the credential
 succeeds. Use the reported Face ID, Touch ID, or Optic ID name and a neutral
 label for an unknown type. Show the opt-in confirmation as a page with the
 biometric symbol, the active credential in its heading, **Use** and **Not now**
@@ -554,6 +556,15 @@ even when every personal checkbox is checked.
   Both open native authorization for the exact selected vault. After a
   confirmed biometric enrollment change, explain that the extra check was
   turned off and can be enabled again in Settings.
+- **Ask before signing** lives under Security and shows the selected native
+  policy. Its page uses the existing large selection cards for two choices:
+  **PIN** (or **Password**, matching the vault) and **PIN, then Face ID** (or
+  the corresponding password and reported biometric name). The credential-only
+  choice is the default. There is no biometric-only choice. When Extra security
+  is off for this vault, dim the second card and show **Face ID is off for this
+  vault.**, using the reported biometric name. Preserve a readable disabled
+  reason at full text scale. The same choice applies before **Show account
+  QR**; changing it uses native authorization and the authoritative readback.
 - **Security log** follows **Unlock method** in Security and shows the selected
   vault's event count. Its page uses the compact, centred 17-point headline
   beside Back in the shared scaffold's navigation bar, without a duplicate
@@ -589,7 +600,10 @@ even when every personal checkbox is checked.
   then **Show account QR** on this phone, then scan and pick when the vault
   started on the second phone. Put the viewing-access disclosure before the
   QR action and move it into the scroll body at large text. The action
-  explicitly acknowledges viewing access and opens the QR directly.
+  explicitly acknowledges viewing access, then opens native credential
+  authorization following **Ask before signing**. Show the account QR only
+  after that exact reveal succeeds. Cancellation or failed authentication
+  returns without displaying a QR.
 - Open **Connect Vizor Wallet** from Home or Settings. On the account QR,
   **Done** conceals the QR and returns to the originating section. Completion
   confirms the local display ended. Keep viewing-QR metadata
