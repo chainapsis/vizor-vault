@@ -4332,3 +4332,207 @@ func finishCreatedQuiz(
     XCTAssertEqual(active.outcome, index == 23 ? 4 : 1)
   }
 }
+
+#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+// setup busy capture gate tests begin
+final class SetupBusyCaptureGateTests: XCTestCase {
+  private func onMain<T>(_ action: () throws -> T) rethrows -> T {
+    if Thread.isMainThread { return try action() }
+    return try DispatchQueue.main.sync(execute: action)
+  }
+
+  func testAcceptedActualResultIsHeldUntilReleaseForBothCallbackOrders() {
+    var held: [String] = []
+    var delivered: [String] = []
+
+    onMain {
+      let normal = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { held.append("normal") }, onExpired: { XCTFail("Unexpected expiration") },
+        onDelivered: {}, completion: { delivered.append($0) })
+      normal.resolveAdmission(true)
+      normal.receive("normal actual")
+      XCTAssertEqual(held, ["normal"])
+      XCTAssertTrue(delivered.isEmpty)
+      normal.release()
+      XCTAssertEqual(delivered, ["normal actual"])
+
+      let early = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { held.append("early") }, onExpired: { XCTFail("Unexpected expiration") },
+        onDelivered: {}, completion: { delivered.append($0) })
+      early.receive("early actual")
+      XCTAssertEqual(held, ["normal"])
+      XCTAssertEqual(delivered, ["normal actual"])
+      early.resolveAdmission(true)
+      XCTAssertEqual(held, ["normal", "early"])
+      XCTAssertEqual(delivered, ["normal actual"])
+      early.release()
+    }
+
+    XCTAssertEqual(delivered, ["normal actual", "early actual"])
+  }
+
+  func testRejectedActualResultIsDeliveredImmediatelyWithoutHolding() {
+    var held = 0
+    var expired = 0
+    var delivered: [String] = []
+
+    onMain {
+      let gate = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { held += 1 }, onExpired: { expired += 1 },
+        onDelivered: {}, completion: { delivered.append($0) })
+      gate.receive("actual rejection")
+      gate.resolveAdmission(false)
+    }
+
+    XCTAssertEqual(held, 0)
+    XCTAssertEqual(expired, 0)
+    XCTAssertEqual(delivered, ["actual rejection"])
+  }
+
+  func testReleaseBeforeResultAndAdmissionDoesNotManufactureAResult() {
+    var delivered: [String] = []
+    var receipts = 0
+
+    onMain {
+      let gate = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { XCTFail("A pre-released result must not be held") },
+        onExpired: { XCTFail("A pre-released gate must not expire") },
+        onDelivered: { receipts += 1 }, completion: { delivered.append($0) })
+      gate.release()
+      XCTAssertTrue(delivered.isEmpty)
+      XCTAssertEqual(receipts, 0)
+      gate.receive("actual late result")
+      XCTAssertTrue(delivered.isEmpty)
+      XCTAssertEqual(receipts, 0)
+      gate.resolveAdmission(true)
+    }
+
+    XCTAssertEqual(receipts, 1)
+    XCTAssertEqual(delivered, ["actual late result"])
+  }
+
+  func testDuplicateActualResultsAreDeliveredExactlyOnce() {
+    var receipts = 0
+    var delivered: [String] = []
+
+    onMain {
+      let gate = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: {}, onExpired: { XCTFail("Unexpected expiration") },
+        onDelivered: { receipts += 1 }, completion: { delivered.append($0) })
+      gate.resolveAdmission(true)
+      gate.receive("first actual result")
+      gate.receive("duplicate before release")
+      gate.release()
+      gate.receive("duplicate after release")
+      gate.release()
+    }
+
+    XCTAssertEqual(receipts, 1)
+    XCTAssertEqual(delivered, ["first actual result"])
+  }
+
+  func testFiniteBudgetReleasesHeldActualValueExactlyOnce() {
+    let expired = expectation(description: "finite gate budget expired")
+    let completed = expectation(description: "held actual value delivered")
+    var held = 0
+    var receipts = 0
+    var delivered: [String] = []
+    var gate: IOSSetupBusyCaptureResultGate<String>!
+
+    onMain {
+      gate = IOSSetupBusyCaptureResultGate<String>(budget: 0.03,
+        onHeld: { held += 1 }, onExpired: { expired.fulfill() },
+        onDelivered: { receipts += 1 }, completion: {
+          delivered.append($0)
+          completed.fulfill()
+        })
+      gate.resolveAdmission(true)
+      gate.receive("actual held value")
+    }
+    wait(for: [expired, completed], timeout: 1)
+    onMain {
+      gate.release()
+      gate.receive("duplicate actual value")
+    }
+
+    XCTAssertEqual(held, 1)
+    XCTAssertEqual(receipts, 1)
+    XCTAssertEqual(delivered, ["actual held value"])
+    gate = nil
+  }
+
+  func testBudgetExpirationBeforeActualResultPreservesLateActualFailure() {
+    let expired = expectation(description: "empty gate budget expired")
+    let completed = expectation(description: "late actual failure delivered")
+    var receipts = 0
+    var delivered: [String] = []
+    var gate: IOSSetupBusyCaptureResultGate<String>!
+
+    onMain {
+      gate = IOSSetupBusyCaptureResultGate<String>(budget: 0.03,
+        onHeld: { XCTFail("No actual result existed to hold") },
+        onExpired: { expired.fulfill() }, onDelivered: { receipts += 1 },
+        completion: {
+          delivered.append($0)
+          completed.fulfill()
+        })
+      gate.resolveAdmission(true)
+    }
+    wait(for: [expired], timeout: 1)
+    XCTAssertEqual(receipts, 0)
+    XCTAssertTrue(delivered.isEmpty)
+
+    onMain { gate.receive("actual late failure") }
+    wait(for: [completed], timeout: 1)
+    XCTAssertEqual(receipts, 1)
+    XCTAssertEqual(delivered, ["actual late failure"])
+    gate = nil
+  }
+
+  func testCancellationReleasePublishesReceiptBeforeCleanupWaiter() {
+    var events: [String] = []
+
+    onMain {
+      let gate = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { events.append("held") },
+        onExpired: { XCTFail("Unexpected expiration") },
+        onDelivered: { events.append("delivery receipt") },
+        completion: { events.append("terminal \($0)") })
+      gate.resolveAdmission(true)
+      gate.receive("actual result")
+
+      gate.release()
+      events.append("cleanup waiter forwarded")
+    }
+
+    XCTAssertEqual(events, [
+      "held", "delivery receipt", "terminal actual result", "cleanup waiter forwarded",
+    ])
+  }
+
+  func testDeliveryCallbacksCanReenterWithoutReplayingAnActualResult() {
+    var events: [String] = []
+    var gate: IOSSetupBusyCaptureResultGate<String>!
+
+    onMain {
+      gate = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { events.append("held"); gate.release() },
+        onExpired: { XCTFail("Released delivery must not expire") },
+        onDelivered: {
+          events.append("receipt")
+          gate.receive("duplicate during receipt")
+          gate.release()
+        }, completion: {
+          events.append($0)
+          gate.release()
+        })
+      gate.resolveAdmission(true)
+      gate.receive("actual result")
+      gate.receive("duplicate after terminal")
+    }
+    XCTAssertEqual(events, ["held", "receipt", "actual result"])
+    gate = nil
+  }
+}
+// setup busy capture gate tests end
+#endif

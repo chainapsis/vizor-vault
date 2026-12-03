@@ -10,6 +10,7 @@ internal class SetupBackupUi(private val actor: Instrumentation) {
     fun exhaustedVisible() = node(FlutterScreenId.SETUP_BACKUP_EXHAUSTED.value) != null
     fun confirmedVisible() = node(FlutterScreenId.SETUP_BACKUP_CONFIRMED.value) != null
     fun savingVisible() = node("vault.setup.commit.busy") != null
+    fun revealEnabled() = node(FlutterControlId.SETUP_BACKUP_REVEAL_WORDS.value)?.isEnabled == true
     fun saveEnabled() = node(FlutterControlId.SETUP_BACKUP_SAVE.value)?.isEnabled == true
     fun revealWords() { await { introductionVisible() }; click(FlutterControlId.SETUP_BACKUP_REVEAL_WORDS.value) }
     fun showWordsAgain() { await { exhaustedVisible() }; click(FlutterControlId.SETUP_BACKUP_SHOW_WORDS_AGAIN.value) }

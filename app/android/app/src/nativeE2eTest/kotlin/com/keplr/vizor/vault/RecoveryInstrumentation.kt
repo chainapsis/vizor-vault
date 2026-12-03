@@ -5798,7 +5798,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter creation launch"
         clickFlutter(FlutterControlId.SETUP_CREATE)
         enterPublicTestWalletPasscode(activity)
-        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        await { SetupBackupUi(this).introductionVisible() }
     }
 
     private fun launchFlutterRestoration(activity: E2EMainActivity) {
@@ -5881,7 +5881,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun verifyAppNavigation(activity: E2EMainActivity) {
         launchFlutterCreation(activity)
-        click(activity, R.id.vault_native_recovery_close)
+        SetupBackupUi(this).exit()
         await { !recoveryOwnerActive(activity) }
         scrollFlutterToTop()
         revealFlutter("Vault setup cancelled.")
@@ -8055,8 +8055,14 @@ class RecoveryInstrumentation : Instrumentation() {
         polishAppearance?.let { AppAppearance.write(targetContext, it) }
         val fileProfile = polishAppearance?.let { "${it.wire}-$profile" } ?: profile
         val publicPhraseReshow = polishCaptureIds == setOf("recovery-words", "recovery-words-bottom")
+        val publicBackupCapture = polishCaptureIds?.any {
+            it in setOf("create-introduction", "create-confirm-exhausted", "create-save", "create-protecting")
+        } == true
         val intent = fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (publicPhraseReshow) intent.putExtra("vaultMultiWalletStoreMode", true)
+        if (publicPhraseReshow || publicBackupCapture) intent.putExtra("vaultMultiWalletStoreMode", true)
+        // Existing isolated public-restored fixture for visual CREATE coverage;
+        // this does not establish generated-backup or hardware custody correctness.
+        if (publicBackupCapture) intent.putExtra("vaultPublicRecoveryFixture", true)
         val activity = startActivitySync(intent) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
@@ -8193,6 +8199,51 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
         }
+        fun recordPublicBackup(id: String) {
+            val backup = SetupBackupUi(this)
+            await { when (id) {
+                "create-introduction" -> backup.introductionVisible() && backup.revealEnabled()
+                "create-confirm-exhausted" -> backup.exhaustedVisible()
+                "create-save", "create-confirm-done" -> backup.confirmedVisible() && backup.saveEnabled()
+                "create-protecting" -> backup.confirmedVisible() && backup.savingVisible() && !backup.saveEnabled()
+                else -> false
+            } }
+            val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
+            val before = mainNowResult {
+                check(descendants(activity.window.decorView).none { it is NativeSecretWordCell })
+                val ownership = Triple(activity.nativeVault.isBusy,
+                    AndroidVaultStorageGate.process.hasForeignOwner(null),
+                    AndroidVaultStorageGate.process.removalPending)
+                check(activity.window.attributes.flags and secure != 0)
+                activity.window.clearFlags(secure)
+                ownership
+            }
+            try {
+                waitForIdleSync()
+                // Settle the public entrance fade for a static After; this
+                // neither acknowledges its frame nor drives native work.
+                Thread.sleep(350)
+                val bitmap = checkNotNull(uiAutomation.takeScreenshot())
+                try {
+                    java.io.File(directory, "polish-android-$id-$fileProfile-s1.png")
+                        .outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                } finally { bitmap.recycle() }
+            } finally {
+                mainNow {
+                    activity.window.addFlags(secure)
+                    check(activity.window.attributes.flags and secure != 0)
+                }
+            }
+            mainNow {
+                check(before == Triple(activity.nativeVault.isBusy,
+                    AndroidVaultStorageGate.process.hasForeignOwner(null),
+                    AndroidVaultStorageGate.process.removalPending))
+            }
+            metrics.put(JSONObject().put("screen_id", id).put("profile", profile)
+                .put("public_fixture_only", true).put("actual_flutter_screen", true)
+                .put("capture_method", "isolated E2E UiAutomation screenshot; secure flag restored")
+                .put("flag_secure_restored", true).put("same_native_owner", true))
+        }
         fun record(id: String) {
             if (polishCaptureIds?.let { id !in it } == true) return
             if (polishNativeCorrections && id !in setOf("create-words", "create-confirm", "create-confirm-partial",
@@ -8205,6 +8256,11 @@ class RecoveryInstrumentation : Instrumentation() {
             if (polishChangedWords && id !in setOf("create-words", "create-confirm", "create-save", "recovery-words")) return
             if (polishAppearance != null && id !in setOf("restore-entry", "restore-invalid", "passphrase-entry", "recovery-words", "remove-native-confirmation")) return
             stage = "native catalog $profile $id"
+            if (id in setOf("create-introduction", "create-confirm-exhausted", "create-save",
+                    "create-confirm-done", "create-protecting")) {
+                recordPublicBackup(id)
+                return
+            }
             // Observe initial focused input before the ordinary no-IME/full-scroll
             // capture changes either the keyboard or scroll position. This is
             // public capture evidence, not compositor frame-timing acceptance.
@@ -8543,6 +8599,7 @@ class RecoveryInstrumentation : Instrumentation() {
             // Protected handoff requires the real Dart private-operation owner.
             launchFlutterCreation(activity)
             creationFromFlutter = true
+            record("create-introduction")
             SetupBackupUi(this).revealWords()
             await { recovery() != null && recovery()?.parent != null }
             record("create-words")
@@ -8552,13 +8609,27 @@ class RecoveryInstrumentation : Instrumentation() {
                 AndroidRecoveryOverlay::class.java.getDeclaredField("recoverySession").apply { isAccessible = true }
                     .get(checkNotNull(recovery())) as AndroidRecoverySession
             fun answer(option: Int) {
+                // Native quiz feedback deliberately disables clicks until its
+                // next rendered choices. Looper idle alone does not prove that.
+                await {
+                    descendants(checkNotNull(recovery())).filterIsInstance<Button>().any {
+                        it.tag == "backup-option-$option" && it.isShown && it.isEnabled && it.isClickable
+                    }
+                }
+                val previous = mainNowResult { quizSession().quizGeneration }
                 mainNow {
                     val choice = descendants(checkNotNull(recovery())).filterIsInstance<Button>().single {
                         it.tag == "backup-option-$option"
                     }
-                    check(choice.isEnabled && choice.performClick())
+                    check(choice.isEnabled && choice.isClickable && choice.performClick())
                 }
-                waitForIdleSync()
+                await {
+                    val overlay = checkNotNull(recovery())
+                    quizSession().quizGeneration > previous && (overlay.isPubliclyDetached ||
+                        descendants(overlay).filterIsInstance<Button>().any {
+                            it.tag == "backup-option-$option" && it.isShown && it.isEnabled && it.isClickable
+                        })
+                }
             }
             await { recovery() != null && quizSession().quizIndex == 0 }
             record("create-confirm")
@@ -8568,8 +8639,9 @@ class RecoveryInstrumentation : Instrumentation() {
                 record("create-confirm-mismatch")
                 repeat(2) { answer(2) }
                 check(quizSession().phase == AndroidRecoverySession.Phase.EXHAUSTED)
+                await { SetupBackupUi(this).exhaustedVisible() }
                 record("create-confirm-exhausted")
-                click(activity, R.id.vault_native_recovery_primary)
+                SetupBackupUi(this).showWordsAgain()
                 await { quizSession().phase == AndroidRecoverySession.Phase.REVEALING }
                 record("create-confirm-fresh-start")
                 click(activity, R.id.vault_native_recovery_primary)
@@ -8668,7 +8740,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         }
                     }
                     if (backupFailureCapture == "create-confirm-fresh-start") {
-                        click(activity, R.id.vault_native_recovery_primary)
+                        SetupBackupUi(this).showWordsAgain()
                         await {
                             val current = quizSession()
                             current.phase == AndroidRecoverySession.Phase.REVEALING &&
@@ -8712,6 +8784,10 @@ class RecoveryInstrumentation : Instrumentation() {
                         mainNow { activity.recoveryCommitBarrier = null }
                     }
                     await { recovery() == null && !activity.nativeVault.isBusy }
+                    awaitFlutterScreen(FlutterScreenId.HOME)
+                    awaitGeneratedBaseWalletName()
+                    dismissHomeIntroduction()
+                    awaitFlutterActions(FlutterControlId.ACTION_SCAN_REQUEST)
                     mainNow {
                         check(!AndroidVaultStorageGate.process.hasCleanupFault)
                         check(!AndroidVaultStorageGate.process.hasForeignOwner(null))
@@ -8721,6 +8797,7 @@ class RecoveryInstrumentation : Instrumentation() {
                         .put("busy_surface", "actual_flutter_confirmed_with_disabled_save")
                         .put("accepted_native_worker_held", true)
                         .put("synthetic_publication_and_cleanup_completed", true)
+                        .put("actual_usable_home_observed", true)
                         .put("fresh_authorization_requested", false)
                     java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
                     report.putString("polishCatalogDirectory", directory.absolutePath)
