@@ -618,6 +618,27 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testUnavailableSetupKeepsContinueWithoutAnExternalSettingsAction() throws {
+    for availability: IOSVaultBiometrics.SetupAvailability in [.notEnrolled, .lockedOut, .unavailable] {
+      let controller = IOSWalletPINViewController(purpose: .set,
+        showsSetupProgress: true, allowsMethodSelection: true,
+        setupBiometricPresentation: .init(displayName: "Face ID", systemImageName: "faceid"),
+        setupBiometricAvailability: availability) { _ in }
+      controller.loadViewIfNeeded()
+      let views = descendants(controller.view)
+      let toggle = try XCTUnwrap(views.compactMap { $0 as? UISwitch }.first)
+      XCTAssertFalse(toggle.isEnabled)
+      let labels = views.compactMap { $0 as? UILabel }
+      XCTAssertTrue(labels.contains { $0.text == IOSNativeCopy.biometricSetupLater })
+      let action = try XCTUnwrap(views.compactMap { $0 as? UIButton }.first {
+        $0.accessibilityIdentifier == "native.wallet.setup.method.continue" })
+      XCTAssertTrue(action.isEnabled)
+      XCTAssertFalse(views.compactMap { $0 as? UIButton }.contains {
+        $0.currentTitle == "Open Settings" || $0.currentTitle == "Set up" })
+      controller.finishPresentation(revealing: false)
+    }
+  }
+
   func testNativeMethodActionKeepsReadableWidthOnIPad() throws {
     try IOSRecoveryStyle.registerFonts()
     let controller = IOSWalletPINViewController(purpose: .set,
@@ -2879,7 +2900,7 @@ final class MultiWalletTests: XCTestCase {
           }
         }
       }
-      XCTAssertEqual(metrics.count, 15)
+      XCTAssertEqual(metrics.count, 18)
       do {
         let data = try JSONSerialization.data(withJSONObject: metrics, options: [.prettyPrinted, .sortedKeys])
         let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")

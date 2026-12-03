@@ -396,6 +396,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     guard let pinController, lifetime.isCurrent, !closed else {
       finish(.failure(.cancelled)); return
     }
+    setupBiometricNotice = nil
     pinController.beginSetupBiometricPrompt()
     let current = { self.lifetime.isCurrent && !self.closed }
     let completion: (Result<IOSVaultBiometrics.PendingEnrollment, IOSVaultFailure>) -> Void = { result in
@@ -409,7 +410,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           self.finishBiometricChoice(ready: ready)
         case .failure:
           self.setupWantsBiometrics = false
-          self.setupBiometricNotice = IOSNativeCopy.biometricSetupSkipped(pinController.setupBiometricDisplayName)
+          self.setupBiometricNotice = IOSNativeCopy.biometricSetupLater
           self.finishBiometricChoice(ready: ready)
         }
       }

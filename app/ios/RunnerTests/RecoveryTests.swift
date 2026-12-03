@@ -1163,7 +1163,7 @@ final class RecoveryTests: XCTestCase {
         let introTitle = try XCTUnwrap(NativeRecoveryTestUI.descendants(intro)
           .compactMap { $0 as? UILabel }.first { $0.text == IOSNativeCopy.setupPhraseTitle })
         XCTAssertEqual(introTitle.font.fontName,
-          IOSVaultFoundation.title.font(compatibleWith: introTitle.traitCollection).fontName)
+          IOSVaultFoundation.title2.font(compatibleWith: introTitle.traitCollection).fontName)
         XCTAssertTrue(introTitle.font.fontDescriptor.symbolicTraits.contains(.traitBold))
         ui.controller.view.layoutIfNeeded()
         let notice = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)

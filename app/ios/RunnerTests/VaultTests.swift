@@ -5968,7 +5968,7 @@ final class VaultTests: XCTestCase {
         .contains { $0.configuration?.title == IOSNativeCopy.doneViewing })
       let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
       let cardHeaderLabels = labels.filter { $0.text == IOSNativeCopy.recoveryCardRange || $0.text == IOSNativeCopy.recoveryCardTotal }
-      XCTAssertEqual(cardHeaderLabels.count, 2)
+      XCTAssertEqual(cardHeaderLabels.map(\.text), [IOSNativeCopy.recoveryCardRange])
       for label in cardHeaderLabels {
         XCTAssertEqual(label.numberOfLines, 0)
         XCTAssertEqual(label.lineBreakMode, .byWordWrapping)

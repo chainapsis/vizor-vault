@@ -592,17 +592,12 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
       unavailable.numberOfLines = 0
       unavailable.accessibilityIdentifier = "native.wallet.setup.biometrics.unavailable"
       setupChoiceArea.addArrangedSubview(unavailable)
-      if setupBiometricAvailability == .unavailable {
-        let settings = UIButton(type: .system)
-        settings.setTitle(IOSNativeCopy.openSettings, for: .normal)
-        settings.titleLabel?.font = IOSVaultFoundation.headline.font(compatibleWith: traitCollection)
-        settings.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        settings.addAction(UIAction { _ in
-          guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-          UIApplication.shared.open(url)
-        }, for: .touchUpInside)
-        setupChoiceArea.addArrangedSubview(settings)
-      }
+      let later = IOSNativeTextLabel(role: IOSVaultFoundation.callout)
+      later.text = IOSNativeCopy.biometricSetupLater
+      later.textColor = IOSRecoveryStyle.secondary
+      later.accessibilityIdentifier = "native.wallet.setup.biometrics.later"
+      later.setContentCompressionResistancePriority(.required, for: .vertical)
+      setupChoiceArea.addArrangedSubview(later)
     }
     setupChoiceArea.setCustomSpacing(24, after: biometricRow)
     column.insertArrangedSubview(setupChoiceArea, at: max(0, column.arrangedSubviews.count - 1))
@@ -1550,8 +1545,6 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     setKeypadEnabled(false)
     setupProgress?.update(fraction: SetupProgressModel.biometrics)
   }
-
-  var setupBiometricDisplayName: String { setupBiometricName }
 
   func presentBiometricEnrollmentRetiredNotice(completion: @escaping () -> Void) {
     precondition(Thread.isMainThread)
