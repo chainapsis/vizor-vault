@@ -6819,10 +6819,19 @@ final class VaultTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     var request: IOSAccountRevealAuthorizationRequest?
     var complete: ((Result<Void, IOSVaultFailure>) -> Void)?
+    let handlerEntered = expectation(description: "account handler reentered exact parent admission on main")
+    handlerEntered.assertForOverFulfill = true
     let authorized = expectation(description: "fresh account authorization delivered")
     var handle: IOSVaultDisplayBuffer?
     onMain {
-      coordinator.installAccountRevealAuthorization { request = $0; complete = $1 }
+      coordinator.installAccountRevealAuthorization { capturedRequest, completion in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertTrue(capturedRequest.isCurrent(),
+          "The handler must synchronously inspect its parent outside the admission transition mutex")
+        request = capturedRequest
+        complete = completion
+        handlerEntered.fulfill()
+      }
       coordinator.didBecomeActive()
       coordinator.exportAccount(id: Self.accountRevealId) { result in
         XCTAssertNil(result.failure)
@@ -6830,6 +6839,7 @@ final class VaultTests: XCTestCase {
         authorized.fulfill()
       }
     }
+    wait(for: [handlerEntered], timeout: 8)
     let captured = try XCTUnwrap(request)
     XCTAssertEqual(captured.lease.count, 32)
     XCTAssertTrue(captured.deadline.isFinite)
@@ -6879,10 +6889,19 @@ final class VaultTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     var request: IOSAccountRevealAuthorizationRequest?
     var complete: ((Result<Void, IOSVaultFailure>) -> Void)?
+    let handlerEntered = expectation(description: "account handler reentered exact parent admission on main")
+    handlerEntered.assertForOverFulfill = true
     let terminal = expectation(description: "background account owner drains authorization")
     var callbacks = 0
     onMain {
-      coordinator.installAccountRevealAuthorization { request = $0; complete = $1 }
+      coordinator.installAccountRevealAuthorization { capturedRequest, completion in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertTrue(capturedRequest.isCurrent(),
+          "The handler must synchronously inspect its parent outside the admission transition mutex")
+        request = capturedRequest
+        complete = completion
+        handlerEntered.fulfill()
+      }
       coordinator.didBecomeActive()
       coordinator.exportAccount(id: Self.accountRevealId) { result in
         XCTAssertEqual(result.failure, .cancelled)
@@ -6891,6 +6910,7 @@ final class VaultTests: XCTestCase {
         terminal.fulfill()
       }
     }
+    wait(for: [handlerEntered], timeout: 8)
     let captured = try XCTUnwrap(request)
     XCTAssertTrue(captured.isCurrent())
     onMain { coordinator.didEnterBackground() }

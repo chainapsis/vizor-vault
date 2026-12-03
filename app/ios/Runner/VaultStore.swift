@@ -2837,7 +2837,16 @@ final class IOSVaultCoordinator {
         lifetime.isCurrent(ticket) && custody.isCurrent &&
           admission.isCurrent(admissionTicket) && owner.permitsAuthorization
       })
-    accountRevealAuthorization(request, completed)
+    // The handler may inspect its exact admission ticket before showing UI.
+    // Leave the current transition's nonrecursive mutex before invoking it.
+    DispatchQueue.main.async {
+      guard self.operation === operation, operation.accountAuthorizationPending,
+            request.isCurrent() else {
+        completed(.failure(.cancelled))
+        return
+      }
+      accountRevealAuthorization(request, completed)
+    }
   }
 
   /// Reserves the sole pending native context before the modal accepts input.
