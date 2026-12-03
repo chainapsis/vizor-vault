@@ -82,7 +82,15 @@ void main() {
       .toggled!;
 
   for (final enable in [true, false]) {
-    for (final viewport in captureViewports) {
+    for (final viewport in <CaptureViewport>[
+      (
+        name: '320-light',
+        size: const Size(320, 740),
+        textScale: 1,
+        brightness: Brightness.light,
+      ),
+      ...captureViewports,
+    ]) {
       testWidgets('Settings confirmation $enable ${viewport.name}', (
         tester,
       ) async {
