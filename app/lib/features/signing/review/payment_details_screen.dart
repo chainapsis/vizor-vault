@@ -22,7 +22,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     required this.account,
     required this.moreDetails,
     required this.onBack,
-    this.saplingMoveZat,
+    this.moveZat,
     this.kindLabel,
   });
 
@@ -30,7 +30,7 @@ class PaymentDetailsScreen extends StatelessWidget {
   final String account;
   final Widget moreDetails;
   final VoidCallback onBack;
-  final int? saplingMoveZat;
+  final int? moveZat;
   final String? kindLabel;
 
   @override
@@ -66,7 +66,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     );
     final c = context.colors;
     final t = context.type;
-    final move = saplingMoveZat;
+    final move = moveZat;
     final unit = review.network == SpendNetwork.testnet ? 'TAZ' : 'ZEC';
     String amount(int value) => move == null
         ? formatZat(value)

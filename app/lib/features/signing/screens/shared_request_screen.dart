@@ -164,7 +164,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     SharedReviewReady frozen,
     SpendReview review,
     Widget contents, {
-    int? saplingMoveZat,
+    int? moveZat,
     String? kindLabel,
   }) async {
     await _openBoundReviewPage(
@@ -172,7 +172,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       (onBack) => PaymentDetailsScreen(
         review: review,
         account: _reviewWalletName,
-        saplingMoveZat: saplingMoveZat,
+        moveZat: moveZat,
         kindLabel: kindLabel,
         moreDetails: VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.reviewSupportDetails,
@@ -209,7 +209,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             includeZeroValueOutputs: kind.isSaplingMove,
           ),
         ),
-        saplingMoveZat: kind.isSaplingMove ? round.internalOutputZat : null,
+        moveZat: kind == SpecialRequestKind.shielding
+            ? round.shieldedValueIncreaseZat
+            : round.internalOutputZat,
         kindLabel: kind == SpecialRequestKind.shielding
             ? 'Shielding'
             : 'Migration',
@@ -704,6 +706,17 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
       final internalMove = roundReview?.allMembersInternalMove ?? false;
+      final linkedInternalMove =
+          roundReview?.isPayment == true &&
+          roundReview!.intermediates.isNotEmpty &&
+          roundReview.members.every(
+            (member) => member.review.review.paymentDestinations.every(
+              (output) => roundReview.isIntermediateOutput(
+                member.globalOrdinal,
+                output,
+              ),
+            ),
+          );
       final privateRoundTransfer =
           roundReview != null &&
           roundReview.roundCount > 1 &&
@@ -714,9 +727,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           (roundReview?.isPayment == true
               ? roundShielding
                     ? roundReview!.shieldedValueIncreaseZat
-                    : roundReview!.allMembersInternalMove
-                    ? roundReview.internalOutputZat
-                    : roundReview.paymentOutputZat
+                    : internalMove || linkedInternalMove
+                    ? roundReview!.internalOutputZat
+                    : roundReview!.paymentOutputZat
               : null) ??
           0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
