@@ -1233,7 +1233,7 @@ void main() {
 
   setUpAll(() async {
     await loadCaptureFonts();
-    await loadIosCaptureFonts();
+    await loadIosCaptureFonts(useSdkTestFont: true);
   });
   setUp(
     () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),

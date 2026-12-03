@@ -65,9 +65,15 @@ final remainingScreenViewports = [
 /// Host captures can use the local SF Pro file for iOS typography.
 const iosCaptureFontPath = String.fromEnvironment('VAULT_IOS_CAPTURE_FONT');
 
-Future<void> loadIosCaptureFonts() async {
-  if (iosCaptureFontPath.isEmpty) return;
-  final bytes = await File(iosCaptureFontPath).readAsBytes();
+Future<void> loadIosCaptureFonts({bool useSdkTestFont = false}) async {
+  if (iosCaptureFontPath.isEmpty && !useSdkTestFont) return;
+  // iOS geometry tests need real glyph metrics even without a capture override.
+  // The SDK font is portable; exact SF captures still use the explicit path.
+  final artifacts = File(Platform.resolvedExecutable).parent.parent.parent;
+  final fontPath = iosCaptureFontPath.isNotEmpty
+      ? iosCaptureFontPath
+      : '${artifacts.path}/material_fonts/Roboto-Regular.ttf';
+  final bytes = await File(fontPath).readAsBytes();
   for (final family in ['CupertinoSystemText', 'CupertinoSystemDisplay']) {
     final font = FontLoader(family)
       ..addFont(SynchronousFuture(ByteData.sublistView(bytes)));
