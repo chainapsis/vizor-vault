@@ -218,9 +218,9 @@ internal class AndroidRecoveryOverlay(
 
     fun handleBack(): Boolean {
         if (closed) return false
-        if (commitSurfaceBusy) return true
         passcodeOverlay?.let { return it.handleBack() }
         credentialChoice?.let { it.close(); return true }
+        if (commitSurfaceBusy) return true
         if (enteredWords != null) { hideEnteredWords(); return true }
         if (imeVisible) {
             prefixInput?.windowToken?.let {

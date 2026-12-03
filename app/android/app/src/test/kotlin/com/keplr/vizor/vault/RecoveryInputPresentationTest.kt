@@ -1403,7 +1403,11 @@ class RecoveryInputPresentationTest {
         checkBusyRecovery(retry = true)
     }
 
-    private fun checkBusyRecovery(retry: Boolean) {
+    @Test fun committingCredentialRetryKeepsItsOwnBackCancellation() {
+        checkBusyRecovery(retry = true, credentialRetry = true)
+    }
+
+    private fun checkBusyRecovery(retry: Boolean, credentialRetry: Boolean = false) {
         for (mode in AndroidRecoverySession.Mode.entries) {
             val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
             val activity = controller.get()
@@ -1472,8 +1476,20 @@ class RecoveryInputPresentationTest {
                     var retryCount = 0
                     AndroidRecoveryOverlay::class.java.getDeclaredMethod("retrySetup",
                         VaultFailureCode::class.java, kotlin.jvm.functions.Function0::class.java)
-                        .apply { isAccessible = true }.invoke(overlay, VaultFailureCode.STORAGE, { retryCount++; false })
+                        .apply { isAccessible = true }.invoke(overlay,
+                            if (credentialRetry) VaultFailureCode.PASSCODE_UNAVAILABLE else VaultFailureCode.STORAGE,
+                            { retryCount++; false })
                     settle(root, 375, 812)
+                    if (credentialRetry) {
+                        assertTrue(descendants(root).filterIsInstance<WalletPasscodeOverlay>().single().isShown)
+                        assertTrue(overlay.handleBack())
+                        shadowOf(Looper.getMainLooper()).idle()
+                        assertNull("The retry credential's Back must retain its cancellation behaviour", overlay.parent)
+                        assertEquals(VaultFailureCode.CANCELLED,
+                            (completions.single().exceptionOrNull() as VaultFailure).code)
+                        assertEquals(1, native.aborts)
+                        continue
+                    }
                     assertTrue(overlay.isEnabled)
                     assertTrue(descendants(overlay).none { it is android.widget.ProgressBar })
                     val retryAction = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
