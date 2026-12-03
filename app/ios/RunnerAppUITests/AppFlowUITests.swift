@@ -4791,6 +4791,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.home.connect_wallet")
     tapAccountExportButton(credential: .pin("123456"))
     XCTAssertTrue((1...6).contains(captureAccountQrFrames(attachmentPrefix: "viewing-only-base")))
+    recordDesignScreen("account-metadata-public-base")
     tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
 
@@ -4810,6 +4811,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.home.connect_wallet")
     tapAccountExportButton(credential: .pin("123456"))
     XCTAssertTrue((1...6).contains(captureAccountQrFrames(attachmentPrefix: "viewing-only-hidden")))
+    recordDesignScreen("account-metadata-public-hidden")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) ||
                   app.state == .runningBackgroundSuspended)
@@ -6560,9 +6562,9 @@ final class AppFlowUITests: XCTestCase {
       }
     }
     var publicWelcomeFacts = ""
-    if active.count != 1, identifier == "vault.screen.welcome", r3CreatedCase != nil {
-      // This runs only before the first Create tap or after the native CLOSED
-      // barrier. Query fixed public roles, never a hierarchy or word contents.
+    if active.count != 1, identifier == "vault.screen.welcome" {
+      // Record only fixed public role geometry on a failed Welcome witness.
+      // Never query a private hierarchy, input value or recovery-word contents.
       func geometry(_ candidate: XCUIElement) -> [String: Any] {
         guard candidate.exists else { return ["exists": false] }
         let frame = candidate.frame
