@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -25,41 +26,42 @@ void main() {
   };
 
   for (final code in {...explained, ...otherRefusals}) {
-    for (final designed in [false, true]) {
-      for (final supportRoute in [false, true]) {
-        testWidgets(
-          '${code.name} support with designed=$designed and route=$supportRoute',
-          (tester) async {
-            final presentation = requestRefusalPresentation(
-              ControllerMessage(code),
-              ios: false,
-            )!;
-            await tester.pumpWidget(
-              MaterialApp(
-                theme: buildAppTheme(Brightness.light),
-                home: RequestRefusalPage(
-                  presentation: presentation,
-                  designedLayout: designed,
-                  detail: presentation.detail,
-                  close: () {},
-                  closeIdentifier: 'test.close',
-                  homeIdentifier: 'test.home',
-                  onOpenSupport: supportRoute ? () {} : null,
-                  support: supportRoute ? null : const Text('Code: synthetic'),
-                ),
-              ),
-            );
-            await tester.pumpAndSettle();
-            expect(
-              find.text(ScreenCopy.detailsForSupport),
-              explained.contains(code) ? findsNothing : findsOneWidget,
-            );
-            expect(find.text(presentation.title), findsOneWidget);
-            expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
-            expect(tester.takeException(), isNull);
-          },
+    for (final supportRoute in [false, true]) {
+      testWidgets('${code.name} result with support route=$supportRoute', (
+        tester,
+      ) async {
+        final presentation = requestRefusalPresentation(
+          ControllerMessage(code),
+          ios: false,
+        )!;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: RequestRefusalPage(
+              presentation: presentation,
+              detail: presentation.detail,
+              close: () {},
+              closeIdentifier: 'test.close',
+              homeIdentifier: 'test.home',
+              onOpenSupport: supportRoute ? () {} : null,
+              support: supportRoute ? null : const Text('Code: synthetic'),
+            ),
+          ),
         );
-      }
+        await tester.pumpAndSettle();
+        expect(
+          find.text(ScreenCopy.detailsForSupport),
+          code == ControllerMessageCode.signingNetworkUnverified
+              ? findsOneWidget
+              : findsNothing,
+        );
+        expect(find.byType(ResultScaffold), findsOneWidget);
+        expect(find.byType(CloseButtonRound), findsNothing);
+        expect(find.text(ScreenCopy.close), findsOneWidget);
+        expect(find.text(presentation.title), findsOneWidget);
+        expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
     }
   }
 
@@ -75,7 +77,6 @@ void main() {
           ControllerMessageCode.externalSaplingRecipient,
         );
         final presentation = requestRefusalPresentation(message, ios: false)!;
-        expect(hasDesignedRequestRefusal(message), isTrue);
         expect(presentation.showSupport, isFalse);
         var homes = 0;
         var supportOpens = 0;
@@ -89,7 +90,6 @@ void main() {
             ),
             home: RequestRefusalPage(
               presentation: presentation,
-              designedLayout: hasDesignedRequestRefusal(message),
               detail: presentation.detail,
               close: () => homes++,
               closeIdentifier: 'test.close',
@@ -113,9 +113,9 @@ void main() {
         expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
         expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
         expect(find.text('Code: synthetic'), findsNothing);
-        await tester.ensureVisible(find.text(ScreenCopy.backToHome));
+        await tester.ensureVisible(find.text(ScreenCopy.close));
         await tester.pumpAndSettle();
-        await tester.tap(find.text(ScreenCopy.backToHome).hitTestable());
+        await tester.tap(find.text(ScreenCopy.close).hitTestable());
         expect(homes, 1);
         expect(supportOpens, 0);
         expect(tester.takeException(), isNull);

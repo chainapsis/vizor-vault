@@ -30,6 +30,7 @@ import '../../../core/design/widgets/vault_toast_notice.dart';
 import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
@@ -464,60 +465,46 @@ class _PreparationState extends State<_Preparation>
     },
   );
 
-  Widget _unconfirmedResult(DeviceCheckProjection checks) => StepScaffold(
+  Widget _unconfirmedResult(DeviceCheckProjection checks) => ResultScaffold(
     progress: SetupStage.prepare.at(1),
-    centered: true,
+    showBack: true,
     onBack: () => unawaited(controller.goBack()),
     handlesSystemBack: false,
-    hero: Column(
+    hero: const ResultBadge(tone: ResultTone.warn),
+    title: 'Protection could not be confirmed',
+    detail: '',
+    supplement: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const ResultBadge(tone: ResultTone.warn),
-        const SizedBox(height: 20),
-        Semantics(
-          header: true,
-          liveRegion: true,
-          child: BalancedText(
-            'Protection could not be confirmed',
-            textAlign: TextAlign.center,
-            style: context.type.display,
-          ),
-        ),
+        if (controller.recoveryMessage case final message?) ...[
+          Note(AppCopy.message(message), tone: NoteTone.warn),
+          if (message == AppMessage.recoveryScreenshotExposure)
+            TextButton(
+              onPressed: controller.canOpenRecoveryGuide
+                  ? controller.reviewRecoveryWordExposure
+                  : null,
+              child: const Text(ScreenCopy.recoveryWordsMayBeExposed),
+            ),
+          const SizedBox(height: 24),
+        ],
+        ...DeviceCheckGroups(
+          checks: checks,
+          setup: true,
+          confirmed: controller.setupConfirmed,
+          onToggle: controller.busy ? null : controller.toggleSetupConfirmation,
+        ).sections,
       ],
     ),
-    content: [
-      if (controller.recoveryMessage case final message?) ...[
-        Note(AppCopy.message(message), tone: NoteTone.warn),
-        if (message == AppMessage.recoveryScreenshotExposure)
-          TextButton(
-            onPressed: controller.canOpenRecoveryGuide
-                ? controller.reviewRecoveryWordExposure
-                : null,
-            child: const Text(ScreenCopy.recoveryWordsMayBeExposed),
-          ),
-        const SizedBox(height: 24),
-      ],
-      ...DeviceCheckGroups(
-        checks: checks,
-        setup: true,
-        confirmed: controller.setupConfirmed,
-        onToggle: controller.busy ? null : controller.toggleSetupConfirmation,
-      ).sections,
-      const SizedBox(height: 24),
-      const Note('Protection could not be confirmed', tone: NoteTone.warn),
-    ],
     actions: [
-      VaultButton(
+      ResultAction(
         label: 'Check again',
         identifier: VaultSemanticIds.actionRetry,
         onPressed: controller.busy ? null : _rerun,
       ),
-      VaultButton(
-        label: 'Continue anyway',
-        kind: VaultButtonKind.plain,
-        identifier: controller.setupMode == RecoveryMode.restore
-            ? VaultSemanticIds.setupRestore
-            : VaultSemanticIds.setupCreate,
-        onPressed: null,
+      VaultButton.secondary(
+        label: ScreenCopy.close,
+        identifier: VaultSemanticIds.actionClose,
+        onPressed: () => unawaited(controller.goBack()),
       ),
     ],
   );
