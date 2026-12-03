@@ -1259,95 +1259,101 @@ void main() {
     return value;
   }
 
-  for (final isShielding in [false, true]) {
-    testWidgets(
-      'special details distinguish destination from change: shielding=$isShielding',
-      (tester) async {
-        late RecordingSharedSpendService service;
-        service = RecordingSharedSpendService(
-          canonicalRound: true,
-          review: isShielding
-              ? null
-              : _nativeMigrationReview('migration-orchard'),
-          roundReviewBuilder: (id) => isShielding
-              ? shieldingRoundForDisplay(service.defaultRoundReview(id))
-              : service.defaultRoundReview(id),
-        )..installChannel();
-        final controller = SharedRequestController(
-          service,
-          waitForHiddenFrame: () async {},
-          camera: _AllowedCamera(),
-        );
-        addTearDown(() async {
-          if (controller.hasOwner) await controller.close(terminal: true);
-          controller.dispose();
-          await service.dispose();
-        });
-        await controller.start();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: SharedRequestScreen(
-              controller: controller,
-              onExit: controller.close,
-              walletName: 'Vault 1',
-              cameraBuilder: _CameraPreview().build,
-              presentationService: _PresentationService(),
-            ),
+  for (final kind in ['migration', 'shielding', 'internal']) {
+    testWidgets('transfer details distinguish destination from change: $kind', (
+      tester,
+    ) async {
+      final isShielding = kind == 'shielding';
+      late RecordingSharedSpendService service;
+      service = RecordingSharedSpendService(
+        canonicalRound: true,
+        review: kind == 'migration'
+            ? _nativeMigrationReview('migration-orchard')
+            : null,
+        roundReviewBuilder: (id) => switch (kind) {
+          'shielding' => shieldingRoundForDisplay(
+            service.defaultRoundReview(id),
           ),
-        );
-        service.emitScanReady(controller.operationId!);
-        await _pumpFrames(tester);
-        await _finishScanCompletion(tester);
-        expect(controller.phase, RequestPhase.reviewing);
-        final frozen = controller.review! as SharedRoundReviewReady;
-        final round = frozen.review;
-        final move = isShielding
-            ? round.shieldedValueIncreaseZat
-            : round.internalOutputZat;
-        final change =
-            round.members.single.review.review.outputs.fold<int>(
-              0,
-              (sum, output) => sum + output.amountZat,
-            ) -
-            move;
-        expect(
-          tester.widget<AmountHero>(find.byType(AmountHero)).amount,
-          formatReviewZecAmount(move),
-        );
-        final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
-        await tester.ensureVisible(details);
-        await tester.tap(details);
-        await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<PaymentDetailsScreen>(find.byType(PaymentDetailsScreen))
-              .moveZat,
-          move,
-        );
-        expect(
-          tester
-              .widget<DetailRow>(
-                find.widgetWithText(DetailRow, 'To this vault'),
-              )
-              .value,
-          '${formatReviewZecAmount(move)} TAZ',
-        );
-        expect(
-          tester
-              .widget<DetailRow>(
-                find.widgetWithText(DetailRow, 'Change · yours'),
-              )
-              .value,
-          '${formatReviewZecAmount(change)} TAZ',
-        );
-        await tester.tap(find.text('Back to review'));
-        await tester.pumpAndSettle();
-        expect(controller.review, same(frozen));
-        expect(service.approvals, isEmpty);
-        await _closeController(tester, controller);
-      },
-    );
+          'internal' => internalMoveRoundMembersForDisplay(
+            service.defaultRoundReview(id),
+            count: 1,
+          ),
+          _ => service.defaultRoundReview(id),
+        },
+      )..installChannel();
+      final controller = SharedRequestController(
+        service,
+        waitForHiddenFrame: () async {},
+        camera: _AllowedCamera(),
+      );
+      addTearDown(() async {
+        if (controller.hasOwner) await controller.close(terminal: true);
+        controller.dispose();
+        await service.dispose();
+      });
+      await controller.start();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: SharedRequestScreen(
+            controller: controller,
+            onExit: controller.close,
+            walletName: 'Vault 1',
+            cameraBuilder: _CameraPreview().build,
+            presentationService: _PresentationService(),
+          ),
+        ),
+      );
+      service.emitScanReady(controller.operationId!);
+      await _pumpFrames(tester);
+      await _finishScanCompletion(tester);
+      expect(controller.phase, RequestPhase.reviewing);
+      final frozen = controller.review! as SharedRoundReviewReady;
+      if (kind == 'internal') {
+        expect(find.text(ScreenCopy.reviewInternalMove), findsOneWidget);
+      }
+      final round = frozen.review;
+      final move = isShielding
+          ? round.shieldedValueIncreaseZat
+          : round.internalOutputZat;
+      final change =
+          round.members.single.review.review.outputs.fold<int>(
+            0,
+            (sum, output) => sum + output.amountZat,
+          ) -
+          move;
+      expect(
+        tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+        formatReviewZecAmount(move),
+      );
+      final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+      await tester.ensureVisible(details);
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<PaymentDetailsScreen>(find.byType(PaymentDetailsScreen))
+            .moveZat,
+        move,
+      );
+      expect(
+        tester
+            .widget<DetailRow>(find.widgetWithText(DetailRow, 'To this vault'))
+            .value,
+        '${formatReviewZecAmount(move)} TAZ',
+      );
+      expect(
+        tester
+            .widget<DetailRow>(find.widgetWithText(DetailRow, 'Change · yours'))
+            .value,
+        '${formatReviewZecAmount(change)} TAZ',
+      );
+      await tester.tap(find.text('Back to review'));
+      await tester.pumpAndSettle();
+      expect(controller.review, same(frozen));
+      expect(service.approvals, isEmpty);
+      await _closeController(tester, controller);
+    });
   }
 
   testWidgets(

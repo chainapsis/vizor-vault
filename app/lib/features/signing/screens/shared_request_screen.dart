@@ -1286,6 +1286,12 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                               .review
                                                               .review,
                                                           contents,
+                                                          moveZat:
+                                                              roundReview
+                                                                  .allMembersInternalMove
+                                                              ? roundReview
+                                                                    .internalOutputZat
+                                                              : null,
                                                           kindLabel:
                                                               roundReview
                                                                   .allMembersInternalMove
