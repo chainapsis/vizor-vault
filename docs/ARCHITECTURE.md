@@ -53,9 +53,14 @@ flowchart TD
   authorize or delay signing; see [local security activity](SECURITY.md#local-security-activity).
 
 Storage observation is triggered by cold entry, protected-storage return,
-actual foreground return or explicit retry. Only cold entry mounts loading;
-later checks retain the last verified surface while pending and block on real
-faults. Busy/inactive checks wait for owner-settled or lifecycle events, without
+actual foreground return or explicit retry. Cold entry retains the launch
+surface until a verified public route or opaque native entry presentation is
+available. Credential completion releases authentication/storage ownership
+normally while retaining only wiped public waiting chrome. A separate native
+epoch event and matching final rendered Home/failure reply release that visual
+lease; they never grant native open or inventory authority. Later checks retain
+the last verified surface while pending and block on real faults.
+Busy/inactive checks wait for owner-settled or lifecycle events, without
 polling or replaying protected actions. Keyless scan cancellation and unused
 consent exit schedule no observation; authentication-only inactivity is not a
 foreground return.

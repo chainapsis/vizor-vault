@@ -317,8 +317,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(retirement.launches, hasLength(1));
       expect(rig.app.retirementBusy, isTrue);
-      expect(find.text('Removing vault…'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.bySemanticsLabel('Removing vault…'), findsOneWidget);
+      expect(find.text('Remove this vault?'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(find.bySemanticsIdentifier(VaultSemanticIds.toast), findsNothing);
       await captureDesignSurface(

@@ -37,7 +37,6 @@ void main() {
       'protection-ios',
       'protection-unsupported',
       'protection-details',
-      'loading',
       'storage-fault',
       'device-guide',
       'exposure-guide',
@@ -77,7 +76,7 @@ void main() {
           app.dispose();
           signer.dispose();
         });
-        if (scene != 'loading') await app.refreshInventory();
+        await app.refreshInventory();
         if (isSetup) {
           await app.begin();
           app.continueSetupIntroduction();
@@ -124,12 +123,7 @@ void main() {
             ),
           ),
         );
-        if (scene == 'loading') {
-          await tester.pump(const Duration(milliseconds: 200));
-          expect(find.text('Opening your wallet…'), findsNothing);
-          await tester.pump(const Duration(milliseconds: 100));
-          expect(find.text('Opening your wallet…'), findsOneWidget);
-        } else if (scene == 'protection-pending') {
+        if (scene == 'protection-pending') {
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
         } else {

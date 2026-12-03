@@ -96,6 +96,23 @@ class ProductShell extends StatelessWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         controller.acknowledgeRetiredWalletFrame(epoch);
       });
+      final entryFrame = controller.pendingWalletEntryPresentation;
+      final entrySurface = controller.walletEntryPresentationSurface;
+      if (entryFrame != null && entrySurface != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          WidgetsBinding.instance.scheduleFrame();
+          await WidgetsBinding.instance.endOfFrame;
+          if (context.mounted &&
+              identical(
+                context
+                    .findAncestorWidgetOfExactType<ProductShell>()
+                    ?.controller,
+                controller,
+              )) {
+            controller.acknowledgeWalletEntryFrame(entryFrame, entrySurface);
+          }
+        });
+      }
       return VaultToastHost(
         key: ValueKey(epoch),
         enabled:
@@ -476,6 +493,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Object get _pageIdentity {
+    if (controller.waitingForReceiveAddress) return AppStage.shell;
     final frame = controller.setupFlow.publicFrame;
     if (frame != null) {
       return ('setup-flow', frame);
@@ -495,18 +513,20 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     };
   }
 
-  bool get _ordinaryPage => const {
-    AppStage.welcome,
-    AppStage.checklist,
-    AppStage.protection,
-    AppStage.shell,
-    AppStage.recoveryGuide,
-    AppStage.retirement,
-    AppStage.requestReview,
-    AppStage.walletFull,
-    AppStage.offlineUpdate,
-    AppStage.storageBlocked,
-  }.contains(controller.stage);
+  bool get _ordinaryPage =>
+      controller.waitingForReceiveAddress ||
+      const {
+        AppStage.welcome,
+        AppStage.checklist,
+        AppStage.protection,
+        AppStage.shell,
+        AppStage.recoveryGuide,
+        AppStage.retirement,
+        AppStage.requestReview,
+        AppStage.walletFull,
+        AppStage.offlineUpdate,
+        AppStage.storageBlocked,
+      }.contains(controller.stage);
 
   bool get _allowsIosEdgeBack => controller.setupFlow.publicFrame != null
       ? controller.setupFlowCanGoBack &&
@@ -620,6 +640,20 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     );
   }
 
+  Widget _mainShell() => VaultEntryTransition(
+    completionSerial: _entrySerial,
+    child: MainShell(
+      homeKey: _homeKey,
+      controller: controller,
+      connectionState: widget.connectionState,
+      firstRun: _showHomeIntroduction,
+      onDismissIntroduction: () {
+        controller.acknowledgeHomeIntroduction();
+        setState(() => _showHomeIntroduction = false);
+      },
+    ),
+  );
+
   Widget _buildShell(BuildContext context) => SetupProgressScope(
     listenable: controller,
     shouldReset: () => controller.stage == AppStage.welcome,
@@ -705,6 +739,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.offlineUpdate => OfflineUpdateScreen(
               onDone: controller.closeOfflineUpdate,
             ),
+            AppStage.accountReveal when controller.waitingForReceiveAddress =>
+              _mainShell(),
             AppStage.accountReveal =>
               controller.showingReceiveAddress
                   ? ReceiveAddressScreen(controller: controller)
@@ -722,19 +758,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.walletFull => WalletFullScreen(
               onDone: () => unawaited(controller.closeWalletFull()),
             ),
-            AppStage.shell => VaultEntryTransition(
-              completionSerial: _entrySerial,
-              child: MainShell(
-                homeKey: _homeKey,
-                controller: controller,
-                connectionState: widget.connectionState,
-                firstRun: _showHomeIntroduction,
-                onDismissIntroduction: () {
-                  controller.acknowledgeHomeIntroduction();
-                  setState(() => _showHomeIntroduction = false);
-                },
-              ),
-            ),
+            AppStage.shell => _mainShell(),
             AppStage.unifiedScan => UnifiedScanScreen(
               controller: controller.unified,
               connectionWarningIgnored: controller.ignoredOfflineRisk,
@@ -818,17 +842,9 @@ class StorageScreen extends StatelessWidget {
     final loading = controller.stage == AppStage.loading;
     final problem = controller.storageProblem;
     if (loading) {
-      return const Scaffold(
-        body: SafeArea(
-          child: VaultPage(
-            horizontalInset: 16,
-            child: VaultDelayedIndicator(
-              reducedChild: _StorageLoadingContents(),
-              child: _StorageLoadingContents(),
-            ),
-          ),
-        ),
-      );
+      // Cold entry retains the platform launch screen. Credential reentry
+      // retains its native public waiting layout until the final frame ACK.
+      return const Scaffold();
     }
     final recoveryPrimary = problem.requiresRestart || !problem.canInspect;
     final explained =
@@ -897,46 +913,6 @@ class StorageScreen extends StatelessWidget {
       ],
     );
   }
-}
-
-class _StorageLoadingContents extends StatelessWidget {
-  const _StorageLoadingContents();
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) => SingleChildScrollView(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: bounds.maxHeight),
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox.square(
-                  dimension: 32,
-                  child: VaultMotion.reduced(context)
-                      ? const VaultIcon(VaultGlyph.hourglass)
-                      : const CircularProgressIndicator(strokeWidth: 2.5),
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  ShellCopy.openingYourWallet,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  ShellCopy.stayInThisAppWhileYourPhoneChecksAccess,
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 class MainShell extends StatelessWidget {

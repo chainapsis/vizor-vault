@@ -29,15 +29,20 @@ private class ManualVaultScheduler : VaultScheduler {
     val timers = mutableListOf<Timer>()
     var clock = 100L
     var rejectNextWorker = false
+    var inlineWork = false
     override fun now() = clock
     private var isMain = true
 
     override fun requireMain() { check(isMain) }
     override fun worker(body: () -> Unit) {
         if (rejectNextWorker) { rejectNextWorker = false; throw IllegalStateException() }
-        workers.addLast(body)
+        if (inlineWork) {
+            val previous = isMain
+            isMain = false
+            try { body() } finally { isMain = previous }
+        } else workers.addLast(body)
     }
-    override fun main(body: () -> Unit) { mains.addLast(body) }
+    override fun main(body: () -> Unit) { if (inlineWork) mainNow(body) else mains.addLast(body) }
     override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable = Timer(milliseconds, body).also { timers.add(it) }
     fun workerOne() {
         isMain = false
@@ -2050,6 +2055,35 @@ class VaultCoordinatorTest {
         repeat(24) { recovery.chooseQuiz(recovery.quizGeneration, 0) }
         assertTrue(recovery.quizVerified)
         return AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX, f.coordinator, f::creationRetry)
+    }
+
+    @Test fun immediateAcceptedRecoveryRecordsAcceptanceBeforeItsTerminalCallback() {
+        val f = fixture()
+        f.scheduler.inlineWork = true
+        val submission = submission(f)
+        var terminal: Result<Unit>? = null
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) {
+            assertTrue(submission.wasAccepted)
+            terminal = it
+        }
+        assertTrue(checkNotNull(terminal).isSuccess)
+        assertTrue(submission.wasAccepted)
+        assertFalse(submission.hasAcceptedWork)
+        assertTrue(f.blobs.contains())
+    }
+
+    @Test fun synchronousRecoveryRefusalNeverRecordsAcceptedSaveWork() {
+        val f = fixture()
+        f.coordinator.pause()
+        val submission = submission(f)
+        var terminal: Result<Unit>? = null
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) {
+            assertFalse(submission.wasAccepted)
+            terminal = it
+        }
+        assertTrue(checkNotNull(terminal).isFailure)
+        assertFalse(submission.wasAccepted)
+        assertFalse(f.blobs.contains())
     }
 
     @Test fun lostSavingFrameAfterTenSecondsCannotCancelHeldCommitOrReleaseItsRoot() {

@@ -82,6 +82,7 @@ class VaultApp extends StatefulWidget {
 }
 
 class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
+  bool _holdingInitialFrame = true;
   late final bool _ownsAppearance;
   late final _appearance =
       widget.appearance ??
@@ -114,6 +115,8 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.deferFirstFrame();
+    _appController.addListener(_releaseInitialFrameWhenReady);
     if (kDebugMode) bindFixtureNetwork(_appController);
     _ownsAppearance = widget.appearance == null;
     if (!_appearance.loaded) unawaited(_appearance.load());
@@ -130,6 +133,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     });
   }
 
+  void _releaseInitialFrameWhenReady() {
+    if (_holdingInitialFrame && _appController.initialPresentationReady) {
+      _holdingInitialFrame = false;
+      WidgetsBinding.instance.allowFirstFrame();
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _connectionState.onLifecycle(state);
@@ -138,6 +148,11 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _appController.removeListener(_releaseInitialFrameWhenReady);
+    if (_holdingInitialFrame) {
+      _holdingInitialFrame = false;
+      WidgetsBinding.instance.allowFirstFrame();
+    }
     if (kDebugMode) unbindFixtureNetwork();
     WidgetsBinding.instance.removeObserver(this);
     _connectionState.dispose();
