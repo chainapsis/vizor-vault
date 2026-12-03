@@ -46,6 +46,23 @@ class VaultStorageGateTest {
         catch (failure: VaultFailure) { assertEquals(code, failure.code) }
     }
 
+    @Test fun publicPresentationIdentitySurvivesCleanupFaultWithoutGrantingObservationOrCustody() {
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
+        val presentation = gate.presentationGeneration()
+        assertNull(gate.observationTicket())
+        owner.close()
+        assertEquals(presentation, gate.presentationGeneration())
+        val next = gate.reserveOwner()
+        assertNotEquals(presentation, gate.presentationGeneration())
+        val failurePresentation = gate.presentationGeneration()
+        next.abandon()
+        assertEquals(failurePresentation, gate.presentationGeneration())
+        assertNull(gate.observationTicket())
+        rejects(VaultFailureCode.STORAGE) { gate.acquireObservation() }
+        rejects(VaultFailureCode.STORAGE) { gate.reserveOwner() }
+    }
+
     @Test fun exactOwnerAloneCanAdmitProtectedChildren() {
         val gate = AndroidVaultStorageGate()
         val old = gate.reserveOwner()

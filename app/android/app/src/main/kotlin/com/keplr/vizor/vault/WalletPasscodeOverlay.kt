@@ -77,6 +77,7 @@ internal class WalletPasscodeOverlay(
     private val switchCredential: (() -> Unit)? = null,
     showsSetupProgress: Boolean = false,
     private val authorizationDetail: String? = null,
+    private val retainEntryWaiting: ((WalletEntryWaitingPlate) -> Boolean)? = null,
 ) : FrameLayout(AppAppearance.themedContext(activity)), WalletCredentialOverlay {
     private val style = NativeVizorStyle(context)
     private val padCanvas = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.canvas
@@ -105,6 +106,8 @@ internal class WalletPasscodeOverlay(
     private var keysEnabled = true
     private var waitUntil = 0L
     private var returnCover: View? = null
+    private var entryWaitingTransferred = false
+    private var entryMark: ImageView? = null
     private val bodyRole = VaultFoundationTokens.body
     private val messageRole = VaultFoundationTokens.callout
     private fun promptLabel() = NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
@@ -254,6 +257,7 @@ internal class WalletPasscodeOverlay(
             isSaveEnabled = false
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+        entryMark = mark
         if (!compact) body.addView(mark, LinearLayout.LayoutParams(dp(56), dp(56)).apply {
             bottomMargin = dp(28)
         }) else if (setupProgress == null) headerRow.addView(mark, LayoutParams(dp(32), dp(32), Gravity.CENTER))
@@ -716,13 +720,23 @@ internal class WalletPasscodeOverlay(
     /** Conceal before terminal cleanup and erase the entered digits immediately. */
     fun conceal() {
         cancelPendingPhase()
-        if (returnCover == null) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
-        visibility = INVISIBLE
         input.close()
         first?.fill(0)
         first = null
-        importantForAccessibility =
-            IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        // Capture public geometry before cancelling entry motion changes an
+        // ancestor's translation; the new plate has no animated/private parent.
+        val waiting = if (!entryWaitingTransferred && purpose == WalletPasscodePurpose.UNLOCK && retainEntryWaiting != null) {
+            entryWaitingTransferred = true
+            WalletEntryWaitingPlate.take(this, title, entryMark, padCanvas)
+        } else null
+        if (returnCover == null) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
+        visibility = INVISIBLE
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        waiting?.let { plate ->
+            plate.adoptAccessibility(hiddenSiblings)
+            if (retainEntryWaiting?.invoke(plate) == true) hiddenSiblings.clear()
+            else plate.restoreAccessibility()
+        }
     }
 
     override fun close() = interrupt(VaultFailure(
