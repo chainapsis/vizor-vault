@@ -6924,9 +6924,15 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun assertMaskedRecoveryAccessibilityTree() {
         waitForIdleSync()
-        val root = checkNotNull(uiAutomation.rootInActiveWindow)
-        check(root.packageName?.toString() == targetContext.packageName)
-        val hierarchy = accessibilityDescendants(root).joinToString("\n") { node ->
+        var root: AccessibilityNodeInfo? = null
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        while (root == null && SystemClock.uptimeMillis() < deadline) {
+            val candidate = uiAutomation.rootInActiveWindow
+            if (candidate?.packageName?.toString() == targetContext.packageName) root = candidate
+            else Thread.sleep(50)
+        }
+        val current = checkNotNull(root) { "The masked recovery app window was not published" }
+        val hierarchy = accessibilityDescendants(current).joinToString("\n") { node ->
             listOf(node.text, node.contentDescription, node.hintText, node.stateDescription)
                 .joinToString("|") { it?.toString().orEmpty() }
         }
@@ -7027,6 +7033,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(overlay().findViewById<View>(R.id.vault_native_setup_phrase_notice).isShown)
         }
         assertMaskedRecoveryAccessibilityTree()
+        mainNow { assertMaskedRecoveryGrid(overlay()) }
         report.putBoolean("maskedRecoveryHierarchyContainsNoWords", true)
         capturePage("native-create-masked")
         click(activity, R.id.vault_native_recovery_show_words)
