@@ -200,23 +200,4 @@ enum IOSNativeCopy {
     text("native_recovery_input_error")
   }
 
-  static var retirementTitle: String { text("native_retirement_title") }
-  static var retirementDetail: String {
-    text("native_retirement_body")
-  }
-  static var retirementExposureWarning: String {
-    text("native_retirement_exposure_warning")
-  }
-  static var retirementCopiesDetail: String {
-    text("native_retirement_scope")
-  }
-  static var unchecked: String { text("native_common_unchecked") }
-  static var checked: String { text("native_common_checked") }
-  static var removeWallet: String { text("native_retirement_remove") }
-  static var keepWallet: String { text("native_retirement_keep") }
-  static var finishingOnPhone: String { text("native_wallet_finishing_message") }
-  static var retirementAcknowledgment: String {
-    text("native_retirement_acknowledgment")
-  }
-
 }

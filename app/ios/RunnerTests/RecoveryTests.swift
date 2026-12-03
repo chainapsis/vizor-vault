@@ -1422,8 +1422,7 @@ final class RecoveryTests: XCTestCase {
     let scene = try waitForForegroundScene()
     func capture(_ profile: NativePolishCapture.Profile) throws {
       var window: UIWindow!, previous: UIWindow?
-      var status: IOSNativeStatusContent!, retirement: IOSRetirementViewController!
-      var retirementTitle: IOSNativeTitleLabel!
+      var status: IOSNativeStatusContent!
       var control: UIViewController!, leftTitle: IOSNativeTitleLabel!
       var body: IOSNativeTextLabel!, button: IOSRecoveryButton!
       try onMain {
@@ -1445,20 +1444,9 @@ final class RecoveryTests: XCTestCase {
         window.rootViewController = shared; window.makeKeyAndVisible()
         try NativePolishCapture.record("c10-shared-status", profile: profile,
           controller: shared, test: self)
-
-        retirement = IOSRetirementViewController()
-        window.rootViewController = retirement
-        NativePolishCapture.apply(profile, to: retirement)
       }
       defer { onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() } }
-      NativePolishCapture.awaitEntryEndpoint(controller: retirement, test: self)
       try onMain {
-        try NativePolishCapture.record("c10-retirement-status", profile: profile,
-          controller: retirement, test: self)
-        retirementTitle = try XCTUnwrap(NativeRecoveryTestUI.descendants(retirement.view)
-          .compactMap { $0 as? IOSNativeTitleLabel }
-          .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.retirementScreen })
-
         control = UIViewController()
         control.view.backgroundColor = IOSRecoveryStyle.ground
         let scroll = IOSNativeOverflowScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -1492,7 +1480,6 @@ final class RecoveryTests: XCTestCase {
         let expectedBody = IOSRecoveryStyle.font(15, "Regular", compatibleWith: traits).pointSize
         let expectedButton = IOSRecoveryStyle.font(16, "Medium", compatibleWith: traits).pointSize
         XCTAssertEqual(status.titleLabel.font.pointSize, expectedStatus, accuracy: 0.01)
-        XCTAssertEqual(retirementTitle.font.pointSize, expectedStatus, accuracy: 0.01)
         XCTAssertEqual(leftTitle.font.pointSize, expectedTitle, accuracy: 0.01)
         XCTAssertEqual(body.font.pointSize, expectedBody, accuracy: 0.01)
         XCTAssertEqual(button.titleLabel?.font.pointSize ?? 0, expectedButton, accuracy: 0.01)
@@ -1508,7 +1495,6 @@ final class RecoveryTests: XCTestCase {
           "shared_component_not_full_wallet_flow": true,
           "status_title_point_size": status.titleLabel.font.pointSize,
           "status_title_line_height": lineHeight(status.titleLabel),
-          "retirement_title_point_size": retirementTitle.font.pointSize,
           "left_title_point_size": leftTitle.font.pointSize,
           "body_point_size": body.font.pointSize,
           "body_line_height": lineHeight(body),
@@ -1601,7 +1587,7 @@ final class RecoveryTests: XCTestCase {
       try IOSRecoveryStyle.registerFonts()
       for alignment in [NSTextAlignment.left, .center] {
         let label = IOSNativeTitleLabel(size: 28)
-        let original = IOSNativeCopy.retirementTitle
+        let original = IOSNativeCopy.phraseTitle
         label.text = original; label.textAlignment = alignment
         label.frame = CGRect(x: 0, y: 0, width: 250, height: 160)
         label.layoutIfNeeded()

@@ -691,14 +691,6 @@ private final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger 
   }
 }
 
-private final class RetirementTestPresenter: UIViewController {
-  var appeared: (() -> Void)?
-  override func viewDidAppear(_ animated: Bool) {
-    super.viewDidAppear(animated)
-    let callback = appeared; appeared = nil; callback?()
-  }
-}
-
 final class VaultTests: XCTestCase {
   func testSetupBiometricAvailabilityDoesNotReuseAuthorizationFailurePolicy() {
     func error(_ code: LAError.Code, domain: String = LAError.errorDomain) -> NSError {
@@ -1459,24 +1451,6 @@ final class VaultTests: XCTestCase {
       try NativePolishCapture.captureState("phrase-words", profile: profile, controller: phrase, test: self)
       onMain { phrase.close() }
       wait(for: [phraseDone], timeout: 8)
-      let removalReady = expectation(description: "N1 public removal shown")
-      let removalDone = expectation(description: "N1 public removal dismissed")
-      var removal: IOSRetirementViewController!
-      onMain {
-        removal = IOSRetirementViewController(); removal.overrideUserInterfaceStyle = profile.style
-        if #available(iOS 17.0, *) { removal.traitOverrides.preferredContentSizeCategory = profile.category }
-        window.rootViewController!.present(removal, animated: false) { removalReady.fulfill() }
-      }
-      wait(for: [removalReady], timeout: 8)
-      try NativePolishCapture.captureState("retire-confirm", profile: profile, controller: removal, test: self)
-      try polishOnMain {
-        let ack = try XCTUnwrap(NativeRecoveryTestUI.descendants(removal.view).compactMap { $0 as? UIButton }
-          .first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.retirementAcknowledge })
-        ack.sendActions(for: .touchUpInside)
-      }
-      try NativePolishCapture.captureState("retire-checked", profile: profile, controller: removal, test: self)
-      onMain { removal.dismissVerified { _ in removalDone.fulfill() } }
-      wait(for: [removalDone], timeout: 8)
       try polishOnMain {
         let appearance = IOSPrivacyCoverAppearance()
         appearance.install(in: window, tag: 0x5345414C)
@@ -1898,26 +1872,6 @@ final class VaultTests: XCTestCase {
       }
       wait(for: [phraseDone], timeout: 8)
 
-      let removalReady = expectation(description: "native removal shown")
-      let removalDone = expectation(description: "native removal dismissed")
-      var removal: IOSRetirementViewController!
-      onMain {
-        removal = IOSRetirementViewController()
-        presenter.present(removal, animated: false) { removalReady.fulfill() }
-      }
-      wait(for: [removalReady], timeout: 8)
-      NativePolishCapture.awaitEntryEndpoint(controller: removal, test: self)
-      try polishOnMain {
-        try NativePolishCapture.record("remove-native-confirm", profile: profile, controller: removal, test: self)
-        let acknowledgment = try XCTUnwrap(NativeRecoveryTestUI.descendants(removal.view).compactMap { $0 as? UIButton }
-          .first { $0.configuration?.title == "I have a recovery copy or have verified that my funds moved" })
-        acknowledgment.sendActions(for: .touchUpInside)
-        try NativePolishCapture.record("remove-native-confirm-selected", profile: profile, controller: removal, test: self)
-        removal.disable()
-        try NativePolishCapture.record("remove-native-busy", profile: profile, controller: removal, test: self)
-        removal.dismissVerified { _ in removalDone.fulfill() }
-      }
-      wait(for: [removalDone], timeout: 8)
       onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
     }
   }
@@ -1941,248 +1895,6 @@ final class VaultTests: XCTestCase {
     XCTAssertTrue(IOSNativeOwner.reset())
     _ = nativeJSON(["op": "reset"])
     super.tearDown()
-  }
-
-  func testNativeRetirementPresentationDoesNotCancelDuringInitialAttachment() {
-    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!, controller: IOSRetirementViewController!
-    var cancelled = false
-    let presenterReady = expectation(description: "native presenter attached before modal")
-    let appeared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var current = false
-      self.onMain { current = controller?.presentationIsCurrent == true }
-      return current
-    }, object: nil)
-    let dismissed = expectation(description: "native public intent actually dismissed")
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let source = RetirementTestPresenter(); source.appeared = { presenterReady.fulfill() }; presenter = source
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-    }
-    wait(for: [presenterReady], timeout: 8)
-    onMain {
-      controller = IOSRetirementViewController()
-      do { try controller.present(from: presenter, confirm: { XCTFail("Unconfirmed intent") }, cancel: { cancelled = true }) }
-      catch { XCTFail("Native presentation failed: \(error)") }
-    }
-    wait(for: [appeared], timeout: 8)
-    onMain {
-      XCTAssertFalse(cancelled, "Initial attachment cancelled despite current=\(controller.presentationIsCurrent), window=\(controller.view.window != nil), active=\(UIApplication.shared.applicationState == .active)")
-      XCTAssertTrue(controller.presentationIsCurrent)
-      controller.dismissVerified { result in XCTAssertNil(result.failure); XCTAssertNil(presenter.presentedViewController); dismissed.fulfill() }
-    }
-    wait(for: [dismissed], timeout: 8)
-    onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
-  }
-
-  func testRetirementAppearanceAndBusyAccessibilityFollowLiveTraitsExactlyOnce() throws {
-    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!, controller: IOSRetirementViewController!
-    var focusCount = 0
-    let presenterReady = expectation(description: "native retirement presenter attached")
-    let appeared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var current = false
-      self.onMain { current = controller?.presentationIsCurrent == true }
-      return current
-    }, object: nil)
-    let confirmed = expectation(description: "retirement confirmation disables controls")
-    let focused = expectation(description: "busy status focused once")
-    let duplicate = expectation(description: "busy status was not focused twice")
-    duplicate.isInverted = true
-    let dismissed = expectation(description: "retirement modal dismissed")
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let source = RetirementTestPresenter(); source.appeared = { presenterReady.fulfill() }; presenter = source
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-    }
-    wait(for: [presenterReady], timeout: 8)
-    onMain {
-      controller = IOSRetirementViewController()
-      controller.testBusyFocus = { target in
-        focusCount += 1
-        XCTAssertEqual((target as? UILabel)?.text, "Finishing on this phone…")
-        if focusCount == 1 { focused.fulfill() } else { duplicate.fulfill() }
-      }
-      do {
-        try controller.present(from: presenter, confirm: {
-          controller.disable(); confirmed.fulfill()
-        }, cancel: { XCTFail("Current retirement presentation cannot cancel") })
-      } catch { XCTFail("Native presentation failed: \(error)") }
-    }
-    wait(for: [appeared], timeout: 8)
-    onMain {
-      let descendants = NativeRecoveryTestUI.descendants(controller.view)
-      let title = descendants.compactMap { $0 as? UILabel }
-        .first { $0.text == "Remove vault from this phone" }
-      let acknowledgment = descendants.compactMap { $0 as? UIButton }
-        .first { $0.configuration?.title == "I have a recovery copy or have verified that my funds moved" }!
-      let remove = descendants.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.retirementConfirm }!
-      let keep = descendants.compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == IOSNativeAccessibilityID.retirementKeep }!
-      XCTAssertTrue(title?.accessibilityTraits.contains(.header) == true)
-
-      func assertSurfaces(_ style: UIUserInterfaceStyle) {
-        controller.overrideUserInterfaceStyle = style
-        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-        XCTAssertEqual(acknowledgment.layer.borderWidth, 0)
-        XCTAssertEqual(remove.configuration?.background.backgroundColor, IOSRecoveryStyle.plumFill)
-        XCTAssertTrue(keep.superview === controller.view)
-        XCTAssertEqual(keep.accessibilityLabel, "Keep vault")
-        XCTAssertFalse(remove.isDescendant(of: descendants.compactMap { $0 as? UIScrollView }.first!))
-      }
-      assertSurfaces(.light); assertSurfaces(.dark); assertSurfaces(.light)
-      acknowledgment.sendActions(for: .touchUpInside)
-      XCTAssertTrue(remove.isEnabled)
-      func assertAcknowledgmentRendering(enabled: Bool) {
-        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-        let ink = enabled ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary
-        XCTAssertEqual(acknowledgment.titleLabel?.textColor.resolvedColor(with: controller.traitCollection),
-          ink.resolvedColor(with: controller.traitCollection))
-        XCTAssertLessThanOrEqual(acknowledgment.imageView?.bounds.width ?? .infinity, 32)
-        XCTAssertLessThanOrEqual(acknowledgment.imageView?.bounds.height ?? .infinity, 32)
-        XCTAssertEqual(acknowledgment.configuration?.background.backgroundColor, IOSRecoveryStyle.base)
-        XCTAssertEqual(acknowledgment.titleLabel?.backgroundColor?.cgColor.alpha ?? 0, 0)
-      }
-      func capture(_ style: UIUserInterfaceStyle, _ name: String, enabled: Bool) {
-        controller.overrideUserInterfaceStyle = style
-        assertAcknowledgmentRendering(enabled: enabled)
-        let image = UIGraphicsImageRenderer(bounds: controller.view.bounds).image { _ in
-          controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
-        }
-        let attachment = XCTAttachment(image: image)
-        attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
-      }
-      capture(.light, "native-retirement-selected-idle-light.png", enabled: true)
-      capture(.dark, "native-retirement-selected-idle-dark.png", enabled: true)
-      controller.overrideUserInterfaceStyle = .light
-      remove.sendActions(for: .touchUpInside)
-      XCTAssertFalse(acknowledgment.isEnabled); XCTAssertFalse(remove.isEnabled); XCTAssertFalse(keep.isEnabled)
-    }
-    wait(for: [confirmed, focused], timeout: 8)
-    onMain {
-      let descendants = NativeRecoveryTestUI.descendants(controller.view)
-      let status = descendants.compactMap { $0 as? UILabel }
-        .first { $0.text == "Finishing on this phone…" }!
-      let acknowledgment = descendants.compactMap { $0 as? UIButton }
-        .first { $0.configuration?.title == "I have a recovery copy or have verified that my funds moved" }!
-      XCTAssertEqual(focusCount, 1)
-      XCTAssertTrue(status.isDescendant(of: controller.view))
-      for (style, name) in [(UIUserInterfaceStyle.light, "native-retirement-busy-light.png"),
-                            (.dark, "native-retirement-busy-dark.png")] {
-        controller.overrideUserInterfaceStyle = style
-        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-        XCTAssertEqual(acknowledgment.titleLabel?.textColor.resolvedColor(with: controller.traitCollection),
-          IOSRecoveryStyle.secondary.resolvedColor(with: controller.traitCollection))
-        XCTAssertLessThanOrEqual(acknowledgment.imageView?.bounds.width ?? .infinity, 32)
-        XCTAssertLessThanOrEqual(acknowledgment.imageView?.bounds.height ?? .infinity, 32)
-        let image = UIGraphicsImageRenderer(bounds: controller.view.bounds).image { _ in
-          controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
-        }
-        let attachment = XCTAttachment(image: image)
-        attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
-      }
-      controller.dismissVerified { result in
-        XCTAssertNil(result.failure); dismissed.fulfill()
-      }
-    }
-    wait(for: [dismissed, duplicate], timeout: 0.4)
-    onMain {
-      XCTAssertEqual(focusCount, 1)
-      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-    }
-  }
-
-  func testRetirementAcknowledgmentReflowsAtAccessibilityXXXLWithoutStretchingItsIcon() throws {
-    try IOSRecoveryStyle.registerFonts()
-    var window: UIWindow!, previous: UIWindow?, host: UIViewController!, controller: IOSRetirementViewController!
-    var largeFont: CGFloat = 0, largeHeight: CGFloat = 0
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      window = UIWindow(windowScene: scene)
-      host = UIViewController(); window.rootViewController = host; window.makeKeyAndVisible()
-      controller = IOSRetirementViewController()
-      host.addChild(controller); host.view.addSubview(controller.view)
-      controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 1800)
-      controller.didMove(toParent: host)
-
-      func apply(_ category: UIContentSizeCategory) -> UIButton {
-        host.setOverrideTraitCollection(UITraitCollection(traitsFrom: [
-          UITraitCollection(preferredContentSizeCategory: category),
-          UITraitCollection(userInterfaceStyle: .light),
-        ]), forChild: controller)
-        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-        let button = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
-          .first { $0.configuration?.title == "I have a recovery copy or have verified that my funds moved" }!
-        button.isSelected = true; button.updateConfiguration()
-        controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
-        return button
-      }
-
-      let large = apply(.large)
-      largeFont = large.titleLabel!.font.pointSize; largeHeight = large.bounds.height
-      let accessibility = apply(.accessibilityExtraExtraExtraLarge)
-      XCTAssertGreaterThan(accessibility.titleLabel!.font.pointSize, largeFont)
-      XCTAssertGreaterThan(accessibility.bounds.height, largeHeight)
-      XCTAssertGreaterThanOrEqual(accessibility.bounds.height, 56)
-      XCTAssertLessThanOrEqual(accessibility.imageView?.bounds.width ?? .infinity, 32)
-      XCTAssertLessThanOrEqual(accessibility.imageView?.bounds.height ?? .infinity, 32)
-      XCTAssertEqual(accessibility.titleLabel?.numberOfLines, 0)
-
-      let captureBounds = CGRect(x: 0, y: 0, width: 320, height: ceil(accessibility.bounds.height + 48))
-      let image = UIGraphicsImageRenderer(bounds: captureBounds).image { context in
-        IOSRecoveryStyle.ground.resolvedColor(with: controller.traitCollection).setFill()
-        context.fill(captureBounds)
-        accessibility.drawHierarchy(in: CGRect(x: 24, y: 24, width: 272,
-          height: accessibility.bounds.height), afterScreenUpdates: true)
-      }
-      let attachment = XCTAttachment(image: image)
-      attachment.name = "native-retirement-selected-accessibility-xxxl-320.png"
-      attachment.lifetime = .keepAlways; add(attachment)
-
-      controller.willMove(toParent: nil); controller.view.removeFromSuperview(); controller.removeFromParent()
-      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-    }
-  }
-
-  func testRetirementDismissSuppressesPendingBusyAccessibilityPost() {
-    var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!, controller: IOSRetirementViewController!
-    var focusCount = 0
-    let presenterReady = expectation(description: "native retirement presenter attached")
-    let appeared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-      var current = false
-      self.onMain { current = controller?.presentationIsCurrent == true }
-      return current
-    }, object: nil)
-    let lateFocus = expectation(description: "closed retirement did not post busy focus")
-    lateFocus.isInverted = true
-    let dismissed = expectation(description: "retirement modal dismissed before pending focus")
-    onMain {
-      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }!
-      previous = scene.windows.first { $0.isKeyWindow }
-      let source = RetirementTestPresenter(); source.appeared = { presenterReady.fulfill() }; presenter = source
-      window = UIWindow(windowScene: scene); window.rootViewController = presenter; window.makeKeyAndVisible()
-    }
-    wait(for: [presenterReady], timeout: 8)
-    onMain {
-      controller = IOSRetirementViewController()
-      controller.testBusyFocus = { _ in focusCount += 1; lateFocus.fulfill() }
-      do {
-        try controller.present(from: presenter, confirm: {}, cancel: { XCTFail("Current retirement presentation cannot cancel") })
-      } catch { XCTFail("Native presentation failed: \(error)") }
-    }
-    wait(for: [appeared], timeout: 8)
-    onMain {
-      controller.disable()
-      controller.dismissVerified { result in XCTAssertNil(result.failure); dismissed.fulfill() }
-    }
-    wait(for: [dismissed, lateFocus], timeout: 0.4)
-    onMain {
-      XCTAssertEqual(focusCount, 0)
-      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
-    }
   }
 
   func testSetupMetadataChannelAdmitsOnlyStrictVersionTwoBeforeSelectedRead() {
@@ -2307,6 +2019,14 @@ final class VaultTests: XCTestCase {
   }
 
   func testRetirementCredentialBackReturnsExactCancelledReceiptWithoutRemovingVault() throws {
+    try checkRetirementCredentialCancellation(background: false)
+  }
+
+  func testRetirementCredentialBackgroundCancelsWithoutRemovingVault() throws {
+    try checkRetirementCredentialCancellation(background: true)
+  }
+
+  private func checkRetirementCredentialCancellation(background: Bool) throws {
     let (store, keychain, directory) = try actualMultiWalletStore()
     defer {
       try? store.lockUntilSettled()
@@ -2335,7 +2055,7 @@ final class VaultTests: XCTestCase {
     }
     defer { onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() } }
     let id = String(repeating: "e", count: 64)
-    let terminal = expectation(description: "credential Back settles exact removal cancellation")
+    let terminal = expectation(description: "credential exit settles exact removal cancellation")
     var reply: Any?
     onMain {
       messenger.call("launchVaultRetirement", arguments: ["version": 1, "id": id]) {
@@ -2351,7 +2071,11 @@ final class VaultTests: XCTestCase {
     wait(for: [shown], timeout: 3)
     try onMain {
       let controller = try XCTUnwrap(presenter.presentedViewController as? IOSWalletPINViewController)
-      controller.testRequestBack()
+      XCTAssertTrue(controller.view.window === window, "Live removal attaches its credential editor directly")
+      XCTAssertNil(controller.presentedViewController, "Removal has no second native confirmation")
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      if background { bridge.resetSensitiveState() }
+      else { controller.testRequestBack() }
     }
     wait(for: [terminal], timeout: 3)
     let cancelled = try XCTUnwrap(reply as? [String: Any])
@@ -2363,7 +2087,13 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(absent["status"] as? String, "absent")
     XCTAssertTrue(rootBefore == keychain.syntheticRecord())
     XCTAssertTrue(documentBefore == (try store.files.snapshot().document))
-    XCTAssertTrue(identityBefore == (try store.selectedCredentialIdentity()))
+    if !background { XCTAssertTrue(identityBefore == (try store.selectedCredentialIdentity())) }
+    let detached = expectation(for: NSPredicate { _, _ in
+      var detached = false
+      self.onMain { detached = presenter.presentedViewController == nil }
+      return detached
+    }, evaluatedWith: presenter)
+    wait(for: [detached], timeout: 3)
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 

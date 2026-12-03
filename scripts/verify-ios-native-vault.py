@@ -306,7 +306,8 @@ RETIREMENT_FLOW_TESTS = [
     "MultiWalletTests/testTimedOutBackgroundLockKeepsLocalFenceAndRetriesOnForeground()",
     "MultiWalletTests/testUncertainPresentationCommitLocksSelectedPlaintextBeforeReturningStorage()",
     "VaultTests/testMultiWalletCancellationRequiresExactLaunchIdAndLockRequiresIdle()",
-    "VaultTests/testNativeRetirementPresentationDoesNotCancelDuringInitialAttachment()",
+    "VaultTests/testRetirementCredentialBackReturnsExactCancelledReceiptWithoutRemovingVault()",
+    "VaultTests/testRetirementCredentialBackgroundCancelsWithoutRemovingVault()",
     "VaultTests/testRetirementChannelRefusesLiveTypedReviewWithoutClearingIt()",
     "VaultTests/testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt()"
 ]
