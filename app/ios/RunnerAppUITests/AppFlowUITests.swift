@@ -4857,6 +4857,8 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertNotEqual(generatedName, "Vault 1")
     assertGeneratedWalletName(generatedName)
     tap(identifier: "vault.home.connect_wallet")
+    XCTAssertTrue(waitForStableAction(identifier: "vault.account_export.approve"))
+    recordDesignScreen("connect-vizor-wallet-\(theme)")
     tapAccountExportButton(credential: .pin("123456"))
     wait(identifier: "vault.screen.account_qr")
     XCTAssertFalse(element("Enter a vault’s PIN").exists)
@@ -4891,8 +4893,12 @@ final class AppFlowUITests: XCTestCase {
 
     input.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-    input.typeKey("a", modifierFlags: .command)
+    // This field disables selection; delete from its actual trailing caret.
+    input.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+    input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue,
+                          count: generatedName.utf16.count))
     input.typeText("Public signer")
+    XCTAssertEqual(input.value as? String, "Public signer")
     tap(identifier: "vault.settings.name.save")
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     tap(identifier: "vault.action.back")
