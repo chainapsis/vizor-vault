@@ -28,6 +28,21 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal enum class WalletSigningPolicy(val wire: Byte, val channelValue: String) {
+    CREDENTIAL(1, "credential"), CREDENTIAL_THEN_BIOMETRICS(2, "credentialThenBiometrics");
+
+    companion object {
+        fun fromWire(value: Byte) = entries.firstOrNull { it.wire == value }
+        fun fromChannel(value: Any?) = entries.firstOrNull { it.channelValue == value }
+        fun fromRequest(arguments: Any?): WalletSigningPolicy? {
+            val fields = arguments as? Map<*, *> ?: return null
+            if (fields.keys != setOf("version", "policy") || fields["version"] !is Int || fields["version"] != 1)
+                return null
+            return fromChannel(fields["policy"])
+        }
+    }
+}
+
 internal enum class WalletCredentialMethod(val wire: Byte) {
     PIN(1), PASSWORD(2);
 
@@ -145,7 +160,7 @@ internal object AndroidVaultBiometrics {
     }
 
     private const val PREFIX = "com.keplr.vizor.vault.biometric.v1."
-    private const val RECORD_VERSION: Byte = 2
+    private const val RECORD_VERSION: Byte = 3
     private const val ALIAS_ID_BYTES = 16
     private const val CHALLENGE_BYTES = 32
     private const val IV_BYTES = 12
@@ -156,6 +171,10 @@ internal object AndroidVaultBiometrics {
             !manager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FACE)) "Fingerprint"
         else "Biometrics"
     }
+
+    fun policyChangedFailureCode(context: Context): VaultFailureCode =
+        if (displayName(context) == "Fingerprint") VaultFailureCode.BIOMETRIC_POLICY_CHANGED_FINGERPRINT
+        else VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS
 
     fun isAvailable(context: Context): Boolean {
         val visualOverride = context.packageName.endsWith(".e2e") &&
@@ -176,6 +195,35 @@ internal object AndroidVaultBiometrics {
 
     fun configuredForSettings(context: Context, walletId: ByteArray): Boolean =
         readRecord(context, walletId)?.use { true } ?: false
+
+    fun signingSettings(context: Context, walletId: ByteArray): Pair<WalletSigningPolicy, Boolean> = try {
+        readRecord(context, walletId)?.use { it.policy to true } ?: (WalletSigningPolicy.CREDENTIAL to false)
+    } catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+
+    fun signingPolicy(context: Context, walletId: ByteArray): WalletSigningPolicy =
+        signingSettings(context, walletId).first
+
+    fun configureSigningPolicy(
+        context: Context,
+        walletId: ByteArray,
+        policy: WalletSigningPolicy,
+        syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
+        current: () -> Boolean,
+    ) {
+        if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
+        val record = try { readRecord(context, walletId) }
+        catch (_: Exception) { throw VaultFailure(VaultFailureCode.STORAGE) }
+        if (record == null) {
+            if (policy != WalletSigningPolicy.CREDENTIAL) throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+            if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
+            return
+        }
+        record.use {
+            writeRecord(context, walletId, it.aliasId, it.iv, it.ciphertext,
+                { AndroidVaultStorageGate.process.block() }, policy = policy,
+                syncDirectory = syncDirectory, current = current)
+        }
+    }
 
     fun disable(context: Context, walletId: ByteArray) {
         val aliasId = try {
@@ -438,6 +486,7 @@ internal object AndroidVaultBiometrics {
         private val cleanupMaterial: ((ByteArray, ByteArray?) -> Unit)? = null,
         private val blockCustody: () -> Unit = { AndroidVaultStorageGate.process.block() },
         private val writeBinding: ((WalletCredentialBinding, ByteArray, ByteArray, ByteArray) -> Unit)? = null,
+        private val syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
     ) : AutoCloseable {
         private val settled = AtomicBoolean(false)
         private var cleanupFailed = false
@@ -455,7 +504,8 @@ internal object AndroidVaultBiometrics {
             }
             boundWalletId = binding.walletId.copyOf()
             if (writeBinding != null) writeBinding.invoke(binding, aliasId, iv, ciphertext)
-            else writeRecord(checkNotNull(context), binding.walletId, aliasId, iv, ciphertext, blockCustody)
+            else writeRecord(checkNotNull(context), binding.walletId, aliasId, iv, ciphertext,
+                blockCustody, syncDirectory = syncDirectory)
         }
 
         @Synchronized fun commit() {
@@ -634,18 +684,22 @@ internal object AndroidVaultBiometrics {
         iv: ByteArray,
         ciphertext: ByteArray,
         blockCustody: () -> Unit,
+        policy: WalletSigningPolicy = WalletSigningPolicy.CREDENTIAL,
+        syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
+        current: () -> Boolean = { true },
     ) {
         require(aliasId.size == ALIAS_ID_BYTES)
         require(iv.size == IV_BYTES && ciphertext.size == CHALLENGE_BYTES + 16)
         val path = recordPath(context, walletId)
         val temporary = path.resolveSibling(path.fileName.toString() + ".new")
-        val bytes = ByteBuffer.allocate(1 + ALIAS_ID_BYTES + IV_BYTES + ciphertext.size)
-            .put(RECORD_VERSION).put(aliasId).put(iv).put(ciphertext).array()
-        try { writeRecordDurably(path, temporary, bytes, blockCustody = blockCustody) }
+        val bytes = ByteBuffer.allocate(2 + ALIAS_ID_BYTES + IV_BYTES + ciphertext.size)
+            .put(RECORD_VERSION).put(policy.wire).put(aliasId).put(iv).put(ciphertext).array()
+        try { writeRecordDurably(path, temporary, bytes, blockCustody = blockCustody,
+            syncDirectory = syncDirectory, current = current) }
         finally { bytes.fill(0) }
     }
 
-    internal enum class RecordWriteStage { DIRECTORY_PERSISTED, FILE_SYNCED, REPLACED, DIRECTORY_SYNCED }
+    internal enum class RecordWriteStage { DIRECTORY_PERSISTED, FILE_SYNCED, REPLACED, DIRECTORY_SYNCED, READ_BACK }
 
     internal fun writeRecordDurably(
         path: Path,
@@ -654,10 +708,13 @@ internal object AndroidVaultBiometrics {
         syncDirectory: (Path) -> Unit = ::syncVaultDirectory,
         stage: (RecordWriteStage) -> Unit = {},
         blockCustody: () -> Unit = { AndroidVaultStorageGate.process.block() },
+        current: () -> Boolean = { true },
     ) {
         val directory = path.parent
         var cleanupFailed = false
+        var replaced = false
         try {
+            if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
             Files.createDirectories(directory)
             syncDirectory(checkNotNull(directory.parent))
             stage(RecordWriteStage.DIRECTORY_PERSISTED)
@@ -667,11 +724,19 @@ internal object AndroidVaultBiometrics {
                 channel.force(true)
             }
             stage(RecordWriteStage.FILE_SYNCED)
+            if (!current()) throw VaultFailure(VaultFailureCode.CANCELLED)
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            replaced = true
             stage(RecordWriteStage.REPLACED)
             syncDirectory(directory)
             stage(RecordWriteStage.DIRECTORY_SYNCED)
-        } catch (_: Exception) {
+            val readback = Files.readAllBytes(path)
+            try {
+                if (!readback.contentEquals(bytes)) throw VaultFailure(VaultFailureCode.STORAGE)
+            } finally { readback.fill(0) }
+            stage(RecordWriteStage.READ_BACK)
+        } catch (failure: Exception) {
+            if (!replaced && (failure as? VaultFailure)?.code == VaultFailureCode.CANCELLED) throw failure
             runCatching(blockCustody)
             throw VaultFailure(VaultFailureCode.STORAGE)
         } finally {
@@ -705,6 +770,7 @@ internal object AndroidVaultBiometrics {
     }
 
     private class Record(
+        val policy: WalletSigningPolicy,
         val aliasId: ByteArray,
         val iv: ByteArray,
         val ciphertext: ByteArray,
@@ -716,13 +782,16 @@ internal object AndroidVaultBiometrics {
         val bytes = try { Files.readAllBytes(recordPath(context, walletId)) }
         catch (_: NoSuchFileException) { return null }
         return try {
-            if (bytes.size != 1 + ALIAS_ID_BYTES + IV_BYTES + CHALLENGE_BYTES + 16 ||
+            if (bytes.size != 2 + ALIAS_ID_BYTES + IV_BYTES + CHALLENGE_BYTES + 16 ||
                 bytes[0] != RECORD_VERSION)
                 throw IllegalStateException("Malformed biometric binding")
+            val policy = WalletSigningPolicy.fromWire(bytes[1])
+                ?: throw IllegalStateException("Malformed signing policy")
             Record(
-                bytes.copyOfRange(1, 1 + ALIAS_ID_BYTES),
-                bytes.copyOfRange(1 + ALIAS_ID_BYTES, 1 + ALIAS_ID_BYTES + IV_BYTES),
-                bytes.copyOfRange(1 + ALIAS_ID_BYTES + IV_BYTES, bytes.size),
+                policy,
+                bytes.copyOfRange(2, 2 + ALIAS_ID_BYTES),
+                bytes.copyOfRange(2 + ALIAS_ID_BYTES, 2 + ALIAS_ID_BYTES + IV_BYTES),
+                bytes.copyOfRange(2 + ALIAS_ID_BYTES + IV_BYTES, bytes.size),
             )
         } finally { bytes.fill(0) }
     }

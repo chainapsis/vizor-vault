@@ -586,7 +586,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 report.putBoolean("flutterRecoveryFlow", true)
                 E2EVaultKeys.protectedReads.set(0)
                 mainNow { activity.testAuth.resetEvidence() }
-                verifyAccountNavigation(activity, report)
                 verifyAddressNavigation(activity, report)
                 verifyPhraseNavigation(activity, report)
                 check(activity.requestCaptures.snapshot().length() == 0)
@@ -596,6 +595,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 )
                 report.putInt("flutterBasicProtectedReads", E2EVaultKeys.protectedReads.get())
                 verifyUndeliveredScanStarts(activity, report)
+                verifyCurrentAccountNavigation(activity, report)
             } else {
                 await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
                 mainNow {
@@ -623,24 +623,40 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity.componentOwner = AndroidVaultStorageGate.process.reserveOwner()
             }
             var account: ByteArray? = null
+            var accountFailure: VaultFailure? = null
             stage = "explicit viewing-key export"
             val readsBeforeAccount = E2EVaultKeys.protectedReads.get()
+            val selectedReadsBeforeAccount = activity.selectedPayloadReads.get()
             val authenticationBeforeAccount = activity.testAuth.snapshot().toString()
             mainNow {
-                activity.nativeVault.exportAccount("01".repeat(32)) {
-                    val exported = it.getOrThrow()
-                    check(exported.second == AndroidQrLifetime.Untimed)
-                    account = exported.first
+                activity.nativeVault.exportAccount("01".repeat(32)) { result ->
+                    result.fold({ exported ->
+                        check(exported.second == AndroidQrLifetime.Untimed)
+                        account = exported.first
+                    }, { accountFailure = it as VaultFailure })
                 }
             }
-            await { account != null }
-            check(E2EVaultKeys.protectedReads.get() == readsBeforeAccount)
-            check(activity.testAuth.snapshot().toString() == authenticationBeforeAccount)
-            val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }
-            check(account!!.contentEquals(expected))
-            mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
-            await { !activity.nativeVault.isBusy }
-            check(account!!.all { it == 0.toByte() })
+            if (activity.multiWalletStoreMode) {
+                await { activity.testAuth.overlay?.isShown == true || accountFailure != null }
+                check(accountFailure == null && account == null)
+                enterPublicTestWalletPasscode(activity, setPasscode = false)
+                await { account != null }
+                val expected = targetContext.assets.open("native-vault/compiled-account-export.cbor").use { it.readBytes() }
+                check(account!!.contentEquals(expected))
+                mainNow { activity.nativeVault.discardResponse { check(it.isSuccess) } }
+                await { !activity.nativeVault.isBusy }
+                check(account!!.all { it == 0.toByte() })
+            } else {
+                // This excluded flat-storage fixture has no selected-vault verifier.
+                // It cannot acquire ACCOUNT authority through a generic read.
+                await { accountFailure != null && !activity.nativeVault.isBusy }
+                check(accountFailure!!.code == VaultFailureCode.UNAVAILABLE)
+                check(account == null)
+                check(activity.testAuth.snapshot().toString() == authenticationBeforeAccount)
+            }
+            check(E2EVaultKeys.protectedReads.get() == readsBeforeAccount +
+                if (activity.multiWalletStoreMode) 2 else 0)
+            check(activity.selectedPayloadReads.get() == selectedReadsBeforeAccount)
 
             stage = "retired direct flat intake commands are unavailable"
             val readsBeforeRetiredCalls = E2EVaultKeys.protectedReads.get()
@@ -1874,8 +1890,8 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Connect Vizor Wallet")
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.overlay?.isShown != true)
+        startAccountDisclosure(activity)
+        authorizeAccountDisclosure(activity)
         stage = "signing-round account QR image and hide action"
         val accountQr = Regex(
             "Account QR frame ([1-9][0-9]?) of ([1-9][0-9]?)\\. Scan with your wallet app\\.",
@@ -3582,7 +3598,9 @@ class RecoveryInstrumentation : Instrumentation() {
         Files.deleteIfExists(root.resolve("vault/vault.expected"))
         Files.deleteIfExists(root.resolve("key-marker"))
         val activity = startActivitySync(
-            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            fixtureIntent().putExtra("vaultMultiWalletStoreMode", true)
+                .putExtra("vaultE2ERootNamespace", "signing-lifetime-${java.util.UUID.randomUUID()}")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
@@ -3590,7 +3608,6 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "signing-round lifetime public fixture restoration"
         verifyAppNavigation(activity)
         enterAndRestore(activity)
-        allow(activity)
         awaitSharedSpendHome()
         val pairingSha256 = verifySigningRoundPairing(activity)
         E2EVaultKeys.protectedReads.set(0)
@@ -3607,17 +3624,25 @@ class RecoveryInstrumentation : Instrumentation() {
         }
 
         fun backgroundAndReturn() {
+            val rootLoads = E2EVaultKeys.protectedReads.get()
+            val selectedReads = activity.selectedPayloadReads.get()
             check(uiAutomation.performGlobalAction(
                 android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
             ))
             await { !activity.hasWindowFocus() && !activity.nativeVault.isBusy }
             await { !activity.signingRoundRuntimeDiagnostic().getBoolean("ownerPresent") }
-            targetContext.startActivity(fixtureIntent().addFlags(
+            targetContext.startActivity(Intent(activity.intent).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
             ))
             await { activity.hasWindowFocus() }
+            await { descendants(activity.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
+            assertNativeOwnerAbsent()
+            check(activity.selectedPayloadReads.get() == selectedReads)
+            enterPublicTestWalletPasscode(activity, setPasscode = false, unlock = true)
             awaitSigningRoundHome(expectedOwners = 0)
             assertNativeOwnerAbsent()
+            check(E2EVaultKeys.protectedReads.get() == rootLoads + 1)
+            check(activity.selectedPayloadReads.get() == selectedReads)
         }
 
         stage = "signing-round review closes on actual Home background"
@@ -3628,7 +3653,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(E2EVaultKeys.protectedReads.get() == 0)
         check(activity.testAuth.snapshot().length() == 0)
         backgroundAndReturn()
-        check(E2EVaultKeys.protectedReads.get() == 0)
+        check(E2EVaultKeys.protectedReads.get() == 1)
         check(activity.testAuth.snapshot().length() == 0)
 
         stage = "signing-round synthetic credential signs while active"
@@ -3638,7 +3663,7 @@ class RecoveryInstrumentation : Instrumentation() {
             replay = false,
             completeResponse = false,
         ))
-        check(E2EVaultKeys.protectedReads.get() == 1)
+        check(E2EVaultKeys.protectedReads.get() == 3)
         val authentication = activity.testAuth.snapshot()
         check(authentication.length() == 2)
         check(authentication.getJSONObject(0).getString("event") == "presented")
@@ -3652,7 +3677,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
         stage = "signing-round visible response closes on actual Home background"
         backgroundAndReturn()
-        check(E2EVaultKeys.protectedReads.get() == 1)
+        check(E2EVaultKeys.protectedReads.get() == 4)
         check(activity.testAuth.snapshot().toString() == authentication.toString())
 
         report.putString(
@@ -3665,15 +3690,18 @@ class RecoveryInstrumentation : Instrumentation() {
                 .put("network", "testnet")
                 .put("pairingSha256", pairingSha256)
                 .put("reviewBackgroundOwnerAbsent", true)
-                .put("reviewBackgroundProtectedReads", 0)
+                .put("reviewBackgroundProtectedReads", 1)
                 .put("reviewBackgroundAuthenticationEvents", 0)
                 .put("signedCases", cases)
-                .put("signProtectedReads", 1)
+                .put("signProtectedReads", 2)
                 .put("signAuthenticationEvents", authentication)
                 .put("doneRetainedResponse", true)
                 .put("responseBackgroundOwnerAbsent", true)
-                .put("responseBackgroundAdditionalProtectedReads", 0)
+                .put("responseBackgroundAdditionalProtectedReads", 1)
                 .put("responseBackgroundAdditionalAuthenticationEvents", 0)
+                .put("reviewBackgroundSelectedPayloadReads", 0)
+                .put("responseBackgroundAdditionalSelectedPayloadReads", 0)
+                .put("viewingUnlocks", 2)
                 .put("physicalAuthenticationClaim", false)
                 .toString(),
         )
@@ -4470,13 +4498,34 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
+    private fun startAccountDisclosure(activity: E2EMainActivity) {
+        mainNow {
+            activity.pairingContextExport?.fill(0)
+            activity.pairingContextExport = null
+        }
+        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+    }
+
+    private fun authorizeAccountDisclosure(activity: E2EMainActivity) {
+        check(activity.multiWalletStoreMode)
+        await { activity.testAuth.overlay?.isShown == true }
+        check(activity.pairingContextExport == null)
+        val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
+        val selectedReadsBefore = activity.selectedPayloadReads.get()
+        enterPublicTestWalletPasscode(activity, setPasscode = false)
+        // Credential verification opens the OS root envelope; selected-wallet
+        // secret material must never be read by ACCOUNT verification.
+        check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore + 1)
+        check(activity.selectedPayloadReads.get() == selectedReadsBefore)
+    }
+
     private fun revealAccountExportHash(activity: E2EMainActivity): String {
         activity.pairingContextExport?.fill(0)
         activity.pairingContextExport = null
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Connect Vizor Wallet")
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.overlay?.isShown != true)
+        startAccountDisclosure(activity)
+        authorizeAccountDisclosure(activity)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val account = checkNotNull(activity.pairingContextExport)
         check(account.isNotEmpty())
@@ -4488,10 +4537,12 @@ class RecoveryInstrumentation : Instrumentation() {
         return digest
     }
 
-    private fun requireCanonicalVotingAuthorization(activity: E2EMainActivity, approved: Boolean) {
+    private fun requireCanonicalVotingAuthorization(
+        activity: E2EMainActivity, approved: Boolean, selectedPayloadReadsBefore: Int,
+    ) {
         val auth = activity.testAuth.snapshot()
         CanonicalPairedVotingFacts.requireAuthorization(
-            E2EVaultKeys.protectedReads.get(),
+            activity.selectedPayloadReads.get() - selectedPayloadReadsBefore,
             List(auth.length()) { auth.getJSONObject(it).getString("event") },
             approved,
         )
@@ -4561,7 +4612,9 @@ class RecoveryInstrumentation : Instrumentation() {
         Files.deleteIfExists(root.resolve("vault/vault.expected"))
         Files.deleteIfExists(root.resolve("key-marker"))
         val activity = startActivitySync(
-            fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            fixtureIntent().putExtra("vaultMultiWalletStoreMode", true)
+                .putExtra("vaultE2ERootNamespace", "canonical-paired-${java.util.UUID.randomUUID()}")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
@@ -4569,7 +4622,6 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "canonical paired fixture restoration"
         verifyAppNavigation(activity)
         enterAndRestore(activity)
-        allow(activity)
         awaitSharedSpendHome()
         CanonicalPairedSigningContract.validateSelectedNetwork(
             source,
@@ -4580,8 +4632,8 @@ class RecoveryInstrumentation : Instrumentation() {
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Connect Vizor Wallet")
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.overlay?.isShown != true)
+        startAccountDisclosure(activity)
+        authorizeAccountDisclosure(activity)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val pairing = activity.pairingContextExport?.copyOf()
             ?: error("Missing canonical paired account context")
@@ -4648,6 +4700,7 @@ class RecoveryInstrumentation : Instrumentation() {
         pairingReady: Long,
         pairingSha256: String,
     ): JSONObject {
+        val selectedPayloadReadsBefore = activity.selectedPayloadReads.get()
         stage = "canonical paired dynamic signing-round request"
         awaitTwoAppFile(120_000, contract::requestExists)
         val request = contract.readRequest(pairingReady, pairingSha256)
@@ -4668,7 +4721,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!beforeSlide.getBoolean("responsePresent"))
             check(E2EVaultKeys.protectedReads.get() == 0)
             check(activity.testAuth.snapshot().length() == 0)
-            if (voting) requireCanonicalVotingAuthorization(activity, approved = false)
+            if (voting) requireCanonicalVotingAuthorization(activity, approved = false, selectedPayloadReadsBefore = selectedPayloadReadsBefore)
 
             stage = "canonical paired protected signing"
             activateFlutterAssistive(FlutterControlId.REVIEW_APPROVE)
@@ -4703,10 +4756,11 @@ class RecoveryInstrumentation : Instrumentation() {
                     .put("namespace", namespace)
                     .put("requestSha256", request.requestSha256),
             )
-            val protectedReadDelta = E2EVaultKeys.protectedReads.get()
+            val protectedReadDelta = activity.selectedPayloadReads.get() - selectedPayloadReadsBefore
+            val rootLoadDelta = E2EVaultKeys.protectedReads.get()
             val authenticationEventDelta = activity.testAuth.snapshot().length()
-            check(protectedReadDelta == 1 && authenticationEventDelta == 2)
-            if (voting) requireCanonicalVotingAuthorization(activity, approved = true)
+            check(protectedReadDelta == 1 && rootLoadDelta == 2 && authenticationEventDelta == 2)
+            if (voting) requireCanonicalVotingAuthorization(activity, approved = true, selectedPayloadReadsBefore = selectedPayloadReadsBefore)
             val afterSign = activity.signingRoundRuntimeDiagnostic()
             check(afterSign.getBoolean("ownerPresent") && afterSign.getBoolean("responsePresent"))
             val responseFrames = List(decodedFrames.length()) { decodedFrames.getString(it) }
@@ -4741,7 +4795,8 @@ class RecoveryInstrumentation : Instrumentation() {
             check(!retained.getBoolean("stagePresent"))
             check(!retained.getBoolean("reviewPresent"))
             check(retained.getBoolean("responsePresent"))
-            check(E2EVaultKeys.protectedReads.get() == protectedReadDelta)
+            check(E2EVaultKeys.protectedReads.get() == rootLoadDelta)
+            check(activity.selectedPayloadReads.get() - selectedPayloadReadsBefore == protectedReadDelta)
             check(activity.testAuth.snapshot().toString() == authenticationAfterSign)
             if (contract.linkedPhase != null) {
                 contract.publishLinkedPhaseComplete(request, responseSha256,
@@ -4750,7 +4805,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 contract.publishComplete(request, responseSha256)
             }
             if (votingFacts != null) {
-                requireCanonicalVotingAuthorization(activity, approved = true)
+                requireCanonicalVotingAuthorization(activity, approved = true, selectedPayloadReadsBefore = selectedPayloadReadsBefore)
                 check(activity.appFaultCounters.finishCalls.get() == 1)
                 report.putString("canonicalPairedVotingEvidence", JSONObject()
                     .put("profile", canonicalPairedProfile.argument)
@@ -5951,8 +6006,8 @@ class RecoveryInstrumentation : Instrumentation() {
         check(flutterNode("Close hidden vault now")?.let { it.isVisibleToUser && it.isEnabled && it.isClickable } == true)
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Connect Vizor Wallet")
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.overlay?.isShown != true)
+        startAccountDisclosure(activity)
+        authorizeAccountDisclosure(activity)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val pairing = checkNotNull(activity.pairingContextExport)
         check(pairing.isNotEmpty())
@@ -6094,13 +6149,57 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
+    private fun verifyCurrentAccountNavigation(parent: E2EMainActivity, report: Bundle) {
+        // The basic recovery lane retains flat-storage fault/retirement fixtures.
+        // ACCOUNT disclosure instead owns a serial current-format vault activity.
+        val accountActivity = startActivitySync(fixtureIntent()
+            .putExtra("vaultMultiWalletStoreMode", true)
+            .putExtra("vaultE2ERootNamespace", "account-disclosure-${java.util.UUID.randomUUID()}")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as E2EMainActivity
+        currentActivity = accountActivity
+        try {
+            waitForIdleSync()
+            check(accountActivity.multiWalletStoreMode)
+            verifyAppNavigation(accountActivity)
+            enterAndRestore(accountActivity)
+            awaitSharedSpendHome()
+            E2EVaultKeys.protectedReads.set(0)
+            mainNow { accountActivity.testAuth.resetEvidence() }
+            val selectedReadsBeforeDisclosure = accountActivity.selectedPayloadReads.get()
+            verifyAccountNavigation(accountActivity, report)
+            check(!accountActivity.nativeVault.isBusy && accountActivity.pairingContextExport == null)
+            report.putString("accountDisclosureAuthenticationEvents", accountActivity.testAuth.snapshot().toString())
+            check(E2EVaultKeys.protectedReads.get() == 5)
+            check(accountActivity.selectedPayloadReads.get() == selectedReadsBeforeDisclosure)
+            report.putInt("accountDisclosureProtectedReads", E2EVaultKeys.protectedReads.get())
+            report.putInt("accountDisclosureSelectedPayloadReads",
+                accountActivity.selectedPayloadReads.get() - selectedReadsBeforeDisclosure)
+        } finally {
+            mainNow { accountActivity.finish() }
+            await { accountActivity.isDestroyed && parent.hasWindowFocus() }
+            currentActivity = parent
+            check(!parent.nativeVault.isBusy)
+        }
+    }
+
     private fun verifyAccountNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter viewing-key acknowledgement and denied authentication"
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutter("Connect Vizor Wallet")
-        stage = "Flutter viewing-only account QR display"
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.overlay?.isShown != true)
+        startAccountDisclosure(activity)
+        await { activity.testAuth.overlay?.isShown == true }
+        check(activity.pairingContextExport == null)
+        val readsBeforeCancellation = E2EVaultKeys.protectedReads.get()
+        val selectedReadsBeforeCancellation = activity.selectedPayloadReads.get()
+        mainNow { activity.testAuth.overlay!!.close() }
+        await { !activity.nativeVault.isBusy && activity.testAuth.overlay == null }
+        check(activity.pairingContextExport == null)
+        check(E2EVaultKeys.protectedReads.get() == readsBeforeCancellation)
+        check(activity.selectedPayloadReads.get() == selectedReadsBeforeCancellation)
+        awaitFlutter("Connect Vizor Wallet")
+        stage = "Flutter credential-gated account QR display"
+        startAccountDisclosure(activity)
+        authorizeAccountDisclosure(activity)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         clickFlutter(FlutterControlId.QR_PAUSE)
         awaitFlutter("Play QR")
@@ -6145,14 +6244,22 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitLockedHome()
+        mainNow {
+            activity.pairingContextExport?.fill(0)
+            activity.pairingContextExport = null
+        }
         // A second fresh protected reveal must succeed. A stale-id hide could
         // otherwise return absent while the first native display stays busy.
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.overlay?.isShown != true)
+        startAccountDisclosure(activity)
+        authorizeAccountDisclosure(activity)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_HIDE)
         awaitLockedHome()
+        mainNow {
+            activity.pairingContextExport?.fill(0)
+            activity.pairingContextExport = null
+        }
         report.putBoolean("flutterAccountFlow", true)
     }
 

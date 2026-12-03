@@ -339,7 +339,18 @@ class CreationModeInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutterFromTop("Connect Vizor Wallet")
         awaitFlutter("Show account QR")
+        mainNow {
+            owned.pairingContextExport?.fill(0)
+            owned.pairingContextExport = null
+        }
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
+        await { owned.testAuth.overlay?.isShown == true }
+        check(owned.pairingContextExport == null)
+        val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
+        val selectedReadsBefore = owned.selectedPayloadReads.get()
+        enterPIN(owned)
+        check(E2EVaultKeys.protectedReads.get() == protectedReadsBefore + 1)
+        check(owned.selectedPayloadReads.get() == selectedReadsBefore)
         stage = "$phase account QR presentation"
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         if (phase == "restore") {
