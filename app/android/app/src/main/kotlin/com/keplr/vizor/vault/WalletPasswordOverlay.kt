@@ -65,6 +65,7 @@ internal class WalletPasswordOverlay(
     private var waitUntil = 0L
     private var returnCover: View? = null
     private var entryWaitingTransferred = false
+    private var entryWaitingRetained = false
     private var entryMark: ImageView? = null
     private val compact = resources.configuration.screenWidthDp < 360
     private val contentWidth = dp(minOf(420, resources.configuration.screenWidthDp - 48))
@@ -511,13 +512,16 @@ internal class WalletPasswordOverlay(
             entryWaitingTransferred = true
             WalletEntryWaitingPlate.take(this, title, entryMark, canvas)
         } else null
-        if (returnCover == null) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
+        if (returnCover == null && !entryWaitingRetained) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
         visibility = INVISIBLE
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         waiting?.let { plate ->
             plate.adoptAccessibility(hiddenSiblings)
-            if (retainEntryWaiting?.invoke(plate) == true) hiddenSiblings.clear()
-            else plate.restoreAccessibility()
+            if (retainEntryWaiting?.invoke(plate) == true) {
+                entryWaitingRetained = true
+                hiddenSiblings.clear()
+                if (NativeEntryMotion.retireEntryReturnCover(returnCover, plate)) returnCover = null
+            } else plate.restoreAccessibility()
         }
     }
 
