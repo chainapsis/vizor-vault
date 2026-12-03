@@ -597,6 +597,101 @@ final class MultiWalletTests: XCTestCase {
     XCTAssertTrue(labels.contains("Each PIN opens its own vault (up to 5)."))
   }
 
+  func testStandaloneUnlockStartsWithPINAndSwitchesWithoutRememberingMethod() {
+    onMain {
+      var submissions = 0
+      let controller = IOSWalletPINViewController(purpose: .unlock,
+        allowsMethodSelection: true) { _ in submissions += 1 }
+      self.enter([1, 2], in: controller)
+      guard let toggle = self.descendants(controller.view).compactMap({ $0 as? UIButton }).first(where: {
+        $0.accessibilityIdentifier == "native.wallet.unlock.switch_method" }),
+        let field = self.descendants(controller.view).compactMap({ $0 as? UITextField }).first(where: {
+          $0.accessibilityIdentifier == "native.wallet.password.input" }) else {
+        XCTFail("Cold unlock controls are missing"); return
+      }
+      XCTAssertEqual(controller.testCredentialMethod, .pin)
+      XCTAssertEqual(controller.testPresentedPINCount, 2)
+      XCTAssertEqual(toggle.currentTitle, "Use a password")
+      XCTAssertFalse(controller.testKeypadArea.isHidden)
+      XCTAssertTrue(self.descendants(controller.view).compactMap { $0 as? UISegmentedControl }
+        .allSatisfy(\.isHidden))
+      toggle.sendActions(for: .touchUpInside)
+      XCTAssertEqual(controller.testCredentialMethod, .password)
+      XCTAssertEqual(controller.testPresentedPINCount, 0)
+      XCTAssertEqual(toggle.currentTitle, "Use a 6-digit PIN")
+      field.text = "PublicFixture1!"
+      field.sendActions(for: .editingChanged)
+      toggle.sendActions(for: .touchUpInside)
+      XCTAssertEqual(controller.testCredentialMethod, .pin)
+      XCTAssertTrue(field.text?.isEmpty ?? true)
+      XCTAssertTrue(field.isSecureTextEntry)
+      XCTAssertEqual(controller.testPresentedPINCount, 0)
+      XCTAssertEqual(submissions, 0)
+      toggle.sendActions(for: .touchUpInside)
+      XCTAssertEqual(controller.testCredentialMethod, .password)
+      controller.finishPresentation()
+      let fresh = IOSWalletPINViewController(purpose: .unlock,
+        allowsMethodSelection: true) { _ in }
+      fresh.loadViewIfNeeded()
+      XCTAssertEqual(fresh.testCredentialMethod, .pin)
+      XCTAssertFalse(fresh.testKeypadArea.isHidden)
+      fresh.finishPresentation()
+    }
+  }
+
+  func testStandaloneMethodSwitchKeepsTheOriginalDelay() {
+    let switched = expectation(description: "switch during the existing delay")
+    let elapsed = expectation(description: "original delay elapsed")
+    var controller: IOSWalletPINViewController!
+    var toggle: UIButton!
+    var submissions = 0
+    onMain {
+      controller = IOSWalletPINViewController(purpose: .unlock,
+        feedback: .delayed(milliseconds: 1_000), allowsMethodSelection: true) { _ in submissions += 1 }
+      controller.loadViewIfNeeded()
+      toggle = self.descendants(controller.view).compactMap { $0 as? UIButton }.first {
+        $0.accessibilityIdentifier == "native.wallet.unlock.switch_method" }
+      XCTAssertNotNil(toggle)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+      toggle?.sendActions(for: .touchUpInside)
+      XCTAssertEqual(controller.testCredentialMethod, .password)
+      XCTAssertEqual(controller.testDetailLabel.text, "Try again in 0:01")
+      XCTAssertFalse(self.descendants(controller.view).compactMap { $0 as? UITextField }
+        .first { $0.accessibilityIdentifier == "native.wallet.password.input" }?.isEnabled ?? true)
+      switched.fulfill()
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+      toggle?.sendActions(for: .touchUpInside)
+      XCTAssertEqual(controller.testCredentialMethod, .pin)
+      XCTAssertEqual(controller.testPhaseFeedback, .none)
+      XCTAssertTrue(self.descendants(controller.view).compactMap { $0 as? UIButton }
+        .first { $0.currentTitle == "1" }?.isEnabled ?? false)
+      XCTAssertEqual(submissions, 0)
+      controller.finishPresentation()
+      elapsed.fulfill()
+    }
+    wait(for: [switched, elapsed], timeout: 3)
+  }
+
+  func testPasswordPurposeTitlesMatchAndroidAndKeepSelectedMethods() {
+    onMain {
+      for (purpose, title) in [(IOSWalletPINPurpose.unlock, "Enter your password"),
+        (.current, "Enter your current password"), (.set, "Set a password"),
+        (.confirm, "Confirm password"), (.authorize, "Enter your password"),
+        (.delete, "Enter this vault’s password")] {
+        let controller = IOSWalletPINViewController(purpose: purpose,
+          credentialMethod: .password) { _ in }
+        controller.loadViewIfNeeded()
+        XCTAssertEqual(controller.testPromptLabel.text, title)
+        XCTAssertEqual(controller.testCredentialMethod, .password)
+        XCTAssertTrue(self.descendants(controller.view).first {
+          $0.accessibilityIdentifier == "native.wallet.unlock.switch_method" }?.isHidden ?? false)
+        controller.finishPresentation()
+      }
+    }
+  }
+
   func testPINHeaderStaysCenteredWithAndWithoutABackControl() throws {
     for style in [UIUserInterfaceStyle.light, .dark] {
       for purpose in [IOSWalletPINPurpose.unlock, .current, .set, .confirm, .delete, .authorize] {

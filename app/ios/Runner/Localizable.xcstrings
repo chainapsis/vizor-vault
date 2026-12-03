@@ -1,6 +1,83 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "native_password_enter_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter your password"
+          }
+        }
+      }
+    },
+    "native_password_current_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter your current password"
+          }
+        }
+      }
+    },
+    "native_password_set_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set a password"
+          }
+        }
+      }
+    },
+    "native_password_confirm_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm password"
+          }
+        }
+      }
+    },
+    "native_password_delete_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter this vault’s password"
+          }
+        }
+      }
+    },
+    "native_unlock_use_password": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a password"
+          }
+        }
+      }
+    },
+    "native_unlock_use_pin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a 6-digit PIN"
+          }
+        }
+      }
+    },
     "native_password_requirements": {
       "extractionState": "manual",
       "localizations": {
