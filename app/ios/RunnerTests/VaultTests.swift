@@ -4458,7 +4458,8 @@ final class VaultTests: XCTestCase {
           let dockView = controller.testSubmitButton.superview!
           let dock = dockView.convert(dockView.bounds, to: controller.view)
           let cardInView = card.convert(card.bounds, to: controller.view)
-          return field.isFirstResponder && controller.view.keyboardLayoutGuide.layoutFrame.height > 150 &&
+          let keyboard = controller.view.keyboardLayoutGuide.layoutFrame.intersection(controller.view.bounds)
+          return field.isFirstResponder && keyboard.height > controller.view.safeAreaInsets.bottom + 100 &&
             rect.minY >= viewport.minY + 23.5 && rect.maxY <= viewport.maxY - 31.5 &&
             cardInView.maxY <= dock.minY - 11.5
         }
@@ -4500,7 +4501,8 @@ final class VaultTests: XCTestCase {
     let hidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
       self.onMainValue {
         controller.view.layoutIfNeeded()
-        return controller.view.keyboardLayoutGuide.layoutFrame.height <= controller.view.safeAreaInsets.bottom + 1
+        let keyboard = controller.view.keyboardLayoutGuide.layoutFrame.intersection(controller.view.bounds)
+        return keyboard.height <= controller.view.safeAreaInsets.bottom + 1
       }
     }, object: nil)
     wait(for: [hidden], timeout: 8)
