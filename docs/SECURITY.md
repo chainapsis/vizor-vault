@@ -371,6 +371,15 @@ destinations with exact receiver/script binding. Refuse external Sapling
 recipients, new Sapling funding and net Orchard inflow for every canonical
 payment child. Receive-address generation remains Orchard-only.
 
+The [pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy) permits
+only its individually verified, unrecoverable zero Orchard counterparts to
+remain opaque with positive Sapling input. Recoverable memos never use that
+exception. An opaque count does not establish empty or random ciphertext;
+deliberately unrecoverable ciphertext may carry arbitrary bounded bytes.
+Native review JSON is checked against verified facts when generated.
+Approval binds the immutable native request owner and its original bytes;
+it does not accept a caller-edited review JSON as signing authority.
+
 Account QR disclosure follows explicit reveal-button acknowledgement and warns
 that the intended Vizor receives non-revocable viewing capability. Before QR
 admission or publication, fresh native authorization verifies the exact vault's

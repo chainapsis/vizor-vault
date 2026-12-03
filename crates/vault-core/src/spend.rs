@@ -590,6 +590,12 @@ struct PoolAnalysis {
     verified_output_dependencies: Vec<VerifiedShieldedOutputFact>,
 }
 
+#[derive(Clone, Copy)]
+struct PoolReviewContext {
+    sighash: [u8; 32],
+    has_sapling_input: bool,
+}
+
 struct TransparentOutputAnalysis {
     review: Vec<SpendOutput>,
     facts: Vec<ReviewedTransparentOutput>,
@@ -709,6 +715,10 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     if sapling.input_zat != 0 {
         sapling_spend::require_payment_destinations(&sapling.pczt, account)?;
     }
+    let pool_context = PoolReviewContext {
+        sighash,
+        has_sapling_input: sapling.input_zat != 0,
+    };
 
     let orchard = analyze_pool(
         policy,
@@ -717,7 +727,7 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         &account.orchard_fvk,
         &orchard_memos,
         &[],
-        sighash,
+        pool_context,
     )?;
     let ironwood = analyze_pool(
         policy,
@@ -726,11 +736,10 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         &account.orchard_fvk,
         &ironwood_memos,
         &one_time_inputs,
-        sighash,
+        pool_context,
     )?;
-    if sapling.input_zat != 0
-        && (orchard.opaque_zero_output_count != 0 || ironwood.opaque_zero_output_count != 0)
-    {
+    // Orchard opacity is admitted only at its individually checked Action.
+    if sapling.input_zat != 0 && ironwood.opaque_zero_output_count != 0 {
         return Err(SpendError::InvalidCommitment(
             "incomplete Sapling padding review".to_owned(),
         ));
@@ -1147,6 +1156,53 @@ fn capture_memos(bundle: &pczt::orchard::Bundle) -> Vec<Option<[u8; 512]>> {
         .collect()
 }
 
+/// Reads the already commitment-checked note without changing the PCZT. Mirrors
+/// the pinned PCZT memo-recovery construction, using its public read-only API.
+/// Structural failures are errors, never evidence of unrecoverable ciphertext.
+fn recover_zero_output_memo(
+    action: &orchard::pczt::Action,
+) -> Result<Option<Zeroizing<[u8; 512]>>, &'static str> {
+    use orchard::{
+        NoteVersion,
+        note::Rho,
+        note_encryption::{IronwoodDomain, OrchardDomain},
+    };
+    use zcash_note_encryption::{Domain, try_output_recovery_with_pkd_esk};
+
+    let output = action.output();
+    let rho = Rho::from_bytes(&action.spend().nullifier().to_bytes())
+        .into_option()
+        .ok_or("invalid counterpart nullifier")?;
+    let note = Note::from_parts(
+        output.recipient().ok_or("missing counterpart recipient")?,
+        output.value().ok_or("missing counterpart value")?,
+        rho,
+        output.rseed().ok_or("missing counterpart randomness")?,
+        *output.note_version(),
+    )
+    .into_option()
+    .ok_or("invalid counterpart note")?;
+    // Both pinned domains derive these from the same explicit note. The
+    // version-specific domain below still checks the recovered note plaintext.
+    let pk_d = OrchardDomain::get_pk_d(&note);
+    let esk = OrchardDomain::derive_esk(&note).ok_or("missing counterpart ephemeral secret")?;
+    let recovered = match output.note_version() {
+        NoteVersion::V2 => try_output_recovery_with_pkd_esk(
+            &OrchardDomain::for_pczt_action(action),
+            pk_d,
+            esk,
+            action,
+        ),
+        NoteVersion::V3 => try_output_recovery_with_pkd_esk(
+            &IronwoodDomain::for_pczt_action(action),
+            pk_d,
+            esk,
+            action,
+        ),
+    };
+    Ok(recovered.map(|(_, _, memo)| Zeroizing::new(memo)))
+}
+
 /// ZIP 2006 applies to Orchard independently of the transaction's funding pool.
 /// Call only with complete commitment-checked pool totals, before approval.
 fn require_no_orchard_inflow(input_zat: u64, output_zat: u64) -> Result<(), SpendError> {
@@ -1164,8 +1220,12 @@ fn analyze_pool(
     fvk: &orchard::keys::FullViewingKey,
     memos: &[Option<[u8; 512]>],
     one_time_inputs: &[Option<crate::one_time_spend::InputHint>],
-    sighash: [u8; 32],
+    context: PoolReviewContext,
 ) -> Result<PoolAnalysis, SpendError> {
+    let PoolReviewContext {
+        sighash,
+        has_sapling_input,
+    } = context;
     let raw_bundle = match pool {
         ReviewPool::Orchard => pczt.orchard(),
         ReviewPool::Ironwood => pczt.ironwood(),
@@ -1367,6 +1427,36 @@ fn analyze_pool(
                     has_base_internal_marker = true;
                 }
                 if output_value == 0 {
+                    let supplied_memo = memos.get(index).and_then(|memo| *memo);
+                    let mut recovered_memo = None;
+                    let mut verified_opaque_counterpart = false;
+                    if has_sapling_input && pool == ReviewPool::Orchard && supplied_memo.is_none() {
+                        // All note, input, cv_net, cmx and same-expanded-receiver
+                        // checks above precede this bounded read-only attempt.
+                        recovered_memo = recover_zero_output_memo(action).map_err(custom)?;
+                        if let Some(memo) = recovered_memo.as_ref() {
+                            if !matches!(classify_memo(**memo), Ok(MemoKind::Empty)) {
+                                return Err(custom(format!(
+                                    "action {index}: nonempty recovered Sapling counterpart memo"
+                                )));
+                            }
+                        } else {
+                            // Classify this Action, never a different input or
+                            // an aggregate count. Ciphertext remains opaque.
+                            verified_opaque_counterpart = spend_value > 0
+                                && !is_preauthorized_dummy
+                                && hint.is_none()
+                                && action.spend().spend_auth_sig().is_none()
+                                && action.spend().recipient().is_some_and(|recipient| {
+                                    fvk.scope_for_address(&recipient) == Some(Scope::External)
+                                })
+                                && action.output().recipient().is_some_and(|recipient| {
+                                    fvk.scope_for_address(&recipient).is_some()
+                                })
+                                && action.output().user_address().is_none();
+                        }
+                    }
+                    let memo = supplied_memo.or_else(|| recovered_memo.as_ref().map(|memo| **memo));
                     let complete_review = (|| {
                         let recipient = action.output().recipient().as_ref()?;
                         let owned_scope = fvk.scope_for_address(recipient);
@@ -1386,7 +1476,7 @@ fn analyze_pool(
                                 (OutputRole::ExternalPayment, address.clone())
                             }
                         };
-                        let memo = memos.get(index).and_then(|memo| *memo)?;
+                        let memo = memo?;
                         let memo_kind = match classify_memo(memo).ok()? {
                             MemoKind::Empty => SpendMemoKind::Empty,
                             MemoKind::Text => SpendMemoKind::Text,
@@ -1399,12 +1489,20 @@ fn analyze_pool(
                     else {
                         // Known non-empty plaintext must never disappear into
                         // the padding count when display metadata is missing.
-                        if memos.get(index).and_then(|memo| *memo).is_some_and(|memo| {
+                        if memo.is_some_and(|memo| {
                             memo.iter().any(|byte| *byte != 0)
                                 && !matches!(classify_memo(memo), Ok(MemoKind::Empty))
                         }) {
                             return Err(custom(format!(
                                 "action {index}: incomplete zero-output review"
+                            )));
+                        }
+                        if has_sapling_input
+                            && pool == ReviewPool::Orchard
+                            && !verified_opaque_counterpart
+                        {
+                            return Err(custom(format!(
+                                "action {index}: incomplete Sapling padding review"
                             )));
                         }
                         opaque_zero_output_count = opaque_zero_output_count
