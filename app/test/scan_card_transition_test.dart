@@ -11,6 +11,7 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
 
 import 'support/connection_state_fake.dart';
 import 'support/custody_fakes.dart';
@@ -90,12 +91,17 @@ void main() {
             );
             final signer = VaultController(CustodyObservationNative());
             final service = RecordingUnifiedScanService(timed: false);
+            final account = RecordingAccountService();
+            if (action == VaultSemanticIds.homeShowMyAddress) {
+              account.onReceiveAddressReveal = () async =>
+                  throw const NativeFailure('vault_busy');
+            }
             var mounts = 0;
             await tester.pumpWidget(
               VaultApp(
                 controller: signer,
                 connectionStateService: ConnectionFake(),
-                accountService: RecordingAccountService(),
+                accountService: account,
                 passphraseService: PassphraseFake(),
                 vaultService: MemoryVaultService(
                   state: VaultState.locked,

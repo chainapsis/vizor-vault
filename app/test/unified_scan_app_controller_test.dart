@@ -505,6 +505,10 @@ void main() {
   for (final purpose in UnifiedScanPurpose.values) {
     testWidgets('Home tile dispatches ${purpose.name} purpose', (tester) async {
       final rig = _Rig(selectionKind: 'address');
+      if (purpose == UnifiedScanPurpose.address) {
+        rig.account.onReceiveAddressReveal = () async =>
+            throw const NativeFailure('vault_busy');
+      }
       rigs.add(rig);
       await rig.ready();
       await tester.pumpWidget(

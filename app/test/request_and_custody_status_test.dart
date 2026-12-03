@@ -23,6 +23,7 @@ import 'package:vizor_vault/features/signing/state/shared_request_controller.dar
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
 import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/custody_fakes.dart';
@@ -419,7 +420,9 @@ void main() {
   });
 
   for (final id in ['recovery-expired', 'vault-problem-network-mismatch']) {
-    testWidgets('support actions remain available for $id', (tester) async {
+    testWidgets('support actions match the explained cause for $id', (
+      tester,
+    ) async {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       late final _Rig rig;
       if (id == 'vault-problem-network-mismatch') {
@@ -463,8 +466,16 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.byType(VaultStatusPanel), findsOneWidget);
-      expect(find.text('Details for support'), findsOneWidget);
+      expect(
+        find.byType(
+          id == 'recovery-expired' ? VaultStatusPanel : ResultScaffold,
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Details for support'),
+        id == 'recovery-expired' ? findsOneWidget : findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
   }

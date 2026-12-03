@@ -130,9 +130,9 @@ abstract final class ModelCopy {
     VaultProblem problem,
   ) => switch (problem.kind) {
     VaultProblemKind.networkMismatch => 'Signing network mismatch',
-    VaultProblemKind.unavailable
-        when problem.isPasscodeCaptureRefusal ||
-            problem.isPasscodeInactiveRefusal =>
+    VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
+      ScreenCopy.screenRecordingOrMirroringIsOn,
+    VaultProblemKind.unavailable when problem.isPasscodeInactiveRefusal =>
       ScreenCopy.enterWalletPasscode,
     VaultProblemKind.unavailable => 'Storage could not be checked',
     VaultProblemKind.missing => 'Protected storage is missing',

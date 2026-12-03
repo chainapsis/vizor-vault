@@ -764,6 +764,21 @@ internal fun nativeVizorWindowStyle(view: View, activity: Activity) {
     })
 }
 
+/** A 40 dp raised Back circle inside the existing 48 dp navigation target. */
+internal fun nativeCredentialBack(view: android.widget.ImageButton) {
+    val context = view.context
+    val density = context.resources.displayMetrics.density
+    val style = NativeVizorStyle(context)
+    view.background = android.graphics.drawable.InsetDrawable(
+        nativeRecoveryControl(style.base, style.heading, 20f * density, (2 * density).toInt()),
+        (4 * density).toInt(),
+    )
+    val inset = (13 * density).toInt()
+    view.setPadding(inset, inset, inset, inset)
+    view.elevation = if (AppAppearance.isDark(context)) 0f else 2f * density
+    view.stateListAnimator = null
+}
+
 internal fun nativeVizorPrimaryBackground(context: Context): android.graphics.drawable.StateListDrawable {
     val style = NativeVizorStyle(context)
     val density = context.resources.displayMetrics.density

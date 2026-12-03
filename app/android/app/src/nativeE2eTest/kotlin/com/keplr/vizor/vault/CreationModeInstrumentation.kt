@@ -161,8 +161,8 @@ class CreationModeInstrumentation : Instrumentation() {
         enterPIN(owned, setup = true)
 
         stage = "unfunded generated word grid"
-        awaitNativeText(owned, R.id.vault_native_recovery_title, "Your Secret Passphrase")
-        assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Your Secret Passphrase")
+        awaitNativeText(owned, R.id.vault_native_recovery_title, "Your secret passphrase")
+        assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Your secret passphrase")
         mainValue {
             check(descendants(owned.window.decorView).none { it is NativeSecretWordCell })
         }
@@ -576,16 +576,6 @@ class CreationModeInstrumentation : Instrumentation() {
             waitForIdleSync()
         }
         await { descendants(owned.window.decorView).none { it is WalletPasscodeOverlay && it.isShown } }
-        var hasBiometricChoice = false
-        if (setup) mainNow {
-            hasBiometricChoice = descendants(window)
-                .filterIsInstance<WalletBiometricSetupOverlay>().any { it.isShown }
-        }
-        if (hasBiometricChoice) mainNow {
-            val choice = descendants(window).filterIsInstance<WalletBiometricSetupOverlay>().single { it.isShown }
-            check(descendants(choice).filterIsInstance<Button>()
-                .single { it.text.toString() == "Not now" }.performClick())
-        }
     }
 
     private fun awaitNativeText(owned: E2EMainActivity, id: Int, expectedText: String) {

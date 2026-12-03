@@ -254,7 +254,7 @@ void main() {
               expect(scaffold.bottomNavigationBar, isNull);
               expect(find.text('Protect a fresh wallet'), findsNothing);
             } else {
-              await tester.scrollUntilVisible(terminal, 250);
+              await tester.ensureVisible(terminal);
             }
             await tester.pumpAndSettle();
             expect(terminal.hitTestable(), findsOneWidget);
