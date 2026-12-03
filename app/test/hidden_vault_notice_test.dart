@@ -164,10 +164,6 @@ void main() {
     );
 
     await tapHiddenVault(tester);
-    final close = find.text('Close now').hitTestable();
-    expect(close, findsOneWidget);
-    await tester.tap(close);
-    await tester.pumpAndSettle();
     expect(rig.passphrase.closures, hasLength(1));
     expect(rig.app.hasPassphraseWallet, isFalse);
     expect(

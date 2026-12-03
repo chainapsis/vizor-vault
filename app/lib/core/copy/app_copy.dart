@@ -66,7 +66,7 @@ abstract final class AppCopy {
     AppMessage.accountRevealActive =>
       'The account could not be revealed. Try again while this app is active.',
     AppMessage.removalCancelled =>
-      'Removal cancelled. Your wallet has not been removed by this attempt.',
+      'Removal cancelled. This vault is still on this phone.',
     AppMessage.removalUnconfirmed => 'Vault removal could not be confirmed. Check this vault before trying again.',
     AppMessage.removalCleanupUncertain => 'This removal step could not be closed safely. Keep your secret passphrase and close and reopen the app before continuing.',
     AppMessage.walletRemoved =>

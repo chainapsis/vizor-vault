@@ -99,6 +99,36 @@ void main() {
     expect(captureCalls, reads + 1);
   }
 
+  testWidgets('log error closes to Settings and retries the same scoped read', (
+    tester,
+  ) async {
+    final log = FailingLog();
+    await mount(tester, log);
+    log.failRead = true;
+    await tapLog(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Security log couldn’t be loaded'), findsOneWidget);
+    expect(find.text('Vizor Vault keeps the last 20 events.'), findsNothing);
+    expect(
+      find.text('Local events only. No amounts or addresses stored.'),
+      findsOneWidget,
+    );
+    await tester.tap(vaultControl(VaultSemanticIds.actionPageClose));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.text('Security log couldn’t be loaded'), findsNothing);
+
+    await tapLog(tester);
+    await tester.pumpAndSettle();
+    log.failRead = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Security log couldn’t be loaded'), findsNothing);
+    expect(find.text('No events yet.'), findsOneWidget);
+    expect(find.text('Vizor Vault keeps the last 20 events.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Settings explains a failed Security log summary read', (
     tester,
   ) async {

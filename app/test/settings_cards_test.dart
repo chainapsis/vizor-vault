@@ -1081,12 +1081,16 @@ void main() {
             }
             if (state == 'passphrase') {
               final passphrase = vaultControl(VaultSemanticIds.passphraseEntry);
-              await tester.ensureVisible(passphrase);
-              await tester.tap(passphrase);
+              await Scrollable.ensureVisible(
+                tester.element(passphrase),
+                alignment: .5,
+              );
               await tester.pumpAndSettle();
-              expect(find.text('Close now'), findsOneWidget);
-              await tester.tap(vaultControl(VaultSemanticIds.actionBack));
-              await tester.pumpAndSettle();
+              expect(
+                find.text('Close hidden vault').hitTestable(),
+                findsOneWidget,
+              );
+              expect(find.text('Close now'), findsNothing);
             }
           }
           await _show(

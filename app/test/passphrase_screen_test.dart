@@ -53,7 +53,7 @@ void main() {
       final entry = vaultControl(VaultSemanticIds.passphraseEntry);
       await tester.ensureVisible(entry);
       expect(
-        find.descendant(of: entry, matching: find.text('Open')),
+        find.descendant(of: entry, matching: find.text('Close hidden vault')),
         findsOneWidget,
       );
       expect(find.text('Hidden vault'), findsOneWidget);
@@ -172,7 +172,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          const label = 'Open hidden vault';
+          final label = derived ? 'Close hidden vault' : 'Open hidden vault';
           final control = vaultControl(VaultSemanticIds.passphraseEntry);
           await Scrollable.ensureVisible(
             tester.element(control),
@@ -197,11 +197,10 @@ void main() {
           await tester.pumpAndSettle();
           if (derived) {
             expect(find.byType(EditableText), findsNothing);
-            expect(native.closures, isEmpty);
-            final close = find.text('Close now');
-            expect(close.hitTestable(), findsOneWidget);
-            await tester.tap(close);
-            await tester.pumpAndSettle();
+            expect(find.byType(BottomSheet), findsNothing);
+            expect(find.text('Close now'), findsNothing);
+            expect(find.byType(SettingsScreen), findsOneWidget);
+            expect(app.hasPassphraseWallet, isFalse);
           }
           expect(derived ? native.closures.length : native.launches.length, 1);
           expect(tester.takeException(), isNull);

@@ -67,11 +67,19 @@ void main() {
     return app;
   }
 
-  Future<void> mount(WidgetTester tester, Widget page) async {
+  Future<void> mount(
+    WidgetTester tester,
+    Widget page, {
+    bool pending = false,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(theme: buildAppTheme(Brightness.light), home: page),
     );
-    await tester.pumpAndSettle();
+    if (pending) {
+      await tester.pump(const Duration(milliseconds: 400));
+    } else {
+      await tester.pumpAndSettle();
+    }
   }
 
   testWidgets(
@@ -163,6 +171,7 @@ void main() {
         epoch: app.walletPresentationEpoch,
         client: log,
       ),
+      pending: true,
     );
     app.onLifecycle(AppLifecycleState.paused);
     await tester.pump();

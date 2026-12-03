@@ -4924,11 +4924,8 @@ final class AppFlowUITests: XCTestCase {
     waitForPassphraseHome(baseWalletName: baseWalletName)
 
     openSettings()
+    wait("Close hidden vault")
     tap(identifier: "vault.passphrase.entry")
-    wait("Close now")
-    let close = element("Close now")
-    XCTAssertTrue(close.isHittable && close.isEnabled)
-    close.tap()
     wait("Hidden vault closed.")
     wait("Open hidden vault")
     capturePassphraseEvidence("closed")
@@ -5148,7 +5145,7 @@ final class AppFlowUITests: XCTestCase {
     let removalScreenshot = XCTAttachment(screenshot: app.screenshot())
     removalScreenshot.name = "app-retirement-confirm.png"; removalScreenshot.lifetime = .keepAlways; add(removalScreenshot)
     tap(identifier: "vault.native.retirement.keep")
-    wait("Removal cancelled. Your wallet has not been removed by this attempt.")
+    wait("Removal cancelled. This vault is still on this phone.")
     tap(identifier: "vault.native.retirement.keep"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
     openRemoval()
     tap(identifier: "vault.native.retirement.acknowledge")
@@ -5156,7 +5153,7 @@ final class AppFlowUITests: XCTestCase {
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate()
-    wait("Removal cancelled. Your wallet has not been removed by this attempt.")
+    wait("Removal cancelled. This vault is still on this phone.")
     tap(identifier: "vault.native.retirement.keep"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
     tap(identifier: "vault.phrase.entry"); slideToApprove(identifier: "vault.phrase.approve")
     authenticate("Return corrupt fixture")
@@ -5503,7 +5500,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("full-create-action-start")
     tap(identifier: "vault.setup.create")
     if isGroup1AfterCapture {
-      wait("Can’t add a wallet")
+      wait("Can’t add a vault")
       flowMotionCaptureCheckpoint("full-create-refused")
       let done = app.buttons["Done"]
       XCTAssertTrue(done.waitForExistence(timeout: 10) && done.isHittable)
@@ -5513,7 +5510,7 @@ final class AppFlowUITests: XCTestCase {
       waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
       flowMotionEvent("full-restore-action-start")
       tap(identifier: "vault.setup.restore")
-      wait("Can’t add a wallet")
+      wait("Can’t add a vault")
       flowMotionCaptureCheckpoint("full-restore-refused")
       awaitFlowMotionRecorderStop(flow: flow)
       return

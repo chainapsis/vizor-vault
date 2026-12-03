@@ -4,10 +4,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/app_controller.dart';
 import '../../../core/copy/shell_copy.dart';
+import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
+import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../native/security_log_client.dart';
@@ -63,6 +66,27 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
     listenable: widget.controller,
     builder: (context, _) {
       if (!_current) return const SizedBox.shrink();
+      if (_failed) {
+        void close() => Navigator.of(context).pop();
+        return Semantics(
+          identifier: VaultSemanticIds.screenSecurityLog,
+          container: true,
+          child: ResultScaffold(
+            hero: const ResultBadge(tone: ResultTone.warn),
+            title: ScreenCopy.securityLogCouldNotBeLoaded,
+            detail: 'Local events only. No amounts or addresses stored.',
+            onClose: close,
+            actions: [
+              VaultButton(label: ScreenCopy.tryAgain, onPressed: _read),
+              ResultAction(
+                label: ScreenCopy.close,
+                onPressed: close,
+                identifier: VaultSemanticIds.actionPageClose,
+              ),
+            ],
+          ),
+        );
+      }
       return Semantics(
         identifier: VaultSemanticIds.screenSecurityLog,
         container: true,
@@ -71,13 +95,17 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
           content: [
             const Note('Local events only. No amounts or addresses stored.'),
             const SizedBox(height: 28),
-            if (_failed)
-              VaultButton(
-                label: ShellCopy.couldnTLoadTapToRetry,
-                onPressed: _read,
+            if (_events == null)
+              Row(
+                children: [
+                  const SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(ShellCopy.loading, style: context.type.body),
+                ],
               )
-            else if (_events == null)
-              Text(ShellCopy.loading, style: context.type.body)
             else if (_events!.isEmpty)
               Center(
                 child: Text(

@@ -11,7 +11,7 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/wallet/screens/retirement_screen.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
-import 'package:vizor_vault/app/storage/vault_problem_details.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -258,7 +258,7 @@ void main() {
           ),
         ),
       );
-      expect(find.byType(VaultProblemDetails), findsOneWidget);
+      expect(find.byType(ResultSupportAction), findsOneWidget);
       expect(
         find.bySemanticsIdentifier(VaultSemanticIds.actionClose),
         findsOneWidget,
