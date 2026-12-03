@@ -1670,6 +1670,7 @@ final class AppFlowUITests: XCTestCase {
       reveal("2 notes · Sapling")
       reveal("Ironwood")
       tap(identifier: "vault.action.back")
+      waitForScreen(identifier: "vault.screen.review", expectedText: "Move to Ironwood")
       reveal("Tx fee")
       reveal("0.0002 TAZ")
       slideToApprove(identifier: "vault.review.approve", expectedLabel: "move 0.0198 TAZ")
@@ -1686,6 +1687,7 @@ final class AppFlowUITests: XCTestCase {
       reveal("2 notes · Sapling")
       reveal("Ironwood")
       tap(identifier: "vault.action.back")
+      waitForScreen(identifier: "vault.screen.review", expectedText: "Review payment")
       reveal("Total leaving")
       reveal("0.02 TAZ")
       slideToApprove(identifier: "vault.review.approve", expectedLabel: "send 0.0198 TAZ")
@@ -1933,45 +1935,45 @@ final class AppFlowUITests: XCTestCase {
       return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.contains(frame)
     }
     for field in detailFields {
-      reveal(field.label)
-      let labelQuery = NSPredicate(format: "label == %@", field.label)
-      let labels = app.staticTexts.matching(labelQuery).allElementsBoundByIndex.filter(visibleDetailText)
-      guard labels.count == 1, let label = labels.first else {
-        XCTFail("Delegation details must expose one visible exact label: \(field.label)")
+      // Current DetailRow merges the exact field and value into one AX row.
+      let expectedRow = "\(field.label)\n\(field.value)"
+      let rowQuery = app.staticTexts.matching(NSPredicate(format: "label == %@", expectedRow))
+      func visibleRows() -> [XCUIElement] {
+        rowQuery.allElementsBoundByIndex.filter(visibleDetailText)
+      }
+      for _ in 0..<16 {
+        if !visibleRows().isEmpty { break }
+        app.swipeUp(velocity: .slow)
+      }
+      for _ in 0..<16 {
+        if !visibleRows().isEmpty { break }
+        app.swipeDown(velocity: .slow)
+      }
+      let rows = visibleRows()
+      guard rows.count == 1, let row = rows.first else {
+        let geometry = XCTAttachment(string:
+          "expectedRow=\(expectedRow)\n" + rowQuery.allElementsBoundByIndex.map {
+            "row=\($0.label) frame=\($0.frame) visible=\(visibleDetailText($0))"
+          }.joined(separator: "\n"))
+        geometry.name = "voting-details-row-\(field.label)-geometry.txt"
+        geometry.lifetime = .keepAlways
+        add(geometry)
+        XCTFail("Delegation details must expose one visible exact field/value row: \(expectedRow)")
         return
       }
-      let labelFrame = label.frame
+      let rowFrame = row.frame
       // Flutter exposes the page content as flat AX peers. Prove the
-      // Details page is active with its button, not the static label's path.
+      // Details page is active with its button, not the static row's path.
       let pageAction = "Back to review"
       let windows = app.windows.allElementsBoundByIndex.filter { window in
-        window.exists && window.frame.contains(labelFrame) &&
+        window.exists && window.frame.contains(rowFrame) &&
           window.buttons.matching(NSPredicate(format: "label == %@", pageAction))
             .allElementsBoundByIndex.contains {
               $0.exists && $0.isEnabled && $0.isHittable && window.frame.contains($0.frame)
             }
       }
-      guard windows.count == 1, let window = windows.first else {
+      guard windows.count == 1 else {
         XCTFail("Delegation details must have one active app-owned window: \(field.label)")
-        return
-      }
-      let candidates = app.staticTexts
-        .matching(NSPredicate(format: "label == %@", field.value)).allElementsBoundByIndex
-      let values = candidates.filter { candidate in
-        guard visibleDetailText(candidate) else { return false }
-        let frame = candidate.frame
-        return window.frame.contains(frame) && frame.minX >= labelFrame.maxX &&
-          max(frame.minY, labelFrame.minY) < min(frame.maxY, labelFrame.maxY)
-      }
-      guard values.count == 1 else {
-        let geometry = XCTAttachment(string:
-          "field=\(field.label) expected=\(field.value) label=\(labelFrame) window=\(window.frame)\n" +
-          candidates.map { "value=\($0.label) frame=\($0.frame) visible=\(visibleDetailText($0))" }
-            .joined(separator: "\n"))
-        geometry.name = "voting-details-row-\(field.label)-geometry.txt"
-        geometry.lifetime = .keepAlways
-        add(geometry)
-        XCTFail("Delegation details must show the exact value on the same row to the right of \(field.label)")
         return
       }
     }
@@ -1981,6 +1983,7 @@ final class AppFlowUITests: XCTestCase {
     let backToSummary = element("Back to review")
     XCTAssertTrue(backToSummary.isHittable)
     backToSummary.tap()
+    waitForScreen(identifier: "vault.screen.review", expectedText: "Sign vote")
     slideToApprove(identifier: "vault.review.approve", expectedLabel: "Slide to delegate")
     enterSelectedWalletPIN(expectedPrompt: 1)
     captureCanonicalSigningRoundResponse(profile: profile, suffix: "signed-response")
