@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
@@ -5,6 +8,8 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/tokens.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
+import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
     as foundation;
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
@@ -35,6 +40,183 @@ class _RecheckService extends ConnectionFake {
 
 void main() {
   setUpAll(loadCaptureFonts);
+  setUp(() {
+    ConnectionSignalPanel.debugDisableMotion = true;
+    addTearDown(() => ConnectionSignalPanel.debugDisableMotion = false);
+  });
+
+  for (final viewport in remainingScreenViewports.where(
+    (viewport) => viewport.size.width != 375,
+  )) {
+    testWidgets(
+      'active hero pins controls and suppresses old results during Check ${viewport.name}',
+      (tester) async {
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final service = _RecheckService()
+          ..result = const ConnectionObservation(
+            support: ConnectionSupport.observed,
+            airplaneMode: ConnectionSetting.off,
+            wifi: ConnectionSetting.on,
+            bluetooth: ConnectionSetting.on,
+            locationServices: ConnectionSetting.on,
+            usbDebugging: UsbDebuggingSetting.unknown,
+          )
+          ..onOpen = () async => throw StateError('synthetic settings failure');
+        final connections = ConnectionStateController(service)
+          ..onLifecycle(AppLifecycleState.resumed);
+        final native = CustodyObservationNative();
+        final rig = RetirementRig(native: native, connections: connections);
+        addTearDown(() async {
+          await rig.dispose();
+          connections.dispose();
+        });
+        await rig.app.refreshInventory();
+        await connections.refresh();
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundary,
+            child: MaterialApp(
+              theme: buildAppTheme(viewport.brightness),
+              home: ProductShell(
+                controller: rig.app,
+                connectionState: connections,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (find.byType(BottomSheet).evaluate().isEmpty) {
+          await tester.tap(
+            vaultControl(VaultSemanticIds.homeConnectionWarning),
+          );
+          await tester.pumpAndSettle();
+        }
+        final sheet = find.byType(VaultSheetContents);
+        expect(tester.widget<VaultSheetContents>(sheet).showTitle, isFalse);
+        expect(find.text('Set this phone offline'), findsNothing);
+        expect(
+          find.text('This phone is connected to a network'),
+          findsOneWidget,
+        );
+        final orb = find.byType(ConnectionSignalPanel);
+        expect(tester.getSize(orb).height, 144);
+        final orbBounds = tester.getRect(orb);
+        final check = find.text('Check again');
+        final ignore = find.text('Ignore until Vizor Vault locks');
+        final checkBounds = tester.getRect(check);
+        final ignoreBounds = tester.getRect(ignore);
+        final scroll = tester.state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(BottomSheet),
+                matching: find.byType(Scrollable),
+              )
+              .last,
+        );
+        scroll.position.jumpTo(scroll.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(tester.getRect(orb), orbBounds);
+        expect(tester.getRect(check), checkBounds);
+        expect(tester.getRect(ignore), ignoreBounds);
+        final probes = native.probeCalls;
+        await tester.tap(check);
+        await tester.pumpAndSettle();
+        expect(find.text('This phone is still not offline.'), findsOneWidget);
+        final pending = Completer<ConnectionObservation>();
+        addTearDown(() {
+          if (!pending.isCompleted) pending.complete(service.result);
+        });
+        service.onRead = () => pending.future;
+        await tester.tap(check);
+        await tester.pump();
+        expect(find.text('Checking…'), findsOneWidget);
+        expect(find.text('This phone is still not offline.'), findsNothing);
+        expect(find.text('Open connection settings'), findsNothing);
+        expect(find.text('Open location settings'), findsNothing);
+        expect(ignore.hitTestable(), findsOneWidget);
+        expect(tester.getSize(orb).height, 144);
+        pending.complete(service.result);
+        await tester.pumpAndSettle();
+        service.onRead = null;
+        expect(find.text('This phone is still not offline.'), findsOneWidget);
+        scroll.position.jumpTo(0);
+        await tester.pumpAndSettle();
+        await connections.openSettings();
+        await tester.pumpAndSettle();
+        expect(orb, findsNothing);
+        expect(find.text('This phone is still not offline.'), findsNothing);
+        final guidance = find.text(
+          controllerMessageText(connections.settingsFailure!),
+        );
+        expect(guidance, findsOneWidget);
+        expect(check.hitTestable(), findsOneWidget);
+        expect(ignore.hitTestable(), findsOneWidget);
+        final frame = tester.getRect(find.byType(VaultSheetContents));
+        final guidanceBounds = tester.getRect(guidance);
+        debugPrint(
+          jsonEncode({
+            'connectionFailureGeometry': viewport.name,
+            'frame': [frame.left, frame.top, frame.width, frame.height],
+            'heroHeight': 0,
+            'bodyViewport': scroll.position.viewportDimension,
+            'bodyRequired':
+                scroll.position.viewportDimension +
+                scroll.position.maxScrollExtent,
+            'scrollExtent': scroll.position.maxScrollExtent,
+            'guidance': [guidanceBounds.top, guidanceBounds.bottom],
+            'check': [tester.getRect(check).top, tester.getRect(check).bottom],
+            'ignore': [
+              tester.getRect(ignore).top,
+              tester.getRect(ignore).bottom,
+            ],
+          }),
+        );
+        if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY')
+            .isNotEmpty) {
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'home-connection-settings-failure-first-frame',
+            viewport: viewport,
+            primaryControls: const [
+              'Check again',
+              'Ignore until Vizor Vault locks',
+            ],
+            evidence: {
+              'bodyAvailable': scroll.position.viewportDimension,
+              'bodyRequired':
+                  scroll.position.viewportDimension +
+                  scroll.position.maxScrollExtent,
+              'scrollExtent': scroll.position.maxScrollExtent,
+              'firstFrameScrollOffset': scroll.position.pixels,
+            },
+          );
+        }
+        if (viewport.textScale == 1) {
+          expect(
+            guidanceBounds.top,
+            greaterThanOrEqualTo(frame.top + VaultSpace.lg),
+          );
+          expect(
+            guidanceBounds.bottom,
+            lessThanOrEqualTo(tester.getRect(check).top - 16),
+          );
+          expect(scroll.position.pixels, 0);
+          expect(scroll.position.maxScrollExtent, 0);
+        } else {
+          await tester.ensureVisible(guidance);
+          await tester.pumpAndSettle();
+          expect(guidance.hitTestable(), findsOneWidget);
+          expect(check.hitTestable(), findsOneWidget);
+          expect(ignore.hitTestable(), findsOneWidget);
+        }
+        expect(rig.app.ignoredOfflineRisk, isFalse);
+        expect(native.probeCalls, probes);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   for (final ios in [false, true]) {
     for (final partial in [false, true]) {
@@ -189,6 +371,22 @@ void main() {
               findsOneWidget,
             );
             expect(find.text('Check manually'), findsWidgets);
+            expect(
+              find.text('Confirm the settings this phone cannot read.'),
+              findsNothing,
+            );
+            final incomplete = tester.getRect(
+              find.text('Some connection settings could not be checked.'),
+            );
+            final facts = tester.getRect(
+              find
+                  .descendant(
+                    of: find.byType(BottomSheet),
+                    matching: find.byType(GroupCard),
+                  )
+                  .first,
+            );
+            expect(incomplete.bottom, lessThan(facts.top));
             expect(find.text('Open connection settings'), findsNothing);
             expect(find.text('Open location settings'), findsNothing);
             if (ios) {

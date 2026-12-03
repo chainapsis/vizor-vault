@@ -287,7 +287,9 @@ class VaultSheetContents extends StatefulWidget {
     this.closeIdentifier = VaultSemanticIds.actionClose,
     this.closeKey,
     this.constrainBody = false,
-  }) : assert(title != '');
+    this.showTitle = true,
+  }) : assert(title != ''),
+       assert(showTitle || constrainBody);
 
   final String title;
   final Widget child;
@@ -298,6 +300,9 @@ class VaultSheetContents extends StatefulWidget {
 
   /// Keep an existing caller-owned scroll view and footer below the header.
   final bool constrainBody;
+
+  /// Hero-led sheets retain their route name without a visible title row.
+  final bool showTitle;
 
   @override
   State<VaultSheetContents> createState() => _VaultSheetContentsState();
@@ -364,107 +369,114 @@ class _VaultSheetContentsState extends State<VaultSheetContents> {
             : body,
       ),
     );
-    return Theme(
-      data: theme.copyWith(
-        textTheme: theme.textTheme.copyWith(
-          bodyMedium: theme.textTheme.bodyMedium?.copyWith(
-            fontSize: 16,
-            height: 22 / 16,
+    return Semantics(
+      container: !widget.showTitle,
+      namesRoute: !widget.showTitle,
+      label: widget.showTitle ? null : widget.title,
+      child: Theme(
+        data: theme.copyWith(
+          textTheme: theme.textTheme.copyWith(
+            bodyMedium: theme.textTheme.bodyMedium?.copyWith(
+              fontSize: 16,
+              height: 22 / 16,
+            ),
           ),
         ),
-      ),
-      child: LayoutBuilder(
-        builder: (context, bounds) {
-          final titlePainter =
-              TextPainter(
-                text: TextSpan(
-                  text: widget.title,
-                  style: DefaultTextStyle.of(context).style
-                      .merge(VaultSheetTokens.title),
-                ),
-                textDirection: Directionality.of(context),
-                textScaler: MediaQuery.textScalerOf(context),
-              )..layout(
-                maxWidth: math.max(
-                  0,
-                  bounds.maxWidth -
-                      VaultSheetTokens.side * 2 -
-                      VaultSheetTokens.titleClearance,
-                ),
-              );
-          final headerHeight = VaultSheetTokens.top + titlePainter.height;
-          titlePainter.dispose();
-          // A keyboard can leave less room than the full-scaled title itself.
-          // Share the scroll in that viewport so every word remains reachable.
-          final scrollHeader =
-              !widget.constrainBody &&
-              bounds.maxHeight <
-                  headerHeight +
-                      VaultSheetTokens.titleGap +
-                      VaultSheetTokens.closeSize;
-          return Stack(
-            children: [
-              if (scrollHeader)
-                scrolling(includeHeader: true)
-              else
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    header,
-                    Flexible(
-                      child: widget.constrainBody
-                          ? Padding(
-                              padding: const EdgeInsets.only(
-                                top: VaultSheetTokens.titleGap,
-                              ),
-                              child: contents,
-                            )
-                          : scrolling(includeHeader: false),
-                    ),
-                  ],
-                ),
-              PositionedDirectional(
-                top: VaultSheetTokens.closeTop,
-                end: VaultSheetTokens.closeEnd,
-                child: VaultIdentifiedSemantics(
-                  identifier: widget.closeIdentifier,
-                  child: IconButton(
-                    key: widget.closeKey,
-                    tooltip: widget.closeLabel,
-                    onPressed: widget.onClose,
-                    style: IconButton.styleFrom(
-                      backgroundColor: Colors.transparent,
-                      shape: const StadiumBorder(),
-                      minimumSize: const Size.square(
-                        VaultSheetTokens.closeSize,
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final titlePainter =
+                TextPainter(
+                  text: TextSpan(
+                    text: widget.title,
+                    style: DefaultTextStyle.of(context).style
+                        .merge(VaultSheetTokens.title),
+                  ),
+                  textDirection: Directionality.of(context),
+                  textScaler: MediaQuery.textScalerOf(context),
+                )..layout(
+                  maxWidth: math.max(
+                    0,
+                    bounds.maxWidth -
+                        VaultSheetTokens.side * 2 -
+                        VaultSheetTokens.titleClearance,
+                  ),
+                );
+            final headerHeight = VaultSheetTokens.top + titlePainter.height;
+            titlePainter.dispose();
+            // A keyboard can leave less room than the full-scaled title itself.
+            // Share the scroll in that viewport so every word remains reachable.
+            final scrollHeader =
+                !widget.constrainBody &&
+                bounds.maxHeight <
+                    headerHeight +
+                        VaultSheetTokens.titleGap +
+                        VaultSheetTokens.closeSize;
+            return Stack(
+              children: [
+                if (!widget.showTitle)
+                  contents
+                else if (scrollHeader)
+                  scrolling(includeHeader: true)
+                else
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      header,
+                      Flexible(
+                        child: widget.constrainBody
+                            ? Padding(
+                                padding: const EdgeInsets.only(
+                                  top: VaultSheetTokens.titleGap,
+                                ),
+                                child: contents,
+                              )
+                            : scrolling(includeHeader: false),
                       ),
-                      maximumSize: const Size.square(
-                        VaultSheetTokens.closeSize,
+                    ],
+                  ),
+                PositionedDirectional(
+                  top: VaultSheetTokens.closeTop,
+                  end: VaultSheetTokens.closeEnd,
+                  child: VaultIdentifiedSemantics(
+                    identifier: widget.closeIdentifier,
+                    child: IconButton(
+                      key: widget.closeKey,
+                      tooltip: widget.closeLabel,
+                      onPressed: widget.onClose,
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        shape: const StadiumBorder(),
+                        minimumSize: const Size.square(
+                          VaultSheetTokens.closeSize,
+                        ),
+                        maximumSize: const Size.square(
+                          VaultSheetTokens.closeSize,
+                        ),
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      padding: EdgeInsets.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    icon: Container(
-                      key: const ValueKey('vault-sheet-close-circle'),
-                      width: VaultSheetTokens.closeVisualSize,
-                      height: VaultSheetTokens.closeVisualSize,
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface,
-                        shape: BoxShape.circle,
-                      ),
-                      alignment: Alignment.center,
-                      child: const VaultIcon(
-                        VaultGlyph.close,
-                        size: VaultSheetTokens.closeGlyph,
+                      icon: Container(
+                        key: const ValueKey('vault-sheet-close-circle'),
+                        width: VaultSheetTokens.closeVisualSize,
+                        height: VaultSheetTokens.closeVisualSize,
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: const VaultIcon(
+                          VaultGlyph.close,
+                          size: VaultSheetTokens.closeGlyph,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }

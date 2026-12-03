@@ -669,7 +669,7 @@ all four edges, the canvas fill and a 36 × 5 grip. The bottom gap is 16 points
 on iOS, including the home-indicator clearance; other hosts add their bottom
 navigation inset. Above the keyboard, the gap is its inset plus 16 points.
 The frame owns this clearance once; content does not add bottom safe padding.
-Every sheet has a semibold title at the start
+Sheets have a semibold title at the start
 and a 32-point circular Close at the directional end, inside a 48-point hit
 target. Headers use 32-point top and 16-point side padding, with 16 points
 between the title and body and 24 points below the body. The title wraps at full
@@ -677,6 +677,9 @@ system text scale and grows the fixed header while reserving space for Close.
 It stays visible while the body scrolls. When a short keyboard viewport cannot
 fit the title and body, they scroll together under the fixed Close. Existing
 keyboard, draft-state and dismiss semantics are retained.
+Hero-led informational sheets can hide the visual title while keeping the
+same accessible route name and Close target. Their hero stays above the
+scrolling facts and the existing actions stay fixed within the shared frame.
 
 ### Product language
 

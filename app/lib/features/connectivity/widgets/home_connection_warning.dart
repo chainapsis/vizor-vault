@@ -15,6 +15,7 @@ import '../../../core/design/motion/swap.dart';
 import '../native/connection_state_client.dart';
 import '../../../app/app_controller.dart';
 import 'connection_path_notice.dart';
+import 'connection_signal_panel.dart';
 import '../state/connection_state_controller.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/model_copy.dart';
@@ -26,7 +27,6 @@ import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_components.dart';
 
-import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/motion/vault_motion.dart' show VaultIosEdgeBack;
@@ -167,40 +167,66 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           widget.connections.settingsFailure != null ||
           homeConnectionWarningNeedsCurrentUi(observation);
       widget.onCurrentUiChanged(useCurrent);
-      if (useCurrent) return _currentFrame(context);
       final online = observation.homeBlockingCauses.isNotEmpty;
       final c = context.colors;
-      final notice = Swap(
-        child: _misses == 0 || !online
-            ? const SizedBox(key: ValueKey('none'), width: double.infinity)
-            : Padding(
-                key: ValueKey(_misses),
-                padding: const EdgeInsets.only(top: VaultSpace.sm),
-                child: Semantics(
-                  liveRegion: true,
-                  child: BalancedText(
-                    'This phone is still not offline.',
-                    textAlign: TextAlign.center,
-                    style: context.type.callout.copyWith(
-                      color: c.warnInk,
-                      fontWeight: FontWeight.w600,
+      final notice = useCurrent
+          ? const SizedBox(width: double.infinity)
+          : Swap(
+              child: _misses == 0 || !online
+                  ? const SizedBox(
+                      key: ValueKey('none'),
+                      width: double.infinity,
+                    )
+                  : Padding(
+                      key: ValueKey(_misses),
+                      padding: const EdgeInsets.only(top: VaultSpace.sm),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: BalancedText(
+                          'This phone is still not offline.',
+                          textAlign: TextAlign.center,
+                          style: context.type.callout.copyWith(
+                            color: c.warnInk,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ),
-      );
-      return VaultFloatingSheet(
+            );
+      return _frame(context, online: online, notice: notice);
+    },
+  );
+
+  Widget _frame(
+    BuildContext context, {
+    required bool online,
+    required Widget notice,
+  }) => PopScope(
+    child: VaultIosEdgeBack(
+      enabled: true,
+      onBack: _close,
+      child: VaultFloatingSheet(
         maxHeight: widget.maxHeight,
         child: VaultSheetContents(
-          title: widget.connections.observation.homeBlockingCauses.isNotEmpty
+          title: online
               ? ScreenCopy.setPhoneOffline
               : ScreenCopy.checkThisPhone,
+          showTitle: !online,
           onClose: _close,
           constrainBody: true,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (online && widget.connections.settingsFailure == null)
+                ConnectionSignalPanel(
+                  signal: ConnectionSignal.active,
+                  height: 144,
+                  surface: context.colors.canvas,
+                )
+              else if (online)
+                const SizedBox(height: VaultSpace.lg),
               Flexible(
+                key: const ValueKey('connection-remediation-body'),
                 child: EdgeFade.whenScrollable(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.only(bottom: VaultSpace.sm),
@@ -210,10 +236,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                       children: [
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: _currentContents(
-                            context,
-                            includeActions: false,
-                          ),
+                          child: _currentContents(context),
                         ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -238,7 +261,10 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       foundation.VaultButton(
-                        label: ScreenCopy.checkAgain,
+                        key: ValueKey(_checking),
+                        label: _checking
+                            ? ScreenCopy.homeCheckingConnection
+                            : ScreenCopy.checkAgain,
                         onPressed: _checking ? null : _check,
                       ),
                       if (online) ...[
@@ -263,28 +289,11 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
             ],
           ),
         ),
-      );
-    },
-  );
-
-  Widget _currentFrame(BuildContext context) => PopScope(
-    child: VaultIosEdgeBack(
-      enabled: true,
-      onBack: _close,
-      child: VaultFloatingSheet(
-        maxHeight: widget.maxHeight,
-        child: VaultSheetContents(
-          title: widget.connections.observation.homeBlockingCauses.isNotEmpty
-              ? ScreenCopy.setPhoneOffline
-              : ScreenCopy.checkThisPhone,
-          onClose: _close,
-          child: _currentContents(context),
-        ),
       ),
     ),
   );
 
-  Widget _currentContents(BuildContext context, {bool includeActions = true}) {
+  Widget _currentContents(BuildContext context) {
     final observation = widget.connections.observation;
     final android = observation.support == ConnectionSupport.observed;
     final active = observation.homeBlockingCauses;
@@ -397,14 +406,25 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        BalancedText(
-          active.isNotEmpty
-              ? ShellCopy.turnOnAirplaneModeBeforeSigning
-              : 'Confirm the settings this phone cannot read.',
-          style: context.type.callout.copyWith(
-            color: context.colors.inkSecondary,
+        if (active.isNotEmpty)
+          Column(
+            children: [
+              BalancedText(
+                'This phone is connected to a network',
+                textAlign: TextAlign.center,
+                style: context.type.title2.copyWith(color: context.colors.ink),
+              ),
+              const SizedBox(height: 6),
+              BalancedText(
+                ShellCopy.turnOnAirplaneModeBeforeSigning,
+                textAlign: TextAlign.center,
+                style: context.type.callout.copyWith(
+                  color: context.colors.inkSecondary,
+                ),
+              ),
+            ],
           ),
-        ),
+        if (incomplete != null) Note(incomplete),
         if (!android && ModelCopy.connectionPath(observation) != null)
           ConnectionPathNotice(observation),
         GroupCard(
@@ -447,9 +467,10 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 color: context.colors.inkSecondary,
               ),
             ),
-          if (active.contains(ConnectionWarningCause.wifiOn) ||
-              active.contains(ConnectionWarningCause.bluetoothOn) ||
-              active.contains(ConnectionWarningCause.locationServicesOn))
+          if (!_checking &&
+              (active.contains(ConnectionWarningCause.wifiOn) ||
+                  active.contains(ConnectionWarningCause.bluetoothOn) ||
+                  active.contains(ConnectionWarningCause.locationServicesOn)))
             GroupCard(
               dividerIndent: 16,
               children: [
@@ -476,30 +497,8 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
               observation.locationServices == ConnectionSetting.unknown)
             const Text(ScreenCopy.locationSettingsAdvice),
         ],
-        if (incomplete != null) Note(incomplete),
         if (widget.connections.settingsFailure case final failure?)
           Note(controllerMessageText(failure), tone: NoteTone.danger),
-        if (includeActions)
-          VaultButton(
-            label: _checking
-                ? ScreenCopy.homeCheckingConnection
-                : ScreenCopy.checkAgain,
-            onPressed: _checking ? null : _check,
-          ),
-
-        if (includeActions && active.isNotEmpty)
-          VaultIdentifiedSemantics(
-            identifier: VaultSemanticIds.homeIgnoreConnectionWarning,
-            child: TextButton(
-              onPressed: () {
-                if (widget.onIgnore() &&
-                    ModalRoute.of(context)?.isCurrent == true) {
-                  Navigator.of(context).pop();
-                }
-              },
-              child: const Text(ScreenCopy.ignoreAndProceed),
-            ),
-          ),
       ],
     );
   }
