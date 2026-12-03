@@ -3477,14 +3477,19 @@ class AppController extends ChangeNotifier {
     }
     if (_disposed || stage != AppStage.requestReview) return;
     final route = _state.stamp;
+    final operationId = requests.operationId;
     await requests.hideResponse(completedNormally: true);
-    if (_disposed ||
-        _state.stamp != route ||
-        stage != AppStage.requestReview ||
-        requests.hasCleanupFault ||
-        !requests.hasOwner) {
-      return;
+    bool isCurrent() =>
+        !_disposed &&
+        _state.stamp == route &&
+        stage == AppStage.requestReview &&
+        !requests.hasCleanupFault &&
+        requests.hasOwner &&
+        requests.operationId == operationId;
+    while (isCurrent() && !_active) {
+      await (_resume ??= Completer<void>()).future;
     }
+    if (!isCurrent()) return;
     await requests.start();
   }
 
