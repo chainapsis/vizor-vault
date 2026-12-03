@@ -22,14 +22,16 @@ class PaymentDetailsScreen extends StatelessWidget {
     required this.account,
     required this.moreDetails,
     required this.onBack,
-    this.saplingMoveZat,
+    this.moveZat,
+    this.kindLabel,
   });
 
   final SpendReview review;
   final String account;
   final Widget moreDetails;
   final VoidCallback onBack;
-  final int? saplingMoveZat;
+  final int? moveZat;
+  final String? kindLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -64,7 +66,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     );
     final c = context.colors;
     final t = context.type;
-    final move = saplingMoveZat;
+    final move = moveZat;
     final unit = review.network == SpendNetwork.testnet ? 'TAZ' : 'ZEC';
     String amount(int value) => move == null
         ? formatZat(value)
@@ -82,7 +84,9 @@ class PaymentDetailsScreen extends StatelessWidget {
               output.pool == SpendPool.transparent && output.amountZat > 0,
         )
         .length;
-    final kind = saplingChip != null
+    final kind = kindLabel != null
+        ? KindRow(kindLabel!)
+        : saplingChip != null
         ? KindRow(saplingChip.label)
         : move != null
         ? const KindRow('Migration')

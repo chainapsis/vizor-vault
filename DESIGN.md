@@ -267,18 +267,25 @@ radius and a 3-point stroke.
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
   canonical reviews.
-  Native-only review types retain their centered figures, grouped cards
-  and card-style details entry. Their existing body heading has 12 points
-  below it; active connection warnings and request context retain their
-  established position before the figure. Their request chrome uses a 16-point gutter
-  and 68-point navigation slots. Arbitrary memo data and transparent batch
-  members keep that presentation while preserving full native facts and
-  bound detail routes. Exact values in these reviews keep recognized address
-  prefixes together before grouping the remaining characters in fours.
+  Verified payment, internal-move and ordered reviews use the same figure,
+  recipient card, grouped facts and quiet details entry. Keep arbitrary memo
+  data as a data marker, with exact bytes in the bound technical disclosure.
+  Request subtitles use the centered header-subtitle role; active connection
+  warnings and linked-sequence context retain their conditions before the figure.
+  Transparent batch-member pages retain their full native facts and exact
+  address-prefix grouping. Human-readable block heights use grouped decimal
+  formatting; technical bytes and hashes retain their exact source values.
   Approval appearance variants share the same binding and lifecycle logic.
   All signing responses use the canonical QR layout with one catalog title
   and caption. Retain their native timer, step or round, continuation action,
   QR playback controls and applicable viewing-data warnings.
+- **Round details.** The shared read-only page groups native aggregate/member
+  or voting facts with Section and DetailRow. It preserves selected-vault and
+  hidden-vault context, native totals, ownership, fee/expiry warnings and voting
+  provenance. Original complete native facts stay in the existing technical
+  disclosure. Its caller owns the immutable review, child lifetime and Back;
+  return wording names the actual review or batch-summary parent. This page
+  grants no approval and owns no native request or transaction policy.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
   across density changes. For multipart displays, expose the visible part
   and playback controls. A coarser level is available through **Scan not
