@@ -1117,6 +1117,54 @@ class AndroidMultiWalletStoreTest {
         fixture.close()
     }
 
+    @Test fun accountVerificationUsesKindEightAndTheExactLeaseWithoutReadingSecretMaterial() {
+        val fixture = fixture(); fixture.installRootAndDocument()
+        val lease = ByteArray(32) { 0x43 }
+        val rootLoads = fixture.keys.protectedLoads
+        val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+        fixture.store.prepareAccountDisclosureAuthorization(lease).use { authorization ->
+            assertEquals(rootLoads + 1, fixture.keys.protectedLoads)
+            authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                assertEquals(0, fixture.wallet.accountVerificationAcks)
+                assertEquals(0, fixture.wallet.selectedReadCalls)
+                assertTrue(attempt.commit(lifetime, ticket).isEmpty())
+            }
+        }
+        assertEquals(rootLoads + 2, fixture.keys.protectedLoads)
+        assertEquals(1, fixture.wallet.accountVerificationAcks)
+        assertArrayEquals(lease, fixture.wallet.lastSelectedIntent)
+        assertEquals(0, fixture.wallet.authorizedSelectedReads)
+        assertEquals(0, fixture.wallet.selectedReadCalls)
+        assertEquals(0, fixture.native.roundFinishes)
+        fixture.close()
+    }
+
+    @Test fun accountVerificationRejectsAnUnexpectedGrantInsteadOfCallingProtectedRead() {
+        val fixture = fixture(); fixture.installRootAndDocument()
+        fixture.wallet.accountAckToken = ByteArray(32) { 0x31 }
+        val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+        fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x44 }).use { authorization ->
+            authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).use { attempt ->
+                expect(VaultFailureCode.NATIVE) { attempt.commit(lifetime, ticket) }
+            }
+        }
+        assertEquals(0, fixture.wallet.selectedReadCalls)
+        assertEquals(0, fixture.native.roundFinishes)
+        fixture.close()
+    }
+
+    @Test fun cancellingPreparedAccountVerificationCancelsOnlyItsWalletAttempt() {
+        val fixture = fixture(); fixture.installRootAndDocument()
+        val lifetime = activeLifetime(); val ticket = lifetime.reserve()
+        fixture.store.prepareAccountDisclosureAuthorization(ByteArray(32) { 0x45 }).use { authorization ->
+            authorization.prepareWithCredential(PIN.copyOf(), lifetime, ticket).close()
+        }
+        assertEquals(1, fixture.wallet.cancelCount)
+        assertEquals(0, fixture.wallet.accountVerificationAcks)
+        assertEquals(0, fixture.wallet.selectedReadCalls)
+        fixture.close()
+    }
+
     @Test fun closingSelectedPasscodeBeforeSubmitDoesNotReserveAnAttempt() {
         val fixture = fixture()
         fixture.installRootAndDocument()
@@ -1459,6 +1507,10 @@ class AndroidMultiWalletStoreTest {
         private var additionPending = false
         private var additionActive = false
         private var selectedAuthorization = false
+        private var accountVerification = false
+        var accountVerificationAcks = 0
+        var accountAckToken = ByteArray(32)
+        var selectedReadCalls = 0
         private var selectedAuthorizationMismatch = false
         private var selectedGrant = ByteArray(0)
         private var generation = 0
@@ -1473,7 +1525,8 @@ class AndroidMultiWalletStoreTest {
             2 -> {
                 lastReserveCounter?.fill(0)
                 lastReserveCounter = supplied[2].copyOf()
-                selectedAuthorization = supplied.getOrNull(7)?.contentEquals(byteArrayOf(7)) == true
+                accountVerification = supplied.getOrNull(7)?.contentEquals(byteArrayOf(8)) == true
+                selectedAuthorization = accountVerification || supplied.getOrNull(7)?.contentEquals(byteArrayOf(7)) == true
                 if (selectedAuthorization) {
                     selectedAuthorizationReservations++
                     lastSelectedIntent?.fill(0)
@@ -1489,6 +1542,7 @@ class AndroidMultiWalletStoreTest {
             }
             4 -> acknowledge()
             5 -> {
+                selectedReadCalls++
                 selectedReadNetworkTokens.add(supplied.getOrNull(6)?.copyOf() ?: ByteArray(0))
                 if (supplied.getOrNull(4)?.isNotEmpty() == true) {
                     if (!supplied[4].contentEquals(lastSelectedIntent) ||
@@ -1618,8 +1672,15 @@ class AndroidMultiWalletStoreTest {
             return if (outcome == 0 && selectedAuthorization) {
                 selectedAuthorization = false
                 selectedGrant.fill(0)
-                selectedGrant = token(generation + 200)
-                reply(outcome = outcome, token = selectedGrant.copyOf())
+                if (accountVerification) {
+                    accountVerification = false
+                    accountVerificationAcks++
+                    selectedGrant = ByteArray(0)
+                    reply(outcome = outcome, token = accountAckToken.copyOf())
+                } else {
+                    selectedGrant = token(generation + 200)
+                    reply(outcome = outcome, token = selectedGrant.copyOf())
+                }
             } else reply(outcome = outcome)
         }
 

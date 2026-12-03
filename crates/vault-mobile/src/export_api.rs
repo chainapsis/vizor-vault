@@ -32,6 +32,7 @@ pub(super) struct ExportAuthorizingSession {
     kind: ExportKind,
     intent: Zeroizing<[u8; EXPORT_INTENT_BYTES]>,
     viewing: viewing_api::SelectedDisclosureClaim,
+    credential_verified: bool,
 }
 
 pub(super) struct ExportingSession {
@@ -84,9 +85,84 @@ fn begin(
             kind,
             intent: Zeroizing::new(intent),
             viewing,
+            credential_verified: false,
         });
         Ok(VaultNativeToken { bytes: lease })
     })?
+}
+
+/// A verification-only claim for the exact already-admitted account export.
+/// It contains no credential, secret-read grant or spending authorization.
+pub(crate) struct AccountRevealAuthorization {
+    lease: Zeroizing<[u8; HANDLE_BYTES]>,
+    intent: Zeroizing<[u8; EXPORT_INTENT_BYTES]>,
+    generation: u64,
+    deadline: Instant,
+}
+
+impl AccountRevealAuthorization {
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+}
+
+pub(crate) fn capture_account_authorization(
+    lease: &[u8],
+) -> Result<AccountRevealAuthorization, VaultNativeStatus> {
+    viewing_api::begin_selected_disclosure(|owner, current| {
+        let SessionState::ExportAuthorizing(value) = &owner.state else {
+            return Err(VaultNativeStatus::InvalidLease);
+        };
+        if value.kind != ExportKind::Account
+            || value.credential_verified
+            || lease != value.lease.as_slice()
+            || value.viewing.generation() != current.generation()
+            || !std::ptr::eq(value.viewing.identity(), current.identity())
+        {
+            return Err(VaultNativeStatus::InvalidLease);
+        }
+        if value.lifetime.is_expired() {
+            return Err(VaultNativeStatus::Expired);
+        }
+        Ok(AccountRevealAuthorization {
+            lease: Zeroizing::new(*value.lease),
+            intent: Zeroizing::new(*value.intent),
+            generation: value.viewing.generation(),
+            deadline: value.lifetime.bounded_action_deadline(SESSION_TIMEOUT)?,
+        })
+    })?
+}
+
+pub(crate) fn authorize_account(
+    authorization: AccountRevealAuthorization,
+) -> Result<(), VaultNativeStatus> {
+    viewing_api::begin_selected_disclosure(|owner, current| {
+        let SessionState::ExportAuthorizing(value) = &mut owner.state else {
+            return Err(VaultNativeStatus::InvalidLease);
+        };
+        if value.kind != ExportKind::Account
+            || value.credential_verified
+            || *value.lease != *authorization.lease
+            || *value.intent != *authorization.intent
+            || value.viewing.generation() != authorization.generation
+            || value.viewing.generation() != current.generation()
+            || !std::ptr::eq(value.viewing.identity(), current.identity())
+        {
+            return Err(VaultNativeStatus::InvalidLease);
+        }
+        if Instant::now() >= authorization.deadline || value.lifetime.is_expired() {
+            return Err(VaultNativeStatus::Expired);
+        }
+        value.credential_verified = true;
+        Ok(())
+    })?
+}
+
+#[cfg(test)]
+pub(crate) fn authorize_account_for_test(lease: VaultNativeToken) {
+    // Metadata/QR fixture helpers do not exercise credential admission. The
+    // wallet API tests separately use the real durable verification protocol.
+    authorize_account(capture_account_authorization(&lease.bytes).unwrap()).unwrap();
 }
 
 fn take_authorization(
@@ -101,7 +177,9 @@ fn take_authorization(
         let SessionState::ExportAuthorizing(value) = &owner.state else {
             return Err(VaultNativeStatus::InvalidLease);
         };
-        if *value.lease != lease.bytes {
+        if *value.lease != lease.bytes
+            || (value.kind == ExportKind::Account && !value.credential_verified)
+        {
             return Err(VaultNativeStatus::InvalidLease);
         }
         let SessionState::ExportAuthorizing(value) =
@@ -304,6 +382,9 @@ pub(crate) fn export_for_test(kind: u32) -> VaultNativeFinishResult {
     let begun = unsafe { vault_custody_export_begin(kind, intent.as_ptr(), intent.len()) };
     if begun.status != VaultNativeStatus::Ok {
         return VaultNativeFinishResult::failure(begun.status);
+    }
+    if kind == ACCOUNT_EXPORT_KIND {
+        authorize_account_for_test(begun.lease);
     }
     vault_custody_export_finish(begun.lease)
 }
@@ -565,6 +646,7 @@ mod tests {
 
         let hidden = vault_passphrase_context_begin();
         assert_eq!(hidden.status, VaultNativeStatus::Pending);
+        authorize_account_for_test(started.lease);
         let bytes = copied(vault_custody_export_finish(started.lease));
         let Message::AccountExport(base) =
             Message::decode_for_ur_type(UrMessageType::Account.as_str(), bytes.as_slice()).unwrap()
@@ -883,6 +965,89 @@ mod tests {
     }
 
     #[test]
+    fn account_verification_cannot_follow_cancelled_or_hidden_successor_owner() {
+        let _guard = crate::global_c_abi_test_guard();
+        let payload = material(102).protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        open_hidden(payload.as_slice(), b"first hidden", b"first hidden");
+        let intent = [0x64; EXPORT_INTENT_BYTES];
+        // SAFETY: The fixed public intent is readable for these synchronous calls.
+        let first = unsafe {
+            vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
+        };
+        let proof = capture_account_authorization(&first.lease.bytes).unwrap();
+        assert_eq!(
+            vault_custody_export_cancel(first.lease),
+            VaultNativeStatus::Ok
+        );
+        let closing = vault_passphrase_context_close_begin();
+        assert_eq!(closing.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            vault_passphrase_context_close_commit(closing.close),
+            VaultNativeStatus::Ok
+        );
+        open_hidden(payload.as_slice(), b"second hidden", b"second hidden");
+        // SAFETY: The same fixed public intent remains readable for this call.
+        let second = unsafe {
+            vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
+        };
+        assert_eq!(second.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            authorize_account(proof),
+            Err(VaultNativeStatus::InvalidLease)
+        );
+        assert_eq!(
+            vault_custody_export_finish(second.lease).status,
+            VaultNativeStatus::InvalidLease
+        );
+        authorize_account_for_test(second.lease);
+        let bytes = copied(vault_custody_export_finish(second.lease));
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn account_verification_keeps_original_lifetime_and_rejects_late_publication() {
+        let _guard = crate::global_c_abi_test_guard();
+        let payload = material(102).protected_payload().unwrap();
+        crate::install_viewing_for_test(payload.as_slice());
+        let intent = [0x65; EXPORT_INTENT_BYTES];
+        // SAFETY: The fixed public intent is readable for this call.
+        let begun = unsafe {
+            vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        native_api::with_owner(|owner| {
+            let SessionState::ExportAuthorizing(value) = &mut owner.state else {
+                panic!("pending export")
+            };
+            value.lifetime.set_deadline_for_test(deadline);
+        })
+        .unwrap();
+        let mut proof = capture_account_authorization(&begun.lease.bytes).unwrap();
+        assert_eq!(proof.deadline(), deadline);
+        proof.deadline = Instant::now() - Duration::from_secs(1);
+        assert_eq!(authorize_account(proof), Err(VaultNativeStatus::Expired));
+        assert_eq!(
+            vault_custody_export_finish(begun.lease).status,
+            VaultNativeStatus::InvalidLease
+        );
+        let proof = capture_account_authorization(&begun.lease.bytes).unwrap();
+        authorize_account(proof).unwrap();
+        native_api::with_owner(|owner| {
+            let SessionState::ExportAuthorizing(value) = &mut owner.state else {
+                panic!("pending export")
+            };
+            assert_eq!(value.lifetime.deadline(), Some(deadline));
+            value.lifetime.set_deadline_for_test(Instant::now());
+        })
+        .unwrap();
+        assert_eq!(
+            vault_custody_export_finish(begun.lease).status,
+            VaultNativeStatus::Expired
+        );
+    }
+
+    #[test]
     fn finish_is_one_use_without_accepting_protected_material() {
         let _guard = crate::global_c_abi_test_guard();
         let payload = material(102).protected_payload().unwrap();
@@ -892,6 +1057,7 @@ mod tests {
         let begun = unsafe {
             vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
         };
+        authorize_account_for_test(begun.lease);
         let bytes = copied(vault_custody_export_finish(begun.lease));
         assert!(matches!(
             Message::decode_for_ur_type(UrMessageType::Account.as_str(), &bytes).unwrap(),
@@ -993,6 +1159,7 @@ mod tests {
             vault_custody_export_begin(ACCOUNT_EXPORT_KIND, intent.as_ptr(), intent.len())
         };
         assert_eq!(begun.status, VaultNativeStatus::Ok);
+        authorize_account_for_test(begun.lease);
         let (authorization, kind) = take_authorization(begun.lease, Instant::now()).unwrap();
         assert_eq!(kind, ExportKind::Account);
         assert_eq!(
@@ -1034,6 +1201,7 @@ mod tests {
                 first_intent.len(),
             )
         };
+        authorize_account_for_test(first.lease);
         let (authorization, _) = take_authorization(first.lease, Instant::now()).unwrap();
         assert_eq!(vault_viewing_invalidate(), VaultNativeStatus::Pending);
         assert_eq!(

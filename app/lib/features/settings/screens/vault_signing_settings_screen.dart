@@ -1,0 +1,330 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/app_controller.dart';
+import '../../../core/copy/shell_copy.dart';
+import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/haptics.dart';
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/widgets/pressable.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/native/native_client.dart';
+import '../../wallet/native/vault_client.dart';
+
+class VaultSigningSettingsScreen extends StatefulWidget {
+  const VaultSigningSettingsScreen({
+    super.key,
+    required this.controller,
+    required this.initialReadFailed,
+    required this.onChanged,
+    this.initial,
+  });
+
+  final AppController controller;
+  final VaultSigningSettings? initial;
+  final bool initialReadFailed;
+  final ValueChanged<VaultSigningSettings?> onChanged;
+
+  @override
+  State<VaultSigningSettingsScreen> createState() =>
+      _VaultSigningSettingsScreenState();
+}
+
+class _VaultSigningSettingsScreenState
+    extends State<VaultSigningSettingsScreen> {
+  late final int _epoch = widget.controller.walletPresentationEpoch;
+  late VaultSigningSettings? _settings = widget.initial;
+  late VaultSigningPolicy? _draft = widget.initial?.policy;
+  late bool _failed = widget.initialReadFailed;
+  bool _reading = false;
+  bool _saving = false;
+  int _readGeneration = 0;
+
+  bool get _current =>
+      mounted &&
+      _epoch == widget.controller.walletPresentationEpoch &&
+      widget.controller.stage == AppStage.shell &&
+      widget.controller.section == AppSection.settings &&
+      !widget.controller.hasPassphraseWallet;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_current) unawaited(_refresh());
+    });
+  }
+
+  Future<void> _refresh() async {
+    if (!_current || _reading || _saving) return;
+    final generation = ++_readGeneration;
+    setState(() {
+      _reading = true;
+      _failed = false;
+    });
+    final settings = await widget.controller.readVaultSigningSettings();
+    if (!_current || generation != _readGeneration) return;
+    setState(() => _reading = false);
+    _accept(settings, preserveDraft: true);
+  }
+
+  void _accept(VaultSigningSettings? settings, {bool preserveDraft = false}) {
+    setState(() {
+      if (!preserveDraft ||
+          _draft == null ||
+          _draft == _settings?.policy ||
+          settings == null ||
+          (!settings.biometricEnabled &&
+              _draft == VaultSigningPolicy.credentialThenBiometrics)) {
+        _draft = settings?.policy;
+      }
+      _settings = settings;
+      _failed = settings == null;
+    });
+    widget.onChanged(settings);
+  }
+
+  Future<void> _save() async {
+    final policy = _draft;
+    if (!_current ||
+        _saving ||
+        policy == null ||
+        !widget.controller.canManageWalletSecurity) {
+      return;
+    }
+    ++_readGeneration;
+    setState(() {
+      _saving = true;
+      _reading = false;
+    });
+    VaultSigningSettings? settings;
+    try {
+      settings = await widget.controller.configureVaultSigningSettings(policy);
+    } on NativeFailure {
+      if (_current) {
+        settings = await widget.controller.readVaultSigningSettings();
+      }
+    } finally {
+      if (_current) {
+        setState(() => _saving = false);
+        _accept(settings);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) {
+      final settings =
+          _epoch == widget.controller.walletPresentationEpoch &&
+              widget.controller.hasLockedVault
+          ? _settings
+          : null;
+      final active = !_saving && widget.controller.canManageWalletSecurity;
+      final secondary = context.type.callout.copyWith(
+        color: context.colors.inkSecondary,
+      );
+      return StepScaffold(
+        title: 'Ask before signing',
+        animateContent: false,
+        content: [
+          Text(
+            'Vizor Vault asks for this every time it signs.',
+            textAlign: TextAlign.center,
+            style: context.type.body.copyWith(
+              color: context.colors.inkSecondary,
+            ),
+          ),
+          const SizedBox(height: 28),
+          if (settings != null) ...[
+            _SigningChoice(
+              identifier: VaultSemanticIds.settingsSigningCredential,
+              title: settings.credentialLabel,
+              detail: 'Default. Works without ${settings.biometricName}.',
+              icon: settings.usesPassword
+                  ? VaultIcons.password
+                  : VaultIcons.pin,
+              selected: _draft == VaultSigningPolicy.credential,
+              onPressed: active
+                  ? () => setState(() => _draft = VaultSigningPolicy.credential)
+                  : null,
+            ),
+            const SizedBox(height: 10),
+            _SigningChoice(
+              identifier: VaultSemanticIds.settingsSigningBiometrics,
+              title:
+                  '${settings.credentialLabel}, then ${settings.biometricName}',
+              detail: settings.biometricEnabled
+                  ? 'Both checks, every time.'
+                  : '${settings.biometricName} is off for this vault.',
+              icon: VaultIcons.shield,
+              enabled: settings.biometricEnabled,
+              selected: _draft == VaultSigningPolicy.credentialThenBiometrics,
+              onPressed: active && settings.biometricEnabled
+                  ? () => setState(
+                      () =>
+                          _draft = VaultSigningPolicy.credentialThenBiometrics,
+                    )
+                  : null,
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Wrong ${settings.usesPassword ? 'password' : 'PIN'} adds wait time only. Vizor Vault never erases itself.',
+              textAlign: TextAlign.center,
+              style: secondary,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'The same check protects your account QR.',
+              textAlign: TextAlign.center,
+              style: secondary,
+            ),
+          ] else if (_failed)
+            VaultButton.plain(
+              identifier: VaultSemanticIds.settingsSigningRetry,
+              label: ShellCopy.couldnTLoadTapToRetry,
+              onPressed: active && !_reading
+                  ? () => unawaited(_refresh())
+                  : null,
+            )
+          else
+            Text(
+              ShellCopy.loading,
+              textAlign: TextAlign.center,
+              style: secondary,
+            ),
+        ],
+        actions: [
+          VaultButton(
+            identifier: VaultSemanticIds.settingsSigningSave,
+            label: 'Save',
+            onPressed: settings != null && active
+                ? () => unawaited(_save())
+                : null,
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class _SigningChoice extends StatelessWidget {
+  const _SigningChoice({
+    required this.identifier,
+    required this.title,
+    required this.detail,
+    required this.icon,
+    required this.selected,
+    required this.onPressed,
+    this.enabled = true,
+  });
+
+  final String identifier;
+  final String title;
+  final String detail;
+  final IconData icon;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final opacity = enabled ? 1.0 : .4;
+    return MergeSemantics(
+      child: Semantics(
+        inMutuallyExclusiveGroup: true,
+        child: Pressable(
+          identifier: identifier,
+          semanticLabel: '$title. $detail',
+          checked: selected,
+          onPressed: onPressed == null
+              ? null
+              : () {
+                  Haptics.pick();
+                  onPressed!();
+                },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 100),
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: c.surface,
+                shadows: VaultShadows.raised(c),
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(VaultRadius.card),
+                  side: selected
+                      ? BorderSide(color: c.ink, width: 3)
+                      : BorderSide.none,
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    Opacity(
+                      opacity: opacity,
+                      child: Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: c.surfaceSunken,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(icon, size: 22, color: c.ink),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Opacity(
+                            opacity: opacity,
+                            child: Text(
+                              title,
+                              style: context.type.headline.copyWith(
+                                color: c.ink,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            detail,
+                            style: context.type.callout.copyWith(
+                              color: c.inkSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Opacity(
+                      opacity: opacity,
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: selected ? c.ink : c.inkTertiary,
+                            width: selected ? 7 : 1.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

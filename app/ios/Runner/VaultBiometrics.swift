@@ -2,11 +2,50 @@ import Foundation
 import LocalAuthentication
 import Security
 
+enum IOSSigningAuthorizationPolicy: UInt8, CaseIterable {
+  case credential = 0
+  case credentialThenBiometrics = 1
+
+  var wireValue: String {
+    switch self {
+    case .credential: return "credential"
+    case .credentialThenBiometrics: return "credentialThenBiometrics"
+    }
+  }
+
+  init?(wireValue: String) {
+    switch wireValue {
+    case "credential": self = .credential
+    case "credentialThenBiometrics": self = .credentialThenBiometrics
+    default: return nil
+    }
+  }
+
+  static func request(_ arguments: Any?) -> Self? {
+    guard let value = arguments as? [String: Any],
+          Set(value.keys) == ["version", "policy"],
+          let version = value["version"] as? NSNumber,
+          CFGetTypeID(version) != CFBooleanGetTypeID(), version.doubleValue == 1,
+          !["f", "d"].contains(String(cString: version.objCType)),
+          let policy = value["policy"] as? String else { return nil }
+    return Self(wireValue: policy)
+  }
+}
+
 /// Optional per-vault second factor. Its Keychain items are independent of the
 /// custody root, so enrollment changes can retire biometrics without touching
 /// a credential or the encrypted vault document.
 final class IOSVaultBiometrics {
   static let shared = IOSVaultBiometrics()
+
+  static func policyChangedFailure() -> IOSVaultFailure {
+    switch displayName() {
+    case "Face ID": return .biometricPolicyChangedFaceID
+    case "Touch ID": return .biometricPolicyChangedTouchID
+    case "Optic ID": return .biometricPolicyChangedOpticID
+    default: return .biometricPolicyChangedBiometrics
+    }
+  }
 
   struct Presentation: Equatable {
     let displayName: String
@@ -57,6 +96,37 @@ final class IOSVaultBiometrics {
 
   private let addItem: (CFDictionary) -> OSStatus
   private let deleteItem: (CFDictionary) -> OSStatus
+  private let copyItem: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
+  private let updateItem: (CFDictionary, CFDictionary) -> OSStatus
+
+  struct BindingRecord: Equatable {
+    let domainState: Data
+    let signingPolicy: IOSSigningAuthorizationPolicy
+
+    func encoded() throws -> Data {
+      guard !domainState.isEmpty, let count = UInt32(exactly: domainState.count) else {
+        throw IOSVaultFailure.storage
+      }
+      var bytes = Data([0x56, 0x56, 0x42, 0x4d, 1, signingPolicy.rawValue])
+      withUnsafeBytes(of: count.bigEndian) { bytes.append(contentsOf: $0) }
+      bytes.append(domainState)
+      return bytes
+    }
+
+    static func decode(_ data: Data) throws -> BindingRecord {
+      try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+        guard bytes.count > 10, Array(bytes.prefix(5)) == [0x56, 0x56, 0x42, 0x4d, 1],
+              let policy = IOSSigningAuthorizationPolicy(rawValue: bytes[5]) else {
+          throw IOSVaultFailure.storage
+        }
+        let count = bytes[6..<10].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        guard UInt64(count) == UInt64(bytes.count - 10) else {
+          throw IOSVaultFailure.storage
+        }
+        return BindingRecord(domainState: Data(bytes.dropFirst(10)), signingPolicy: policy)
+      }
+    }
+  }
 
   final class PendingEnrollment {
     fileprivate let domainState: Data
@@ -77,10 +147,16 @@ final class IOSVaultBiometrics {
 
   init(
     addItem: @escaping (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) },
+    copyItem: @escaping (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = {
+      SecItemCopyMatching($0, $1)
+    },
+    updateItem: @escaping (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate,
     deleteItem: @escaping (CFDictionary) -> OSStatus = SecItemDelete
   ) {
     self.addItem = addItem
     self.deleteItem = deleteItem
+    self.copyItem = copyItem
+    self.updateItem = updateItem
   }
 
   private final class ContextWatch {
@@ -175,7 +251,39 @@ final class IOSVaultBiometrics {
     try marker(identity) != nil
   }
 
-  private func marker(_ identity: IOSWalletCredentialIdentity) throws -> Data? {
+  func signingPolicy(_ identity: IOSWalletCredentialIdentity) throws -> IOSSigningAuthorizationPolicy {
+    try signingSettings(identity).policy
+  }
+
+  func signingSettings(_ identity: IOSWalletCredentialIdentity) throws
+    -> (policy: IOSSigningAuthorizationPolicy, biometricEnabled: Bool) {
+    guard let record = try marker(identity) else { return (.credential, false) }
+    return (record.signingPolicy, true)
+  }
+
+  func setSigningPolicy(
+    _ policy: IOSSigningAuthorizationPolicy,
+    identity: IOSWalletCredentialIdentity,
+    current: () -> Bool
+  ) throws {
+    guard current() else { throw IOSVaultFailure.cancelled }
+    guard let previous = try marker(identity) else {
+      guard policy == .credential else { throw IOSVaultFailure.unavailable }
+      guard current() else { throw IOSVaultFailure.cancelled }
+      return
+    }
+    let next = BindingRecord(domainState: previous.domainState, signingPolicy: policy)
+    guard current() else { throw IOSVaultFailure.cancelled }
+    let status = updateItem(
+      query(service: markerService, account: try account(identity.walletID)) as CFDictionary,
+      [kSecValueData as String: try next.encoded()] as CFDictionary)
+    guard status == errSecSuccess, try marker(identity) == next else {
+      throw IOSVaultFailure.storage
+    }
+    guard current() else { throw IOSVaultFailure.cancelled }
+  }
+
+  private func marker(_ identity: IOSWalletCredentialIdentity) throws -> BindingRecord? {
     var attributes = query(service: markerService, account: try account(identity.walletID))
     let context = LAContext()
     context.interactionNotAllowed = true
@@ -183,11 +291,11 @@ final class IOSVaultBiometrics {
     attributes[kSecReturnData as String] = true
     attributes[kSecUseAuthenticationContext as String] = context
     var result: CFTypeRef?
-    let status = SecItemCopyMatching(attributes as CFDictionary, &result)
+    let status = copyItem(attributes as CFDictionary, &result)
     switch status {
     case errSecSuccess:
-      guard let data = result as? Data, !data.isEmpty else { throw IOSVaultFailure.storage }
-      return data
+      guard let data = result as? Data else { throw IOSVaultFailure.storage }
+      return try BindingRecord.decode(data)
     case errSecItemNotFound: return nil
     default: throw IOSVaultFailure.storage
     }
@@ -197,7 +305,7 @@ final class IOSVaultBiometrics {
     _ identity: IOSWalletCredentialIdentity,
     current: @escaping () -> Bool
   ) throws -> Bool {
-    guard let enrolledState = try marker(identity), current() else {
+    guard let enrollment = try marker(identity), current() else {
       if !current() { throw IOSVaultFailure.cancelled }
       return false
     }
@@ -223,7 +331,7 @@ final class IOSVaultBiometrics {
       }
     }
     let currentState = try Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState)
-    if currentState != enrolledState {
+    if currentState != enrollment.domainState {
       try retire(identity)
       return true
     }
@@ -353,6 +461,7 @@ final class IOSVaultBiometrics {
         throw IOSVaultFailure.storage
       }
     }
+    guard try marker(identity) == nil else { throw IOSVaultFailure.storage }
   }
 
   func storeEnrollment(
@@ -379,11 +488,13 @@ final class IOSVaultBiometrics {
     }
     var marker = query(service: markerService, account: account)
     marker[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-    marker[kSecValueData as String] = domainState
+    let record = BindingRecord(domainState: domainState, signingPolicy: .credential)
+    marker[kSecValueData as String] = try record.encoded()
     guard addItem(marker as CFDictionary) == errSecSuccess else {
       try retire(identity)
       throw IOSVaultFailure.storage
     }
+    guard try self.marker(identity) == record else { throw IOSVaultFailure.storage }
   }
 
   static func isAvailable() -> Bool {

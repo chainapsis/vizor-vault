@@ -1,4 +1,6 @@
 import 'app_messages.dart';
+import 'biometric_policy_copy.dart';
+import '../native/biometric_policy_change.dart';
 
 abstract final class AppCopy {
   static String? optional(AppMessage? value) =>
@@ -7,6 +9,21 @@ abstract final class AppCopy {
   static const walletUnavailable = 'Vault unavailable';
 
   static String message(AppMessage message) => switch (message) {
+    AppMessage.biometricPolicyChangedFaceId => biometricPolicyChangeText(
+      BiometricPolicyChange.faceId,
+    ),
+    AppMessage.biometricPolicyChangedTouchId => biometricPolicyChangeText(
+      BiometricPolicyChange.touchId,
+    ),
+    AppMessage.biometricPolicyChangedOpticId => biometricPolicyChangeText(
+      BiometricPolicyChange.opticId,
+    ),
+    AppMessage.biometricPolicyChangedFingerprint => biometricPolicyChangeText(
+      BiometricPolicyChange.fingerprint,
+    ),
+    AppMessage.biometricPolicyChangedBiometrics => biometricPolicyChangeText(
+      BiometricPolicyChange.biometrics,
+    ),
     AppMessage.appearanceLoadFailed =>
       'Theme could not be loaded. Choose it again.',
     AppMessage.appearanceSaveFailed => 'Theme could not be saved. Try again.',

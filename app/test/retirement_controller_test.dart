@@ -74,6 +74,7 @@ class RetirementRig {
   RetirementRig({
     CustodyObservationNative? native,
     ConnectionStateController? connections,
+    Future<void> Function()? waitForHiddenFrame,
   }) {
     signer = VaultController(native ?? CustodyObservationNative());
     request.installChannel();
@@ -84,6 +85,7 @@ class RetirementRig {
       accountDisplayNameStore: names,
       accountAvatarStore: avatars,
       vaultService: vault,
+      waitForHiddenFrame: waitForHiddenFrame,
       recoveryService: recovery,
       phraseService: phrase,
       accountService: account,

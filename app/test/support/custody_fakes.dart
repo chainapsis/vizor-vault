@@ -121,6 +121,34 @@ class MemoryVaultService implements VaultClient {
 
   @override
   Future<void> configureBiometrics() async => onConfigureBiometrics?.call();
+  VaultSigningSettings signingSettings = const VaultSigningSettings(
+    usesPassword: false,
+    biometricName: 'Biometrics',
+    biometricEnabled: false,
+    biometricAvailable: true,
+    policy: VaultSigningPolicy.credential,
+  );
+  Future<VaultSigningSettings> Function()? onReadSigningSettings;
+  Future<VaultSigningConfigurationOutcome> Function(VaultSigningPolicy)?
+  onConfigureSigningSettings;
+  int signingSettingsReads = 0;
+  final signingSettingsChanges = <VaultSigningPolicy>[];
+
+  @override
+  Future<VaultSigningSettings> readSigningSettings() async {
+    signingSettingsReads++;
+    return await onReadSigningSettings?.call() ?? signingSettings;
+  }
+
+  @override
+  Future<VaultSigningConfigurationOutcome> configureSigningSettings(
+    VaultSigningPolicy policy,
+  ) async {
+    signingSettingsChanges.add(policy);
+    return await onConfigureSigningSettings?.call(policy) ??
+        VaultSigningConfigurationOutcome.cancelled;
+  }
+
   bool setupInterrupted = false;
   int setupInterruptionAcknowledgements = 0;
   Future<void> Function()? onAcknowledgeSetupInterruption;

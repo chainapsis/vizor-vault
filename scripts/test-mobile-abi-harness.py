@@ -56,6 +56,47 @@ class NetworkLayoutTests(unittest.TestCase):
         self.assertEqual(QR.mobile_abi.NetworkSwitchResult.requires_read.offset, 36)
 
 
+class AccountAuthorizationContractTests(unittest.TestCase):
+    def test_zero_ack_has_no_continuation_secret_or_checkpoint_output(self):
+        valid = {"outcome": 0, "wait": 0, "token": bytes(32),
+                 "counter": b"", "document": b"", "extra": b""}
+        QR.mobile_abi.check_account_verification_reply(valid)
+        for field, changed in (
+            ("outcome", 7), ("wait", 1), ("token", bytes([1]) * 32),
+            ("counter", bytes(128)), ("document", bytes(1652)), ("extra", b"x"),
+            ("unexpected", b""),
+        ):
+            reply = dict(valid)
+            reply[field] = changed
+            with self.subTest(field=field), self.assertRaises(AssertionError):
+                QR.mobile_abi.check_account_verification_reply(reply)
+        missing = dict(valid)
+        del missing["extra"]
+        with self.assertRaises(AssertionError):
+            QR.mobile_abi.check_account_verification_reply(missing)
+
+    def test_wallet_reply_rejects_unknown_outcomes_partial_fields_and_trailing_bytes(self):
+        valid = bytes(56)
+        self.assertEqual(QR.mobile_abi.wallet_reply(valid)["outcome"], 0)
+        for malformed in (
+            valid[:55], valid + b"x", (9).to_bytes(4, "big") + valid[4:],
+            valid[:44] + (1).to_bytes(4, "big") + valid[48:],
+        ):
+            with self.subTest(length=len(malformed)), self.assertRaises(AssertionError):
+                QR.mobile_abi.wallet_reply(malformed)
+        for counter, document in ((b"x", b""), (b"", b"x")):
+            packet = (bytes(44) + len(counter).to_bytes(4, "big") + counter +
+                      len(document).to_bytes(4, "big") + document + bytes(4))
+            with self.assertRaises(AssertionError):
+                QR.mobile_abi.wallet_reply(packet)
+
+    def test_wallet_request_keeps_existing_eight_field_and_packet_caps(self):
+        for fields in ((b"",) * 7, (b"",) * 9, (bytes(4097),) + (b"",) * 7,
+                       (bytes(2048), bytes(2048)) + (b"",) * 6):
+            with self.assertRaises(AssertionError):
+                QR.mobile_abi.wallet_packet(fields)
+
+
 class AccountExportContractTests(unittest.TestCase):
     def setUp(self):
         self.current = (QR.ROOT / "fixtures/sapling-viewing-account/testnet-account.cbor").read_bytes()

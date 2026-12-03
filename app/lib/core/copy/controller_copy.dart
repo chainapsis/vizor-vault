@@ -1,9 +1,21 @@
 import 'controller_messages.dart';
+import 'biometric_policy_copy.dart';
+import '../native/biometric_policy_change.dart';
 import 'screen_copy.dart';
 
 String controllerMessageText(
   ControllerMessage message,
 ) => switch (message.code) {
+  ControllerMessageCode.biometricPolicyChangedFaceId =>
+    biometricPolicyChangeText(BiometricPolicyChange.faceId),
+  ControllerMessageCode.biometricPolicyChangedTouchId =>
+    biometricPolicyChangeText(BiometricPolicyChange.touchId),
+  ControllerMessageCode.biometricPolicyChangedOpticId =>
+    biometricPolicyChangeText(BiometricPolicyChange.opticId),
+  ControllerMessageCode.biometricPolicyChangedFingerprint =>
+    biometricPolicyChangeText(BiometricPolicyChange.fingerprint),
+  ControllerMessageCode.biometricPolicyChangedBiometrics =>
+    biometricPolicyChangeText(BiometricPolicyChange.biometrics),
   ControllerMessageCode.addressCheckClosed =>
     'Address check closed. Start a new scan when you are ready.',
   ControllerMessageCode.addressCheckExpired =>

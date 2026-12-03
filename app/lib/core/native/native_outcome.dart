@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'custody_fault.dart';
+import 'biometric_policy_change.dart';
 import 'native_client.dart';
 import 'native_support_diagnostic.dart';
 
@@ -42,6 +43,8 @@ final class NativeFailureInfo {
   final NativeFailure failure;
 
   NativeFailureKind get kind => switch (failure.code) {
+    final code when biometricPolicyChangeCodes.contains(code) =>
+      NativeFailureKind.unavailable,
     'vault_busy' || 'busy' => NativeFailureKind.busy,
     'vault_inactive' || 'inactive' => NativeFailureKind.inactive,
     'vault_cancelled' || 'cancelled' => NativeFailureKind.cancelled,
@@ -102,6 +105,7 @@ final class NativeFailureInfo {
     if (custody != null) return custody;
     final candidate = NativeFailure(error.code, diagnostic: diagnostic);
     final knownWire =
+        biometricPolicyChangeCodes.contains(error.code) ||
         error.code.startsWith('vault_') ||
         error.code == 'invalid_argument' ||
         error.code == 'invalid_vault_inventory';

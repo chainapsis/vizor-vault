@@ -93,9 +93,10 @@ credentials; unauthenticated addition reports only `locked` or `full`.
 ## Authorization and shared attempt budget
 
 Unlock, duplicate checks, credential changes, deletion, biometric
-configuration, signing and recovery-phrase viewing share one durable attempt
-budget. Opening or dismissing a prompt costs nothing. Native code durably
-reserves and reads back an attempt before Rust compares a submitted credential.
+configuration, signing, account-QR disclosure and recovery-phrase viewing share
+one durable attempt budget. Opening or dismissing a prompt costs nothing.
+Native code durably reserves and reads back an attempt before Rust compares a
+submitted credential.
 A valid credential refunds only its reservation. Duplicate probes and
 interrupted reservations stay charged.
 
@@ -107,27 +108,70 @@ remaining wait. Persist the advanced checkpoint before showing its countdown.
 Encrypt the 128-byte checkpoint under the root key. A missing or unusable
 checkpoint beside occupied slots starts at maximum delay, never a fresh budget.
 
-Signing and recovery-phrase viewing require a fresh credential for the exact
-selected vault and any enrolled biometric check. Bind one intent—ordinary,
-shared/independent, round/vote completion or phrase viewing—to the existing
+Signing, account-QR disclosure and recovery-phrase viewing require a fresh
+credential for the exact selected vault. Signing and account disclosure follow
+the per-vault authorization policy below; recovery-phrase viewing still requires
+any enrolled biometric check. Bind one intent—ordinary, shared/independent,
+round/vote completion, account disclosure or phrase viewing—to the existing
 immutable operation token, vault ID, slot generation, document generation,
 network, activation and viewing generation. Another vault's valid credential
 is a charged mismatch and never changes selection.
 
-After attempt settlement, Rust issues a random 32-byte one-use read grant. It
-releases secret material once for only that intent and unchanged session. Lock,
-cancellation, expiry or selection change revokes it. One explicit signing
+For signing or phrase viewing, after attempt settlement Rust issues a random
+32-byte one-use read grant. It releases secret material once for only that
+intent and unchanged session. Account-disclosure authorization permits only
+the selected viewing export; it grants no protected read or signing authority.
+Lock, cancellation, expiry or selection change revokes it. One explicit signing
 approval asks once for all members it covers. Closing the prompt before
 submission returns to the same review and original deadline without a
 signature. Network-switch and hidden-passphrase tokens permit only their narrow
 reads and cannot authorize signing or phrase display.
 
+### Signing and account-disclosure policy
+
+**Ask before signing** is native-authoritative and stored per vault. Its two
+choices are the vault credential alone (the default), or that same credential
+followed by the enrolled biometric. There is no biometric-only choice. The
+second choice is available only while Extra security is enabled for that vault.
+The same policy governs explicit account-QR reveal; it does not change unlock,
+phrase viewing, credential changes, removal or biometric configuration.
+Hidden contexts inherit the selected base vault's credential and policy while
+authorization remains bound to the exact hidden viewing identity.
+
+Changes to this policy require the exact selected vault's fresh credential and
+any enrolled biometric, independently of the current signing choice. Native
+code commits and reads back the choice before acknowledging it. Flutter sees
+only the non-secret authoritative choice and availability; it cannot select or
+omit a factor in an authorization request. An unreadable or uncertain policy
+cannot silently select the credential-only default.
+
+Explicitly disabling Extra security atomically commits the credential-only
+choice for future actions before acknowledging the change. Confirmed biometric
+invalidation retains the retirement rule below. Cancellation, temporary
+lockout and provider errors do not change the persisted choice or downgrade an
+admitted action.
+
+If an admitted signing or account-reveal action captured credential then
+biometric and discovers confirmed enrollment invalidation, retire the factor
+but end that action as unavailable, without a signature, QR, retry, replacement
+owner or renewed deadline. Only future fresh actions use credential-only. Show
+the enrollment-change notice and the new policy/Extra security state in
+Settings. Unlock, phrase viewing and security changes retain the existing
+confirmed-invalidation continuation rule below.
+
+Capture the policy under the exact native operation and selected identity.
+Cancel, authentication failure, background, Lock, expiry and owner replacement
+cannot publish the QR or a signature. Changing the policy cannot downgrade or
+renew an admitted action. The shared attempt budget, original deadline and
+intent-bound one-use signing read grant remain mandatory.
+
 ### Biometric second factor
 
 Biometrics are optional and OFF by default. They verify a separate per-vault
-challenge after the vault credential succeeds, on the same native operation and
-deadline. Cancellation, temporary lockout or provider error ends the operation
-without removing enrollment. Confirmed invalidation retires the second factor,
+challenge after the vault credential succeeds whenever that operation requires
+the second factor, on the same native operation and deadline. Cancellation,
+temporary lockout or provider error ends the operation without removing
+enrollment. Confirmed invalidation retires the second factor,
 allowing the already verified first factor to continue. Re-enrollment requires
 a fresh first factor and successful OS prompt.
 
@@ -157,9 +201,9 @@ Create/Restore. No setup token crosses Dart.
 
 Setup confirms and checks the new credential before word display or optional
 biometric enrollment. The method-page biometric switch is the explicit
-opt-in. After the confirmed credential passes its native check, invoke the OS prompt directly without a
-second opt-in page. Cancellation or temporary failure during this optional
-setup enrollment continues without biometrics after exact pending-enrollment
+opt-in. After the confirmed credential passes its native check, invoke the OS
+prompt directly without a second opt-in page. During optional setup enrollment,
+cancellation or temporary failure continues without biometrics after exact pending-enrollment
 cleanup, with a Settings reminder; storage or uncertain cleanup fails closed. Any
 enrollment binds durably to the exact vault identity before publishing the
 wallet document. Android forces the temporary biometric binding file before
@@ -328,13 +372,23 @@ recipients, new Sapling funding and net Orchard inflow for every canonical
 payment child. Receive-address generation remains Orchard-only.
 
 Account QR disclosure follows explicit reveal-button acknowledgement and warns
-that the intended Vizor receives non-revocable viewing capability. It uses only
-the selected viewing identity under exact account, network, generation,
-activation, owner and deadline binding. It reads no seed or protected record,
-needs no vault credential or OS authentication, and cannot borrow hidden-vault
-spending authority. No UFVK or raw account payload reaches Dart or storage;
-only bounded QR matrices do. Account QR presentation is private wallet data and
-uses the same revocation, hidden-frame ACK and cleanup barriers.
+that the intended Vizor receives non-revocable viewing capability. Before QR
+admission or publication, fresh native authorization verifies the exact vault's
+credential and, when selected in **Ask before signing**, its biometric second
+factor. This reveal-only authorization uses the shared attempt budget and binds
+the selected account, network, generations, activation, owner and original
+deadline. Cancellation or failure shows no QR.
+
+QR generation still uses only the selected viewing identity and reads no seed.
+Credential verification releases nothing, derives nothing from slot plaintext
+and issues no protected-read grant. It may authenticate/decrypt a slot inside
+Rust solely to verify the credential, immediately zeroizing every owned
+plaintext buffer on every exit. It derives no seed or key from that plaintext
+and returns only success or failure. The reveal authorization cannot release a
+protected record, be reused for signing or phrase viewing, or borrow
+hidden-vault spending authority. No UFVK or raw account payload reaches Dart or
+storage; only bounded QR matrices do. Account QR presentation is private wallet
+data and uses the same revocation, hidden-frame ACK and cleanup barriers.
 
 The current creation flow stores local `YYYY-MM`; restore records no wallet-start
 choice. Mainnet account

@@ -1,0 +1,462 @@
+import 'dart:async';
+import 'dart:ui' show CheckedState;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+
+import 'retirement_controller_test.dart' show RetirementRig;
+import 'support/design_capture.dart';
+import 'support/vault_semantic_finders.dart';
+
+const _pin = VaultSigningSettings(
+  usesPassword: false,
+  biometricName: 'Face ID',
+  biometricEnabled: true,
+  biometricAvailable: true,
+  policy: VaultSigningPolicy.credential,
+);
+const _both = VaultSigningSettings(
+  usesPassword: false,
+  biometricName: 'Face ID',
+  biometricEnabled: true,
+  biometricAvailable: true,
+  policy: VaultSigningPolicy.credentialThenBiometrics,
+);
+
+void main() {
+  setUpAll(loadCaptureFonts);
+
+  Future<(RetirementRig, GlobalKey)> mount(
+    WidgetTester tester, {
+    VaultSigningSettings settings = _pin,
+    CaptureViewport? viewport,
+    TextDirection direction = TextDirection.ltr,
+    Future<VaultSigningSettings> Function()? read,
+  }) async {
+    final view = viewport ?? remainingScreenViewports.first;
+    configureCaptureViewport(tester, view, safeArea: true);
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    rig.vault
+      ..signingSettings = settings
+      ..onReadSigningSettings = read;
+    await rig.app.refreshInventory();
+    rig.app.selectSection(AppSection.settings);
+    final boundary = GlobalKey();
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: boundary,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: buildAppTheme(view.brightness),
+          builder: (context, child) =>
+              Directionality(textDirection: direction, child: child!),
+          home: ProductShell(controller: rig.app),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return (rig, boundary);
+  }
+
+  Future<void> open(WidgetTester tester) async {
+    final row = vaultControl(VaultSemanticIds.settingsSigning);
+    await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+  }
+
+  bool checked(WidgetTester tester, String id) =>
+      tester.widget<Semantics>(vaultControl(id)).properties.checked!;
+
+  Future<void> chooseBoth(WidgetTester tester) async {
+    final choice = vaultControl(VaultSemanticIds.settingsSigningBiometrics);
+    await tester.ensureVisible(choice);
+    await tester.pumpAndSettle();
+    await tester.tap(choice);
+    await tester.pump();
+  }
+
+  for (final settings in [
+    _pin,
+    _both,
+    const VaultSigningSettings(
+      usesPassword: false,
+      biometricName: 'Face ID',
+      biometricEnabled: false,
+      biometricAvailable: true,
+      policy: VaultSigningPolicy.credential,
+    ),
+    const VaultSigningSettings(
+      usesPassword: true,
+      biometricName: 'Fingerprint',
+      biometricEnabled: true,
+      biometricAvailable: true,
+      policy: VaultSigningPolicy.credentialThenBiometrics,
+    ),
+  ]) {
+    for (final scale in [1.0, 2.0]) {
+      for (final direction in TextDirection.values) {
+        for (final brightness in Brightness.values) {
+          final viewport = (
+            name:
+                '375-${scale == 1 ? '100' : '200'}-${direction.name}-${brightness.name}',
+            size: const Size(375, 812),
+            textScale: scale,
+            brightness: brightness,
+          );
+          testWidgets(
+            'signing settings ${settings.policyLabel} ${settings.biometricEnabled} ${viewport.name}',
+            (tester) async {
+              final (rig, boundary) = await mount(
+                tester,
+                settings: settings,
+                viewport: viewport,
+                direction: direction,
+              );
+              final row = vaultControl(VaultSemanticIds.settingsSigning);
+              await Scrollable.ensureVisible(
+                tester.element(row),
+                alignment: .5,
+              );
+              await tester.pumpAndSettle();
+              final value = find.descendant(
+                of: row,
+                matching: find.text(settings.policyLabel),
+              );
+              expect(value, findsOneWidget);
+              final text = tester.widget<Text>(value);
+              expect(text.style!.fontSize, 16);
+              expect(text.style!.height, closeTo(22 / 16, .001));
+              expect(text.maxLines, isNull);
+              expect(text.overflow, isNot(TextOverflow.ellipsis));
+              if (scale == 1) {
+                expect(tester.getSize(value).width, lessThanOrEqualTo(96));
+              }
+              if (settings == _both &&
+                  scale == 1 &&
+                  direction == TextDirection.ltr) {
+                await captureDesignSurface(
+                  tester,
+                  boundaryKey: boundary,
+                  scenario: 'signing-settings-saved-both',
+                  viewport: viewport,
+                  primaryControls: const ['Ask before signing'],
+                );
+              }
+              await tester.tap(row);
+              await tester.pumpAndSettle();
+              final first = vaultControl(
+                VaultSemanticIds.settingsSigningCredential,
+              );
+              final second = vaultControl(
+                VaultSemanticIds.settingsSigningBiometrics,
+              );
+              expect(first, findsOneWidget);
+              expect(second, findsOneWidget);
+              expect(
+                checked(tester, VaultSemanticIds.settingsSigningCredential),
+                settings.policy == VaultSigningPolicy.credential,
+              );
+              expect(
+                checked(tester, VaultSemanticIds.settingsSigningBiometrics),
+                settings.policy == VaultSigningPolicy.credentialThenBiometrics,
+              );
+              expect(tester.getSize(first).width, closeTo(327, .01));
+              expect(tester.getSize(first).height, greaterThanOrEqualTo(100));
+              expect(tester.getSize(second).height, greaterThanOrEqualTo(100));
+              final save = vaultControl(VaultSemanticIds.settingsSigningSave);
+              expect(save.hitTestable(), findsOneWidget);
+              expect(tester.getSize(save).height, greaterThanOrEqualTo(54));
+              if (!settings.biometricEnabled) {
+                expect(
+                  tester.widget<Semantics>(second).properties.enabled,
+                  isFalse,
+                );
+                final reason = find.text(
+                  '${settings.biometricName} is off for this vault.',
+                );
+                await tester.ensureVisible(reason);
+                await tester.pumpAndSettle();
+                expect(reason.hitTestable(), findsOneWidget);
+                expect(
+                  find.ancestor(
+                    of: reason,
+                    matching: find.byWidgetPredicate(
+                      (widget) => widget is Opacity && widget.opacity < 1,
+                    ),
+                  ),
+                  findsNothing,
+                );
+                expect(
+                  tester.widget<Text>(reason).style!.color,
+                  tester.element(reason).colors.inkSecondary,
+                );
+              }
+              if (scale == 1 &&
+                  direction == TextDirection.ltr &&
+                  settings != _both &&
+                  !settings.usesPassword) {
+                await captureDesignSurface(
+                  tester,
+                  boundaryKey: boundary,
+                  scenario: settings.biometricEnabled
+                      ? 'signing-settings-on'
+                      : 'signing-settings-off',
+                  viewport: viewport,
+                  primaryControls: const ['Save'],
+                );
+              }
+              expect(rig.vault.signingSettingsChanges, isEmpty);
+              expect(tester.takeException(), isNull);
+            },
+          );
+        }
+      }
+    }
+  }
+
+  testWidgets('draft choice never authenticates or changes the saved summary', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final (rig, _) = await mount(tester);
+      await open(tester);
+      expect(
+        tester
+            .getSemantics(
+              vaultControl(VaultSemanticIds.settingsSigningCredential),
+            )
+            .getSemanticsData()
+            .flagsCollection
+            .isInMutuallyExclusiveGroup,
+        isTrue,
+      );
+      await chooseBoth(tester);
+      expect(
+        checked(tester, VaultSemanticIds.settingsSigningBiometrics),
+        isTrue,
+      );
+      expect(rig.vault.signingSettingsChanges, isEmpty);
+      expect(rig.vault.signingSettings.policy, VaultSigningPolicy.credential);
+      expect(
+        tester
+            .getSemantics(
+              vaultControl(VaultSemanticIds.settingsSigningBiometrics),
+            )
+            .getSemanticsData()
+            .flagsCollection
+            .isChecked,
+        CheckedState.isTrue,
+      );
+      await tester.tap(find.byType(BackChevron));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: vaultControl(VaultSemanticIds.settingsSigning),
+          matching: find.text('PIN'),
+        ),
+        findsOneWidget,
+      );
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  for (final cancelled in [false, true]) {
+    testWidgets(
+      'Save ${cancelled ? 'cancelled' : 'configured'} uses native readback',
+      (tester) async {
+        final (rig, _) = await mount(tester);
+        final pending = Completer<VaultSigningConfigurationOutcome>();
+        rig.vault.onConfigureSigningSettings = (_) => pending.future;
+        await open(tester);
+        await chooseBoth(tester);
+        final save = vaultControl(VaultSemanticIds.settingsSigningSave);
+        await tester.tap(save);
+        await tester.pump();
+        expect(rig.vault.signingSettingsChanges, [
+          VaultSigningPolicy.credentialThenBiometrics,
+        ]);
+        expect(tester.widget<Semantics>(save).properties.enabled, isFalse);
+        await tester.tapAt(tester.getCenter(save));
+        expect(rig.vault.signingSettingsChanges, hasLength(1));
+        if (!cancelled) rig.vault.signingSettings = _both;
+        pending.complete(
+          cancelled
+              ? VaultSigningConfigurationOutcome.cancelled
+              : VaultSigningConfigurationOutcome.configured,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          checked(tester, VaultSemanticIds.settingsSigningBiometrics),
+          !cancelled,
+        );
+        await tester.tap(find.byType(BackChevron));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: vaultControl(VaultSemanticIds.settingsSigning),
+            matching: find.text(cancelled ? 'PIN' : 'PIN, then Face ID'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+  }
+
+  testWidgets('denied Save preserves the authoritative selection', (
+    tester,
+  ) async {
+    final (rig, _) = await mount(tester);
+    rig.vault.onConfigureSigningSettings = (_) async =>
+        throw const NativeFailure('vault_denied');
+    await open(tester);
+    await chooseBoth(tester);
+    await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
+    await tester.pumpAndSettle();
+    expect(checked(tester, VaultSemanticIds.settingsSigningCredential), isTrue);
+    expect(rig.vault.signingSettings.policy, VaultSigningPolicy.credential);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unreadable metadata has no invented choice and retries', (
+    tester,
+  ) async {
+    var failed = true;
+    await mount(
+      tester,
+      read: () async {
+        if (failed) throw const NativeFailure('invalid_vault_signing_settings');
+        return _both;
+      },
+    );
+    await open(tester);
+    expect(
+      vaultControl(VaultSemanticIds.settingsSigningCredential),
+      findsNothing,
+    );
+    expect(
+      tester
+          .widget<Semantics>(vaultControl(VaultSemanticIds.settingsSigningSave))
+          .properties
+          .enabled,
+      isFalse,
+    );
+    failed = false;
+    await tester.tap(vaultControl(VaultSemanticIds.settingsSigningRetry));
+    await tester.pumpAndSettle();
+    expect(checked(tester, VaultSemanticIds.settingsSigningBiometrics), isTrue);
+  });
+
+  testWidgets('pending native read has no default choice or Save authority', (
+    tester,
+  ) async {
+    final pending = Completer<VaultSigningSettings>();
+    await mount(tester, read: () => pending.future);
+    await open(tester);
+    expect(
+      vaultControl(VaultSemanticIds.settingsSigningCredential),
+      findsNothing,
+    );
+    expect(
+      vaultControl(VaultSemanticIds.settingsSigningBiometrics),
+      findsNothing,
+    );
+    expect(
+      tester
+          .widget<Semantics>(vaultControl(VaultSemanticIds.settingsSigningSave))
+          .properties
+          .enabled,
+      isFalse,
+    );
+    pending.complete(_both);
+    await tester.pumpAndSettle();
+    expect(checked(tester, VaultSemanticIds.settingsSigningBiometrics), isTrue);
+  });
+
+  testWidgets('late initial read preserves a locally chosen draft', (
+    tester,
+  ) async {
+    final (rig, _) = await mount(tester);
+    final pending = Completer<VaultSigningSettings>();
+    rig.vault.onReadSigningSettings = () => pending.future;
+    await open(tester);
+    await chooseBoth(tester);
+    pending.complete(_pin);
+    await tester.pumpAndSettle();
+    expect(checked(tester, VaultSemanticIds.settingsSigningBiometrics), isTrue);
+    expect(rig.vault.signingSettingsChanges, isEmpty);
+  });
+
+  testWidgets('retired wallet cannot publish late Save into Settings', (
+    tester,
+  ) async {
+    final (rig, _) = await mount(tester);
+    final pending = Completer<VaultSigningConfigurationOutcome>();
+    rig.vault.onConfigureSigningSettings = (_) => pending.future;
+    await open(tester);
+    await chooseBoth(tester);
+    await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
+    await tester.pump();
+    final reads = rig.vault.signingSettingsReads;
+    rig.walletSelections.retire(1);
+    await tester.pumpAndSettle();
+    pending.complete(VaultSigningConfigurationOutcome.configured);
+    await tester.pumpAndSettle();
+    expect(rig.vault.signingSettingsReads, reads);
+    expect(vaultControl(VaultSemanticIds.settingsSigning), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Unlock return refreshes the authoritative signing summary', (
+    tester,
+  ) async {
+    final (rig, _) = await mount(tester, settings: _both);
+    rig.vault.unlockSettings = const VaultUnlockSettings(
+      usesPassword: false,
+      biometricName: 'Face ID',
+      biometricEnabled: true,
+      biometricAvailable: true,
+    );
+    rig.vault.onConfigureBiometrics = () async {
+      rig.vault.signingSettings = const VaultSigningSettings(
+        usesPassword: false,
+        biometricName: 'Face ID',
+        biometricEnabled: false,
+        biometricAvailable: true,
+        policy: VaultSigningPolicy.credential,
+      );
+    };
+    final unlock = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+    await Scrollable.ensureVisible(tester.element(unlock), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(unlock);
+    await tester.pumpAndSettle();
+    final biometric = vaultControl(VaultSemanticIds.settingsBiometrics);
+    await tester.ensureVisible(biometric);
+    await tester.pumpAndSettle();
+    await tester.tap(biometric);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackChevron));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: vaultControl(VaultSemanticIds.settingsSigning),
+        matching: find.text('PIN'),
+      ),
+      findsOneWidget,
+    );
+    expect(rig.vault.signingSettingsChanges, isEmpty);
+  });
+}

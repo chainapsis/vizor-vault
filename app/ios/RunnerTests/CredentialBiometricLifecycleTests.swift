@@ -199,6 +199,104 @@ final class CredentialBiometricLifecycleTests: XCTestCase {
     }
   }
 
+  func testCancelledPINFlowPreservesAllFixedBiometricPolicyChangeFailuresAfterWorkerDrain() throws {
+    for failure: IOSVaultFailure in [
+      .biometricPolicyChangedFaceID, .biometricPolicyChangedTouchID,
+      .biometricPolicyChangedOpticID, .biometricPolicyChangedBiometrics,
+    ] {
+      try checkCancelledAuthorizationWorkerOutcome(failure, expected: failure)
+    }
+  }
+
+  func testCancelledPINFlowKeepsGenericFailuresCancelledAndStorageTerminal() throws {
+    try checkCancelledAuthorizationWorkerOutcome(.denied, expected: .cancelled)
+    try checkCancelledAuthorizationWorkerOutcome(.unavailable, expected: .cancelled)
+    try checkCancelledAuthorizationWorkerOutcome(.storage, expected: .storage)
+  }
+
+  func testCancelledPINFlowCleanupFailureOverridesSuccessfulWorkerWithoutPublishingGrant() throws {
+    try checkCancelledAuthorizationWorkerOutcome(nil, cleanupFails: true, expected: .storage)
+  }
+
+  private func checkCancelledAuthorizationWorkerOutcome(
+    _ workerFailure: IOSVaultFailure?, cleanupFails: Bool = false,
+    expected: IOSVaultFailure
+  ) throws {
+    let workerStarted = expectation(description: "authorization worker held before terminal outcome")
+    let terminal = expectation(description: "authorization completion after cancelled worker drains")
+    let cancellation = expectation(description: "exact cancellation result after worker drains")
+    terminal.assertForOverFulfill = true
+    cancellation.assertForOverFulfill = true
+    let releaseWorker = DispatchSemaphore(value: 0)
+    let current = CredentialBiometricLockedBox<(() -> Bool)?>(nil)
+    let outcome = CredentialBiometricLockedBox<Result<IOSWalletAttemptResult, IOSVaultFailure>?>(nil)
+    let cancellationOutcome = CredentialBiometricLockedBox<Result<IOSWalletAttemptResult, IOSVaultFailure>?>(nil)
+    let completionCount = CredentialBiometricLockedBox(0)
+    let cancellationCount = CredentialBiometricLockedBox(0)
+    let cleanupCount = CredentialBiometricLockedBox(0)
+    var controller: IOSWalletPINViewController!
+    var flow: IOSWalletPINAttemptFlow!
+    var host: CredentialBiometricWindowHost!
+
+    try onMain {
+      host = try CredentialBiometricWindowHost()
+      flow = IOSWalletPINAttemptFlow(
+        purpose: .authorize,
+        worker: DispatchQueue(label: "credential-biometric.cancelled-terminal"),
+        presenter: {
+          controller = $0
+          host.present($0)
+        },
+        attempt: { _, attemptCurrent in
+          current.update { $0 = attemptCurrent }
+          workerStarted.fulfill()
+          XCTAssertEqual(releaseWorker.wait(timeout: .now() + 8), .success)
+          if let workerFailure { throw workerFailure }
+          return IOSWalletAttemptResult(
+            outcome: .ok, delayMilliseconds: 0,
+            continuation: Data(repeating: 0x95, count: 32))
+        },
+        revokedSuccessCleanup: {
+          cleanupCount.update { $0 += 1 }
+          if cleanupFails { throw IOSVaultFailure.storage }
+        })
+      flow.start { result in
+        if case .success = result { XCTFail("A cancelled flow must not publish a successful grant or result") }
+        outcome.update { $0 = result }
+        completionCount.update { $0 += 1 }
+        terminal.fulfill()
+      }
+    }
+    defer { releaseWorker.signal(); onMain { host.close() }; _ = flow }
+
+    waitUntilReadyAndEnterPIN(controller, in: host)
+    wait(for: [workerStarted], timeout: 1)
+    onMain {
+      flow.cancelReporting { result in
+        if case .success = result { XCTFail("Cancellation acknowledgement must not return authorization") }
+        cancellationOutcome.update { $0 = result }
+        cancellationCount.update { $0 += 1 }
+        cancellation.fulfill()
+      }
+    }
+    XCTAssertFalse(try XCTUnwrap(current.read())())
+    XCTAssertNil(outcome.read(), "Cancellation cannot complete before the accepted worker drains")
+    XCTAssertNil(cancellationOutcome.read())
+    XCTAssertEqual(cleanupCount.read(), 0)
+
+    releaseWorker.signal()
+    wait(for: [terminal, cancellation], timeout: 2)
+    XCTAssertEqual(outcome.read()?.credentialBiometricFailure, expected)
+    XCTAssertEqual(cancellationOutcome.read()?.credentialBiometricFailure, expected)
+    XCTAssertEqual(completionCount.read(), 1)
+    XCTAssertEqual(cancellationCount.read(), 1)
+    XCTAssertEqual(cleanupCount.read(), workerFailure == nil ? 1 : 0)
+    onMain { flow.cancel() }
+    XCTAssertEqual(completionCount.read(), 1, "Repeated cancellation must not republish the terminal result")
+    XCTAssertEqual(cancellationCount.read(), 1)
+    XCTAssertEqual(outcome.read()?.credentialBiometricFailure, expected)
+  }
+
   private func checkSettingsAuthorizationRevocation(_ interruption: Interruption) throws {
     let workerStarted = expectation(description: "settings worker started for \(interruption)")
     let terminal = expectation(description: "settings authorization retired for \(interruption)")

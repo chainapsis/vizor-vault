@@ -54,6 +54,11 @@ abstract final class VaultSemanticIds {
   static const settingsSecurityLog = 'vault.settings.security_log';
   static const screenSecurityLog = 'vault.screen.security_log';
   static const settingsUnlockMethod = 'vault.settings.unlock_method';
+  static const settingsSigning = 'vault.settings.signing';
+  static const settingsSigningCredential = 'vault.settings.signing.credential';
+  static const settingsSigningBiometrics = 'vault.settings.signing.biometrics';
+  static const settingsSigningSave = 'vault.settings.signing.save';
+  static const settingsSigningRetry = 'vault.settings.signing.retry';
   static const settingsChangePasscode = 'vault.settings.change_passcode';
   static const settingsBiometrics = 'vault.settings.biometrics';
   static const settingsLockWallet = 'vault.settings.lock_wallet';
