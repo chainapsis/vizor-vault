@@ -263,10 +263,11 @@ radius and a 3-point stroke.
   shielded payments need no type chip. Pool signs use the approved shield-Z
   and dashed-circle-Z geometry. Collection rows place the pool below the amount.
   Transaction details is a clear, centered text-and-chevron target of at least
-  44 points. Keep disclosure rows and a fixed approval area. Slide to confirm is a
-  deliberate action and has an accessible alternative. Its normal track and
-  metal knob are 64 points high, edge aligned, with the caption centered on
-  the full track. Keep native approval admission and one-use binding intact.
+  44 points. Keep disclosure rows and a fixed approval area. The shared
+  `SlideToApprove` control is a deliberate action and has an accessible
+  alternative. Its normal track and metal knob are 64 points high, edge
+  aligned, with the caption centered on the full track. Keep native approval
+  admission and one-use binding intact.
   Preserve full captions at large text by growing the track around the 64-point
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
