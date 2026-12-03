@@ -186,8 +186,8 @@ internal class AndroidPassphraseOverlay(
             },
             rowParams(0),
         )
-        column.addView(inputCard("Passphrase", first), rowParams(28))
-        column.addView(inputCard("Confirm passphrase", confirmation), rowParams(12))
+        column.addView(inputCard(resources.getString(R.string.native_passphrase_label), first), rowParams(28))
+        column.addView(inputCard(resources.getString(R.string.native_passphrase_confirmation_label), confirmation), rowParams(12))
         column.addView(statusSlot, rowParams(0))
         column.addView(spaceWarning, rowParams(18))
         val fieldWatcher = object : TextWatcher {
