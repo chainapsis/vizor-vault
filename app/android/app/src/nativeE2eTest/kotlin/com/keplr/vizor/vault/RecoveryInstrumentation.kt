@@ -8603,11 +8603,11 @@ class RecoveryInstrumentation : Instrumentation() {
             fun answer(option: Int) {
                 // Native quiz feedback deliberately disables clicks until its
                 // next rendered choices. Looper idle alone does not prove that.
-                await { mainNowResult {
+                await {
                     descendants(checkNotNull(recovery())).filterIsInstance<Button>().any {
                         it.tag == "backup-option-$option" && it.isShown && it.isEnabled && it.isClickable
                     }
-                } }
+                }
                 val previous = mainNowResult { quizSession().quizGeneration }
                 mainNow {
                     val choice = descendants(checkNotNull(recovery())).filterIsInstance<Button>().single {
@@ -8615,13 +8615,13 @@ class RecoveryInstrumentation : Instrumentation() {
                     }
                     check(choice.isEnabled && choice.isClickable && choice.performClick())
                 }
-                await { mainNowResult {
+                await {
                     val overlay = checkNotNull(recovery())
                     quizSession().quizGeneration > previous && (overlay.isPubliclyDetached ||
                         descendants(overlay).filterIsInstance<Button>().any {
                             it.tag == "backup-option-$option" && it.isShown && it.isEnabled && it.isClickable
                         })
-                } }
+                }
             }
             await { recovery() != null && quizSession().quizIndex == 0 }
             record("create-confirm")
