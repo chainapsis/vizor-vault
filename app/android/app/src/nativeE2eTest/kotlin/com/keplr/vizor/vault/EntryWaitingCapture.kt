@@ -167,6 +167,7 @@ internal class EntryWaitingCapture(
     }
 
     fun observeTransition(phase: String, terminalVisible: () -> Boolean, waiting: Boolean,
+        beforeTerminalCheck: (() -> Unit)? = null,
         pendingVisible: () -> Boolean = { false }) {
         val started = SystemClock.uptimeMillis()
         var attempted = false
@@ -180,6 +181,8 @@ internal class EntryWaitingCapture(
                     else if (activity.inspectNativeInventory().state == VaultInventoryState.EMPTY) publicSnapshot() else null
                 }
             }
+            // Actor UI actions stay outside the main-thread native snapshot predicates.
+            beforeTerminalCheck?.invoke()
             terminalVisible()
         }
         if (!captured) records.put(JSONObject().put("phase", phase).put("uptimeMs", started)
