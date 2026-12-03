@@ -321,6 +321,13 @@ changes, PhaseSlide for changes within a flow, Shaker for feedback, Pressable
 for press states, and ResultBadge for result animation. Flutter haptics use
 the platform HapticFeedback API.
 
+iOS edge Back follows the source's cut-based navigation without a sliding
+previous page. Start within the leading 20 pt and commit the existing Back
+action on release after 64 pt travel, or a 500 pt/s forward flick with at least
+16 pt travel. Releasing toward the edge faster than 100 pt/s cancels. Apply
+the same directional rules in RTL and preserve route, input and native cleanup
+guards. Gestures never grant readiness or retain an outgoing private surface.
+
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
 Closing a sheet or dialog does not replay it.

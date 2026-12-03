@@ -8,7 +8,9 @@ import 'reveal.dart';
 import '../widgets/vault_icon.dart';
 
 const double _iosBackEdgeWidth = 20;
-const double _iosBackVelocity = 700;
+const double _iosBackDistance = 64;
+const double _iosBackVelocity = 500;
+const double _iosBackFlickDistance = 16;
 
 /// Adds iOS-style edge-back admission to state-based pages.
 ///
@@ -57,10 +59,12 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack> {
   }
 
   void _end(DragEndDetails details) {
+    final velocity = (details.primaryVelocity ?? 0) * _direction;
     final commit =
-        _distance >= _width / 3 ||
-        (_distance > 0 &&
-            (details.primaryVelocity ?? 0) * _direction >= _iosBackVelocity);
+        velocity >= -100 &&
+        (_distance >= _iosBackDistance ||
+            (_distance >= _iosBackFlickDistance &&
+                velocity >= _iosBackVelocity));
     _distance = 0;
     if (commit && _canStart()) widget.onBack();
   }
@@ -117,6 +121,14 @@ class _EdgeHorizontalDragGestureRecognizer
   @override
   bool isPointerAllowed(PointerEvent event) =>
       fromLeading(event) && canStart() && super.isPointerAllowed(event);
+
+  @override
+  void handleEvent(PointerEvent event) {
+    // Flutter ends an accepted drag on pointer cancellation too. Clear its
+    // intent before that callback can mistake a system interruption for Back.
+    if (event is PointerCancelEvent) onCancel?.call();
+    super.handleEvent(event);
+  }
 }
 
 /// Cuts to a new page without keeping the previous subtree alive. The
