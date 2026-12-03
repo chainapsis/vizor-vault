@@ -293,10 +293,15 @@ void main() {
               final scrollState = tester.state<ScrollableState>(
                 find.descendant(of: scroll, matching: find.byType(Scrollable)),
               );
-              // The sheet reaches the bottom edge and keeps its content
-              // clear of the system navigation area it still overlaps.
+              // The floating frame reserves navigation or keyboard clearance
+              // once, outside the card, with a 16-point visual gap.
               final expectedViewportBottom =
-                  size.height - keyboard - math.max(0, navigation - keyboard);
+                  size.height -
+                  (keyboard > 0
+                      ? keyboard + 16
+                      : navigation == 48
+                      ? navigation + 16
+                      : 16);
               final expectedBottom =
                   expectedViewportBottom - VaultSheetTokens.bottom;
               var segment = 0;

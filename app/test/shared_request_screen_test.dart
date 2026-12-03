@@ -1877,34 +1877,23 @@ void main() {
             expect(service.approvals, isEmpty);
           } else if (!continued) {
             expect(find.text(title), findsOneWidget);
-            expect(
-              find.byType(AmountHero),
-              scenario == 'ironwood' ? findsOneWidget : findsNothing,
-            );
+            expect(find.byType(AmountHero), findsOneWidget);
             expect(find.text('Vault 1'), findsOneWidget);
             expect(
               find.text(saplingAmountWarning),
               scenario == 'ironwood' ? findsOneWidget : findsNothing,
             );
             expect(
-              scenario == 'ironwood'
-                  ? tester.widget<AmountHero>(find.byType(AmountHero)).amount
-                  : tester
-                        .widget<CurrentAmountHero>(
-                          find.byType(CurrentAmountHero),
-                        )
-                        .amount,
+              tester.widget<AmountHero>(find.byType(AmountHero)).amount,
               amount,
             );
-            expect(
-              find.byType(CurrentDetailsLink),
-              scenario == 'consolidation' ? findsOneWidget : findsNothing,
-            );
+            expect(find.byType(CurrentDetailsLink), findsNothing);
+            expect(find.byType(DetailsLink), findsOneWidget);
             expect(
               tester
                   .widget<SlideToApprove>(find.byType(SlideToApprove))
                   .currentReviewAppearance,
-              scenario == 'consolidation',
+              isFalse,
             );
             expect(
               find.byKey(const ValueKey('review-pool-direction')),
@@ -2013,36 +2002,28 @@ void main() {
           await tester.pump(const Duration(milliseconds: 180));
           expect(controller.phase, RequestPhase.responded);
           expect(controller.responseHasNextRound, continued);
+          expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
           if (scenario == 'payment-continuation') {
             expect(controller.hasTimedResponseDeadline, isFalse);
             expect(controller.review, same(frozen));
             expect(
               find.widgetWithText(VaultStatusTitle, ScreenCopy.scanResponse),
-              findsOneWidget,
-            );
-            expect(
-              find.byWidgetPredicate(
-                (widget) =>
-                    widget.runtimeType == Text &&
-                    (widget as Text).data ==
-                        'Then scan the next request from Vizor.',
-              ),
-              findsOneWidget,
+              findsNothing,
             );
             expect(
               find.byWidgetPredicate(
                 (widget) =>
                     widget is BalancedText &&
-                    widget.data == ScreenCopy.responseNextInstruction,
+                    widget.data == ScreenCopy.responseInstruction,
               ),
-              findsNothing,
+              findsOneWidget,
             );
             final responseScroll = tester.widget<SingleChildScrollView>(
               find.byKey(const ValueKey('shared-request-scroll')),
             );
             expect(
               responseScroll.padding,
-              const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              const EdgeInsets.fromLTRB(24, 16, 24, 16),
             );
             expect(
               vaultControl(VaultSemanticIds.actionScanNextRequest),
@@ -2489,7 +2470,7 @@ void main() {
       await signing;
       await _pumpFrames(tester, count: 8);
       expect(value.controller.phase, RequestPhase.responded);
-      expectRequestBodyTop(tester, bottom: 16, top: 12, inset: 16);
+      expectRequestBodyTop(tester, bottom: 16, top: 16);
       final code = tester.getRect(
         find.byKey(const ValueKey('qr-plate-square')),
       );
@@ -3802,6 +3783,12 @@ void main() {
             await _pumpFrames(tester);
             await _finishScanCompletion(tester);
             expect(controller.phase, RequestPhase.reviewing);
+            expect(
+              find.text('Voting power · Round 1 of ${more ? 2 : 1}'),
+              findsOneWidget,
+            );
+            expect(find.byType(CurrentDetailsLink), findsNothing);
+            expect(find.byType(DetailsLink), findsOneWidget);
             final frozen = controller.review;
             await controller.approve();
             await _pumpFrames(tester, count: 12);
@@ -3809,51 +3796,26 @@ void main() {
             expect(service.approvals, hasLength(1));
             expect(controller.review, same(frozen));
             expect(controller.hasTimedResponseDeadline, timed);
-            expect(
-              find.byType(VaultStatusTitle),
-              timed ? findsOneWidget : findsNothing,
-            );
+            expect(find.byType(VaultStatusTitle), findsNothing);
             final responseScroll = tester.widget<SingleChildScrollView>(
               find.byKey(const ValueKey('shared-request-scroll')),
             );
             expect(
               responseScroll.padding,
-              timed
-                  ? const EdgeInsets.fromLTRB(16, 12, 16, 16)
-                  : const EdgeInsets.fromLTRB(24, 16, 24, 16),
+              const EdgeInsets.fromLTRB(24, 16, 24, 16),
             );
-            final instruction = more
-                ? timed
-                      ? 'Then scan the next request from Vizor.'
-                      : ScreenCopy.responseNextInstruction
-                : timed
-                ? 'Screen stays awake. Scan this with Vizor to finish delegating.'
-                : ScreenCopy.responseDelegatingInstruction;
-            if (timed) {
-              expect(
-                find.byWidgetPredicate(
-                  (widget) =>
-                      widget.runtimeType == Text &&
-                      (widget as Text).data == instruction,
-                ),
-                findsOneWidget,
-              );
-              expect(
-                find.byWidgetPredicate(
-                  (widget) =>
-                      widget is BalancedText && widget.data == instruction,
-                ),
-                findsNothing,
-              );
-            } else {
-              expect(
-                find.byWidgetPredicate(
-                  (widget) =>
-                      widget is BalancedText && widget.data == instruction,
-                ),
-                findsOneWidget,
-              );
-            }
+            const instruction = ScreenCopy.responseInstruction;
+            expect(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is BalancedText && widget.data == instruction,
+              ),
+              findsOneWidget,
+            );
+            expect(
+              find.byKey(const ValueKey('qr-time-left')),
+              timed ? findsOneWidget : findsNothing,
+            );
             expect(find.text(ScreenCopy.scanResponse), findsOneWidget);
             expect(
               find.text(ScreenCopy.voteResponseStep(1, more ? 2 : 1)),
@@ -4030,16 +3992,12 @@ void main() {
         final scroll = tester.widget<SingleChildScrollView>(
           find.byKey(const ValueKey('shared-request-scroll')),
         );
-        expect(
-          scroll.padding,
-          timed
-              ? const EdgeInsets.fromLTRB(16, 12, 16, 16)
-              : const EdgeInsets.fromLTRB(24, 16, 24, 16),
-        );
+        expect(scroll.padding, const EdgeInsets.fromLTRB(24, 16, 24, 16));
         expect(
           find.widgetWithText(VaultStatusTitle, ScreenCopy.scanResponse),
-          timed ? findsOneWidget : findsNothing,
+          findsNothing,
         );
+        expect(find.text(ScreenCopy.responseInstruction), findsOneWidget);
         expect(find.byKey(const ValueKey('response-qr-card')), findsOneWidget);
         expect(find.textContaining('Part '), findsOneWidget);
         final pause = vaultControl(VaultSemanticIds.qrPause);

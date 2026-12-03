@@ -3,6 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/tokens.dart';
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart'
+    as foundation;
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
@@ -91,6 +95,49 @@ void main() {
               await tester.pumpAndSettle();
             }
             expect(find.byType(BottomSheet), findsOneWidget);
+            Future<void> expectObservedSectionGaps({
+              bool rechecked = false,
+            }) async {
+              final scroll = tester.state<ScrollableState>(
+                find
+                    .descendant(
+                      of: find.byType(BottomSheet),
+                      matching: find.byType(Scrollable),
+                    )
+                    .last,
+              );
+              scroll.position.jumpTo(scroll.position.maxScrollExtent);
+              await tester.pumpAndSettle();
+              final settingsCard = find.ancestor(
+                of: find.text('Open connection settings'),
+                matching: find.byType(GroupCard),
+              );
+              final checkButton = find.ancestor(
+                of: find.text('Check again'),
+                matching: find.byType(foundation.VaultButton),
+              );
+              final cardBottom = tester.getRect(settingsCard).bottom;
+              final checkTop = tester.getRect(checkButton).top;
+              if (rechecked) {
+                final noticeRect = tester.getRect(
+                  find.text('This phone is still not offline.'),
+                );
+                expect(
+                  noticeRect.top - cardBottom,
+                  closeTo(VaultSpace.sm, .01),
+                );
+                expect(
+                  checkTop - noticeRect.bottom,
+                  closeTo(VaultSpace.md, .01),
+                );
+              } else {
+                expect(checkTop - cardBottom, closeTo(VaultSpace.md, .01));
+              }
+              expect(find.text('Check again').hitTestable(), findsOneWidget);
+              expect(tester.takeException(), isNull);
+            }
+
+            if (!ios) await expectObservedSectionGaps();
             final probes = native.probeCalls;
             service.failed = !partial;
             if (partial) {
@@ -201,6 +248,7 @@ void main() {
             if (!ios) {
               final notice = find.text('This phone is still not offline.');
               expect(notice, findsOneWidget);
+              await expectObservedSectionGaps(rechecked: true);
               await tester.ensureVisible(notice);
               await tester.pumpAndSettle();
               expect(notice.hitTestable(), findsOneWidget);

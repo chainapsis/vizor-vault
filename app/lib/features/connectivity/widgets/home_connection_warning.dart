@@ -4,6 +4,7 @@ import '../../../core/design/haptics.dart';
 import '../../../core/design/theme/design_tokens.dart'
     show VaultMotion, VaultSizing, VaultSheetTokens;
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart' show VaultSpace;
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
@@ -174,7 +175,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
             ? const SizedBox(key: ValueKey('none'), width: double.infinity)
             : Padding(
                 key: ValueKey(_misses),
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.only(top: VaultSpace.sm),
                 child: Semantics(
                   liveRegion: true,
                   child: BalancedText(
@@ -202,7 +203,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
               Flexible(
                 child: EdgeFade.whenScrollable(
                   child: SingleChildScrollView(
-                    padding: EdgeInsets.zero,
+                    padding: const EdgeInsets.only(bottom: VaultSpace.sm),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,

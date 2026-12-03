@@ -199,8 +199,8 @@ Future<void> _captureAll(
         if (find.byType(SlideToApprove).evaluate().isNotEmpty)
           tester.widget<SlideToApprove>(find.byType(SlideToApprove)).label,
         if (find.text('Done').evaluate().isNotEmpty) 'Done',
-        if (find.text('Sign next round').evaluate().isNotEmpty)
-          'Sign next round',
+        if (find.text('Scan next request').evaluate().isNotEmpty)
+          'Scan next request',
       ],
       evidence: {
         'flow': flow,
