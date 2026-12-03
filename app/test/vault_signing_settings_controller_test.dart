@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
@@ -153,8 +154,10 @@ void main() {
     pending.complete(VaultSigningConfigurationOutcome.cancelled);
     expect(await change, isNull);
     expect(rig.vault.signingSettingsReads, 0);
+    expect(rig.app.nativePresentationCovered, isFalse);
     rig.app.onLifecycle(AppLifecycleState.resumed);
     await settle();
+    expect(rig.app.busy, isFalse);
     expect(await rig.app.readVaultSigningSettings(), same(_credential));
   });
 
@@ -179,6 +182,10 @@ void main() {
       );
       expect(rig.vault.signingSettingsReads, reads);
       expect(rig.app.canManageWalletSecurity, isTrue);
+      expect(
+        rig.app.walletSecurityMessage,
+        AppMessage.vaultBiometricsChangeFailed,
+      );
     },
   );
 

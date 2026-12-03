@@ -5,6 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/copy/app_copy.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
@@ -311,6 +314,76 @@ void main() {
           ),
           findsOneWidget,
         );
+      },
+    );
+  }
+
+  for (final failed in [false, true]) {
+    testWidgets(
+      'native Save ${failed ? 'failure' : 'success'} after lifecycle return settles Settings',
+      (tester) async {
+        final (rig, _) = await mount(tester);
+        final epoch = rig.app.walletPresentationEpoch;
+        final pending = Completer<VaultSigningConfigurationOutcome>();
+        rig.vault.onConfigureSigningSettings = (_) => pending.future;
+        await open(tester);
+        await chooseBoth(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
+        await tester.pump();
+        expect(rig.app.busy, isTrue);
+        rig.app.onLifecycle(AppLifecycleState.inactive);
+        await tester.pump();
+        expect(rig.app.nativePresentationCovered, isTrue);
+        expect(rig.app.walletPresentationEpoch, epoch);
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(rig.app.busy, isTrue);
+        expect(rig.vault.signingSettingsChanges, hasLength(1));
+        if (failed) {
+          pending.completeError(const NativeFailure('vault_denied'));
+        } else {
+          rig.vault.signingSettings = _both;
+          pending.complete(VaultSigningConfigurationOutcome.configured);
+        }
+        await tester.pumpAndSettle();
+        expect(rig.app.busy, isFalse);
+        expect(rig.app.nativePresentationCovered, isFalse);
+        expect(rig.app.canManageWalletSecurity, isTrue);
+        expect(rig.app.walletPresentationEpoch, epoch);
+        expect(
+          checked(tester, VaultSemanticIds.settingsSigningBiometrics),
+          !failed,
+        );
+        final toast = find.byKey(const ValueKey('vault-toast-card'));
+        if (failed) {
+          expect(toast, findsOneWidget);
+          expect(
+            find.descendant(
+              of: toast,
+              matching: find.text(
+                AppCopy.message(AppMessage.vaultBiometricsChangeFailed),
+              ),
+            ),
+            findsOneWidget,
+          );
+        } else {
+          expect(toast, findsNothing);
+        }
+        await tester.tap(find.byType(BackChevron));
+        await tester.pumpAndSettle();
+        final row = vaultControl(VaultSemanticIds.settingsSigning);
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.text(failed ? 'PIN' : 'PIN, then Face ID'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: row, matching: find.text(ShellCopy.loading)),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   }
