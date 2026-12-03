@@ -882,6 +882,14 @@ final class AppFlowUITests: XCTestCase {
     if name.contains("testPublicBiometricOptInSetup") || name.contains("testPublicUnlockSetupLandscape") {
       app.launchArguments += ["--vault-setup-biometrics-available-e2e"]
     }
+    if let busyRun = ProcessInfo.processInfo.environment["VAULT_SETUP_BUSY_CAPTURE_RUN_ID"] {
+      guard name.contains("testPublicCreationProgressLight"),
+            busyRun.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else {
+        throw NSError(domain: "SetupBusyCaptureSelection", code: 1)
+      }
+      app.launchArguments += ["--vault-setup-busy-capture-e2e"]
+      app.launchEnvironment["VAULT_SETUP_BUSY_CAPTURE_RUN_ID"] = busyRun
+    }
     try prepareR3CreatedSelection()
     if name.contains("testSystemKeychainCreatedQuizAndColdPINOpen") {
       app.launchArguments += ["--vault-system-keychain-created-quiz-e2e"]
@@ -4411,7 +4419,33 @@ final class AppFlowUITests: XCTestCase {
       }
       waitForScreen(identifier: "vault.screen.setup_backup_confirmed", expectedText: "Backup confirmed")
       recordDesignScreen("create-backup-confirmed")
+      let busyPrefix = app.launchEnvironment["VAULT_SETUP_BUSY_CAPTURE_RUN_ID"].map {
+        "com.keplr.vizor.vault.setup-busy.\($0)."
+      }
+      let held = busyPrefix.map { DarwinSignal(test: self, name: $0 + "held", oneShot: true) }
+      let delivered = busyPrefix.map { DarwinSignal(test: self, name: $0 + "delivered", oneShot: true) }
+      let expired = busyPrefix.map { DarwinSignal(test: self, name: $0 + "timed-out", oneShot: true) }
+      expired?.expectation.isInverted = true
+      defer { if let busyPrefix { DarwinSignal.post(busyPrefix + "release") } }
       tap(identifier: "vault.setup.backup.save")
+      if let busyPrefix, let held, let delivered, let expired {
+        wait(for: [held.expectation], timeout: 15)
+        wait(identifier: "vault.setup.commit.busy")
+        waitForScreen(identifier: "vault.screen.setup_backup_confirmed", expectedText: "Backup confirmed")
+        let busy = element(identifier: "vault.setup.commit.busy")
+        XCTAssertEqual(busy.label, "Save vault")
+        XCTAssertFalse(busy.isEnabled)
+        XCTAssertTrue(element(identifier: "vault.screen.setup_backup_confirmed").frame.contains(busy.frame))
+        XCTAssertFalse(element(identifier: "vault.setup.backup.save").exists)
+        XCTAssertFalse(element(identifier: "vault.action.back").exists)
+        XCTAssertFalse(element(identifier: "vault.native.recovery.screen").exists)
+        // Settle the public ground's existing 220ms fade for this static After.
+        // This wait neither acknowledges a frame nor authorizes native work.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        recordDesignScreen("create-backup-saving")
+        DarwinSignal.post(busyPrefix + "release")
+        wait(for: [delivered.expectation, expired.expectation], timeout: 1)
+      }
       wait(identifier: "vault.screen.home")
       XCTAssertFalse(element("Name your vault").exists)
       XCTAssertFalse(element(identifier: "vault.screen.account_export").exists)
@@ -6709,9 +6743,26 @@ final class AppFlowUITests: XCTestCase {
           "vault.setup.backup.save"
         default: nil
         }
-        let backupTitleIsInActiveScreen = screen.isEnabled && backupTitleAction.map {
-          resolvedAction(identifier: $0, ownerScreen: identifier, requireButton: true) != nil
-        } == true
+        let confirmedBusyRoles = windows[0].descendants(matching: .any).matching(
+          NSPredicate(format: "identifier == %@", "vault.setup.commit.busy")).allElementsBoundByIndex
+        let backupTitleIsInActiveScreen = screen.isEnabled && {
+          if identifier == "vault.screen.setup_backup_confirmed", expectedText == "Backup confirmed",
+             !confirmedBusyRoles.isEmpty {
+            // This disabled state is copy evidence, never an enabled action fallback.
+            guard confirmedBusyRoles.count == 1 else { return false }
+            let busy = confirmedBusyRoles[0]
+            let frame = busy.frame
+            return busy.exists && busy.elementType == .button && !busy.isEnabled &&
+              busy.label == "Save vault" &&
+              !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+              screen.frame.contains(frame) && windows[0].frame.contains(frame) &&
+              app.frame.contains(frame) &&
+              !element(identifier: "vault.setup.backup.save").exists
+          }
+          return backupTitleAction.map {
+            resolvedAction(identifier: $0, ownerScreen: identifier, requireButton: true) != nil
+          } == true
+        }()
         active = windows[0].descendants(matching: .any).matching(
           NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { candidate in
             guard candidate.exists, candidate.isEnabled, candidate.isHittable,
