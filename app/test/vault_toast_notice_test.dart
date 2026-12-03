@@ -22,7 +22,6 @@ void main() {
     ControllerMessageCode.responseHidden,
   };
   const errors = <Enum>{
-    AppMessage.appearanceSaveFailed,
     AppMessage.vaultCredentialChangeFailed,
     AppMessage.vaultBiometricsChangeFailed,
     AppMessage.vaultFaceIdChangeFailed,

@@ -107,6 +107,9 @@ theme.
 
 ## Themes
 
+The app follows the system appearance in Flutter and native screens. It has no
+app-specific theme preference or Settings theme control.
+
 Front matter gives the light values. The table gives the corresponding dark
 values. Match system bar content to the displayed surface, including native
 overlays and pages without an app bar.

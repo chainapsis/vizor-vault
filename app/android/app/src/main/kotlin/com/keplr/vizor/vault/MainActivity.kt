@@ -1972,7 +1972,6 @@ open class MainActivity : FlutterActivity() {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
                     return@setMethodCallHandler
                 }
-                if (AppAppearance.handle(this, call, result)) return@setMethodCallHandler
                 if (handleFixtureChannelCall(call, result)) return@setMethodCallHandler
                 if (handleWalletAvatar(call, result)) return@setMethodCallHandler
                 if (handleQrPreferenceCall(call, result)) return@setMethodCallHandler

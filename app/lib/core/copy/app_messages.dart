@@ -2,9 +2,6 @@ import '../native/biometric_policy_change.dart';
 
 /// Presentation codes only; no authentication, custody or route authority.
 enum AppMessage {
-  appearanceLoadFailed,
-  appearanceSaveFailed,
-
   nativeCapabilityInspectionUnavailable,
 
   accountQrExpired,

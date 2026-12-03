@@ -35,7 +35,6 @@ final class VaultToastNotice {
       code!,
       VaultToastTone.neutral,
     ),
-    AppMessage.appearanceSaveFailed ||
     AppMessage.vaultCredentialChangeFailed ||
     AppMessage.vaultBiometricsChangeFailed ||
     AppMessage.vaultFaceIdChangeFailed ||

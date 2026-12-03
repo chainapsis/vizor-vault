@@ -1894,7 +1894,7 @@ void main() {
       await pumpLockedHome(tester);
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
       await tester.pumpAndSettle();
-      expect(vaultControl(VaultSemanticIds.settingsTheme), findsNothing);
+      expect(vaultControl('vault.settings.theme'), findsNothing);
       expect(find.text('Theme'), findsNothing);
       expect(find.text('Home image'), findsNothing);
       expect(vaultControl('vault.settings.home_image'), findsNothing);
