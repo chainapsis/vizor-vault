@@ -2220,9 +2220,9 @@ class RecoveryInstrumentation : Instrumentation() {
             revealFlutter("${formatZat(members.getLong(index))} ${fixtureAmountUnit()}")
         }
         revealFlutter("Snapshot height")
-        revealFlutter(expected.getInt("snapshotHeight").toString())
+        revealFlutter(reviewBlockHeight(expected.getLong("snapshotHeight")))
         revealFlutter("Delegation recipient, ${fullAddressLabel(expected.getString("hotkeyAddress")).removePrefix("Full address, ")}")
-        clickFlutterLabel("Back to summary")
+        clickFlutterLabel("Back to review")
     }
 
     private fun openSigningRoundHiddenContext(activity: E2EMainActivity): JSONObject {
@@ -4534,10 +4534,10 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("Voting round")
         revealFlutter(facts.roundName)
         revealFlutter("Snapshot height")
-        revealFlutter(facts.snapshotHeight.toString())
+        revealFlutter(reviewBlockHeight(facts.snapshotHeight))
         revealFlutter("Snapshot and round name are from your wallet app.")
         revealFlutter("Delegation recipient, ${fullAddressLabel(facts.hotkeyAddress).removePrefix("Full address, ")}")
-        clickFlutterLabel("Back to summary")
+        clickFlutterLabel("Back to review")
         return facts
     }
 
