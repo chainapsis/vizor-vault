@@ -806,6 +806,12 @@ struct IOSSelectedReauthorizationRequest {
   let purpose: IOSSelectedReauthorizationPurpose
   let intent: Data
   let displayDetail: String?
+  let deadline: TimeInterval?
+}
+
+struct IOSAccountRevealAuthorizationRequest {
+  let lease: Data
+  let deadline: TimeInterval
 }
 
 final class IOSViewingInstallOwner {
@@ -1961,7 +1967,8 @@ final class IOSVaultCoordinator {
   }
 
   private func selectedReauthorizationRequest(
-    for intent: IOSVaultReadIntent
+    for intent: IOSVaultReadIntent,
+    deadline: TimeInterval?
   ) -> IOSSelectedReauthorizationRequest? {
     let purpose: IOSSelectedReauthorizationPurpose
     let token: VaultNativeToken?
@@ -1980,7 +1987,8 @@ final class IOSVaultCoordinator {
     }
     guard var token,
           withUnsafeBytes(of: token, { $0.contains(where: { $0 != 0 }) }) else {
-      return IOSSelectedReauthorizationRequest(purpose: purpose, intent: Data(), displayDetail: nil)
+      return IOSSelectedReauthorizationRequest(
+        purpose: purpose, intent: Data(), displayDetail: nil, deadline: deadline)
     }
     defer {
       withUnsafeMutableBytes(of: &token) {
@@ -1988,7 +1996,8 @@ final class IOSVaultCoordinator {
       }
     }
     return IOSSelectedReauthorizationRequest(
-      purpose: purpose, intent: purpose.intent(token: token), displayDetail: displayDetail)
+      purpose: purpose, intent: purpose.intent(token: token),
+      displayDetail: displayDetail, deadline: deadline)
   }
 
   /// Returns whether this exact phrase read or display is still owned.
@@ -2226,7 +2235,7 @@ final class IOSVaultCoordinator {
     let preserveSelectedAuthorization: Bool
     if let operation, !operation.delivered,
        case .read(let intent) = operation.intent,
-       selectedReauthorizationRequest(for: intent) != nil {
+       selectedReauthorizationRequest(for: intent, deadline: operation.ticket.deadline) != nil {
       preserveSelectedAuthorization = true
     } else {
       preserveSelectedAuthorization = false
@@ -3151,7 +3160,7 @@ final class IOSVaultCoordinator {
         }
       }
     }
-    guard let request = selectedReauthorizationRequest(for: intent) else {
+    guard let request = selectedReauthorizationRequest(for: intent, deadline: ticket.deadline) else {
       dispatchRead(Data(), Data())
       return
     }

@@ -151,6 +151,14 @@ invalidation retains the retirement rule below. Cancellation, temporary
 lockout and provider errors do not change the persisted choice or downgrade an
 admitted action.
 
+If an admitted signing or account-reveal action captured credential then
+biometric and discovers confirmed enrollment invalidation, retire the factor
+but end that action as unavailable, without a signature, QR, retry, replacement
+owner or renewed deadline. Only future fresh actions use credential-only. Show
+the enrollment-change notice and the new policy/Extra security state in
+Settings. Unlock, phrase viewing and security changes retain the existing
+confirmed-invalidation continuation rule below.
+
 Capture the policy under the exact native operation and selected identity.
 Cancel, authentication failure, background, Lock, expiry and owner replacement
 cannot publish the QR or a signature. Changing the policy cannot downgrade or
