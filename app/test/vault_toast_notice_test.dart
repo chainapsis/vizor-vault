@@ -23,7 +23,6 @@ void main() {
   };
   const errors = <Enum>{
     AppMessage.appearanceSaveFailed,
-    AppMessage.walletChangeFailed,
     AppMessage.vaultCredentialChangeFailed,
     AppMessage.vaultBiometricsChangeFailed,
     ControllerMessageCode.experimentalSettingSaveFailed,
@@ -91,6 +90,7 @@ void main() {
       AppMessage.passphraseExpired,
       AppMessage.accountQrExpired,
       AppMessage.passphraseUnavailable,
+      AppMessage.walletChangeFailed,
       AppMessage.custodyCleanupUncertain,
       AppMessage.removalUnconfirmed,
       AppMessage.phraseScreenshotExposure,

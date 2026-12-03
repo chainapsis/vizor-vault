@@ -50,8 +50,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
   Widget build(BuildContext context) {
     if (controller.retirementBusy ||
         controller.canCheckRetirement ||
-        (controller.retirementMessage != null &&
-            !isVaultToastCode(controller.retirementMessage)) ||
+        controller.retirementMessage != null ||
         controller.retirementDiagnostic != null) {
       return _currentBuild(context);
     }

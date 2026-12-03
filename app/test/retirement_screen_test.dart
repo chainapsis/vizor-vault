@@ -259,6 +259,7 @@ void main() {
             await tester.pump(const Duration(milliseconds: 351));
             await tester.pump();
             expect(app.retirementMessage, AppMessage.removalCancelled);
+            expect(find.byType(VaultShortStatusLayout), findsOneWidget);
             final toast = find.bySemanticsIdentifier(VaultSemanticIds.toast);
             expect(toast, findsOneWidget);
             expect(

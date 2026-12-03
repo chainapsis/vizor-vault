@@ -6,6 +6,7 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_toast_notice.dart';
@@ -205,4 +206,29 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets(
+    'uncertain hidden-vault cleanup keeps recovery guidance visible',
+    (tester) async {
+      final rig = await mountSettings(tester);
+      rig.passphrase.onLaunch = () async =>
+          throw const NativeFailure('unknown');
+      rig.passphrase.onCancel = () async =>
+          throw const NativeFailure('unknown');
+      await tapHiddenVault(tester);
+      expect(rig.app.passphraseMessage, AppMessage.walletChangeFailed);
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.canManageWallet, isFalse);
+      expect(find.byType(StorageScreen), findsOneWidget);
+      final guidance = rig.app.storageProblem.description;
+      expect(guidance, isNotEmpty);
+      expect(find.text(guidance), findsOneWidget);
+      expect(find.bySemanticsIdentifier(VaultSemanticIds.toast), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.byType(StorageScreen), findsOneWidget);
+      expect(find.text(guidance), findsOneWidget);
+      expect(rig.app.canManageWallet, isFalse);
+    },
+  );
 }
