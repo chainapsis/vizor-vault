@@ -664,16 +664,19 @@ small text, and reserve the accent for symbols.
 
 Young Serif Medium is used for brand moments and figures. Use lining numerals
 for monetary values. Task headings and labels use the platform system face.
-Task sheets attach to the bottom edge with 28-point continuous top corners, the
-canvas fill and a 36 × 5 grip. Every sheet has a semibold title at the start
+Task sheets float with 16-point side margins, 32-point continuous corners on
+all four edges, the canvas fill and a 36 × 5 grip. The bottom gap is 16 points
+on iOS, including the home-indicator clearance; other hosts add their bottom
+navigation inset. Above the keyboard, the gap is its inset plus 16 points.
+The frame owns this clearance once; content does not add bottom safe padding.
+Every sheet has a semibold title at the start
 and a 32-point circular Close at the directional end, inside a 48-point hit
 target. Headers use 32-point top and 16-point side padding, with 16 points
 between the title and body and 24 points below the body. The title wraps at full
 system text scale and grows the fixed header while reserving space for Close.
 It stays visible while the body scrolls. When a short keyboard viewport cannot
-fit the title and body, they scroll together under the fixed Close. Content keeps clear
-of the bottom safe area, and only the keyboard lifts the sheet. Existing
-dismiss semantics are retained.
+fit the title and body, they scroll together under the fixed Close. Existing
+keyboard, draft-state and dismiss semantics are retained.
 
 ### Product language
 
