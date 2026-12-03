@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		F202612030000000100000002 /* SetupFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000002 /* SetupFlowTests.swift */; };
+		F202612030000000100000003 /* WalletEntryPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000003 /* WalletEntryPresentation.swift */; };
+		F202612030000000100000004 /* WalletEntryPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000004 /* WalletEntryPresentationTests.swift */; };
 		F202612030000000100000001 /* SetupFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000001 /* SetupFlow.swift */; };
 		F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000002 /* HomePresentationEffectsTests.swift */; };
 		F20261201000000100000001 /* HomePresentationEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000001 /* HomePresentationEffects.swift */; };
@@ -125,6 +127,8 @@
 
 /* Begin PBXFileReference section */
 		F202612030000000200000002 /* SetupFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlowTests.swift; sourceTree = "<group>"; };
+		F202612030000000200000003 /* WalletEntryPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletEntryPresentation.swift; sourceTree = "<group>"; };
+		F202612030000000200000004 /* WalletEntryPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletEntryPresentationTests.swift; sourceTree = "<group>"; };
 		F202612030000000200000001 /* SetupFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlow.swift; sourceTree = "<group>"; };
 		F20261201000000200000002 /* HomePresentationEffectsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffectsTests.swift; sourceTree = "<group>"; };
 		F20261201000000200000001 /* HomePresentationEffects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffects.swift; sourceTree = "<group>"; };
@@ -259,6 +263,7 @@
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
 				F202612030000000200000002 /* SetupFlowTests.swift */,
+				F202612030000000200000004 /* WalletEntryPresentationTests.swift */,
 				7D5345414C00000200000008 /* RecoveryTests.swift */,
 				7D4D57414C00000200000003 /* MultiWalletTests.swift */,
 				7DB10A370000000200000001 /* BiometricSettingsTests.swift */,
@@ -378,6 +383,7 @@
 				7D5345414C0000020000000A /* RecoveryViewController.swift */,
 				7D5345414C00000200000009 /* RecoverySubmission.swift */,
 				F202612030000000200000001 /* SetupFlow.swift */,
+				F202612030000000200000003 /* WalletEntryPresentation.swift */,
 				7D5345414C00000200000007 /* RecoverySession.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -648,6 +654,7 @@
 				7D5345414C00000100000027 /* VaultStorageGateTests.swift in Sources */,
 				7D5345414C00000100000029 /* NativeWorkTests.swift in Sources */,
 				F202612030000000100000002 /* SetupFlowTests.swift in Sources */,
+				F202612030000000100000004 /* WalletEntryPresentationTests.swift in Sources */,
 				7D5345414C00000100000008 /* RecoveryTests.swift in Sources */,
 				7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */,
 				7DB10A370000000100000001 /* BiometricSettingsTests.swift in Sources */,
@@ -697,6 +704,7 @@
 				7D5345414C0000010000000A /* RecoveryViewController.swift in Sources */,
 				7D5345414C00000100000009 /* RecoverySubmission.swift in Sources */,
 				F202612030000000100000001 /* SetupFlow.swift in Sources */,
+				F202612030000000100000003 /* WalletEntryPresentation.swift in Sources */,
 				7D5345414C00000100000007 /* RecoverySession.swift in Sources */,
 				2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */,
 				A84C11F010174A2B8C2A0001 /* IOSSigningFaultE2E.swift in Sources */,
