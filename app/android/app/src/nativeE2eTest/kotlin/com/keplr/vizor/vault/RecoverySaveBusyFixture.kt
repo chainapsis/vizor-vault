@@ -61,6 +61,11 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
                         .setText((if (position == 23) "art" else "abandon") + " ") }
                 }
                 await { views().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "All 24 words entered." } }
+                await {
+                    val insets = overlay().rootWindowInsets
+                    insets?.isVisible(android.view.WindowInsets.Type.ime()) == false &&
+                        insets.getInsets(android.view.WindowInsets.Type.ime()).bottom == 0
+                }
             } else {
                 await { owned.findViewById<View>(R.id.vault_native_recovery_show_words)?.isShown == true }
                 main { check(owned.findViewById<View>(R.id.vault_native_recovery_show_words).performClick()) }
@@ -92,6 +97,9 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
                 check(action() === primary && !primary.isEnabled)
                 check(surface.findViewById<TextView>(R.id.vault_native_recovery_title) === heading)
                 check(primary.stateDescription == "Protecting your vault")
+                val visible = Rect()
+                check(primary.getGlobalVisibleRect(visible) && visible.height() == primary.height &&
+                    visible.width() == primary.width)
                 val spinner = descendants(surface).filterIsInstance<ProgressBar>().single()
                 check(spinner.isIndeterminate)
                 val bounds = Rect(); spinner.getHitRect(bounds)
