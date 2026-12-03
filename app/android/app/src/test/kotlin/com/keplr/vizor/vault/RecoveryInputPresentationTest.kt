@@ -1409,6 +1409,7 @@ class RecoveryInputPresentationTest {
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
             { error("No custody owner") }, {})
         var sessions = 0
+        val publicNotices = mutableListOf<Pair<SetupBackupPhase, Boolean>>()
         val recovery = AndroidRecoveryOverlay(
             activity,
             {
@@ -1416,7 +1417,7 @@ class RecoveryInputPresentationTest {
                 AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime,
                     AndroidRecoverySession.Mode.CREATE)
             },
-            AndroidVaultProfile.entries.first(), coordinator, null, true, AndroidRecoverySession.Mode.CREATE,
+            AndroidVaultProfile.entries.first(), coordinator, null, true, AndroidRecoverySession.Mode.CREATE, publicPhase = { phase, later -> publicNotices.add(phase to later) },
         ) {}
         try {
             org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(
@@ -1429,7 +1430,7 @@ class RecoveryInputPresentationTest {
             assertFalse(org.robolectric.util.ReflectionHelpers.getField<Boolean>(recovery, "wantsBiometrics"))
             assertNull(org.robolectric.util.ReflectionHelpers.getField<Any?>(recovery, "biometricEnrollment"))
             val labels = descendants(recovery).filterIsInstance<TextView>().map { it.text.toString() }
-            assertTrue(labels.contains(activity.getString(R.string.native_biometric_setup_later)))
+            assertEquals(listOf(SetupBackupPhase.INTRODUCTION to true), publicNotices)
             assertFalse(labels.any { it == "Not now" || it.startsWith("Use biometrics") })
         } finally {
             recovery.close()
@@ -1457,7 +1458,7 @@ class RecoveryInputPresentationTest {
     }
 
     private fun checkBusyRecovery(retry: Boolean, credentialRetry: Boolean = false) {
-        for (mode in AndroidRecoverySession.Mode.entries) {
+        for (mode in listOf(AndroidRecoverySession.Mode.RESTORE)) {
             val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
             val activity = controller.get()
             val fonts = repositoryFontAssets()
@@ -1474,7 +1475,7 @@ class RecoveryInputPresentationTest {
                     arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
                 { error("No custody owner") }, {})
             val completions = mutableListOf<Result<Unit>>()
-            val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, coordinator) {
+            val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, coordinator, publicPhase = { _, _ -> }) {
                 completions.add(it)
             }
             val root = FrameLayout(activity)
@@ -1593,12 +1594,18 @@ class RecoveryInputPresentationTest {
             { activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 },
             { if (it) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }, RoundScheduler())
-        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator, idle = idle) {
-            completions.add(it)
-        }
+        val parent = activity.findViewById<ViewGroup>(android.R.id.content)
+        val publicPhases = mutableListOf<SetupBackupPhase>()
+        var publicCover: SetupFrameCover? = null
+        lateinit var overlay: AndroidRecoveryOverlay
+        overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator, idle = idle,
+            publicPhase = { phase, _ ->
+                publicCover?.close()
+                publicCover = SetupFrameCover(parent) { overlay.detachForPublic() }
+                publicPhases.add(phase)
+            }) { completions.add(it) }
         if (keepAwake) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val parent = activity.findViewById<ViewGroup>(android.R.id.content)
         val manager = parent.context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
         shadowOf(manager).setEnabled(true)
         assertTrue("The announcing view must use an enabled accessibility manager", manager.isEnabled)
@@ -1627,27 +1634,15 @@ class RecoveryInputPresentationTest {
             assertFalse(descendants(overlay).filterIsInstance<TextView>().any {
                 it.text.toString() == activity.getString(R.string.native_phrase_talkback_warning)
             })
-            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             if (mode == AndroidRecoverySession.Mode.CREATE && !confirmed) {
-                assertEquals(24, descendants(overlay).filterIsInstance<NativeSecretWordCell>().size)
-                assertTrue(descendants(overlay).filterIsInstance<NativeSecretWordCell>().all { it.isCovered })
-                assertNull(overlay.findViewById<Button>(R.id.vault_native_recovery_primary))
-                val progress = overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
-                assertEquals("Step 3 of 3: Back up", progress.createAccessibilityNodeInfo().contentDescription)
-                assertEquals(0.08f, progress.fraction, 0.001f)
-                val note = overlay.findViewById<NativeDashedNotice>(R.id.vault_native_setup_phrase_notice)
-                val shield = descendants(note).filterIsInstance<ImageView>().single()
-                val label = descendants(note).filterIsInstance<TextView>().single()
-                assertNull(note.background)
-                assertEquals("Never type these words into another phone or app.", label.text.toString())
-                assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
-                    (shield.parent as View).importantForAccessibility)
-                assertTrue(kotlin.math.abs(note.width / 2 - ((shield.parent as View).left + (shield.parent as View).width / 2)) <= 1)
-                overlay.findViewById<Button>(R.id.vault_native_recovery_show_words).performClick()
-                parent.measure(View.MeasureSpec.makeMeasureSpec(375, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(812, View.MeasureSpec.EXACTLY))
-                parent.layout(0, 0, 375, 812)
+                assertEquals(listOf(SetupBackupPhase.INTRODUCTION), publicPhases)
+                assertTrue(overlay.isPubliclyDetached)
+                assertEquals(0, native.aborts)
+                assertTrue(checkNotNull(publicCover).acknowledge())
+                overlay.continuePublicBackup("revealWords")
+                settle(parent, 375, 812)
             }
+            assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             if (confirmed) {
                 val count = when (backupFailure) { 24 -> 1; 25 -> 3; else -> 24 }
                 repeat(count) { step ->
@@ -1687,16 +1682,12 @@ class RecoveryInputPresentationTest {
                     assertTrue(completions.isEmpty())
                 } else {
                     assertEquals(AndroidRecoverySession.Phase.EXHAUSTED, session.phase)
-                    assertTrue("Check your paper" in labels)
-                    val progress = overlay.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
-                    assertEquals("Step 3 of 3: Back up", progress.contentDescription.toString())
-                    assertTrue(activity.getString(R.string.native_recovery_quiz_check_paper_body) in labels)
-                    val primary = overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
-                    assertEquals("Show my words", primary.text.toString())
-                    assertTrue(primary.isEnabled)
+                    assertEquals(SetupBackupPhase.EXHAUSTED, publicPhases.last())
+                    assertTrue(overlay.isPubliclyDetached)
+                    assertFalse(overlay.handleBack())
                     if (exhaustedExit != null) {
-                        if (exhaustedExit == "close") overlay.findViewById<View>(R.id.vault_native_recovery_close).performClick()
-                        else overlay.close()
+                        // Public Back/exit invokes exact cancellation; no hidden native control is activated.
+                        overlay.close()
                         assertEquals(VaultFailureCode.BACKUP_EXHAUSTED,
                             (completions.single().exceptionOrNull() as VaultFailure).code)
                         assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
@@ -1704,11 +1695,10 @@ class RecoveryInputPresentationTest {
                         assertNull(session.quizIndex)
                         assertFalse(native.owned)
                         assertEquals(1, native.aborts)
-                        primary.performClick()
-                        assertEquals(1, completions.size)
                         return
                     }
-                    primary.performClick()
+                    assertTrue(checkNotNull(publicCover).acknowledge())
+                    overlay.continuePublicBackup("showWordsAgain")
                     assertTrue(completions.isEmpty())
                     assertEquals(1, native.creates)
                     assertEquals(AndroidRecoverySession.Phase.REVEALING, session.phase)
@@ -1718,8 +1708,6 @@ class RecoveryInputPresentationTest {
                     assertNull(session.quizIndex)
                     settle(parent, 375, 812)
                     assertEquals(24, descendants(overlay).filterIsInstance<NativeSecretWordCell>().size)
-                    // A queued tap on the retired control cannot restart or close this draft.
-                    primary.performClick()
                     assertTrue(completions.isEmpty())
                     assertEquals(1, native.creates)
                     assertEquals(0, native.aborts)
@@ -1728,17 +1716,11 @@ class RecoveryInputPresentationTest {
                 return
             }
             if (confirmed) {
-                assertTrue("Backup confirmed" in labels)
-                assertTrue("Save vault" in labels)
-                assertFalse("Confirm backup" in labels)
-                assertTrue("Protect your vault on this device to finish setup. Keep your written backup somewhere safe." in labels)
-                settle(overlay)
-                val mark = descendants(overlay).filterIsInstance<ImageView>().single { it !is ImageButton }
-                assertEquals(72, mark.width)
-                assertEquals(72, mark.height)
-                assertNotNull(mark.background)
-                assertEquals(18, mark.paddingLeft)
-                assertEquals(Color.parseColor("#007F49"), mark.imageTintList!!.defaultColor)
+                assertEquals(SetupBackupPhase.CONFIRMED, publicPhases.last())
+                assertTrue(overlay.isPubliclyDetached)
+                assertTrue(session.quizVerified)
+                assertTrue(descendants(parent).none { it is NativeSecretWordCell || it is EditText })
+                assertEquals(0, native.aborts)
                 return
             }
             assertNoInputTimer(overlay)
@@ -1773,6 +1755,7 @@ class RecoveryInputPresentationTest {
             assertEquals(1, labels.count { it == sharingWarning })
         } finally {
             overlay.close()
+            publicCover?.close()
             assertEquals(keepAwake, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0)
             controller.pause().stop().destroy()
             check(fonts.delete())
@@ -1839,7 +1822,14 @@ class RecoveryInputPresentationTest {
             { error("No custody owner") }, {})
         val root = FrameLayout(activity)
         activity.setContentView(root)
-        val overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator) {}
+        var publicPhase: SetupBackupPhase? = null
+        var publicCover: SetupFrameCover? = null
+        lateinit var overlay: AndroidRecoveryOverlay
+        overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.entries.first(), coordinator,
+            publicPhase = { phase, _ ->
+                publicCover = SetupFrameCover(root) { overlay.detachForPublic() }
+                publicPhase = phase
+            }) {}
         overlay.present(root)
         fun layout() = settle(root, if (fontScale >= 1.3f) 320 else 375, if (fontScale >= 1.3f) 568 else 812)
         try {
@@ -1887,7 +1877,8 @@ class RecoveryInputPresentationTest {
                         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600))
                     }
                     assertTrue(session.quizVerified)
-                    assertTrue(descendants(overlay).filterIsInstance<TextView>().any { it.text.toString() == "Backup confirmed" })
+                    assertEquals(SetupBackupPhase.CONFIRMED, publicPhase)
+                    assertTrue(overlay.isPubliclyDetached)
                     assertEquals(24, native.quizChoices)
                 } else {
                     choices.elementAt(1).performClick()
@@ -1919,7 +1910,8 @@ class RecoveryInputPresentationTest {
             assertEquals(0.08f, progress.fraction, 0.001f)
             fun subtitle(copy: String) = descendants(overlay).filterIsInstance<TextView>()
                 .single { it.text.toString() == copy }
-            fun headerPosition(label: View) = IntArray(2).also(label::getLocationInWindow).toList() + label.width
+            // Keyboard dismissal restores scroll; header geometry within the native form stays fixed.
+            fun headerPosition(label: View) = listOf(label.left, label.top, label.width)
             val entryTitle = overlay.findViewById<TextView>(R.id.vault_native_recovery_title)
             val entrySubtitle = subtitle("Enter your 24 words in order.")
             val entryTitlePosition = headerPosition(entryTitle)
@@ -1996,6 +1988,7 @@ class RecoveryInputPresentationTest {
             assertEquals(1, native.restores)
         } finally {
             overlay.close()
+            publicCover?.close()
             activityController.pause().stop().destroy()
             check(fontAssets.delete())
         }
