@@ -57,6 +57,7 @@ internal class AndroidRecoveryOverlay(
     private val mode: AndroidRecoverySession.Mode,
     private val setupMethod: WalletCredentialMethod = WalletCredentialMethod.PIN,
     private val setupUseBiometrics: Boolean = false,
+    private val publicPhase: (SetupBackupPhase, Boolean) -> Unit,
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     constructor(
@@ -65,8 +66,10 @@ internal class AndroidRecoveryOverlay(
         profile: AndroidVaultProfile,
         coordinator: AndroidVaultCoordinator,
         idle: AndroidIdlePreferenceController? = null,
+        publicPhase: (SetupBackupPhase, Boolean) -> Unit,
         completion: (Result<Unit>) -> Unit,
-    ) : this(activity, { session }, profile, coordinator, idle, false, session.mode, completion = completion)
+    ) : this(activity, { session }, profile, coordinator, idle, false, session.mode,
+        publicPhase = publicPhase, completion = completion)
 
     private var recoverySession: AndroidRecoverySession? = null
     private val session get() = checkNotNull(recoverySession)
@@ -94,6 +97,11 @@ internal class AndroidRecoveryOverlay(
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var closeControl: View? = null
     private var closed = false
+    private var publicDetached = false
+    private var publicBackupPhase: SetupBackupPhase? = null
+    private var presentationParent: ViewGroup? = null
+    val isPubliclyDetached get() = publicDetached && parent == null && passcodeOverlay == null &&
+        biometricPrompt == null && !setupCheckPending && enteredWords == null && column.childCount == 0
     private var setupWordsRevealed = false
     private var passcodeOverlay:WalletCredentialOverlay?=null
     private var setupCredentialMethod = WalletCredentialMethod.PIN
@@ -191,12 +199,15 @@ internal class AndroidRecoveryOverlay(
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         if (!pinFirst) {
             recoverySession = newSession()
-            render()
         }
     }
 
     fun present(parent: ViewGroup) {
         check(Looper.myLooper() == Looper.getMainLooper())
+        check(!closed && this.parent == null)
+        presentationParent = parent
+        publicDetached = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
         repeat(parent.childCount) { index ->
             val child = parent.getChildAt(index)
             hiddenSiblings.add(child to child.importantForAccessibility)
@@ -208,13 +219,59 @@ internal class AndroidRecoveryOverlay(
         NativeEntryMotion.showContent(this)
         requestApplyInsets()
         requestFocus()
-        if (pinFirst) {
+        if (pinFirst && recoverySession == null) {
             setupCredentialMethod = setupMethod
             wantsBiometrics = setupUseBiometrics
             presentSetupCredential(parent, setupMethod)
         }
-        else if (session.phase == AndroidRecoverySession.Phase.REVEALING) {
-            requestAccessibilityFocus(revealHeading, session.phase)
+        else {
+            render()
+            if (!publicDetached && session.phase == AndroidRecoverySession.Phase.REVEALING)
+                requestAccessibilityFocus(revealHeading, session.phase)
+        }
+    }
+
+    /** Called beneath an already installed opaque public-frame cover, never terminal close. */
+    fun detachForPublic(): Boolean {
+        if (closed || passcodeOverlay != null || biometricPrompt != null || setupCheckPending) return false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        clearFocus()
+        clearColumn()
+        publicDetached = true
+        (parent as? ViewGroup)?.removeView(this)
+        hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
+        hiddenSiblings.clear()
+        updateKeepAwake()
+        return isPubliclyDetached
+    }
+
+    fun continuePublicBackup(action: String) {
+        if (closed || !isPubliclyDetached || mode != AndroidRecoverySession.Mode.CREATE)
+            throw VaultFailure(VaultFailureCode.CANCELLED)
+        session.requireLive()
+        when (action) {
+            "revealWords" -> {
+                if (publicBackupPhase != SetupBackupPhase.INTRODUCTION || session.phase != AndroidRecoverySession.Phase.REVEALING)
+                    throw VaultFailure(VaultFailureCode.CANCELLED)
+                setupWordsRevealed = true
+                publicBackupPhase = null
+                present(checkNotNull(presentationParent))
+            }
+            "showWordsAgain" -> {
+                if (publicBackupPhase != SetupBackupPhase.EXHAUSTED || session.phase != AndroidRecoverySession.Phase.EXHAUSTED)
+                    throw VaultFailure(VaultFailureCode.CANCELLED)
+                session.returnToQuizWords()
+                setupWordsRevealed = true
+                restoreError = false
+                publicBackupPhase = null
+                present(checkNotNull(presentationParent))
+            }
+            "save" -> {
+                if (publicBackupPhase != SetupBackupPhase.CONFIRMED || !session.quizVerified)
+                    throw VaultFailure(VaultFailureCode.CANCELLED)
+                protectVault()
+            }
+            else -> throw VaultFailure(VaultFailureCode.INVALID_INPUT)
         }
     }
 
@@ -222,7 +279,7 @@ internal class AndroidRecoveryOverlay(
         VaultFailureCode.BACKUP_EXHAUSTED else VaultFailureCode.CANCELLED))
 
     fun handleBack(): Boolean {
-        if (closed) return false
+        if (closed || publicDetached) return false
         passcodeOverlay?.let { return it.handleBack() }
         if (commitSurfaceBusy) return true
         if (enteredWords != null) { hideEnteredWords(); return true }
@@ -246,6 +303,14 @@ internal class AndroidRecoveryOverlay(
     fun interrupt() = finish(failure(if (recoverySession?.phase == AndroidRecoverySession.Phase.COMMITTING)
         VaultFailureCode.INACTIVE else VaultFailureCode.RECOVERY_INTERRUPTED))
 
+    fun cancelSetup(reason: VaultFailureCode) {
+        when (reason) {
+            VaultFailureCode.CANCELLED -> close()
+            VaultFailureCode.INACTIVE, VaultFailureCode.RECOVERY_INTERRUPTED -> interrupt()
+            else -> finish(failure(reason))
+        }
+    }
+
     private fun updateKeepAwake() {
         val secretVisible = !closed && parent != null && recoverySession?.phase in setOf(
             AndroidRecoverySession.Phase.ENTERING, AndroidRecoverySession.Phase.REVEALING,
@@ -256,11 +321,26 @@ internal class AndroidRecoveryOverlay(
     }
 
     override fun onDetachedFromWindow() {
-        if (!closed) close()
+        if (!closed && !publicDetached) close()
         super.onDetachedFromWindow()
     }
 
     private fun render() {
+        val nextPublic = when {
+            setupRetryReason != null -> null
+            mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.REVEALING && !setupWordsRevealed -> SetupBackupPhase.INTRODUCTION
+            mode == AndroidRecoverySession.Mode.CREATE && session.quizVerified -> SetupBackupPhase.CONFIRMED
+            mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.EXHAUSTED -> SetupBackupPhase.EXHAUSTED
+            mode == AndroidRecoverySession.Mode.CREATE && session.phase == AndroidRecoverySession.Phase.COMMITTING && submission.hasAcceptedWork -> SetupBackupPhase.SAVING
+            else -> null
+        }
+        if (nextPublic != null) {
+            if (publicBackupPhase != nextPublic) {
+                publicBackupPhase = nextPublic
+                publicPhase(nextPublic, nextPublic == SetupBackupPhase.INTRODUCTION && setupBiometricNotice != null)
+            }
+            return
+        }
         if (retainCommitSurface && setupRetryReason == null &&
             recoverySession?.phase == AndroidRecoverySession.Phase.COMMITTING) {
             showCommitBusy()
@@ -286,9 +366,9 @@ internal class AndroidRecoveryOverlay(
             AndroidRecoverySession.Phase.REVEALING -> renderReveal()
             AndroidRecoverySession.Phase.ENTERING -> renderInput()
             AndroidRecoverySession.Phase.CONFIRMING ->
-                if (session.quizVerified) renderConfirmedBackup() else renderQuiz()
+                renderQuiz()
             AndroidRecoverySession.Phase.READY_TO_PROTECT -> renderReadyToProtect()
-            AndroidRecoverySession.Phase.EXHAUSTED -> renderExhaustedBackup()
+            AndroidRecoverySession.Phase.EXHAUSTED -> Unit
             AndroidRecoverySession.Phase.COMMITTING -> {
                 renderStatus(resources.getString(R.string.native_recovery_protecting_title),
                     null, NativeVizorGlyph.LOCK, heading, committing = true)
@@ -310,35 +390,25 @@ internal class AndroidRecoveryOverlay(
         revealHeading = intro.title
         intro.title.id = R.id.vault_native_recovery_title
         column.addView(intro, rowParams(24))
-        val revealed = setupWordsRevealed
+        check(setupWordsRevealed)
         val cells = List(24) { position ->
             WordView(position, inPhraseCard = true, readOnlyPhrase = true).apply {
-                if (!revealed) cover()
-                else {
-                    cover()
-                    post { if (!closed && isAttachedToWindow) reveal() }
-                }
+                cover()
+                post { if (!closed && isAttachedToWindow) reveal() }
             }
         }
         column.addView(NativeSeedPhraseCard(activity, null, cells,
             readOnlyPhrase = true, setupBackup = true), rowParams(20))
         column.addView(NativeDashedNotice(context, trackingScalesWithText = false), rowParams(16))
-        val actionId = if (revealed) R.id.vault_native_recovery_primary else R.id.vault_native_recovery_show_words
-        val label = if (revealed) R.string.native_recovery_write_done else R.string.native_recovery_setup_show_words
-        pinPrimary(button(resources.getString(label), true) {
-            if (setupWordsRevealed != revealed || session.phase != AndroidRecoverySession.Phase.REVEALING)
-                return@button
+        pinPrimary(button(resources.getString(R.string.native_recovery_write_done), true) {
+            if (!setupWordsRevealed || session.phase != AndroidRecoverySession.Phase.REVEALING) return@button
             mutate {
-                if (revealed) {
-                    session.startQuiz()
-                    setupWordsRevealed = false
-                } else {
-                    setupWordsRevealed = true
-                }
+                session.startQuiz()
+                setupWordsRevealed = false
                 render()
                 scroll.scrollTo(0, 0)
             }
-        }.apply { id = actionId })
+        }.apply { id = R.id.vault_native_recovery_primary })
     }
 
     private fun renderQuiz() {
@@ -452,7 +522,7 @@ internal class AndroidRecoveryOverlay(
             quizFeedback = null
             mutate {
                 render(); scroll.scrollTo(0, 0)
-                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                if (!publicDetached && android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     column.alpha = 0f; column.translationY = dp(8).toFloat()
                     column.animate().alpha(1f).translationY(0f).setDuration(280)
                         .setInterpolator(android.view.animation.PathInterpolator(0.23f, 1f, 0.32f, 1f)).start()
@@ -1205,33 +1275,6 @@ internal class AndroidRecoveryOverlay(
         }
     }
 
-    private fun renderExhaustedBackup() {
-        renderStatus(resources.getString(R.string.native_recovery_quiz_check_paper),
-            resources.getString(R.string.native_recovery_quiz_check_paper_body), NativeVizorGlyph.PRIORITY_HIGH,
-            style.warning, backupPresentation = true, backupProgress = 0.08f)
-        closeControl?.visibility = View.INVISIBLE
-        pinPrimary(button(resources.getString(R.string.native_recovery_quiz_show_words), true) {
-            if (session.phase == AndroidRecoverySession.Phase.EXHAUSTED) mutate {
-                session.returnToQuizWords()
-                setupWordsRevealed = true
-                restoreError = false
-                render()
-                scroll.scrollTo(0, 0)
-            }
-        }.apply { id = R.id.vault_native_recovery_primary })
-    }
-
-    private fun renderConfirmedBackup() {
-        clearColumn()
-        renderStatus(resources.getString(R.string.native_recovery_backup_confirmed),
-            resources.getString(R.string.native_recovery_backup_confirmed_body), NativeVizorGlyph.CHECK,
-            if (dark) VaultFoundationTokens.Dark.ok else VaultFoundationTokens.Light.ok,
-            backupPresentation = true, backupProgress = 1f)
-        pinPrimary(button(resources.getString(R.string.native_recovery_save_wallet), true) {
-            mutate { protectVault() }
-        }.apply { id = R.id.vault_native_recovery_primary })
-    }
-
     private fun finish(result: Result<Unit>) {
         if (closed) return
         closed = true
@@ -1507,6 +1550,7 @@ internal class AndroidRecoveryOverlay(
         val fill = action.background.current.mutate()
         val ink = action.currentTextColor
         fun disable(view: View) {
+            if (view is NativeSecretWordCell) view.cover()
             view.isEnabled = false
             if (view is ViewGroup) repeat(view.childCount) { disable(view.getChildAt(it)) }
         }

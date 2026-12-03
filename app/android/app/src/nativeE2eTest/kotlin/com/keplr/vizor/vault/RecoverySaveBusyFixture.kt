@@ -65,8 +65,7 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
                         insets.getInsets(android.view.WindowInsets.Type.ime()).bottom == 0
                 }
             } else {
-                await { owned.findViewById<View>(R.id.vault_native_recovery_show_words)?.isShown == true }
-                main { check(owned.findViewById<View>(R.id.vault_native_recovery_show_words).performClick()) }
+                SetupBackupUi(actor).revealWords()
                 main { check(action().performClick()) }
                 repeat(24) { position ->
                     val word = if (position == 23) "art" else "abandon"
@@ -75,21 +74,24 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
                     main { check(views().filterIsInstance<Button>().single {
                         it.isShown && it.isEnabled && it.text.toString() == word }.performClick()) }
                 }
-                await { views().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == "Backup confirmed" } }
+                await { SetupBackupUi(actor).confirmedVisible() }
             }
             val directory = File(owned.filesDir, "save-busy-${if (restore) "restore" else "create"}").apply { mkdirs() }
             var button: Button? = null
             var heading: TextView? = null
             main {
                 owned.recoveryCommitBarrier = { entered.countDown(); check(release.await(15, TimeUnit.SECONDS)) }
-                button = action()
-                heading = overlay().findViewById(R.id.vault_native_recovery_title)
-                check(checkNotNull(button).performClick())
+                if (restore) {
+                    button = action()
+                    heading = overlay().findViewById(R.id.vault_native_recovery_title)
+                    check(checkNotNull(button).performClick())
+                }
             }
+            if (!restore) SetupBackupUi(actor).save()
             stage = "busy action"
             check(entered.await(10, TimeUnit.SECONDS))
             actor.waitForIdleSync()
-            main {
+            if (restore) main {
                 val surface = overlay()
                 val primary = checkNotNull(button)
                 check(action() === primary && !primary.isEnabled)
@@ -106,8 +108,16 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
                 surface.findViewById<View>(R.id.vault_native_recovery_close).performClick()
                 primary.performClick()
                 check(surface.isAttachedToWindow)
-                owned.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                await { SetupBackupUi(actor).savingVisible() }
+                check(SetupBackupUi(actor).confirmedVisible() && !SetupBackupUi(actor).saveEnabled())
+                main { check(views().none { it is AndroidRecoveryOverlay }) }
+                check(actor.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+                actor.waitForIdleSync()
+                check(SetupBackupUi(actor).savingVisible() && !SetupBackupUi(actor).saveEnabled())
+                check(owned.recoveryResult == null)
             }
+            main { owned.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
             try {
                 SystemClock.sleep(150)
                 val bitmap = checkNotNull(actor.uiAutomation.takeScreenshot())
@@ -121,6 +131,7 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
             File(directory, "receipt.json").writeText(JSONObject()
                 .put("publicFixtureOnly", true).put("realNativePublicationCompleted", true)
                 .put("samePageAndActionWhileBusy", true).put("backAndDuplicateTapBlocked", true)
+                .put("busyPresentation", if (restore) "native-word24-continue" else "flutter-confirmed-disabled-save")
                 .put("nativeOverlayRetiredAfterSettlement", true).put("homeRouteExercised", false)
                 .put("osHardwareProtectionEstablished", false).toString(2))
             result.putString("saveBusyDirectory", directory.absolutePath)

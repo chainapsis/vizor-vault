@@ -2052,6 +2052,43 @@ class VaultCoordinatorTest {
         return AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX, f.coordinator, f::creationRetry)
     }
 
+    @Test fun lostSavingFrameAfterTenSecondsCannotCancelHeldCommitOrReleaseItsRoot() {
+        val f = fixture()
+        val submission = submission(f)
+        var cancellations = 0
+        lateinit var owner: SetupFlowOwner
+        owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+            { true }, { _, _ -> }, {
+                cancellations++
+                submission.cancel { cleanup -> owner.finish(if (cleanup.isSuccess)
+                    submission.terminalOutcome ?: Result.failure(VaultFailure(VaultFailureCode.CANCELLED)) else cleanup) }
+            })
+        val lock = SetupFlowRequest(owner.id, owner.generation, 1, method = WalletCredentialMethod.PIN)
+        owner.acknowledge(lock)
+        owner.continueFlow(lock) {}
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { owner.finish(it) }
+        assertTrue(submission.hasAcceptedWork)
+        owner.publishPublic(SetupBackupPhase.SAVING)
+        val saving = SetupFlowRequest(owner.id, owner.generation, 3)
+        var completed: Map<String, Any>? = null
+        owner.awaitCompletion(saving) { completed = it }
+        f.scheduler.clock += SETUP_FRAME_ACK_WAIT_MS + 1
+        owner.revokeSavingFrame()
+        assertEquals(0, cancellations)
+        assertTrue(f.owner.isCurrent)
+        assertNull(f.storageGate.observationTicket())
+        assertTrue(f.coordinator.isBusy)
+        assertFalse(f.blobs.contains())
+        assertNull(completed)
+        f.scheduler.drain()
+        assertTrue(f.blobs.contains())
+        assertEquals("completed", completed!!["phase"])
+        assertEquals(0, cancellations)
+        assertFalse(f.coordinator.hasCleanupFault)
+        try { owner.acknowledge(saving); fail("Old frame cannot uncover terminal") }
+        catch (failure: VaultFailure) { assertEquals(VaultFailureCode.CANCELLED, failure.code) }
+    }
+
     @Test fun recoveryCancelWaitsForQueuedPreparationAndRejectsReplacementUntilClean() {
         val f = fixture()
         val submission = submission(f)
