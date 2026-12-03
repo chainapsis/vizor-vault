@@ -378,6 +378,16 @@ final class NativeRecoveryTestUI {
 }
 
 final class ManualRecoveryCommitter: IOSRecoveryCommitter {
+  var holdsSetup = false
+  var setupReady: ((Result<Void, IOSVaultFailure>) -> Void)?
+  var setupCancels = 0
+  func beginSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    if holdsSetup { setupReady = completion } else { completion(.success(())) }
+  }
+  func cancelSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    setupCancels += 1
+    completion(.success(()))
+  }
   var accept = true
   var token: VaultNativeToken?
   var submitted: ((Result<Void, IOSVaultFailure>) -> Void)?
@@ -2458,6 +2468,73 @@ final class RecoveryTests: XCTestCase {
       XCTAssertEqual(native.aborts, 0)
       XCTAssertEqual(native.resets, 0)
       onMain { ui?.hide() }
+    }
+  }
+
+  func testSetupCompletionWaitsForForegroundBeforeCreatingRecovery() throws {
+    enum Exit: CaseIterable, Equatable { case foreground, background, capture, cancel }
+    for exit in Exit.allCases {
+      let shown = expectation(description: "admitted setup shown")
+      let done = expectation(description: "setup terminal cleanup acknowledged")
+      let committer = ManualRecoveryCommitter(); committer.holdsSetup = true
+      let native = RecoveryFaultNative(); native.publicDisplay = true
+      var foreground = true
+      var capture = IOSRecoveryViewController.CaptureState.safe
+      var outcome: Result<Void, IOSVaultFailure>?
+      var ui: NativeRecoveryTestUI!
+      try onMain {
+        let controller = IOSRecoveryViewController(testMode: .create, native: native,
+          committer: committer, capture: { capture }) { result in
+            outcome = result
+            done.fulfill()
+          }
+        controller.testForeground = { foreground }
+        ui = try NativeRecoveryTestUI(controller) { shown.fulfill() }
+      }
+      defer { onMain { ui.hide() } }
+      wait(for: [shown], timeout: 8)
+      try onMain {
+        XCTAssertNotNil(committer.setupReady)
+        foreground = false
+        committer.setupReady?(.success(()))
+        XCTAssertNil(outcome, "Successful OS authentication before foreground must not end setup")
+        XCTAssertEqual(native.creates, 0, "Inactive setup must not create a recovery-word session")
+        XCTAssertTrue(ui.controller.testShieldVisible)
+        switch exit {
+        case .foreground: break
+        case .background:
+          NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        case .capture:
+          capture = .captured
+          ui.controller.testCaptureChanged()
+        case .cancel:
+          ui.controller.close()
+        }
+        foreground = true
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        if exit != .foreground {
+          XCTAssertEqual(native.creates, 0)
+          XCTAssertTrue(ui.controller.testShieldVisible)
+          XCTAssertEqual(committer.setupCancels, 1)
+          committer.setupReady?(.success(()))
+          XCTAssertEqual(native.creates, 0, "A late OS callback cannot revive background-retired setup")
+        } else {
+          XCTAssertEqual(native.creates, 1, "The exact foreground return continues setup once")
+          XCTAssertFalse(ui.controller.testShieldVisible)
+          ui.controller.close()
+          committer.cleanup?(.success(()))
+        }
+      }
+      wait(for: [done], timeout: 8)
+      let expected: IOSVaultFailure
+      switch exit {
+      case .foreground, .cancel: expected = .cancelled
+      case .background: expected = .inactive
+      case .capture: expected = .screenCaptureActive
+      }
+      if case .failure(let failure)? = outcome { XCTAssertEqual(failure, expected) }
+      else { XCTFail("Setup must publish its exact terminal failure after cleanup") }
     }
   }
 

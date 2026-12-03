@@ -328,6 +328,18 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private let rustAdmission: IOSRustAdmission
   let vault: IOSVaultCoordinator
   private let multiWallet: IOSMultiWalletStore
+  private var biometricSettings: IOSBiometricSettingsOperation?
+  #if DEBUG
+  var testBiometricSettingsProvider: IOSBiometricSettingsProvider?
+  var testConfirmBiometricSettings: ((Bool, @escaping () -> Void, @escaping () -> Void) -> Void)?
+  #endif
+  private var biometricSettingsProvider: IOSBiometricSettingsProvider {
+    #if DEBUG
+    return testBiometricSettingsProvider ?? .live
+    #else
+    return .live
+    #endif
+  }
   private var walletAttempt: IOSWalletPINAttemptFlow?
   private var walletAttemptKind: IOSWalletAttemptKind?
   private var walletAttemptRequestId: String?
@@ -645,9 +657,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var hasPhrasePresentation: Bool { phrasePresenter != nil }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
+  var hasPrivatePresentation: Bool { biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var requiresPrivacyCover: Bool {
     multiWalletBackgroundLockPending || multiWalletRetirementRenderEpoch != nil ||
+      biometricSettings?.requiresPrivacyCover == true ||
       scanPreviewPresentation.requiresPrivacyCover || hasPrivateAccountDisplay || signingRounds.requiresPrivacyCover || addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
   }
   var walletLockFailureRequiresGuidance: Bool {
@@ -863,6 +876,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var testMultiWalletBackgroundLock: (() throws -> Void)?
   var testMultiWalletBackgroundLockDidFinish: (() -> Void)?
   var testMultiWalletRetirementRenderDidAccept: ((Int64) -> Void)?
+  var testPrepareSetupBiometricEnrollment: ((
+    @escaping () -> Bool,
+    @escaping (Result<IOSVaultBiometrics.PendingEnrollment, IOSVaultFailure>) -> Void
+  ) -> Void)?
+  var testSetupBiometricPresentation: IOSVaultBiometrics.Presentation?
   var testBeforeWalletAdditionTransfer: (() -> Void)?
   var testAfterWalletAdditionTransfer: (() -> Void)?
   var testMultiWalletBackgroundLockDeadline: (() -> TimeInterval)?
@@ -1053,6 +1071,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           purpose: purpose, feedback: feedback, showsSetupProgress: true,
           allowsMethodSelection: purpose == .set,
           setupBiometricAvailable: {
+            #if DEBUG
+            if self.testSetupBiometricPresentation != nil { return true }
+            #endif
             #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
             return IOSVaultBiometrics.isAvailable() || ProcessInfo.processInfo.arguments.contains(
               "--vault-setup-biometrics-available-e2e")
@@ -1061,6 +1082,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             #endif
           }(),
           setupBiometricPresentation: {
+            #if DEBUG
+            if let testSetupBiometricPresentation = self.testSetupBiometricPresentation {
+              return testSetupBiometricPresentation
+            }
+            #endif
             #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
             return ProcessInfo.processInfo.arguments.contains("--vault-setup-biometrics-available-e2e")
               ? IOSVaultBiometrics.Presentation(
@@ -1074,6 +1100,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         recovery.present(controller, animated: false)
         return controller
       })
+    #if DEBUG
+    concreteCommitter.testPrepareBiometricEnrollment = testPrepareSetupBiometricEnrollment
+    #endif
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
     let committer: IOSRecoveryCommitter = IOSAppE2E.recoveryCommitter(concreteCommitter)
     #else
@@ -1267,6 +1296,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     publishMultiWalletRetirement("walletSelectionRetired")
     walletAttempt?.cancel()
     walletPasscodeChange?.cancel()
+    biometricSettings?.revoke()
     startMultiWalletBackgroundLockAttemptIfIdle()
   }
 
@@ -1892,6 +1922,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private func resumeCustodyAfterBackgroundLock() {
     precondition(Thread.isMainThread)
     vault.didBecomeActive()
+    biometricSettings?.resume()
     phrasePresenter?.didBecomeActive()
     cameraPermission.didBecomeActive()
     NotificationCenter.default.post(name: Self.custodyResumed, object: nil)
@@ -1912,6 +1943,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   func revokePrivatePresentation() {
     revokePrivatePresentation(closePhrase: true)
+    biometricSettings?.revoke()
   }
 
   /// A capture-trait transition may arrive during the exact phrase OS handoff.
@@ -1919,6 +1951,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   func captureProtectionChanged() {
     revokePrivatePresentation(closePhrase: false)
     phrasePresenter?.captureProtectionChanged()
+    biometricSettings?.captureProtectionChanged()
   }
 
   private func revokePrivatePresentation(closePhrase: Bool) {
@@ -2248,8 +2281,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: "vault_unavailable", message: "The selected vault is unavailable."))
       }
     case "configureVaultBiometrics":
-      guard call.arguments == nil,
-            let settingsTicket = lifecycleGate.ticketIfActive(),
+      guard call.arguments == nil, lifecycleGate.ticketIfActive() != nil,
+            biometricSettings == nil,
             !custodyUnavailable, walletAttempt == nil, walletPasscodeChange == nil,
             let presenter = recoveryPresentationSource(),
             presenter.viewIfLoaded?.window != nil,
@@ -2257,111 +2290,58 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: "vault_busy", message: "Biometric settings are unavailable now.")); return
       }
       let identity: IOSWalletCredentialIdentity
-      do { identity = try multiWallet.selectedCredentialIdentity() }
-      catch {
+      let selectedSession: IOSWalletSelectionSession
+      do {
+        identity = try multiWallet.selectedCredentialIdentity()
+        selectedSession = try multiWallet.selectionSession()
+      } catch {
         result(Self.flutterError(code: "vault_storage", message: "The selected vault is unavailable.")); return
       }
+      let mutation = selectedAuthorizationMutationTicket()
       let authorizationLifetime = WalletAuthorizationDeadline()
+      let provider = biometricSettingsProvider
       beginWalletAttempt(
         kind: .oldPasscode, purpose: .authorize, from: presenter,
         credentialAttemptStarted: authorizationLifetime.beginCredentialAttempt,
-        retainOwnershipWhen: {
-          $0.outcome == .ok && $0.continuation.count == 32
-        }
+        retainOwnershipWhen: { $0.outcome == .ok && $0.continuation.count == 32 }
       ) { outcome, settingsOwner, settingsUse in
         guard case .success(let attempt) = outcome, attempt.outcome == .ok,
               attempt.continuation.count == 32,
               let settingsOwner, let settingsUse else {
           switch outcome {
-          case .failure(let failure):
-            result(Self.biometricSettingsResponse(.failure(failure)))
-          default:
-            result(["version": 1, "status": "cancelled"])
+          case .failure(let failure): result(Self.biometricSettingsResponse(.failure(failure)))
+          default: result(["version": 1, "status": "cancelled"])
           }
           return
         }
-        var settingsFinished = false
-        let finishSettings: (Any) -> Void = { reply in
-          guard !settingsFinished else { return }
-          settingsFinished = true
-          authorizationLifetime.close()
-          settingsUse.close()
-          settingsOwner.close()
-          result(reply)
+        guard let deadline = authorizationLifetime.successfulAttemptDeadline else {
+          authorizationLifetime.close(); settingsUse.close(); settingsOwner.close()
+          result(["version": 1, "status": "cancelled"]); return
         }
-        guard let authorizationDeadline = authorizationLifetime.successfulAttemptDeadline else {
-          finishSettings(["version": 1, "status": "cancelled"]); return
-        }
-        self.rustQueue.async {
-          do {
-            guard settingsUse.isCurrent else { throw IOSVaultFailure.cancelled }
-            try self.multiWallet.releasePending(attempt.continuation)
-            guard authorizationLifetime.isCurrent(authorizationDeadline) else {
-              throw IOSVaultFailure.cancelled
-            }
-            let enabled = try IOSVaultBiometrics.shared.isEnabled(identity)
-            DispatchQueue.main.async {
-              guard self.lifecycleGate.isCurrent(settingsTicket),
-                    authorizationLifetime.isCurrent(authorizationDeadline),
-                    presenter.viewIfLoaded?.window != nil,
-                    presenter.presentedViewController == nil else {
-                finishSettings(["version": 1, "status": "cancelled"]); return
-              }
-              let name = IOSVaultBiometrics.displayName()
-              let action = enabled ? "Turn off" : "Turn on"
-              let confirmation = UIAlertController(
-                title: "\(action) \(name)?",
-                message: enabled
-                  ? "You will no longer be asked for \(name) after your PIN or password."
-                  : "You will be asked for \(name) after your PIN or password.",
-                preferredStyle: .alert)
-              confirmation.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
-                finishSettings(["version": 1, "status": "cancelled"])
-              })
-              confirmation.addAction(UIAlertAction(
-                title: action, style: enabled ? .destructive : .default
-              ) { _ in
-                guard authorizationLifetime.isCurrent(authorizationDeadline) else {
-                  finishSettings(["version": 1, "status": "cancelled"]); return
-                }
-                let settingsCurrent = {
-                  self.lifecycleGate.isCurrent(settingsTicket) &&
-                    authorizationLifetime.isCurrent(authorizationDeadline) &&
-                    settingsUse.isCurrent &&
-                    (try? self.multiWallet.selectedCredentialIdentity()) == identity
-                }
-                IOSVaultBiometrics.shared.configure(
-                  identity, enable: !enabled,
-                  current: settingsCurrent
-                ) { configured in
-                  DispatchQueue.main.async {
-                    guard !enabled, case .success = configured,
-                          !settingsCurrent() else {
-                      finishSettings(Self.biometricSettingsResponse(
-                        configured, settingsUse: settingsUse))
-                      return
-                    }
-                    self.rustQueue.async {
-                      let settled = Self.settleExpiredBiometricEnable(
-                        configured, identity: identity, current: false,
-                        retire: IOSVaultBiometrics.shared.retire)
-                      DispatchQueue.main.async {
-                        finishSettings(Self.biometricSettingsResponse(
-                          settled, settingsUse: settingsUse))
-                      }
-                    }
-                  }
-                }
-              })
-              presenter.present(confirmation, animated: true)
-            }
-          } catch {
-            let failure = (error as? IOSVaultFailure) ?? .storage
-            DispatchQueue.main.async {
-              finishSettings(Self.biometricSettingsResponse(
-                .failure(failure), settingsUse: settingsUse))
-            }
+        let operation = IOSBiometricSettingsOperation(
+          owner: settingsOwner, use: settingsUse, identity: identity,
+          lifetime: authorizationLifetime, deadline: deadline,
+          presenter: presenter, worker: self.rustQueue, provider: provider,
+          selectionIsCurrent: { [weak self] in
+            guard let self else { return false }
+            return self.selectedAuthorizationIsCurrent(mutation, selectedSession: selectedSession) &&
+              (try? self.multiWallet.selectedCredentialIdentity()) == identity
+          },
+          foregroundAdmission: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
+          authorization: attempt.continuation,
+          releaseAuthorization: { [multiWallet = self.multiWallet] in try multiWallet.releasePending($0) })
+        self.biometricSettings = operation
+        #if DEBUG
+        operation.testConfirmation = self.testConfirmBiometricSettings
+        #endif
+        operation.start { [weak self, weak operation] configured in
+          guard let self else {
+            result(Self.biometricSettingsResponse(.failure(.storage))); return
           }
+          if self.biometricSettings === operation { self.biometricSettings = nil }
+          result(Self.biometricSettingsResponse(configured))
+          NotificationCenter.default.post(name: self.requiresPrivacyCover
+            ? Self.accountDisplayRevoked : Self.accountDisplayClosed, object: nil)
         }
       }
     case "launchVaultRetirement", "cancelVaultRetirement":

@@ -279,6 +279,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private var biometricUseAction: (() -> Void)?
   private var biometricSkipAction: (() -> Void)?
   private var presentingSetupBiometrics = false
+  private var credentialDismissalWaiters: [() -> Void] = []
   private static let danger = IOSVaultFoundation.color(
     light: IOSVaultFoundation.Light.danger, dark: IOSVaultFoundation.Dark.danger)
   private let entryAppearance = IOSNativeEntryAppearance()
@@ -300,6 +301,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private weak var attachedScene: UIWindowScene?
   #if DEBUG
   var testDisplaySafety: (() -> Bool)?
+  var testDisplayRefusal: (() -> IOSVaultFailure?)?
   var testPhaseChanged: ((IOSWalletPINPurpose, IOSWalletPINFeedback) -> Void)?
   var testPhasePurpose: IOSWalletPINPurpose { purpose }
   var testPhaseFeedback: IOSWalletPINFeedback { feedback }
@@ -1278,6 +1280,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   }
   private func displayRefusal() -> IOSVaultFailure? {
     #if DEBUG
+    if let testDisplayRefusal { return testDisplayRefusal() }
     if let testDisplaySafety { return testDisplaySafety() ? nil : .screenCaptureActive }
     #endif
     guard UIApplication.shared.applicationState == .active,
@@ -1287,6 +1290,13 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   }
   private func captureChanged() {
     guard !closed, let refusal = displayRefusal() else { return }
+    if refusal == .inactive, (presentingSetupBiometrics || inFlightCancellation != nil),
+       let scene = attachedScene, scene === view.window?.windowScene,
+       !scene.screen.isCaptured {
+      // The scene privacy cover owns temporary OS-prompt inactivity. The
+      // background observer still retires this exact credential presentation.
+      return
+    }
     finish(.failure(refusal))
   }
   private func requestBack() {
@@ -1725,10 +1735,25 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     return credentialMethod == .password ? passwordField : indicators
   }
 
+  func afterCredentialDismissal(_ completion: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    if closed, presentingViewController == nil { completion() }
+    else { credentialDismissalWaiters.append(completion) }
+  }
+
+  private func credentialDidDismiss() {
+    let waiters = credentialDismissalWaiters
+    credentialDismissalWaiters.removeAll()
+    waiters.forEach { $0() }
+  }
+
   private func dismissWithGroundCover() {
-    guard presentingViewController != nil else { return }
+    guard presentingViewController != nil else { credentialDidDismiss(); return }
     let cover = IOSNativeReturnMotion.install(over: self)
-    dismiss(animated: false) { IOSNativeReturnMotion.revealFlutter(behind: cover) }
+    dismiss(animated: false) {
+      IOSNativeReturnMotion.revealFlutter(behind: cover)
+      self.credentialDidDismiss()
+    }
   }
 
   func interrupt() {
