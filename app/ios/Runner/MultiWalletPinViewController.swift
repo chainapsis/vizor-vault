@@ -1475,7 +1475,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     guard !reduceMotion else {
       content.forEach { $0.alpha = 1; $0.transform = .identity }
       UIAccessibility.post(notification: .screenChanged, argument: credentialAccessibilityFocus)
-      scroll.setContentOffset(contentOffset, animated: false)
+      restorePhaseContentOffset(contentOffset)
       return
     }
     content.forEach {
@@ -1489,9 +1489,19 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     animator.addCompletion { [weak self] _ in
       self?.phaseAnimator = nil
       UIAccessibility.post(notification: .screenChanged, argument: self?.credentialAccessibilityFocus)
-      self?.scroll.setContentOffset(contentOffset, animated: false)
+      self?.restorePhaseContentOffset(contentOffset)
     }
     animator.startAnimation()
+  }
+
+  private func restorePhaseContentOffset(_ contentOffset: CGPoint) {
+    scroll.setContentOffset(contentOffset, animated: false)
+    guard credentialMethod == .password, !passwordFeedback.isHidden else { return }
+    view.layoutIfNeeded()
+    // Keep the complete line clear of the scroll view's 32pt bottom fade.
+    let rect = passwordFeedback.convert(passwordFeedback.bounds, to: scroll)
+      .insetBy(dx: 0, dy: -32)
+    scroll.scrollRectToVisible(rect, animated: false)
   }
 
   private func presentMismatchSignal(reduceMotion: Bool) {

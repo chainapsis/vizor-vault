@@ -684,12 +684,12 @@ final class MultiWalletTests: XCTestCase {
     wait(for: [switched, elapsed], timeout: 3)
   }
 
-  func testPasswordFeedbackKeepsItsHeightWithTheKeyboardVisible() {
+  func testPasswordFeedbackIsFullyVisibleWithTheKeyboardVisible() {
     for purpose in [IOSWalletPINPurpose.unlock, .current] {
       var controller: IOSWalletPINViewController!
       onMain {
         controller = IOSWalletPINViewController(purpose: purpose,
-          feedback: .mismatch, credentialMethod: .password) { _ in }
+          credentialMethod: .password) { _ in }
         self.attachIfNeeded(controller)
       }
       let keyboard = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -702,6 +702,8 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertEqual(XCTWaiter.wait(for: [keyboard], timeout: 4), .completed,
         "Exercise the shortened viewport with the actual software keyboard")
       onMain {
+        controller.replace(purpose: purpose, feedback: .mismatch,
+          completion: { _ in }, reduceMotion: true)
         controller.view.layoutIfNeeded()
         guard let label = self.descendants(controller.view).compactMap({ $0 as? UILabel }).first(where: {
           $0.accessibilityIdentifier == "native.wallet.password.feedback" }) else {
@@ -712,6 +714,16 @@ final class MultiWalletTests: XCTestCase {
         XCTAssertGreaterThan(label.bounds.height, 0)
         XCTAssertGreaterThanOrEqual(label.bounds.height, label.intrinsicContentSize.height - 0.5,
           "The scroll content must grow instead of compressing the feedback")
+        if let scroll = controller.testPhaseContent.first as? UIScrollView {
+          scroll.layoutIfNeeded()
+          let rect = label.convert(label.bounds, to: scroll)
+          let viewport = scroll.bounds.inset(by: scroll.adjustedContentInset)
+          XCTAssertGreaterThanOrEqual(rect.minY, viewport.minY)
+          XCTAssertLessThanOrEqual(rect.maxY, viewport.maxY)
+          for edge in scroll.subviews where edge.layer is CAGradientLayer && !edge.isHidden {
+            XCTAssertFalse(rect.intersects(edge.frame), "Feedback must clear the visible scroll fade")
+          }
+        } else { XCTFail("Password scroll viewport is missing") }
         controller.finishPresentation()
       }
     }
