@@ -186,16 +186,16 @@ internal class WalletPasswordOverlay(
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            if (compact) setPadding(0, dp(8), 0, 0)
+            if (compact) setPadding(0, dp(4), 0, 0)
         }
         if (!setupMode && !compact) body.addView(ImageView(context).apply {
             setImageResource(R.drawable.vault_credential_mark)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(16); bottomMargin = dp(28) })
         body.addView(title, LinearLayout.LayoutParams(-1, -2).apply {
-            if (setupMode) topMargin = dp(if (compact) 8 else 16)
+            if (setupMode) topMargin = dp(if (compact) 4 else 16)
         })
-        body.addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 8 else 12) })
+        body.addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 4 else 12) })
         fun fieldRow(field: EditText, labelText: String): FrameLayout = FrameLayout(context).apply {
             val fieldHeight = LayoutParams.WRAP_CONTENT
             minimumHeight = dp(72)
@@ -236,7 +236,7 @@ internal class WalletPasswordOverlay(
                 }
             }, LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
         }
-        body.addView(fieldRow(input, "Password"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 8 else 28) })
+        body.addView(fieldRow(input, "Password"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 4 else 28) })
         if (setupMode) {
             input.imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
                 EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING

@@ -210,7 +210,12 @@ internal class NativeSecretWordGrid(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec) / resources.displayMetrics.density
         val count = if (readOnlyPhrase) {
-            if (width >= 3 * 80f * maxOf(1f, resources.configuration.fontScale) + 32f) 3 else 2
+            val cellWidth = 80f * maxOf(1f, resources.configuration.fontScale)
+            when {
+                width >= 3 * cellWidth + 32f -> 3
+                width >= 2 * cellWidth + 16f -> 2
+                else -> 1
+            }
         } else columnCount(width, resources.configuration.fontScale)
         if (count != columns) {
             columns = count

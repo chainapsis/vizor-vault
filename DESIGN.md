@@ -387,7 +387,8 @@ Show no additional paper instruction. Keep the shield note **Anyone who sees
 these words can take your funds.** Dock **Hide** below the approved all-24 grid;
 hiding immediately conceals words and completes the same native owner cleanup.
 Use 24 pt content/action sides, a 54 pt minimum primary action and bottom padding
-of max(safe-area bottom, 16). Use three columns when they fit and two at larger sizes. Show the range once
+of max(safe-area bottom, 16). Use three columns when they fit, then two or one at larger text sizes;
+scroll and keep complete words legible. Show the range once
 on the setup backup card; place each backup ordinal above its word with a
 rule below. Settings retains its existing word-card layout. Put the shield and dashed
 protection note below the grid. In the read-only grid, fit each complete word

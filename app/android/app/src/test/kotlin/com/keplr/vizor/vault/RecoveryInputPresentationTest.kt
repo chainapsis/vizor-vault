@@ -79,6 +79,39 @@ class RecoveryInputPresentationTest {
         }
     }
 
+    @Test fun readOnlyWordGridStepsDownToOneColumnAtFontScale2WithoutSqueezingWords() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        try {
+            for (setup in listOf(false, true)) for (scale in listOf(1f, 2f)) {
+                activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+                    fontScale = scale
+                }, activity.resources.displayMetrics)
+                val cells = List(24) { position ->
+                    object : NativeSecretWordCell(activity, position, android.graphics.Typeface.DEFAULT, 0, 0, 0,
+                        inPhraseCard = true, readOnlyPhrase = true, setupBackup = setup) {
+                        override fun word() = "squirrel"
+                    }
+                }
+                val card = NativeSeedPhraseCard(activity, null, cells, readOnlyPhrase = true, setupBackup = setup)
+                measureAndLayout(card, 327, 3000)
+                val grid = descendants(card).filterIsInstance<NativeSecretWordGrid>().single()
+                assertEquals(if (scale == 1f) 8 else 24, grid.childCount)
+                assertEquals(if (scale == 1f) 3 else 1, (grid.getChildAt(0) as ViewGroup).childCount)
+                assertEquals((1..24).map { "Word $it" }, cells.map { it.createAccessibilityNodeInfo().contentDescription })
+                if (scale == 2f) {
+                    val cell = cells.first()
+                    val paint = NativeSecretWordCell::class.java.getDeclaredField("wordPaint")
+                        .apply { isAccessible = true }.get(cell) as android.graphics.Paint
+                    val wordX = NativeSecretWordCell::class.java.getDeclaredMethod("getWordX")
+                        .apply { isAccessible = true }.invoke(cell) as Float
+                    assertTrue("Complete word must fit at full horizontal scale",
+                        paint.measureText("squirrel") <= cell.width - wordX)
+                }
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun nativeWindowStyleRestoresFlutterChromeWithoutChangingWindowFlags() {
         for (theme in listOf(AppAppearance.Theme.LIGHT, AppAppearance.Theme.DARK)) {
             val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
@@ -1273,7 +1306,6 @@ class RecoveryInputPresentationTest {
                 assertTrue("Key must be reachable by scrolling", key.getGlobalVisibleRect(rect))
                 assertEquals("digit=${key.text} scroll=${scroll.scrollY} viewport=${scroll.height} root=${root.height} rect=$rect", key.height, rect.height())
             }
-            assertTrue(scroll.getChildAt(0).height > scroll.height)
         } finally {
             overlay.close(); shadowOf(Looper.getMainLooper()).idle()
             controller.pause().stop().destroy(); check(fonts.delete())
