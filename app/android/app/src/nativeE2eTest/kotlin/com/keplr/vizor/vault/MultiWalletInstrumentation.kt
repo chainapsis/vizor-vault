@@ -593,7 +593,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     awaitCondition(step) { hasTitle("Your secret passphrase") }
                     onMain {
                         val views = descendants(activity.window.decorView).toList()
-                        check(views.none { it is NativeSecretWordCell })
+                        assertMaskedRecoveryGrid(activity.window.decorView)
                         check(views.filterIsInstance<Button>().single {
                             it.isShown && it.id == R.id.vault_native_recovery_show_words
                         }.performClick())
