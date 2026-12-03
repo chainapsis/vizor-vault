@@ -165,7 +165,7 @@ void main() {
         }
         if (scene == 'account-display' || scene == 'account-preparing') {
           expect(
-            vaultControl(VaultSemanticIds.actionClose).hitTestable(),
+            vaultControl(VaultSemanticIds.accountExportHide).hitTestable(),
             findsOneWidget,
           );
           expect(find.text('Hide account QR'), findsNothing);

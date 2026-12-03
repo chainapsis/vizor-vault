@@ -4,7 +4,6 @@ import UIKit
 enum IOSVaultIcon: String, CaseIterable {
   case back, check, close, eye, info, lock, shield, warning
   case priorityHigh = "priority_high"
-  case warningCircle = "warning_circle"
   case chevronRight = "chevron_right"
 
   var image: UIImage {

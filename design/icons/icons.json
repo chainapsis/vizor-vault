@@ -124,8 +124,5 @@
   "warning": [
     "flutter",
     "native"
-  ],
-  "warning_circle": [
-    "native"
   ]
 }
