@@ -382,12 +382,8 @@ class MultiWalletInstrumentation : Instrumentation() {
             openedHome()
             check(flutterNode("vault.screen.account_export") == null)
         }
-        fun ordinarySetup(create: Boolean) {
-            awaitCondition("h1-empty-welcome-before-setup") {
-                activity.lastInventoryState == VaultInventoryState.EMPTY && flutterNode("vault.setup.create") != null
-            }
+        fun continueSetupPreparation(create: Boolean) {
             val entry = if (create) "vault.setup.create" else "vault.setup.restore"
-            clickFlutter(entry)
             awaitCondition("h1-how-continue") {
                 flutterNode("vault.setup.how_continue") != null
             }
@@ -404,17 +400,19 @@ class MultiWalletInstrumentation : Instrumentation() {
             clickFlutter(entry)
             awaitCondition("h1-public-setup-lock") { SetupLockUi(this).isVisible() }
         }
-        fun checkDuplicateBeforeWords() {
-            // The opened wallet has the exact Rust authority Settings transfers.
-            // Drive the native admission directly so this kept store lane makes
-            // no assumption about how Settings nests offscreen row semantics.
-            var duplicateSetup: Result<Unit>? = null
-            onMain { activity.beginNativeWalletAddition { true } }
-            onMain {
-                activity.presentRecovery(AndroidRecoverySession.Mode.CREATE, AndroidVaultProfile.TEE) {
-                    duplicateSetup = it
-                }
+        fun ordinarySetup(create: Boolean) {
+            awaitCondition("h1-empty-welcome-before-setup") {
+                activity.lastInventoryState == VaultInventoryState.EMPTY && flutterNode("vault.setup.create") != null
             }
+            val entry = if (create) "vault.setup.create" else "vault.setup.restore"
+            clickFlutter(entry)
+            continueSetupPreparation(create)
+        }
+        fun checkDuplicateBeforeWords() {
+            // Settings owns the real Dart addition route and its single native transfer.
+            clickFlutter("vault.settings.entry")
+            clickFlutter("vault.settings.add_wallet", scrollToReveal = true)
+            continueSetupPreparation(create = true)
             enterSetAndConfirmPasscode(activity)
             awaitCondition("setup-duplicate-before-words") {
                 descendants(activity.window.decorView).filterIsInstance<TextView>()
@@ -428,19 +426,14 @@ class MultiWalletInstrumentation : Instrumentation() {
                 check(descendants(activity.window.decorView).filterIsInstance<WalletPasscodeOverlay>()
                     .single { it.isShown }.handleBack())
             }
-            awaitCondition("setup-duplicate-cancelled-drained") {
-                duplicateSetup != null && !activity.recoveryCustodyBusy()
-            }
-            check((duplicateSetup!!.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED)
-            var unlocked: Result<Unit>? = null
-            onMain { activity.presentActualSystemUnlock { unlocked = it } }
-            awaitCondition("setup-duplicate-cancelled-reopen") {
-                hasTitle(activity.getString(R.string.native_wallet_enter))
+            // The real setup cancellation drains its owner before Dart reopens entry.
+            awaitCondition("setup-duplicate-cancelled-returned-to-entry") {
+                descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay && it.isShown } &&
+                    hasTitle(activity.getString(R.string.native_wallet_enter))
             }
             onMain { submitPasscode(descendants(activity.window.decorView)
                 .filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }) }
-            awaitCondition("setup-duplicate-unlock-complete") { unlocked != null }
-            unlocked!!.getOrThrow()
+            openedHome()
         }
         fun fillPublicRestore() {
             awaitCondition("setup-public-restore-ready") {
