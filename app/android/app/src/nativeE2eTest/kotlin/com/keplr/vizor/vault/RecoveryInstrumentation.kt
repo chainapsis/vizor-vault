@@ -4275,7 +4275,8 @@ class RecoveryInstrumentation : Instrumentation() {
             capture.requiredCredentialStill("before-entry", WalletPasscodePurpose.UNLOCK)
             capture.event("entry-submission")
             submit(WalletPasscodePurpose.UNLOCK)
-            capture.observeTransition("entry-waiting", ::home, waiting = true)
+            capture.observeTransition("entry-waiting", ::home, waiting = true,
+                beforeTerminalCheck = { handleHomeConnectionWarningIfPresent(onlyAlreadyOpen = true) })
             awaitSharedSpendHome()
             capture.requiredPublicStill("usable-home", ::home)
             // Usability means a real enabled action, not merely a Home node.
@@ -6535,14 +6536,14 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun handleHomeConnectionWarningIfPresent(): Boolean {
+    private fun handleHomeConnectionWarningIfPresent(onlyAlreadyOpen: Boolean = false): Boolean {
         if (homeConnectionRemediationIsOpen()) {
             // Ignore may be below the sheet viewport; the shared click actor
             // scrolls it into view rather than requiring it to start clickable.
             clickFlutter(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING)
             return true
         }
-        if (flutterNode(FlutterControlId.HOME_CONNECTION_WARNING, action = true) != null) {
+        if (!onlyAlreadyOpen && flutterNode(FlutterControlId.HOME_CONNECTION_WARNING, action = true) != null) {
             clickFlutter(FlutterControlId.HOME_CONNECTION_WARNING)
             clickFlutter(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING)
             return true
@@ -6567,6 +6568,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun awaitFlutterScreen(id: FlutterScreenId) {
         repeat(300) {
+            if (id == FlutterScreenId.HOME) handleHomeConnectionWarningIfPresent(onlyAlreadyOpen = true)
             if (flutterScreenNode(id)?.isVisibleToUser == true) {
                 if (id == FlutterScreenId.HOME) dismissHomeIntroduction()
                 return
@@ -10009,7 +10011,10 @@ class RecoveryInstrumentation : Instrumentation() {
             if (done) return
             Thread.sleep(50)
         }
-        error("Native component deadline exceeded")
+        val caller = Throwable().stackTrace.firstOrNull {
+            it.className == RecoveryInstrumentation::class.java.name && it.methodName != "await"
+        }
+        error("Native component deadline exceeded at ${caller?.methodName ?: "unknown"}:${caller?.lineNumber ?: -1}")
     }
 
     private fun descendants(view: View): Sequence<View> = sequence {
