@@ -472,22 +472,17 @@ void main() {
     expect(controller.capability!.recoveryProfiles, isEmpty);
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
-    final create = vaultControl(VaultSemanticIds.setupCreate);
-    final a11y = tester.ensureSemantics();
-    expect(
-      tester
-          .getSemantics(create)
-          .getSemanticsData()
-          .hasAction(SemanticsAction.tap),
-      isFalse,
-    );
-    a11y.dispose();
+    expect(vaultControl(VaultSemanticIds.setupCreate), findsNothing);
+    expect(vaultControl(VaultSemanticIds.setupRestore), findsNothing);
+    expect(find.text('Continue'), findsNothing);
     final retry = vaultControl(VaultSemanticIds.actionRetry);
     await tester.ensureVisible(retry);
     await tester.tap(retry);
     await tester.pumpAndSettle();
     expect(native.probeCalls, 2);
     expect(controller.capability!.recoveryProfiles, isEmpty);
+    expect(vaultControl(VaultSemanticIds.setupCreate), findsNothing);
+    expect(vaultControl(VaultSemanticIds.setupRestore), findsNothing);
   });
 
   testWidgets(

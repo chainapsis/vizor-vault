@@ -1,27 +1,5 @@
 package com.keplr.vizor.vault
 
-/** Masking proof shared with the setup actor; never reads a recovery word. */
-internal fun assertMaskedNativeWordGrid(cells: List<NativeSecretWordCell>) {
-    check(cells.size == 24) { "The covered recovery grid must retain all 24 cells" }
-    val fraction = NativeSecretWordCell::class.java.getDeclaredField("revealFraction")
-        .apply { isAccessible = true }
-    val animator = NativeSecretWordCell::class.java.getDeclaredField("revealAnimator")
-        .apply { isAccessible = true }
-    check(cells.all { fraction.getFloat(it) == 0f && animator.get(it) == null }) {
-        "Recovery cells must have no visible word prefix or pending reveal animation"
-    }
-    cells.forEachIndexed { position, cell ->
-        val node = cell.createAccessibilityNodeInfo()
-        check(node.text.isNullOrEmpty() && node.contentDescription == "Word ${position + 1}") {
-            "A masked recovery cell must expose only its ordinal"
-        }
-        check(node.hintText == null && node.stateDescription == null &&
-            node.tooltipText == null && node.error == null && node.paneTitle == null &&
-            node.extras.isEmpty && node.availableExtraData.isEmpty())
-        check(cell.accessibilityNodeProvider == null)
-    }
-}
-
 /** Check the existing public fixture's native drawing source, not AX exports. */
 internal fun assertPublicNativeWordCell(cell: NativeSecretWordCell, position: Int) {
     check(cell.context.packageName == "com.keplr.vizor.vault.e2e")

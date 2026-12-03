@@ -6907,20 +6907,6 @@ class RecoveryInstrumentation : Instrumentation() {
         evidence.put("passphraseInputsAndRecordsProtected", true).put("passphraseCancelledAndCleared", true)
     }
 
-    private fun assertMaskedRecoveryGrid(root: View) {
-        val cells = descendants(root).filterIsInstance<NativeSecretWordCell>().toList()
-        assertMaskedNativeWordGrid(cells)
-        val publicWords = Regex("\\b(?:abandon|art)\\b", RegexOption.IGNORE_CASE)
-        descendants(root).forEach { view ->
-            check(view !is TextView || !publicWords.containsMatchIn(view.text.toString())) {
-                "A masked recovery view published word text"
-            }
-            check(!publicWords.containsMatchIn(view.contentDescription?.toString().orEmpty())) {
-                "A masked recovery view published a word description"
-            }
-        }
-    }
-
     private fun assertMaskedRecoveryAccessibilityTree() {
         waitForIdleSync()
         var root: AccessibilityNodeInfo? = null

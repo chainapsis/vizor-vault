@@ -19,8 +19,11 @@ import '../../../core/copy/model_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/widgets/disclosure_row.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import '../../../app/storage/vault_problem_details.dart'
     show VaultSupportEnvironmentDetails;
@@ -365,8 +368,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final experimentalFeatureOff =
         controller.message ==
         SharedRequestController.oneTimeAddressVerificationDisabledMessage;
-    final wrongNetwork =
-        controller.message == SharedRequestController.wrongNetworkMessage;
     final cameraNotice = controller.message;
     final cameraSettings =
         cameraNotice?.code == ControllerMessageCode.cameraPermissionRequired;
@@ -502,7 +503,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         phase: controller.phase,
         child: RequestRefusalPage(
           presentation: refusalPresentation,
-          designedLayout: hasDesignedRequestRefusal(controller.message),
           detail:
               refusalPresentation.detail ?? _requestStatusMessage(controller),
           close: widget.onExit,
@@ -511,6 +511,46 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           shellHandlesBack: true,
           support: _supportDetails(controller),
           onPrimary: action,
+        ),
+      );
+    }
+
+    if (controller.message != null && !experimentalFeatureOff) {
+      final support = _requestStatusShowsSupport(controller)
+          ? _supportDetails(controller)
+          : null;
+      final tone = _requestStatusTone(controller);
+      return _ReviewPhaseSemantics(
+        phase: controller.phase,
+        child: ResultScaffold(
+          hero: ResultBadge(
+            tone: tone,
+            icon: tone == ResultTone.neutral ? VaultIcons.close : null,
+          ),
+          title: status.title,
+          detail: _requestStatusMessage(controller) ?? '',
+          onClose: () => unawaited(widget.onExit()),
+          handlesSystemBack: false,
+          actions: [
+            if (support != null) ResultSupportAction(support: support),
+            if (controller.canStart && !_needsNewPreparation(controller))
+              ResultAction(
+                label:
+                    controller.message == SharedRequestController.expiredMessage
+                    ? ScreenCopy.scanNewRequest
+                    : ScreenCopy.tryAgain,
+                identifier:
+                    controller.message == SharedRequestController.expiredMessage
+                    ? VaultSemanticIds.actionScanNewRequest
+                    : VaultSemanticIds.actionRetry,
+                onPressed: controller.start,
+              ),
+            foundation.VaultButton.secondary(
+              label: ScreenCopy.close,
+              identifier: VaultSemanticIds.actionCloseRequest,
+              onPressed: widget.onExit,
+            ),
+          ],
         ),
       );
     }
@@ -544,17 +584,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               centerContent: true,
               primary: const SizedBox.shrink(),
               supportDetails: _supportDetails(controller),
-              supplement: wrongNetwork
-                  ? VaultSurface(
-                      padding: const EdgeInsets.all(16),
-                      child: VaultRequestFactRow(
-                        label: ScreenCopy.selectedOnPhone,
-                        value: kSignerNetwork == 'mainnet'
-                            ? ScreenCopy.zcashMainnet
-                            : ScreenCopy.zcashTestnet,
-                      ),
-                    )
-                  : experimentalFeatureOff
+              supplement: experimentalFeatureOff
                   ? const VaultSurface(
                       child: VaultRequestFactRow(
                         label: ScreenCopy.verificationSetting,
@@ -1444,14 +1474,20 @@ String? _requestStatusMessage(SharedRequestController controller) {
     return ScreenCopy.prepareNewRequest;
   }
   if (message == SharedRequestController.wrongNetworkMessage) {
-    return ScreenCopy.wrongNetworkCause;
+    return controllerMessageText(message);
+  }
+  if (message.code == ControllerMessageCode.requestClosed) {
+    return ScreenCopy.requestClosedNextStep;
+  }
+  if (message.code == ControllerMessageCode.requestVerificationRetry) {
+    return ScreenCopy.requestVerificationRetryNextStep;
+  }
+  if (message.code == ControllerMessageCode.signingStopped) {
+    return ScreenCopy.signingStoppedNextStep;
   }
   if (message == SharedRequestController.expiredMessage ||
-      message.code == ControllerMessageCode.requestVerificationRetry ||
       message.code == ControllerMessageCode.requestNotApproved ||
-      message.code == ControllerMessageCode.signingNotApproved ||
-      message.code == ControllerMessageCode.requestStopped ||
-      message.code == ControllerMessageCode.requestClosed) {
+      message.code == ControllerMessageCode.signingNotApproved) {
     return null;
   }
   if (message == SharedRequestController.resourceLimitMessage) {
@@ -1537,7 +1573,10 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     return (icon: VaultGlyph.timerOff, title: ScreenCopy.reviewExpired);
   }
   if (message == SharedRequestController.wrongNetworkMessage) {
-    return (icon: VaultGlyph.swap, title: ScreenCopy.wrongNetwork);
+    return (
+      icon: VaultGlyph.shieldAlert,
+      title: ScreenCopy.requestVerificationFailed,
+    );
   }
   if (message ==
       SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
@@ -1588,7 +1627,57 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message.code == ControllerMessageCode.requestClosed) {
     return (icon: VaultGlyph.close, title: ScreenCopy.requestClosed);
   }
+  if ({
+    ControllerMessageCode.unsupportedRequest,
+    ControllerMessageCode.unsupportedRequestVersion,
+    ControllerMessageCode.roundContinuationUnavailable,
+  }.contains(message.code)) {
+    return (icon: VaultGlyph.blocked, title: ScreenCopy.paymentCannotBeSigned);
+  }
   return (icon: VaultGlyph.info, title: ScreenCopy.requestUnavailable);
+}
+
+ResultTone _requestStatusTone(SharedRequestController controller) {
+  if (controller.signedResponseExpired || controller.hasUnconfirmedResponse) {
+    return ResultTone.warn;
+  }
+  return switch (controller.message?.code) {
+    ControllerMessageCode.requestClosed ||
+    ControllerMessageCode.requestStopped ||
+    ControllerMessageCode.signingStopped ||
+    ControllerMessageCode.requestNotApproved ||
+    ControllerMessageCode.signingNotApproved => ResultTone.neutral,
+    ControllerMessageCode.requestMalformed ||
+    ControllerMessageCode.requestAccountMismatch ||
+    ControllerMessageCode.requestSigningFailed ||
+    ControllerMessageCode.requestResourceLimit ||
+    ControllerMessageCode.sharedCleanupUnconfirmed ||
+    ControllerMessageCode.requestCleanupUnconfirmed ||
+    ControllerMessageCode.walletAccessFailed ||
+    ControllerMessageCode.signingNetworkUnverified ||
+    ControllerMessageCode.unsupportedRequest ||
+    ControllerMessageCode.unsupportedRequestVersion ||
+    ControllerMessageCode.roundContinuationUnavailable ||
+    ControllerMessageCode.saplingUnsupported => ResultTone.danger,
+    _ => ResultTone.warn,
+  };
+}
+
+bool _requestStatusShowsSupport(SharedRequestController controller) {
+  if (controller.signedResponseExpired) return false;
+  if (controller.hasUnconfirmedResponse) return true;
+  return {
+    ControllerMessageCode.requestSigningFailed,
+    ControllerMessageCode.sharedCleanupUnconfirmed,
+    ControllerMessageCode.requestCleanupUnconfirmed,
+    ControllerMessageCode.walletAccessFailed,
+    ControllerMessageCode.signingNetworkUnverified,
+    ControllerMessageCode.qrRequestRejected,
+    ControllerMessageCode.requestVerificationRetry,
+    ControllerMessageCode.signedResponseUnavailable,
+    ControllerMessageCode.unconfirmedSigningResponse,
+    ControllerMessageCode.unconfirmedVotingSignature,
+  }.contains(controller.message?.code);
 }
 
 class _PhaseTime extends StatelessWidget {

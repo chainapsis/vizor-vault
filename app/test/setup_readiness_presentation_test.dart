@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/setup/native/screen_lock_advice_client.dart';
@@ -54,8 +55,18 @@ void main() {
     expect(find.text('Vizor Vault checks'), findsOneWidget);
     expect(find.text('You confirm'), findsOneWidget);
     final buttons = t.widgetList<VaultButton>(find.byType(VaultButton));
-    expect(buttons.first.onPressed, isNotNull);
-    expect(buttons.last.onPressed, isNull);
+    expect(find.byType(ResultScaffold), findsOneWidget);
+    expect(find.text('Continue anyway'), findsNothing);
+    expect(
+      t.widget<ResultAction>(find.byType(ResultAction)).onPressed,
+      isNotNull,
+    );
+    expect(buttons.single.label, 'Close');
+    expect(buttons.single.onPressed, isNotNull);
+    expect(rig.recovery.calls, isEmpty);
+    await t.tap(find.text('Close'));
+    await t.pump();
+    expect(rig.app.stage, AppStage.checklist);
     expect(rig.recovery.calls, isEmpty);
     await t.pumpWidget(const SizedBox());
   });

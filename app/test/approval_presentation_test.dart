@@ -128,7 +128,7 @@ void main() {
       for (final (code, title, retry) in [
         ('denied', 'Request not approved', true),
         ('cancelled', 'Request cancelled', true),
-        ('network_mismatch', 'Wrong network', false),
+        ('network_mismatch', ScreenCopy.requestVerificationFailed, false),
         ('resource_limit', ScreenCopy.requestSizeRefusal, false),
         ('unsupported_address', ScreenCopy.saplingRefusal, false),
       ]) {
@@ -180,25 +180,12 @@ void main() {
               find.text('Try again'),
               retry ? findsOneWidget : findsNothing,
             );
-            expect(
-              find
-                  .text(
-                    const {
-                          'network_mismatch',
-                          'resource_limit',
-                          'unsupported_address',
-                        }.contains(code)
-                        ? ScreenCopy.backToHome
-                        : ScreenCopy.closeRequest,
-                  )
-                  .hitTestable(),
-              findsOneWidget,
-            );
+            expect(find.text(ScreenCopy.close).hitTestable(), findsOneWidget);
             expect(
               find.text(
                 'This request was stopped. Start a new scan when you are ready.',
               ),
-              findsNothing,
+              code == 'cancelled' ? findsOneWidget : findsNothing,
             );
             await _capture(
               tester,

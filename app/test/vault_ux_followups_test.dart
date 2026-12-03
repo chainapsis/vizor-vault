@@ -189,7 +189,7 @@ void main() {
 
       await app.openRequestReview();
       await tester.pumpAndSettle();
-      expect(find.text('Wrong network'), findsOneWidget);
+      expect(find.text(ScreenCopy.requestVerificationFailed), findsOneWidget);
       expect(find.text(ScreenCopy.refusalOpenSettings), findsNothing);
       expect(
         tester
@@ -199,9 +199,9 @@ void main() {
               ),
             )
             .kind,
-        foundation.VaultButtonKind.primary,
+        foundation.VaultButtonKind.secondary,
       );
-      await capture('request-wrong-network', [ScreenCopy.backToHome]);
+      await capture('request-wrong-network', [ScreenCopy.close]);
       await tester.tap(vaultControl(VaultSemanticIds.actionCloseRequest));
       await tester.pumpAndSettle();
 

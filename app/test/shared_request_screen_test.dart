@@ -61,7 +61,6 @@ import 'support/design_capture.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/signing_round_display_fixtures.dart';
-import 'support/vault_icon_finders.dart';
 
 const _channel = MethodChannel('com.keplr.vizor.vault/native');
 const _codec = StandardMethodCodec();
@@ -938,7 +937,7 @@ void main() {
     ),
     (
       'unsupported_request',
-      ScreenCopy.requestUnavailable,
+      ScreenCopy.paymentCannotBeSigned,
       controllerMessageText(
         const ControllerMessage(ControllerMessageCode.unsupportedRequest),
       ),
@@ -952,7 +951,7 @@ void main() {
     ),
     (
       'round_continuation_unavailable',
-      ScreenCopy.requestUnavailable,
+      ScreenCopy.paymentCannotBeSigned,
       controllerMessageText(
         const ControllerMessage(
           ControllerMessageCode.roundContinuationUnavailable,
@@ -1006,22 +1005,10 @@ void main() {
             proposal ||
             code == 'binding_mismatch' ||
             code == 'unsupported_version';
-        final designed =
-            code == 'binding_mismatch' ||
-            code == 'unsupported_version' ||
-            code == 'external_sapling_recipient';
-        expect(
-          find.byType(ResultScaffold),
-          designed ? findsOneWidget : findsNothing,
-        );
-        if (ported && !designed) {
-          expect(find.byType(StepScaffold), findsOneWidget);
-        }
+        expect(find.byType(ResultScaffold), findsOneWidget);
         expect(
           find.byType(ResultBadge),
-          ported && code != 'unsupported_version'
-              ? findsOneWidget
-              : findsNothing,
+          code != 'unsupported_version' ? findsOneWidget : findsNothing,
         );
         expect(
           find.byType(VaultLogoMetal),
@@ -1038,10 +1025,7 @@ void main() {
           retry ? findsOneWidget : findsNothing,
         );
         expect(find.text(ScreenCopy.tryAgain), findsNothing);
-        expect(
-          find.text(ScreenCopy.backToHome),
-          ported ? findsOneWidget : findsNothing,
-        );
+        expect(find.text(ScreenCopy.close), findsOneWidget);
         expect(find.text("Request could not be opened"), findsNothing);
         expect(find.text(ScreenCopy.scanNewRequest), findsNothing);
         expect(
@@ -1050,7 +1034,7 @@ void main() {
         );
         expect(controller.responseFailureCode, code);
         expect(find.text(ScreenCopy.failureCode(code)), findsNothing);
-        if (designed) {
+        if (code != 'signing_failed') {
           expect(
             vaultControl(VaultSemanticIds.reviewSupportDetails),
             findsNothing,
@@ -1107,7 +1091,7 @@ void main() {
         'unverified-network',
         'network_mismatch',
         ResultTone.danger,
-        ScreenCopy.wrongNetwork,
+        ScreenCopy.requestVerificationFailed,
         false,
       ),
       (
@@ -1165,10 +1149,7 @@ void main() {
 
         expect(find.text(title), findsOneWidget);
         final verifiedRefusal = code != 'network_mismatch';
-        expect(
-          find.byType(ResultScaffold),
-          verifiedRefusal ? findsOneWidget : findsNothing,
-        );
+        expect(find.byType(ResultScaffold), findsOneWidget);
         if (!verifiedRefusal) {
           expect(find.byType(StepScaffold), findsOneWidget);
           expect(
@@ -1207,7 +1188,7 @@ void main() {
             if (settings) ScreenCopy.refusalOpenSettings,
             if (scenario == 'other-wallet') ScreenCopy.lockVault,
             if (scenario == 'unsupported-version') ScreenCopy.howToUpdate,
-            ScreenCopy.backToHome,
+            ScreenCopy.close,
           ],
           evidence: {
             'failureCode': code,
@@ -1592,7 +1573,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'pool-refusal-$code',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.backToHome],
+          primaryControls: const [ScreenCopy.close],
         );
       });
     }
@@ -3847,82 +3828,84 @@ void main() {
     }
   }
 
-  for (final (message, title, icon, body)
-      in <(ControllerMessage, String, VaultGlyph, String?)>[
+  for (final (message, title, tone, body)
+      in <(ControllerMessage, String, ResultTone, String?)>[
         (
           SharedRequestController.expiredMessage,
           'Review expired',
-          VaultGlyph.timerOff,
+          ResultTone.warn,
           null,
         ),
         (
           SharedRequestController.wrongNetworkMessage,
-          'Wrong network',
-          VaultGlyph.swap,
-          ScreenCopy.wrongNetworkCause,
+          ScreenCopy.requestVerificationFailed,
+          ResultTone.danger,
+          controllerMessageText(SharedRequestController.wrongNetworkMessage),
         ),
         (
           const ControllerMessage(
             ControllerMessageCode.requestVerificationRetry,
           ),
           "Couldn't verify this request",
-          VaultGlyph.shieldAlert,
-          null,
+          ResultTone.warn,
+          ScreenCopy.requestVerificationRetryNextStep,
         ),
         (
           const ControllerMessage(
             ControllerMessageCode.signedResponseUnavailable,
           ),
           'Signed response unavailable',
-          VaultGlyph.qr,
+          ResultTone.warn,
           'Check your wallet app before signing again.',
         ),
         (
           SharedRequestController.cleanupMessage,
           'Restart Vizor Vault',
-          VaultGlyph.retry,
+          ResultTone.danger,
           controllerMessageText(SharedRequestController.cleanupMessage),
         ),
         (
           SharedRequestController.walletAccessMessage,
           'Wallet access unavailable',
-          VaultGlyph.wallet,
+          ResultTone.danger,
           controllerMessageText(SharedRequestController.walletAccessMessage),
         ),
         (
           const ControllerMessage(ControllerMessageCode.requestClosed),
           'Request closed',
-          VaultGlyph.close,
-          null,
+          ResultTone.neutral,
+          ScreenCopy.requestClosedNextStep,
         ),
         (
           const ControllerMessage(ControllerMessageCode.requestStopped),
           'Request cancelled',
-          VaultGlyph.close,
-          null,
+          ResultTone.neutral,
+          controllerMessageText(
+            const ControllerMessage(ControllerMessageCode.requestStopped),
+          ),
         ),
         (
           const ControllerMessage(ControllerMessageCode.requestNotApproved),
           'Request not approved',
-          VaultGlyph.lock,
+          ResultTone.neutral,
           null,
         ),
         (
           const ControllerMessage(ControllerMessageCode.signingNotApproved),
           'Signing not approved',
-          VaultGlyph.lock,
+          ResultTone.neutral,
           null,
         ),
         (
           const ControllerMessage(ControllerMessageCode.signingStopped),
           'Signing stopped',
-          VaultGlyph.stopCircle,
-          'Signing stopped. Scan a new request when you are ready.',
+          ResultTone.neutral,
+          ScreenCopy.signingStoppedNextStep,
         ),
         (
           SharedRequestController.unsupportedAddressMessage,
           ScreenCopy.saplingRefusal,
-          VaultGlyph.blocked,
+          ResultTone.warn,
           ScreenCopy.saplingRefusalDetail,
         ),
       ]) {
@@ -3935,23 +3918,9 @@ void main() {
       await _pumpFrames(tester);
 
       expect(find.text(title), findsOneWidget);
-      final isSapling =
-          message == SharedRequestController.unsupportedAddressMessage;
-      final isWrongNetwork =
-          message == SharedRequestController.wrongNetworkMessage;
-      expect(
-        find.descendant(
-          of: find.byType(VaultStatusPanel),
-          matching: findVaultIcon(icon),
-        ),
-        isWrongNetwork || isSapling ? findsNothing : findsOneWidget,
-      );
-      if (isWrongNetwork || isSapling) {
-        expect(
-          tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
-          isSapling ? ResultTone.warn : ResultTone.danger,
-        );
-      }
+      expect(find.byType(ResultScaffold), findsOneWidget);
+      expect(find.byType(CloseButtonRound), findsNothing);
+      expect(tester.widget<ResultBadge>(find.byType(ResultBadge)).tone, tone);
       expect(
         find.text(controllerMessageText(message)),
         body == controllerMessageText(message) ? findsOneWidget : findsNothing,
@@ -4105,7 +4074,7 @@ void main() {
     );
     await _pumpFrames(tester);
     await closing;
-    expect(find.text(ScreenCopy.wrongNetwork), findsOneWidget);
+    expect(find.text(ScreenCopy.requestVerificationFailed), findsOneWidget);
     expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
   });
 
@@ -4126,7 +4095,10 @@ void main() {
     await _pumpFrames(tester, count: 8);
 
     expect(find.text('Signed response expired'), findsOneWidget);
-    expect(findVaultIcon(VaultGlyph.timerOff), findsOneWidget);
+    expect(
+      tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
+      ResultTone.warn,
+    );
     expect(find.text('Could not open this request'), findsNothing);
   });
 
@@ -5365,7 +5337,7 @@ void main() {
       );
       expect(find.textContaining('shield or move them first'), findsNothing);
       expect(find.textContaining('unsupported_address'), findsNothing);
-      expect(find.text(ScreenCopy.backToHome).hitTestable(), findsOneWidget);
+      expect(find.text(ScreenCopy.close).hitTestable(), findsOneWidget);
       expect(find.text('Try again'), findsNothing);
       expect(tester.takeException(), isNull);
 
@@ -5374,7 +5346,7 @@ void main() {
         boundaryKey: value.boundaryKey,
         scenario: 'unsupported-address',
         viewport: viewport,
-        primaryControls: const [ScreenCopy.backToHome],
+        primaryControls: const [ScreenCopy.close],
         evidence: {
           'renderPath': 'SharedRequestScreen with real SharedRequestController and PlatformSigningRoundClient',
           'nativeAuthenticationExecuted': false,
