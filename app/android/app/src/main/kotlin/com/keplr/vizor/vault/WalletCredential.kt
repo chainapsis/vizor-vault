@@ -386,7 +386,9 @@ internal object AndroidVaultBiometrics {
         }
         val aliasId = ByteArray(ALIAS_ID_BYTES).also(SecureRandom()::nextBytes)
         val keyName = alias(aliasId)
-        val key = try { generateHardwareKey(keyName) }
+        val allowUnverifiedTestSecurityLevel = activity.packageName.endsWith(".e2e") &&
+            activity.intent.getBooleanExtra("vaultBiometricLifecycleAllowUnverifiedKeystore", false)
+        val key = try { generateHardwareKey(keyName, allowUnverifiedTestSecurityLevel) }
         catch (failure: Exception) {
             finishEnrollmentFailure(keyName, aliasId, failure, completed)
             return null
@@ -636,7 +638,7 @@ internal object AndroidVaultBiometrics {
         return cancellation
     }
 
-    private fun generateHardwareKey(name: String): SecretKey {
+    private fun generateHardwareKey(name: String, allowUnverifiedTestSecurityLevel: Boolean = false): SecretKey {
         fun generate(strongBox: Boolean): SecretKey {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
             val builder = KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -658,7 +660,8 @@ internal object AndroidVaultBiometrics {
         }
         val factory = javax.crypto.SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
         val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
-        if (info.securityLevel !in setOf(KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
+        if (!allowUnverifiedTestSecurityLevel &&
+            info.securityLevel !in setOf(KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
                 KeyProperties.SECURITY_LEVEL_STRONGBOX)) {
             deleteKeyStrict(name)
             throw IllegalStateException("Biometric key is not hardware-backed")
