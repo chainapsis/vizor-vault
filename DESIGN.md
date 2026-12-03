@@ -692,7 +692,7 @@ even when every personal checkbox is checked.
 ### Scan, review and response
 
 - Use the labelled Close control and corner-bracket viewfinder in Scan.
-  Request permission waiting, retry and denied states share one fullscreen dark
+  Request and address permission waiting, retry and denied states share one fullscreen dark
   page with a title at the start and Close at the end, without a card or grip.
   Use a neutral 56-point scan mark, 20 points before the title, 12 before the
   body and 24-point body sides. Center this group in the available body using
