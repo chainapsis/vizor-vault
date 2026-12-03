@@ -590,9 +590,27 @@ def main():
         assert bytes(wallet_document) == reply["document"]
         assert bytes(wallet_counter) == reply["counter"]
 
+    # The earlier viewing-only fixture is still live. Native setup must refuse
+    # to replace it implicitly; retire it explicitly without changing networks.
+    blocked_wallet = wallet_call(2, root=wallet_root, document=wallet_document,
+                                clock=wallet_clock, kind=b"\x06")
+    assert blocked_wallet["outcome"] == 6 and not any(blocked_wallet["token"]), (
+        "live-view setup refusal: outcome=" + str(blocked_wallet["outcome"]) +
+        " wait=" + str(blocked_wallet["wait"]) +
+        " checkpointBytes=" + str(len(blocked_wallet["counter"])))
+    assert not blocked_wallet["counter"] and not blocked_wallet["document"] and not blocked_wallet["extra"]
+    assert library.vault_viewing_invalidate() == 0
+    assert library.vault_viewing_status() == 14
+    network_after_retirement = library.vault_network_state()
+    assert (network_after_retirement.status, network_after_retirement.network, network_after_retirement.epoch) == (
+        selected_network.status, selected_network.network, selected_network.epoch,
+    )
     reserved_wallet = wallet_call(2, root=wallet_root, document=wallet_document,
                                  clock=wallet_clock, kind=b"\x06")
-    assert reserved_wallet["outcome"] == 0 and any(reserved_wallet["token"])
+    assert reserved_wallet["outcome"] == 0 and any(reserved_wallet["token"]), (
+        "selected-wallet setup reservation: outcome=" + str(reserved_wallet["outcome"]) +
+        " wait=" + str(reserved_wallet["wait"]) +
+        " checkpointBytes=" + str(len(reserved_wallet["counter"])))
     assert len(reserved_wallet["counter"]) == 128
     wallet_counter[:] = reserved_wallet["counter"]
     checked_wallet = wallet_call(3, root=wallet_root, document=wallet_document,
