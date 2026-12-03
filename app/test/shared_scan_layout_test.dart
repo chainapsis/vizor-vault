@@ -125,7 +125,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
-  testWidgets('permission card keeps Scan Request whole at 320 and 200%', (
+  testWidgets('permission page keeps Scan request whole at 320 and 200%', (
     tester,
   ) async {
     configureCaptureViewport(tester, (
@@ -141,6 +141,7 @@ void main() {
           camera: const SizedBox.shrink(),
           message: ScreenCopy.allowCameraAccess,
           permissionRequired: true,
+          requestViewfinder: true,
           onCancel: () async {},
         ),
       ),
@@ -149,9 +150,9 @@ void main() {
     final title = tester.renderObject<RenderParagraph>(
       find.text(ScreenCopy.scanRequest),
     );
-    final start = ScreenCopy.scanRequest.indexOf('Request');
+    final start = ScreenCopy.scanRequest.indexOf('request');
     final word = title.getBoxesForSelection(
-      TextSelection(baseOffset: start, extentOffset: start + 'Request'.length),
+      TextSelection(baseOffset: start, extentOffset: start + 'request'.length),
     );
     expect(word, isNotEmpty);
     expect(word.map((box) => box.top).toSet(), hasLength(1));

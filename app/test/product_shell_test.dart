@@ -31,6 +31,7 @@ import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/features/scanning/state/unified_scan_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/features/scanning/widgets/scan_permission_page.dart';
 import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -280,7 +281,7 @@ void main() {
     expect(find.text('Two phones,\none wallet'), findsOneWidget);
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect(find.text('Turn on Airplane mode'), findsOneWidget);
+    expect(find.text('Turn on Airplane Mode'), findsOneWidget);
     expect(
       find.textContaining('Set a screen lock and keep this phone offline'),
       findsNothing,
@@ -1718,7 +1719,8 @@ void main() {
           await _pumpLookingScanEntry(tester);
           expect(app.stage, AppStage.unifiedScan);
           expect(app.unified.purpose, UnifiedScanPurpose.any);
-          expect(find.byType(HomeScreen), findsAtLeastNWidgets(1));
+          expect(find.byType(ScanPermissionPage), findsOneWidget);
+          expect(find.byType(HomeScreen), findsNothing);
           expect(
             vaultSemanticsControl(VaultSemanticIds.screenHome),
             findsNothing,
@@ -2241,7 +2243,7 @@ void main() {
               expectCompleteRadioLabels(tester);
               for (final (label, value, id) in [
                 (
-                  'Turn on Airplane mode',
+                  'Turn on Airplane Mode',
                   observation.airplaneMode,
                   VaultSemanticIds.setupConfirmAirplane,
                 ),
@@ -2737,21 +2739,26 @@ void _homeEntryRouteTests() {
     );
 
     testWidgets(
-      'pending permission keeps the entry card static and cancels without a view',
+      'pending permission keeps one fullscreen form and cancels without a camera view',
       (tester) async {
         final permission = Completer<bool>();
         final camera = RequestCamera()..onPermission = () => permission.future;
         final fixture = await mount(tester, camera: camera);
         final opening = fixture.app.openUnifiedScan();
         await tester.pump();
-        final card = find.byKey(
-          const ValueKey('scan-entry-camera-placeholder'),
+        final form = find.byType(ScanPermissionPage);
+        expect(form, findsOneWidget);
+        final rect = tester.getRect(form);
+        expect(
+          find.byKey(const ValueKey('scan-entry-camera-placeholder')),
+          findsNothing,
         );
-        expect(tester.widget<ColoredBox>(card).color, Colors.black);
         await tester.pump(const Duration(milliseconds: 110));
-        expect(card, findsOneWidget);
+        expect(tester.getRect(form), rect);
+        expect(camera.permissions, 1);
         expect(fixture.service.starts, isEmpty);
-        await fixture.app.closeUnifiedScan();
+        await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+        await tester.pump();
         permission.complete(true);
         await opening;
         await tester.pumpAndSettle();
