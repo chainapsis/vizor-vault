@@ -1896,7 +1896,7 @@ final class AppFlowUITests: XCTestCase {
     allowCameraIfPrompted()
     waitForScreen(identifier: "vault.screen.review", expectedText: "Sign vote")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-    reveal("Voting power")
+    reveal("Voting power · Round 1 of 1")
     reveal("Voting power \(semanticAmount(delegated))")
     let hotkey = try XCTUnwrap(expected["hotkeyAddress"] as? String)
     let hotkeyLabel = spokenAddress(hotkey)

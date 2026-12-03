@@ -2196,7 +2196,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(expected.getString("sourceIndexSha256") ==
             "44ed1c1f7072dd6e48cd760405a2708c9327e7db699509c918db2b44667823bc")
         check(expected.getLong("feeZat") == 0L && expected.getLong("totalLeavingZat") == 0L)
-        revealFlutter("Voting power")
+        revealFlutter("Voting power · Round 1 of 1")
         revealFlutter("Voting power ${formatZat(expected.getLong("delegatedAmountZat"))} ${fixtureAmountUnit()}")
         revealFlutter("Delegation recipient, ${fullAddressLabel(expected.getString("hotkeyAddress")).removePrefix("Full address, ")}")
         revealFlutter("No funds are sent")
@@ -4508,7 +4508,7 @@ class RecoveryInstrumentation : Instrumentation() {
             )
         }
         val unit = if (network == "testnet") "TAZ" else "ZEC"
-        revealFlutter("Voting power")
+        revealFlutter("Voting power · Round 1 of 1")
         revealFlutter("Voting power ${formatZat(facts.delegatedAmountZat)} $unit")
         revealFlutter("Delegation recipient, ${fullAddressLabel(facts.hotkeyAddress).removePrefix("Full address, ")}")
         revealFlutter("No funds are sent")
