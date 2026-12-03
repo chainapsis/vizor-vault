@@ -68,6 +68,7 @@ final class UnifiedScanScreen extends StatelessWidget {
           ControllerMessageCode.cameraPermissionRequired;
       final cameraRetry = isScanPermissionNotice(controller.message?.code);
       return SharedScanPresentation(
+        permissionPending: controller.phase == UnifiedScanPhase.permission,
         permissionRequired: cameraRetry,
         cameraDenied: permissionDenied,
         requestViewfinder: !checkingAddress,

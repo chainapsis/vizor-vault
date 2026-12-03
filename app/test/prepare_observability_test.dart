@@ -7,6 +7,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/presentation/device_check_projection.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
@@ -291,7 +292,7 @@ void main() {
             .map((row) => row.label),
         [
           'Set a phone passcode',
-          'Turn on Airplane mode',
+          'Turn on Airplane Mode',
           'Turn off Wi-Fi',
           'Turn off Bluetooth',
           'Update the system',
@@ -335,6 +336,132 @@ void main() {
       await tester.pump();
     },
   );
+
+  for (final ios in [false, true]) {
+    testWidgets(
+      'Prepare retains partial and unknown manual identities: ios=$ios',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 740);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final service = ConnectionFake()
+          ..support = ios
+              ? ConnectionSupport.iosPath
+              : ConnectionSupport.observed
+          ..result = ios
+              ? const ConnectionObservation.unknown(ConnectionSupport.iosPath)
+              : const ConnectionObservation(
+                  support: ConnectionSupport.observed,
+                  airplaneMode: ConnectionSetting.unknown,
+                  wifi: ConnectionSetting.off,
+                  bluetooth: ConnectionSetting.unknown,
+                  locationServices: ConnectionSetting.off,
+                  usbDebugging: UsbDebuggingSetting.unknown,
+                );
+        final connections = ConnectionStateController(service)
+          ..onLifecycle(AppLifecycleState.resumed);
+        addTearDown(connections.dispose);
+        final rig = RetirementRig(connections: connections)..empty();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        await rig.app.begin();
+        rig.app.continueSetupIntroduction();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: ios ? TargetPlatform.iOS : TargetPlatform.android,
+            ),
+            home: ListenableBuilder(
+              listenable: rig.app,
+              builder: (_, _) => SetupPreparationScreen(
+                controller: rig.app,
+                connections: connections,
+                screenLockAdvice: LockAdviceFake(
+                  ios ? ScreenLockAdvice.unknown : ScreenLockAdvice.set,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        final progress = tester
+            .widget<StepProgress>(find.byType(StepProgress))
+            .position;
+        expect(
+          (progress.label, progress.index, progress.count),
+          ('Prepare', 0, 3),
+        );
+        expect(
+          find.text('Vizor Vault checks'),
+          ios ? findsNothing : findsOneWidget,
+        );
+        expect(
+          tester
+              .widgetList<StatusRow>(find.byType(StatusRow))
+              .map((row) => (row.label, row.value)),
+          ios
+              ? isEmpty
+              : equals([
+                  ('Set a phone passcode', 'On'),
+                  ('Turn off Wi-Fi', 'Off'),
+                  ('Turn off Location Services', 'Off'),
+                ]),
+        );
+        expect(
+          tester
+              .widgetList<ConfirmRow>(find.byType(ConfirmRow))
+              .map((row) => row.label),
+          ios
+              ? [
+                  'Set a phone passcode',
+                  'Check network connection',
+                  'Turn on Airplane Mode',
+                  'Turn off Wi-Fi',
+                  'Turn off Bluetooth',
+                  'Turn off Location Services',
+                  'Update the system',
+                  'Have pen and paper',
+                ]
+              : [
+                  'Turn on Airplane Mode',
+                  'Turn off Bluetooth',
+                  'Update the system',
+                  'Have pen and paper',
+                ],
+        );
+        final airplane = vaultControl(VaultSemanticIds.setupConfirmAirplane);
+        await tester.ensureVisible(airplane);
+        await tester.tap(airplane);
+        await tester.pumpAndSettle();
+        expect(rig.app.setupConfirmed(DeviceCheckId.airplaneMode), isTrue);
+        expect(connections.observation.airplaneMode, ConnectionSetting.unknown);
+        expect(
+          tester
+              .widget<ConfirmRow>(
+                vaultControlDescendant<ConfirmRow>(
+                  VaultSemanticIds.setupConfirmAirplane,
+                ),
+              )
+              .checked,
+          isTrue,
+        );
+        expect(
+          tester
+              .widget<VaultButton>(
+                find.widgetWithText(VaultButton, 'Check this phone'),
+              )
+              .onPressed,
+          isNull,
+        );
+        expect(rig.app.canAttemptRecovery, isFalse);
+        expect(rig.recovery.calls, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   for (final (scale, backFirst, restore) in [
     (1.0, false, false),
@@ -484,6 +611,21 @@ void main() {
         );
         expect(tester.widget<ConfirmRow>(returned).checked, isFalse);
         expect(tester.widget<ConfirmRow>(returned).onChanged, isNotNull);
+        for (final id in [DeviceCheckId.systemUpdate, DeviceCheckId.paper]) {
+          expect(rig.app.setupConfirmed(id), isTrue);
+          expect(
+            tester
+                .widget<ConfirmRow>(
+                  vaultControlDescendant<ConfirmRow>(
+                    id == DeviceCheckId.systemUpdate
+                        ? VaultSemanticIds.setupConfirmUpdate
+                        : VaultSemanticIds.setupConfirmPaper,
+                  ),
+                )
+                .checked,
+            isTrue,
+          );
+        }
         expect(
           tester
               .widget<ConfirmRow>(
@@ -613,7 +755,7 @@ void main() {
         tester
             .widgetList<ConfirmRow>(find.byType(ConfirmRow))
             .map((row) => row.label),
-        ['Turn on Airplane mode', 'Turn off Bluetooth'],
+        ['Turn on Airplane Mode', 'Turn off Bluetooth'],
       );
       expect(find.text('Update the system'), findsNothing);
       expect(find.text('Have pen and paper'), findsNothing);

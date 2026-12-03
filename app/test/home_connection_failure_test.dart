@@ -171,7 +171,7 @@ void main() {
               t
                   .widgetList<StatusRow>(find.byType(StatusRow))
                   .map((row) => (row.label, row.value)),
-              [('Airplane mode', 'Off'), ('Wi-Fi', 'On'), ('Bluetooth', 'On')],
+              [('Airplane Mode', 'Off'), ('Wi-Fi', 'On'), ('Bluetooth', 'On')],
             );
             expect(
               t

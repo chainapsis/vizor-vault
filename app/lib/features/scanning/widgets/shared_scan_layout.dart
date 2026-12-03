@@ -20,6 +20,7 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
 import 'scan_completion_motion.dart';
 import 'scan_progress_bar.dart';
+import 'scan_permission_page.dart';
 import '../../../core/design/motion/scan_card_transition.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/task_components.dart';
@@ -74,6 +75,7 @@ class SharedScanPresentation extends StatelessWidget {
     this.connectionWarningIgnored = false,
     this.title = ScreenCopy.scanRequest,
     this.permissionRequired = false,
+    this.permissionPending = false,
     this.requestViewfinder = false,
     this.addressViewfinder = false,
     this.viewfinderNotice = false,
@@ -90,6 +92,7 @@ class SharedScanPresentation extends StatelessWidget {
   final double? progress;
   final ({int received, int expected})? fragmentCounts;
   final bool verifying, mutedCorners, cancelEnabled, permissionRequired;
+  final bool permissionPending;
   final bool requestViewfinder,
       addressViewfinder,
       viewfinderNotice,
@@ -110,6 +113,22 @@ class SharedScanPresentation extends StatelessWidget {
     BuildContext context,
     QrCameraTorchController torch,
   ) {
+    if (requestViewfinder &&
+        (permissionPending || permissionRequired || cameraDenied)) {
+      return Semantics(
+        identifier: VaultSemanticIds.screenRequestScan,
+        container: true,
+        child: ScanPermissionPage(
+          title: title,
+          message: permissionPending ? ScreenCopy.allowCameraAccess : message,
+          denied: cameraDenied,
+          closeLabel: cancelLabel,
+          closeIdentifier: cancelIdentifier,
+          onClose: cancelEnabled ? () => onCancel() : null,
+          action: permissionPending ? null : bottomNavigationBar,
+        ),
+      );
+    }
     final backdrop = context
         .dependOnInheritedWidgetOfExactType<ScanCardBackdrop>();
     return Semantics(

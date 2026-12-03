@@ -241,7 +241,7 @@ Future<void> _exercise(
     );
     _expectSetting(
       tester,
-      'Turn on Airplane mode',
+      'Turn on Airplane Mode',
       observation.airplaneMode,
       VaultSemanticIds.setupConfirmAirplane,
       safeWhenOn: true,
@@ -388,7 +388,7 @@ Future<void> _exercise(
     );
     _expectSetting(
       tester,
-      'Airplane mode',
+      'Airplane Mode',
       observation.airplaneMode,
       'vault.settings.confirm_airplane',
       safeWhenOn: true,

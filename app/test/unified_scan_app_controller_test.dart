@@ -552,7 +552,7 @@ void main() {
     expect(rig.request.approvals, isEmpty);
     expect(
       controllerMessageText(rig.app.unified.terminalFailure!.message),
-      'This is a signing request. Use Scan Request on Home.',
+      'This is a signing request. Use Scan request on Home.',
     );
     expect(rig.unified.selections, isEmpty);
     expect(rig.unified.cancellations, [id]);

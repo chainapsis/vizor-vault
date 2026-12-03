@@ -94,7 +94,7 @@ void main() {
           message: 'Existing status',
           onCancel: () async {},
         ),
-        'Scan Request',
+        'Scan request',
       ),
     ]) {
       await t.pumpWidget(
