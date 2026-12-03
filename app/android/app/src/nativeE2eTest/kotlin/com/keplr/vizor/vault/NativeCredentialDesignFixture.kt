@@ -254,10 +254,12 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                     "resource-limit" -> status(R.string.native_passphrase_too_long)
                     "spaces" -> fields.forEach { it.setText(" PublicFixture ") }
                     "finishing" -> {
+                        fields.forEach { it.setText("PublicFixture") }
                         AndroidPassphraseOverlay::class.java.getDeclaredField("accepted")
                             .apply { isAccessible = true }.setBoolean(view, true)
                         AndroidPassphraseOverlay::class.java.getDeclaredMethod("showFinishing")
                             .apply { isAccessible = true }.invoke(view)
+                        fields.forEach { it.editableText.clear() }
                     }
                 }
             }
