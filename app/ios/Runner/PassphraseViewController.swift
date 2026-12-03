@@ -83,6 +83,12 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   var testConfirmationGroup: UIView { confirmationGroup }
   var testError: String? { errorLabel.text ?? currentErrorLabel.text }
   var testErrorLabel: UILabel { errorLabel.isHidden ? currentErrorLabel : errorLabel }
+  #if VAULT_NATIVE_POLISH_CAPTURE
+  func testPresentUnreadableInput() {
+    clearFields()
+    showInputError(IOSNativeCopy.passphraseUnreadable)
+  }
+  #endif
   #endif
 
   init(
@@ -172,9 +178,9 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
     ])
     let explanation = IOSNativeTextLabel(role: IOSVaultFoundation.body)
-    explanation.balancePublicCopy(IOSNativeCopy.passphraseExplanation)
+    explanation.text = IOSNativeCopy.passphraseExplanation
     explanation.textColor = IOSRecoveryStyle.body
-    explanation.textAlignment = .center
+    explanation.textAlignment = .natural
     column.addArrangedSubview(explanation)
     column.setCustomSpacing(8, after: explanation)
     configure(first, label: IOSNativeCopy.passphrase)
@@ -193,6 +199,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     currentErrorLabel.numberOfLines = 0
     currentErrorLabel.textColor = IOSRecoveryStyle.role(0x963E49, 0xED9FA7)
     currentErrorLabel.adjustsFontForContentSizeCategory = true
+    currentErrorLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+    currentErrorLabel.setContentHuggingPriority(.required, for: .vertical)
     currentErrorLabel.isHidden = true
     errorGroup.addArrangedSubview(currentErrorLabel)
     errorGroup.isHidden = true
@@ -209,15 +217,17 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       errorGroup.bottomAnchor.constraint(lessThanOrEqualTo: errorReserve.bottomAnchor),
     ])
     column.addArrangedSubview(errorReserve)
+    errorReserve.isHidden = true
     column.setCustomSpacing(8, after: errorReserve)
     spaceWarningGroup.axis = .horizontal; spaceWarningGroup.alignment = .top
     spaceWarningLabel.text = IOSNativeCopy.passphraseSpaceWarning
     spaceWarningLabel.numberOfLines = 0
     spaceWarningLabel.adjustsFontForContentSizeCategory = true
     spaceWarningLabel.textColor = IOSRecoveryStyle.heading
+    spaceWarningLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+    spaceWarningLabel.setContentHuggingPriority(.required, for: .vertical)
     spaceWarningGroup.addArrangedSubview(spaceWarningLabel)
     spaceWarningGroup.isHidden = true; column.addArrangedSubview(spaceWarningGroup)
-    column.addArrangedSubview(warningNotice())
     submitButton.useTypography(IOSVaultFoundation.headline)
     submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
     cancelButton.accessibilityLabel = IOSNativeCopy.cancel
@@ -242,6 +252,9 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     ])
     setContentAccessibilityHidden(true)
     entryAppearance.prepare([scroll, dock, cancelButton], over: view)
+    observers.append(NotificationCenter.default.addObserver(
+      forName: UIResponder.keyboardDidChangeFrameNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.revealCurrentFeedback() })
     observers.append(NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.cancel() })
@@ -335,12 +348,14 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     let show = !firstGroup.isHidden && (first.text.map(IOSPassphraseSpaceWarning.matches) ?? false)
     let announce = show && spaceWarningGroup.isHidden
     spaceWarningGroup.isHidden = !show
+    updateFeedbackSpacing()
     if announce {
       let message = IOSNativeCopy.passphraseSpaceWarning
       #if DEBUG
       testSpaceWarningAnnouncement?(message)
       #endif
       UIAccessibility.post(notification: .announcement, argument: message)
+      DispatchQueue.main.async { [weak self] in self?.revealCurrentFeedback() }
     }
   }
 
@@ -381,41 +396,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     group.layer.shadowOffset = CGSize(width: 0, height: 1)
     group.heightAnchor.constraint(greaterThanOrEqualToConstant: 72).isActive = true
     return group
-  }
-
-  private func warningNotice() -> UIView {
-    let container = UIView()
-    let notice = IOSNativeDashedNotice(text: IOSNativeCopy.passphraseTypoNote,
-      icon: .warningCircle, tint: .clear, identifier: nil, compact: true)
-    let backing = UIView()
-    backing.backgroundColor = IOSVaultFoundation.color(light: IOSVaultFoundation.Light.onWarn,
-      dark: IOSVaultFoundation.Dark.onWarn)
-    backing.layer.cornerRadius = 24 * 0.62 / 2
-    let glyph = UIImageView(image: IOSVaultIcon.warningCircle.image)
-    glyph.tintColor = IOSVaultFoundation.color(light: IOSVaultFoundation.Light.warn,
-      dark: IOSVaultFoundation.Dark.warn)
-    glyph.contentMode = .scaleAspectFit
-    for item in [notice, backing, glyph] {
-      item.translatesAutoresizingMaskIntoConstraints = false
-      container.addSubview(item)
-    }
-    backing.isUserInteractionEnabled = false; backing.accessibilityElementsHidden = true
-    glyph.isUserInteractionEnabled = false; glyph.accessibilityElementsHidden = true
-    NSLayoutConstraint.activate([
-      notice.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-      notice.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-      notice.topAnchor.constraint(equalTo: container.topAnchor),
-      notice.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-      backing.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-      backing.centerYAnchor.constraint(equalTo: container.topAnchor, constant: 10),
-      backing.widthAnchor.constraint(equalToConstant: 24 * 0.62),
-      backing.heightAnchor.constraint(equalToConstant: 24 * 0.62),
-      glyph.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-      glyph.centerYAnchor.constraint(equalTo: container.topAnchor, constant: 10),
-      glyph.widthAnchor.constraint(equalToConstant: 20),
-      glyph.heightAnchor.constraint(equalToConstant: 20),
-    ])
-    return container
   }
 
   func textFieldShouldReturn(_ textField: UITextField) -> Bool {
@@ -469,6 +449,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     updateSubmitAvailability()
     errorLabel.isHidden = true
     errorGroup.isHidden = true
+    errorReserve.isHidden = true
     first.resignFirstResponder(); confirmation.resignFirstResponder()
     shield.isHidden = false
     setContentAccessibilityHidden(true)
@@ -587,10 +568,30 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     errorLabel.isHidden = !prototypeMismatch
     currentErrorLabel.isHidden = prototypeMismatch
     errorLeading?.constant = prototypeMismatch ? 4 : 0
-    column.setCustomSpacing(0, after: confirmationGroup)
-    column.setCustomSpacing(8, after: errorReserve)
     errorGroup.isHidden = false
+    updateFeedbackSpacing()
+    DispatchQueue.main.async { [weak self] in self?.revealCurrentFeedback() }
     UIAccessibility.post(notification: .announcement, argument: message)
+  }
+
+  private func updateFeedbackSpacing() {
+    errorReserve.isHidden = errorGroup.isHidden
+    let mismatch = !errorGroup.isHidden && !errorLabel.isHidden
+    let gap: CGFloat = mismatch ? 0 : !errorGroup.isHidden ? 12 : !spaceWarningGroup.isHidden ? 18 : 0
+    column.setCustomSpacing(gap, after: confirmationGroup)
+    column.setCustomSpacing(mismatch ? 8 : spaceWarningGroup.isHidden ? 0 : 18, after: errorReserve)
+  }
+
+  private func revealCurrentFeedback() {
+    guard started, !closed, !authenticating, shield.isHidden, viewIfLoaded?.window != nil else { return }
+    let target: UIView
+    if !spaceWarningGroup.isHidden { target = spaceWarningGroup }
+    else if !errorGroup.isHidden && !currentErrorLabel.isHidden { target = currentErrorLabel }
+    else { return }
+    view.layoutIfNeeded()
+    // Leave the current feedback clear of the scroll view's bottom fade.
+    let rect = target.convert(target.bounds, to: scroll).insetBy(dx: 0, dy: -32)
+    scroll.scrollRectToVisible(rect, animated: false)
   }
 
   private func cancel() {
@@ -649,6 +650,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     first.text = nil
     confirmation.text = nil
     spaceWarningGroup.isHidden = true
+    if isViewLoaded { updateSubmitAvailability() }
   }
 
   private func captureState() -> CaptureState {

@@ -1637,9 +1637,8 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     back.isEnabled = true
     back.isAccessibilityElement = purpose != .unlock
     let message = feedback.immediateMessage(for: credentialMethod)
-    feedbackLabel.text = message ?? (
-      purpose == .unlock && !choosingMethod && credentialMethod == .pin
-        ? IOSNativeCopy.walletPINUnlockNote : nil)
+    feedbackLabel.reservesLine = purpose != .unlock || feedback != .none
+    feedbackLabel.text = message
     feedbackLabel.textColor = message == nil
       ? IOSRecoveryStyle.secondary : Self.danger
     setKeypadEnabled(countdownDeadline == nil)

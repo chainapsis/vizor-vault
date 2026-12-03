@@ -108,7 +108,6 @@ enum IOSNativeCopy {
     format("native_multi_wallet_pin_named_phrase_detail", name)
   }
   static var walletPINPhraseDetail: String { text("native_multi_wallet_pin_phrase_detail") }
-  static var walletPINUnlockNote: String { text("native_multi_wallet_pin_unlock_note") }
   static var walletPINWaitNote: String { text("native_multi_wallet_pin_wait_note") }
   static var walletPINSetPrompt: String { text("native_multi_wallet_pin_set_prompt") }
   static var walletPINConfirmPrompt: String { text("native_multi_wallet_pin_confirm_prompt") }

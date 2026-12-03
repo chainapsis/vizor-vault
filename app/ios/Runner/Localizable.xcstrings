@@ -223,16 +223,6 @@
         }
       }
     },
-    "native_multi_wallet_pin_unlock_note": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Each PIN opens its own vault (up to 5)."
-          }
-        }
-      }
-    },
     "native_multi_wallet_numbered_wallet": {
       "localizations": {
         "en": {
@@ -732,7 +722,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your 24 words plus an extra word open a hidden vault. The extra word isn’t stored."
+            "value": "Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault."
           }
         }
       }
