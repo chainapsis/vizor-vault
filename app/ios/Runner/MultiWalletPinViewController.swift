@@ -246,6 +246,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private let keypadArea = UIStackView()
   private let keypad = UIStackView()
   private let methodControl = UISegmentedControl(items: ["6-digit PIN", "Password"])
+  private let unlockMethodSwitch = UIButton(type: .system)
   private let setupChoiceArea = UIStackView()
   private lazy var pinChoice = IOSSetupChoiceCard(
     title: "6-digit PIN", detail: "Fast to enter · 1 PIN per vault",
@@ -355,7 +356,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     self.setupBiometricAvailable = availability == .available
     self.setupBiometricPresentation = setupBiometricPresentation ?? capability.presentation
     setupMethodFlow = showsSetupProgress && allowsMethodSelection && purpose == .set
-    methodChosen = !allowsMethodSelection
+    methodChosen = !allowsMethodSelection || purpose == .unlock
     pin = IOSWalletPIN(method: credentialMethod)
     setupProgress = showsSetupProgress ? IOSNativeSetupProgress(step: .lock) : nil
     self.authorizationDetail = authorizationDetail
@@ -371,6 +372,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   required init?(coder: NSCoder) { nil }
 
   private var isSetupMethodFlow: Bool { setupMethodFlow }
+  private var isStandaloneUnlock: Bool { purpose == .unlock && allowsMethodSelection }
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -532,6 +534,19 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     column.insertArrangedSubview(methodControl, at: max(0, column.arrangedSubviews.count - 1))
     methodControl.widthAnchor.constraint(lessThanOrEqualToConstant: 330).isActive = true
     column.setCustomSpacing(20, after: methodControl)
+
+    unlockMethodSwitch.accessibilityIdentifier = "native.wallet.unlock.switch_method"
+    unlockMethodSwitch.titleLabel?.font = UIFont.preferredFont(forTextStyle: .body)
+    unlockMethodSwitch.titleLabel?.adjustsFontForContentSizeCategory = true
+    unlockMethodSwitch.setTitleColor(IOSRecoveryStyle.heading, for: .normal)
+    unlockMethodSwitch.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    unlockMethodSwitch.addAction(UIAction { [weak self] _ in
+      guard let self, self.isStandaloneUnlock, self.acceptingInput else { return }
+      self.methodControl.selectedSegmentIndex = self.credentialMethod == .pin ? 1 : 0
+      self.changeCredentialMethod()
+      self.refreshCountdown()
+    }, for: .touchUpInside)
+    column.insertArrangedSubview(unlockMethodSwitch, at: max(0, column.arrangedSubviews.count - 1))
 
     setupChoiceArea.axis = .vertical
     setupChoiceArea.spacing = 10
@@ -806,7 +821,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     let keyboardVisible = view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + 1
     passwordContinueBottom.constant = keyboardVisible ? -16 : -max(16 - view.safeAreaInsets.bottom, 0)
     passwordContinueRestingBottom.constant = -max(16 - view.safeAreaInsets.bottom, 0)
-    let compactHeading = compact || countdownDeadline != nil ||
+    let compactHeading = compact || isStandaloneUnlock || countdownDeadline != nil ||
       (methodChosen && credentialMethod == .password && keyboardVisible)
     promptMarkHeight.constant = compactHeading ? 36 : 56
     let markGap: CGFloat = compactHeading ? 12 : 28
@@ -1275,6 +1290,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   }
   private func setKeypadEnabled(_ enabled: Bool) {
     keypadEnabled = enabled
+    unlockMethodSwitch.isEnabled = acceptingInput
     passwordField.isEnabled = enabled
     passwordConfirmationField.isEnabled = enabled
     if isSetupMethodFlow { updatePasswordRules() }
@@ -1568,12 +1584,11 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     let credentialPrompt: String
     if credentialMethod == .password {
       switch purpose {
-      case .unlock: credentialPrompt = "Enter a vault’s password"
-      case .current: credentialPrompt = "Enter your current password"
-      case .set: credentialPrompt = "Set a password"
-      case .confirm: credentialPrompt = "Confirm password"
-      case .delete: credentialPrompt = "Enter your password"
-      case .authorize: credentialPrompt = "Enter your password"
+      case .unlock, .authorize: credentialPrompt = IOSNativeCopy.passwordEnterTitle
+      case .current: credentialPrompt = IOSNativeCopy.passwordCurrentTitle
+      case .set: credentialPrompt = IOSNativeCopy.passwordSetTitle
+      case .confirm: credentialPrompt = IOSNativeCopy.passwordConfirmTitle
+      case .delete: credentialPrompt = IOSNativeCopy.passwordDeleteTitle
       }
     } else {
       credentialPrompt = purpose.prompt
@@ -1644,7 +1659,10 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     credentialSpacer.isHidden = usesKeypad
     setupChoiceArea.isHidden = !allowsMethodSelection || methodChosen
     methodContinue.isHidden = setupChoiceArea.isHidden
-    methodControl.isHidden = !allowsMethodSelection || isSetupMethodFlow || !methodChosen
+    methodControl.isHidden = !allowsMethodSelection || isSetupMethodFlow || !methodChosen || isStandaloneUnlock
+    unlockMethodSwitch.isHidden = !isStandaloneUnlock
+    unlockMethodSwitch.setTitle(credentialMethod == .pin
+      ? IOSNativeCopy.usePassword : IOSNativeCopy.usePIN, for: .normal)
     promptMark.isHidden = !methodChosen || (isSetupMethodFlow && credentialMethod == .password)
     indicatorContainer.isHidden = credentialMethod == .password || (isSetupMethodFlow && !methodChosen)
     guard methodChosen else {

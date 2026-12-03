@@ -6,6 +6,13 @@ import Foundation
 /// out of this catalog. Template arguments are bounded public presentation
 /// values only.
 enum IOSNativeCopy {
+  static var passwordEnterTitle: String { text("native_password_enter_title") }
+  static var passwordCurrentTitle: String { text("native_password_current_title") }
+  static var passwordSetTitle: String { text("native_password_set_title") }
+  static var passwordConfirmTitle: String { text("native_password_confirm_title") }
+  static var passwordDeleteTitle: String { text("native_password_delete_title") }
+  static var usePassword: String { text("native_unlock_use_password") }
+  static var usePIN: String { text("native_unlock_use_pin") }
   static var passwordRequirements: String { text("native_password_requirements") }
   static var close: String { text("native_close") }
   static var walletLockUnconfirmed: String { text("native_wallet_lock_unconfirmed") }
