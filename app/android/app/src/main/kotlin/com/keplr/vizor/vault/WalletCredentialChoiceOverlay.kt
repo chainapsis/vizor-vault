@@ -30,8 +30,10 @@ internal class WalletCredentialChoiceOverlay(
     private var active = true
     private var method = WalletCredentialMethod.PIN
     private var useBiometrics = false
-    private val biometricAvailable = setup && AndroidVaultBiometrics.isAvailable(activity)
-    private val contentWidth = dp(minOf(420, resources.configuration.screenWidthDp - 40))
+    private val biometricAvailability = if (setup) AndroidVaultBiometrics.setupAvailability(activity)
+        else AndroidVaultBiometrics.Availability.UNAVAILABLE
+    private val biometricAvailable = biometricAvailability == AndroidVaultBiometrics.Availability.AVAILABLE
+    private val contentWidth = dp(minOf(420, resources.configuration.screenWidthDp - 48))
     private lateinit var close: ImageButton
     private lateinit var pinChoice: ChoiceCard
     private lateinit var passwordChoice: ChoiceCard
@@ -44,44 +46,48 @@ internal class WalletCredentialChoiceOverlay(
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), 0, dp(20), dp(24))
+            setPadding(0, 0, 0, dp(16))
         }
         close = nativeSecretWordClose(
             context, resources.getString(R.string.native_cancel), canvasColor, style.heading,
             icon = R.drawable.vault_icon_back,
-        ) { close() }
-        val header = NativeVizorHeader(context, null, close, leading = true).apply {
+        ) { close() }.also(::nativeCredentialBack)
+        val headerTitle = if (setup) null else NativeVizorText(context, VaultFoundationTokens.headline).apply {
+            text = "Unlock method"; gravity = Gravity.CENTER; setTextColor(style.heading)
+        }
+        val header = NativeVizorHeader(context, headerTitle, close, leading = true).apply {
             minimumHeight = dp(52)
+            setPadding(dp(10), 0, dp(10), 0)
             if (setup) addView(
                 NativeSetupProgress(context, NativeSetupProgress.Step.LOCK).apply {
                     update(SetupProgressModel.unlockMethod)
                 }, LayoutParams(dp(148), dp(44), Gravity.CENTER),
             )
         }
-        if (!setup) header.removeView(close)
         column.addView(header, LinearLayout.LayoutParams(-1, -2))
 
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), 0, dp(24), 0)
         }
         body.addView(NativeVizorText(context, VaultFoundationTokens.title).apply {
-            text = "How do you want to unlock Vizor Vault?"
+            text = if (setup) "How do you want to unlock Vizor Vault?" else "Choose how to unlock"
             gravity = Gravity.CENTER
             setTextColor(style.heading)
             isAccessibilityHeading = true
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(50) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
 
-        pinChoice = ChoiceCard("6-digit PIN", "Fast to enter · 1 PIN per wallet", "\ue0bc") {
+        pinChoice = ChoiceCard("6-digit PIN", "Fast to enter · 1 PIN per vault", "\ue0bc") {
             chooseCard(WalletCredentialMethod.PIN)
         }
         passwordChoice = ChoiceCard("Password", "Letters, numbers and symbols.", "\uf042") {
             chooseCard(WalletCredentialMethod.PASSWORD)
         }
-        body.addView(pinChoice, LinearLayout.LayoutParams(contentWidth, -2).apply { topMargin = dp(32) })
+        body.addView(pinChoice, LinearLayout.LayoutParams(contentWidth, -2).apply { topMargin = dp(28) })
         body.addView(passwordChoice, LinearLayout.LayoutParams(contentWidth, -2).apply { topMargin = dp(10) })
 
-        if (setup) {
+        if (setup && biometricAvailability != AndroidVaultBiometrics.Availability.NO_HARDWARE) {
             body.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
                 text = "Extra security"
                 setTextColor(style.secondary)
@@ -92,7 +98,7 @@ internal class WalletCredentialChoiceOverlay(
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(18), dp(14), dp(12), dp(14))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
+                    cornerRadius = dp(24).toFloat()
                     setColor(surface)
                 }
             }
@@ -104,8 +110,11 @@ internal class WalletCredentialChoiceOverlay(
             copy.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
                 text = if (biometricAvailable)
                     "An extra check after your PIN or password. Your PIN or password still opens the vault."
-                else "Unavailable until a strong fingerprint or face is enrolled on this device."
-                setTextColor(if (biometricAvailable) style.secondary else tertiary)
+                else resources.getString(when (biometricAvailability) {
+                    AndroidVaultBiometrics.Availability.NOT_ENROLLED -> R.string.native_biometric_not_enrolled
+                    else -> R.string.native_biometric_unavailable
+                })
+                setTextColor(style.secondary)
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
             biometricRow.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
             biometricRow.addView(Switch(context).apply {
@@ -114,12 +123,21 @@ internal class WalletCredentialChoiceOverlay(
                 contentDescription = "Use ${AndroidVaultBiometrics.displayName(activity)}"
                 setOnCheckedChangeListener { _, checked -> useBiometrics = checked }
             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            biometricRow.elevation = if (dark) 0f else dp(2).toFloat()
             body.addView(biometricRow, LinearLayout.LayoutParams(contentWidth, -2))
+            if (!biometricAvailable) {
+                body.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
+                    text = resources.getString(R.string.native_biometric_setup_settings_later)
+                    setTextColor(style.secondary)
+                }, LinearLayout.LayoutParams(contentWidth, -2).apply { topMargin = dp(8) })
+            }
         }
 
         val next = Button(context).apply {
             id = R.id.vault_native_recovery_primary
             text = resources.getString(R.string.native_recovery_continue)
+            textSize = VaultFoundationTokens.headline.sizeSp
+            typeface = VaultFoundationTokens.headline.typeface()
             isAllCaps = false
             setTextColor(nativeVizorPrimaryText(context))
             background = nativeVizorPrimaryBackground(context)
@@ -196,8 +214,8 @@ internal class WalletCredentialChoiceOverlay(
                 field = value
                 background = nativeRecoveryControl(
                     surface, if (value) style.heading else Color.TRANSPARENT,
-                    dp(20).toFloat(), dp(2),
-                    outline = style.heading.takeIf { value }, outlineWidth = dp(2),
+                    dp(24).toFloat(), dp(3),
+                    outline = style.heading.takeIf { value }, outlineWidth = dp(3),
                 )
                 radio.checked = value
                 isSelected = value
@@ -206,8 +224,9 @@ internal class WalletCredentialChoiceOverlay(
         init {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(78)
+            minimumHeight = dp(100)
             setPadding(dp(16), dp(14), dp(16), dp(14))
+            elevation = if (dark) 0f else dp(2).toFloat()
             isClickable = true
             isFocusable = true
             contentDescription = "$title. $detail"
@@ -242,7 +261,8 @@ internal class WalletCredentialChoiceOverlay(
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dp(if (checked) 7 else 2).toFloat()
             paint.color = if (checked) style.heading else style.secondary
-            canvas.drawCircle(width / 2f, height / 2f, dp(10).toFloat(), paint)
+            canvas.drawCircle(width / 2f, height / 2f,
+                (minOf(width, height) - paint.strokeWidth) / 2f, paint)
         }
         private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
     }

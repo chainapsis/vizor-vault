@@ -93,8 +93,8 @@ internal class AndroidRecoveryOverlay(
     private var setupWordsRevealed = false
     private var passcodeOverlay:WalletCredentialOverlay?=null
     private var credentialChoice: WalletCredentialChoiceOverlay? = null
-    private var biometricChoice: WalletBiometricSetupOverlay? = null
     private var setupCredentialMethod = WalletCredentialMethod.PIN
+    private var setupBiometricNotice: String? = null
     private var wantsBiometrics = false
     private var biometricEnrollment: AndroidVaultBiometrics.PendingEnrollment? = null
     private var biometricPrompt: AutoCloseable? = null
@@ -215,7 +215,6 @@ internal class AndroidRecoveryOverlay(
         if (closed) return false
         passcodeOverlay?.let { return it.handleBack() }
         credentialChoice?.let { it.close(); return true }
-        biometricChoice?.let { return true }
         if (enteredWords != null) { hideEnteredWords(); return true }
         if (imeVisible) {
             prefixInput?.windowToken?.let {
@@ -271,9 +270,15 @@ internal class AndroidRecoveryOverlay(
             AndroidRecoverySession.Phase.EXHAUSTED -> renderExhaustedBackup()
             AndroidRecoverySession.Phase.COMMITTING -> {
                 renderStatus(resources.getString(R.string.native_recovery_protecting_title),
-                    null, NativeVizorGlyph.LOCK, heading)
+                    null, NativeVizorGlyph.LOCK, heading, committing = true)
             }
             AndroidRecoverySession.Phase.CLOSED -> Unit
+        }
+        setupBiometricNotice?.let { notice ->
+            column.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
+                text = notice; setTextColor(secondary); gravity = Gravity.CENTER
+                accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+            }, rowParams(12))
         }
     }
 
@@ -295,7 +300,7 @@ internal class AndroidRecoveryOverlay(
             }
         }
         column.addView(NativeSeedPhraseCard(activity, null, cells,
-            readOnlyPhrase = true), rowParams(8))
+            readOnlyPhrase = true, setupBackup = true), rowParams(20))
         column.addView(NativeDashedNotice(context, trackingScalesWithText = false), rowParams(16))
         val actionId = if (revealed) R.id.vault_native_recovery_primary else R.id.vault_native_recovery_show_words
         val label = if (revealed) R.string.native_recovery_write_done else R.string.native_recovery_setup_show_words
@@ -1097,7 +1102,7 @@ internal class AndroidRecoveryOverlay(
             passcodeOverlay = null
             if (!closed) {
                 if (result.isSuccess && setupAuthorization != null) {
-                    if (wantsBiometrics) presentSetupBiometric(parent) else continueAfterSetupLock()
+                    if (wantsBiometrics) presentSetupBiometric() else continueAfterSetupLock()
                 } else finish(Result.failure(result.exceptionOrNull() ?: VaultFailure(VaultFailureCode.STORAGE)))
             }
         }
@@ -1118,49 +1123,44 @@ internal class AndroidRecoveryOverlay(
         }
     }
 
-    private fun presentSetupBiometric(parent: ViewGroup) {
-        val chooser = WalletBiometricSetupOverlay(activity, setupCredentialMethod) { useBiometrics ->
-            biometricChoice = null
-            if (!useBiometrics) {
-                wantsBiometrics = false
-                continueAfterSetupLock()
-                return@WalletBiometricSetupOverlay
+    private fun presentSetupBiometric() {
+        // Consent was collected on the method page. Keep the same checked
+        // credential, native owner, enrollment operation and durable binding.
+        clearColumn()
+        mountSetupProgressBar(NativeSetupProgress.Step.LOCK, SetupProgressModel.biometrics)
+        var promptAvailability = AndroidVaultBiometrics.Availability.UNAVAILABLE
+        biometricPrompt = AndroidVaultBiometrics.beginEnrollment(activity, setupCredentialMethod,
+            setupPromptError = { code -> promptAvailability = AndroidVaultBiometrics.classifySetupPromptError(code) },
+        ) { outcome, enrollment ->
+            biometricPrompt = null
+            if (closed) {
+                if (outcome == AndroidVaultBiometrics.Outcome.STORAGE)
+                    AndroidVaultStorageGate.process.block()
+                closeBiometricEnrollment(enrollment)
+                return@beginEnrollment
             }
-            biometricPrompt = AndroidVaultBiometrics.beginEnrollment(
-                activity, setupCredentialMethod,
-            ) { outcome, enrollment ->
-                biometricPrompt = null
-                if (closed) {
-                    if (outcome == AndroidVaultBiometrics.Outcome.STORAGE)
-                        AndroidVaultStorageGate.process.block()
+            if (outcome == AndroidVaultBiometrics.Outcome.SUCCESS && enrollment != null) {
+                if (!closeBiometricEnrollment(biometricEnrollment)) {
                     closeBiometricEnrollment(enrollment)
+                    finish(failure(VaultFailureCode.STORAGE))
                     return@beginEnrollment
                 }
-                if (outcome == AndroidVaultBiometrics.Outcome.SUCCESS && enrollment != null) {
-                    if (!closeBiometricEnrollment(biometricEnrollment)) {
-                        closeBiometricEnrollment(enrollment)
-                        finish(failure(VaultFailureCode.STORAGE))
-                        return@beginEnrollment
-                    }
-                    biometricEnrollment = enrollment
-                    continueAfterSetupLock()
-                } else {
-                    if (!closeBiometricEnrollment(enrollment) ||
-                        outcome == AndroidVaultBiometrics.Outcome.STORAGE) {
-                        finish(failure(VaultFailureCode.STORAGE))
-                        return@beginEnrollment
-                    }
-                    android.widget.Toast.makeText(activity,
-                        if (outcome == AndroidVaultBiometrics.Outcome.CANCELLED)
-                            "Biometric setup was cancelled."
-                        else "Biometrics couldn’t be turned on. Try again or choose Not now.",
-                        android.widget.Toast.LENGTH_LONG).show()
-                    presentSetupBiometric(parent)
+                biometricEnrollment = enrollment
+                continueAfterSetupLock()
+            } else {
+                if (!closeBiometricEnrollment(enrollment) ||
+                    outcome == AndroidVaultBiometrics.Outcome.STORAGE ||
+                    outcome == AndroidVaultBiometrics.Outcome.SUCCESS) {
+                    finish(failure(VaultFailureCode.STORAGE))
+                    return@beginEnrollment
                 }
+                wantsBiometrics = false
+                setupBiometricNotice = resources.getString(
+                    if (promptAvailability == AndroidVaultBiometrics.Availability.LOCKED_OUT)
+                        R.string.native_biometric_locked_out_setup_later else R.string.native_biometric_setup_later)
+                continueAfterSetupLock()
             }
         }
-        biometricChoice = chooser
-        chooser.present(parent)
     }
 
     private fun continueAfterSetupLock() {
@@ -1232,7 +1232,6 @@ internal class AndroidRecoveryOverlay(
         val terminalResult = if (biometricClean) result else failure(VaultFailureCode.STORAGE)
         passcodeOverlay?.close();passcodeOverlay=null
         credentialChoice?.close(); credentialChoice = null
-        biometricChoice?.close(); biometricChoice = null
         val callback = completion
         completion = null
         setupRetryAction = null
@@ -1476,7 +1475,7 @@ internal class AndroidRecoveryOverlay(
 
     private fun renderStatus(
         title: String, message: String?, glyph: NativeVizorGlyph, ink: Int,
-        backupPresentation: Boolean = false, backupProgress: Float? = null,
+        backupPresentation: Boolean = false, backupProgress: Float? = null, committing: Boolean = false,
     ) {
         val separatesBadgeFromText = backupPresentation && !usesNativeResultLayout
         backupStatusPresentation = separatesBadgeFromText
@@ -1485,19 +1484,21 @@ internal class AndroidRecoveryOverlay(
         column.gravity = Gravity.CENTER
         (column.layoutParams as LayoutParams).height = LayoutParams.MATCH_PARENT
         val badgeSize = if (backupPresentation) 72 else 64
-        val badge = nativeVizorGlyph(context, glyph, ink, circled = !backupPresentation)
+        val badge: View = if (committing) android.widget.ProgressBar(context).apply {
+            isIndeterminate = true; indeterminateTintList = ColorStateList.valueOf(heading)
+        } else nativeVizorGlyph(context, glyph, ink, circled = !backupPresentation)
         if (backupPresentation) {
             val tone = if (glyph == NativeVizorGlyph.CHECK) {
                 if (dark) VaultFoundationTokens.Dark.okSoft else VaultFoundationTokens.Light.okSoft
             } else if (dark) VaultFoundationTokens.Dark.warn else VaultFoundationTokens.Light.warn
-            if (glyph != NativeVizorGlyph.CHECK) badge.imageTintList = ColorStateList.valueOf(
+            if (glyph != NativeVizorGlyph.CHECK) (badge as android.widget.ImageView).imageTintList = ColorStateList.valueOf(
                 if (dark) VaultFoundationTokens.Dark.onWarn else VaultFoundationTokens.Light.onWarn)
             badge.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(tone) }
             badge.setPadding(dp(18), dp(18), dp(18), dp(18))
         }
         column.addView(badge,
             LinearLayout.LayoutParams(dp(badgeSize), dp(badgeSize)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        val headingView = if (backupPresentation) {
+        val headingView = if (backupPresentation || committing) {
             NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = usesNativeResultLayout)
         } else {
             NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS, trackingScalesWithText = usesNativeResultLayout).apply { typeface = style.title }
@@ -1567,7 +1568,8 @@ internal class AndroidRecoveryOverlay(
     ) :
         NativeSecretWordCell(activity, position, if (inPhraseCard) medium else style.mono, base,
             if (inPhraseCard) style.phraseWord else heading, if (inPhraseCard) style.phraseNumber else secondary,
-            inPhraseCard, readOnlyPhrase, enteredReview, restoreCard, alignsNumberToWord = usesNativeResultLayout) {
+            inPhraseCard, readOnlyPhrase, enteredReview, restoreCard, alignsNumberToWord = usesNativeResultLayout,
+            setupBackup = inPhraseCard && readOnlyPhrase) {
         override fun word(): String? = runCatching { session.wordIndex(position) }.getOrNull()?.let { session.dictionary[it] }
         override fun wordLabel(): String = resources.nativeFormat(
             R.string.native_recovery_word_number,

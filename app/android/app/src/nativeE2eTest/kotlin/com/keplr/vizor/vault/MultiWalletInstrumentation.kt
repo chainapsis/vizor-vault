@@ -590,7 +590,7 @@ class MultiWalletInstrumentation : Instrumentation() {
                     primary()
                 } else {
                     step = "h1-created-words-masked"
-                    awaitCondition(step) { hasTitle("Your Secret Passphrase") }
+                    awaitCondition(step) { hasTitle("Your secret passphrase") }
                     onMain {
                         val views = descendants(activity.window.decorView).toList()
                         check(views.none { it is NativeSecretWordCell })

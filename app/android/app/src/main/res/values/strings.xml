@@ -18,7 +18,7 @@
     <string name="native_recovery_quiz_show_words">Show my words</string>
     <string name="native_recovery_retry_action">Try again</string>
     <string name="native_cancel">Cancel</string>
-    <string name="native_passphrase_body">Your secret passphrase plus an extra word opens a separate hidden vault. This is a BIP39 passphrase, sometimes called the 25th word. Vizor Vault doesn\'t store the extra word.</string>
+    <string name="native_passphrase_body">Your 24 words plus an extra word open a hidden vault. The extra word isn\'t stored.</string>
     <string name="native_passphrase_confirmation_field">Enter it again</string>
     <string name="native_passphrase_confirmation_hint">Enter it again</string>
     <string name="native_passphrase_field">Extra word</string>
@@ -63,7 +63,7 @@
     <string name="native_recovery_setup_phrase_notice">Never type these words into another phone or app.</string>
     <string name="native_recovery_restore_phrase_title">Enter your secret passphrase</string>
     <string name="native_recovery_restore_phrase_instruction">Enter your 24 words in order.</string>
-    <string name="native_recovery_setup_phrase_title">Your Secret Passphrase</string>
+    <string name="native_recovery_setup_phrase_title">Your secret passphrase</string>
     <string name="native_recovery_setup_phrase_paper">Write these 24 words on paper, in order.</string>
     <string name="native_recovery_continue">Continue</string>
     <string name="native_retirement_not_completed">Removal not completed. Nothing was removed. Try again or keep this vault.</string>
@@ -96,4 +96,12 @@
     <string name="native_wallet_wait">Try again in %1$d:%2$02d</string>
     <string name="native_wallet_digits_entered">%1$d of 6 digits entered</string>
     <string name="native_wallet_erase">Delete</string>
+    <string name="native_wallet_current_pin">Enter your current PIN</string>
+    <string name="native_wallet_current_password">Enter your current password</string>
+    <string name="native_wallet_current_detail">To change this vault\'s unlock method.</string>
+    <string name="native_biometric_not_enrolled">Set up a strong fingerprint or face on this phone first.</string>
+    <string name="native_biometric_locked_out_setup_later">Biometrics are locked. Turn them on later in Settings › Unlock method.</string>
+    <string name="native_biometric_unavailable">Biometrics aren\'t available right now. Continue with your PIN or password.</string>
+    <string name="native_biometric_setup_settings_later">You can turn this on later in Settings &gt; Unlock method.</string>
+    <string name="native_biometric_setup_later">Biometrics are off. You can turn them on later in Settings › Unlock method.</string>
 </resources>
