@@ -10452,6 +10452,109 @@ final class VaultTests: XCTestCase {
       "Back before PIN submission must not attempt selected authorization")
   }
 
+  func testSigningPolicySaveEnrolledBiometricCancellationPreventsCredentialOnlyDowngrade() throws {
+    let biometricAttempt = expectation(description: "enrolled factor checked before policy save")
+    let replied = expectation(description: "policy save returns biometric cancellation")
+    biometricAttempt.assertForOverFulfill = true
+    replied.assertForOverFulfill = true
+    var expectedIdentity: IOSWalletCredentialIdentity?
+    var factorChecks = 0
+    let context = try preparedBridgePhrase(authenticateBiometricEnrollment: { identity, current in
+      XCTAssertTrue(current())
+      XCTAssertTrue(identity == expectedIdentity)
+      XCTAssertTrue(try IOSVaultBiometrics.shared.isEnabled(identity))
+      XCTAssertEqual(try IOSVaultBiometrics.shared.signingPolicy(identity), .credentialThenBiometrics)
+      factorChecks += 1
+      biometricAttempt.fulfill()
+      throw IOSVaultFailure.cancelled
+    })
+    defer { closeBridgePhrase(context) }
+    let identity = try context.store.selectedCredentialIdentity()
+    expectedIdentity = identity
+    XCTAssertFalse(try IOSVaultBiometrics.shared.isEnabled(identity))
+    let markerQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.keplr.vizor.vault.biometric.marker.v1",
+      kSecAttrAccount as String: identity.walletID.hex,
+      kSecAttrSynchronizable as String: false,
+    ]
+    var marker = markerQuery
+    marker[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    marker[kSecValueData as String] = try IOSVaultBiometrics.BindingRecord(
+      domainState: Data(repeating: 0xA5, count: 32), signingPolicy: .credentialThenBiometrics).encoded()
+    // A marker for this newly generated synthetic vault models enrolled native
+    // state. The existing factor seam supplies OS cancellation, not a success grant.
+    let added = SecItemAdd(marker as CFDictionary, nil)
+    XCTAssertEqual(added, errSecSuccess)
+    guard added == errSecSuccess else { return }
+    defer {
+      XCTAssertTrue([errSecSuccess, errSecItemNotFound].contains(SecItemDelete(markerQuery as CFDictionary)))
+    }
+    XCTAssertTrue(try IOSVaultBiometrics.shared.isEnabled(identity))
+    let before = try context.store.files.snapshot()
+    let rootBefore = try XCTUnwrap(context.keychain.syntheticRecord())
+    var response: Any?
+    var replies = 0
+    var postAuthorizationCalls = 0
+    onMain {
+      context.bridge.testBiometricSettingsProvider = IOSBiometricSettingsProvider(
+        isEnabled: { _ in
+          postAuthorizationCalls += 1
+          XCTFail("Cancelled credential authentication must not reach the settings operation")
+          return true
+        },
+        configure: { _, _, _, _ in
+          postAuthorizationCalls += 1
+          XCTFail("Policy save must not start enrollment after biometric cancellation")
+        },
+        retire: { _ in
+          postAuthorizationCalls += 1
+          XCTFail("Biometric cancellation must preserve enrollment")
+        })
+      context.bridge.testConfirmBiometricSettings = { _, _, _ in
+        postAuthorizationCalls += 1
+        XCTFail("Biometric cancellation must end Save before any settings confirmation")
+      }
+      context.messenger.call("configureVaultSigningSettings", arguments: [
+        "version": 1, "policy": "credential",
+      ]) {
+        response = $0
+        replies += 1
+        replied.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.presenter)
+    let pinReady = expectation(for: NSPredicate { _, _ in
+      self.onMainValue {
+        guard let controller = self.presentedWalletPIN(in: context.presenter),
+              controller.testCredentialMethod == .pin, !controller.testShieldVisible else { return false }
+        return NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
+          .contains { $0.title(for: .normal) == "1" && $0.isEnabled }
+      }
+    }, evaluatedWith: context.presenter)
+    wait(for: [pinReady], timeout: 8)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter) }
+    wait(for: [biometricAttempt, replied], timeout: 8)
+    let cancelled = try XCTUnwrap(response as? [String: Any])
+    XCTAssertEqual(Set(cancelled.keys), ["version", "status"])
+    XCTAssertEqual(cancelled["version"] as? Int, 1)
+    XCTAssertEqual(cancelled["status"] as? String, "cancelled")
+    XCTAssertEqual(factorChecks, 1)
+    XCTAssertEqual(replies, 1)
+    XCTAssertEqual(postAuthorizationCalls, 0)
+    XCTAssertEqual(try IOSVaultBiometrics.shared.signingPolicy(identity), .credentialThenBiometrics,
+      "A credential-only Save must not commit when its enrolled biometric is cancelled")
+    XCTAssertTrue(try IOSVaultBiometrics.shared.isEnabled(identity))
+    XCTAssertTrue(context.keychain.syntheticRecord() == rootBefore)
+    XCTAssertTrue(try context.store.files.snapshot().document == before.document)
+    XCTAssertTrue(try context.store.files.snapshot().counter != before.counter,
+      "The actual native credential attempt must retain its durable checkpoint")
+    XCTAssertTrue(try context.store.selectedCredentialIdentity() == identity)
+    XCTAssertFalse(context.coordinator.hasCleanupFault)
+    let nextOwner = try context.coordinator.storageGate.reserveOwner()
+    nextOwner.close()
+  }
+
   func testSettingsBiometricEnableSurvivesOSPromptInactivity() throws {
     let context = try preparedBridgePhrase(
       authenticateBiometricEnrollment: { _, current in
