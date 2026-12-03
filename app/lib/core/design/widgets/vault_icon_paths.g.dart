@@ -34,7 +34,6 @@ enum VaultGlyph {
   retry,
   shield,
   shieldAlert,
-  shieldCheck,
   skipNext,
   stopCircle,
   timerOff,
@@ -76,7 +75,6 @@ Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.retry => _retry,
   VaultGlyph.shield => _shield,
   VaultGlyph.shieldAlert => _shieldAlert,
-  VaultGlyph.shieldCheck => _shieldCheck,
   VaultGlyph.skipNext => _skipNext,
   VaultGlyph.stopCircle => _stopCircle,
   VaultGlyph.timerOff => _timerOff,
@@ -1202,39 +1200,6 @@ final Path _shieldAlert = Path()
   ..quadraticBezierTo(10.2, 14.6, 10.2, 16.4)
   ..quadraticBezierTo(10.2, 18.200001, 12, 18.200001)
   ..quadraticBezierTo(13.8, 18.200001, 13.8, 16.4)
-  ..close();
-
-final Path _shieldCheck = Path()
-  ..moveTo(12, 2.1)
-  ..quadraticBezierTo(12.38114, 2.1, 13.058114, 2.325658)
-  ..lineTo(13.06813, 2.328997)
-  ..lineTo(19.377998, 4.732756)
-  ..quadraticBezierTo(21, 5.341001, 21, 7.1)
-  ..lineTo(21, 11.9)
-  ..quadraticBezierTo(21, 19.57913, 12.780765, 22.76618)
-  ..quadraticBezierTo(12, 23.082073, 11.212499, 22.763512)
-  ..quadraticBezierTo(3, 19.57913, 3, 11.9)
-  ..lineTo(3, 7.1)
-  ..quadraticBezierTo(3, 5.341, 4.624438, 4.731835)
-  ..lineTo(10.93187, 2.328997)
-  ..lineTo(10.941886, 2.325658)
-  ..quadraticBezierTo(11.61886, 2.1, 12, 2.1)
-  ..close()
-  ..moveTo(9.177817, 11.222182)
-  ..quadraticBezierTo(8.855635, 10.9, 8.4, 10.9)
-  ..quadraticBezierTo(7.944364, 10.9, 7.622182, 11.222182)
-  ..quadraticBezierTo(7.299999, 11.544365, 7.299999, 12)
-  ..quadraticBezierTo(7.299999, 12.455634, 7.622182, 12.777818)
-  ..lineTo(10.222182, 15.377818)
-  ..quadraticBezierTo(10.544364, 15.7, 10.999998, 15.700001)
-  ..quadraticBezierTo(11.455634, 15.7, 11.777818, 15.377818)
-  ..quadraticBezierTo(11.794015, 15.36162, 11.809525, 15.344763)
-  ..lineTo(16.409525, 10.344763)
-  ..quadraticBezierTo(16.718014, 10.009446, 16.699047, 9.554206)
-  ..quadraticBezierTo(16.680079, 9.098966, 16.344763, 8.790476)
-  ..quadraticBezierTo(16.009445, 8.481985, 15.554205, 8.500953)
-  ..quadraticBezierTo(15.098966, 8.519921, 14.790476, 8.855238)
-  ..lineTo(10.966916, 13.011281)
   ..close();
 
 final Path _skipNext = Path()
