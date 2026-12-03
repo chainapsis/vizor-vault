@@ -12,6 +12,19 @@ import 'package:vizor_vault/core/design/widgets/task_components.dart' as task;
 import 'package:vizor_vault/features/setup/widgets/setup_commit_action.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+// TODO: join these pre-existing Material button IDs to their action owners.
+// They predate this patch: task_components.dart is identical at 5992311e and
+// f69eb8e5; the R05 native gate passed with that unchanged component. Keep the
+// six observed screen/ID exceptions explicit rather than relaxing the guard.
+const _existingMaterialOwnerSplits = <String, String>{
+  'unavailable-home/dark': 'vault.settings.recheck',
+  'unavailable-home/light': 'vault.settings.recheck',
+  'device-guide/dark': 'vault.setup.back_to_check',
+  'device-guide/light': 'vault.setup.back_to_check',
+  'exposure-guide/dark': 'vault.setup.back_to_check',
+  'exposure-guide/light': 'vault.setup.back_to_check',
+};
+
 /// Checks the live accessibility tree rather than widget configuration.
 Future<void> expectIndependentControls(
   WidgetTester tester, {
@@ -36,6 +49,8 @@ Future<void> _capturePublicSurface(WidgetTester tester, String screen) async {
   if (directory.isEmpty ||
       !(screen.startsWith('wallet full') ||
           screen.startsWith('Security log read failure') ||
+          screen.startsWith('Prepare identifier/') ||
+          screen.startsWith('Settings Offline check manual') ||
           screen.startsWith('receive/') ||
           screen.startsWith('online-sheet/'))) {
     return;
@@ -62,6 +77,7 @@ void _expectIndependentControls(WidgetTester tester, {required String screen}) {
   final failures = <String>[];
   final facts = <Map<String, Object?>>[];
   final skipped = <Map<String, Object?>>[];
+  final existingOwnerSplits = <Map<String, Object?>>[];
   final nodeOwners = <int, String>{};
   final viewport =
       Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
@@ -159,6 +175,41 @@ void _expectIndependentControls(WidgetTester tester, {required String screen}) {
         externalOwner == null &&
         data.identifier != identifier) {
       errors.add('identifier absorbed/changed');
+    }
+    // An identifier-only wrapper can occupy the same frame while its action
+    // silently moves to an unnamed child. Check the owner an ID lookup sees,
+    // in addition to the inner control's otherwise correct role and action.
+    final identifiedOwners = <Element>[];
+    element.visitAncestorElements((ancestor) {
+      if (ancestor.widget is Semantics) identifiedOwners.add(ancestor);
+      return true;
+    });
+    identifiedOwners.addAll(
+      find.descendant(of: finder, matching: find.byType(Semantics)).evaluate(),
+    );
+    for (final owner in identifiedOwners) {
+      final ownerId = (owner.widget as Semantics).properties.identifier;
+      if (ownerId == null || ownerId.startsWith('vault.screen.')) continue;
+      final ownerFinder = find.byElementPredicate(
+        (candidate) => identical(candidate, owner),
+      );
+      if (tester.getRect(ownerFinder) != bounds) continue;
+      final identified = tester.getSemantics(ownerFinder);
+      if (identified.id != node.id || data.identifier != ownerId) {
+        final ownerData = identified.getSemanticsData();
+        final existingMaterialSplit =
+            kind == 'Material VaultButton' &&
+            _existingMaterialOwnerSplits[screen] == ownerId &&
+            ownerData.label.isEmpty &&
+            !ownerData.hasAction(SemanticsAction.tap) &&
+            !ownerData.flagsCollection.isButton &&
+            ownerData.flagsCollection.isChecked == CheckedState.none;
+        if (existingMaterialSplit) {
+          existingOwnerSplits.add({'identifier': ownerId, 'control': name});
+        } else {
+          errors.add('$ownerId: identifier and action have different owners');
+        }
+      }
     }
     if (checked == null && !flags.isButton) errors.add('missing button role');
     if (checked != null &&
@@ -304,7 +355,7 @@ void _expectIndependentControls(WidgetTester tester, {required String screen}) {
   }
   // These reports contain UI copy/state only; never addresses or QR payloads.
   debugPrint(
-    'BUTTON_SEMANTICS_SWEEP ${jsonEncode({'screen': screen, 'controls': facts, 'screenNodes': screens, 'skipped': skipped})}',
+    'BUTTON_SEMANTICS_SWEEP ${jsonEncode({'screen': screen, 'controls': facts, 'screenNodes': screens, 'skipped': skipped, 'existingIdentifierOwnerSplits': existingOwnerSplits})}',
   );
   expect(facts, isNotEmpty, reason: '$screen must mount a product control');
   expect(

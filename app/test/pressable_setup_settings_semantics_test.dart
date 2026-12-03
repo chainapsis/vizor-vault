@@ -333,21 +333,28 @@ void main() {
     await expectIndependentControls(tester, screen: 'Settings bottom rows');
   });
 
-  testWidgets('independent controls: Settings Offline Done and confirmations', (
-    tester,
-  ) async {
-    final rig = await _opened(tester);
-    await _mount(tester, ProductShell(controller: rig.app));
-    final row = vaultControl(VaultSemanticIds.settingsProtection);
-    await Scrollable.ensureVisible(tester.element(row), alignment: .5);
-    await tester.pumpAndSettle();
-    await tester.tap(row);
-    await tester.pumpAndSettle();
-    await expectIndependentControls(
-      tester,
-      screen: 'Settings Offline check manual',
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'independent controls: Settings Offline Done and confirmations ${brightness.name}',
+      (tester) async {
+        final rig = await _opened(tester);
+        await _mount(
+          tester,
+          ProductShell(controller: rig.app),
+          brightness: brightness,
+        );
+        final row = vaultControl(VaultSemanticIds.settingsProtection);
+        await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        await expectIndependentControls(
+          tester,
+          screen: 'Settings Offline check manual/${brightness.name}',
+        );
+      },
     );
-  });
+  }
 
   for (final variant in ['credential', 'both', 'off', 'read failure']) {
     testWidgets('independent controls: signing settings $variant', (

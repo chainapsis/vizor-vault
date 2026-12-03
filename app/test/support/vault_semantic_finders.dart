@@ -1,7 +1,8 @@
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
-import 'package:vizor_vault/core/design/widgets/grouped.dart';
 
 /// Drives only the current personal confirmations, without fabricating facts.
 Future<void> confirmPreparationChecks(WidgetTester tester) async {
@@ -15,31 +16,50 @@ Future<void> confirmPreparationChecks(WidgetTester tester) async {
     VaultSemanticIds.setupConfirmUpdate,
     VaultSemanticIds.setupConfirmPaper,
   ];
-  expect(vaultControl(VaultSemanticIds.setupConfirmUpdate), findsOneWidget);
-  expect(vaultControl(VaultSemanticIds.setupConfirmPaper), findsOneWidget);
-  for (var pass = 0; pass < ids.length * 2; pass++) {
-    String? next;
-    for (final id in ids) {
-      final control = vaultControl(id);
-      if (control.evaluate().isEmpty) continue;
-      final row = tester.widget<ConfirmRow>(
-        find.descendant(of: control, matching: find.byType(ConfirmRow)),
-      );
-      if (!row.checked) {
-        expect(row.onChanged, isNotNull);
-        next = id;
-        break;
+  final semantics = tester.ensureSemantics();
+  try {
+    await tester.pump();
+    expect(vaultControl(VaultSemanticIds.setupConfirmUpdate), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.setupConfirmPaper), findsOneWidget);
+    for (var pass = 0; pass < ids.length * 2; pass++) {
+      String? next;
+      for (final id in ids) {
+        final control = vaultControl(id);
+        if (control.evaluate().isEmpty) continue;
+        await Scrollable.ensureVisible(tester.element(control), alignment: .5);
+        await tester.pumpAndSettle();
+        final data = tester.getSemantics(control).getSemanticsData();
+        expect(data.identifier, id);
+        expect(data.label, isNotEmpty);
+        expect(
+          data.flagsCollection.isChecked,
+          isIn([CheckedState.isFalse, CheckedState.isTrue]),
+        );
+        if (data.flagsCollection.isChecked == CheckedState.isFalse) {
+          next = id;
+          break;
+        }
       }
+      if (next == null) return;
+      final control = vaultControl(next);
+      await Scrollable.ensureVisible(tester.element(control), alignment: .5);
+      await tester.pumpAndSettle();
+      expect(control.hitTestable(), findsOneWidget);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .getSemantics(control)
+            .getSemanticsData()
+            .flagsCollection
+            .isChecked,
+        CheckedState.isTrue,
+      );
     }
-    if (next == null) return;
-    final control = vaultControl(next);
-    await Scrollable.ensureVisible(tester.element(control), alignment: .5);
-    await tester.pumpAndSettle();
-    expect(control.hitTestable(), findsOneWidget);
-    await tester.tap(control);
-    await tester.pumpAndSettle();
+    fail('Preparation confirmations did not stabilize within the bounded taps');
+  } finally {
+    semantics.dispose();
   }
-  fail('Preparation confirmations did not stabilize within the bounded taps');
 }
 
 /// Uses the enabled checklist action and waits for its three public checks.

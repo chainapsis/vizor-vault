@@ -238,6 +238,8 @@ radius and a 3-point stroke.
   Give each Pressable its own semantics boundary so its label and action do
   not become a page or sheet action. Preserve the visible name, identifier,
   enabled/tap state, checked/selected role and enclosing MergeSemantics group.
+  Pass checkbox identifiers into ConfirmRow so its name, checked state and
+  action share the identified node; preserve separate screen/content owners.
 - **Grouped rows.** Use a leading section label, a grouped card and dividers
   between rows. Settings rows are at least 60 points tall. Separate the
   label, value and trailing navigation or status control. Use an ink check
