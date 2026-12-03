@@ -135,6 +135,7 @@ Future<GlobalKey> _mount(
   CaptureViewport viewport, {
   bool fail = false,
   bool hidden = false,
+  bool openSettings = true,
   ConnectionStateController? connections,
   TargetPlatform? platform,
   MemoryVaultService? vault,
@@ -165,7 +166,7 @@ Future<GlobalKey> _mount(
     signer.dispose();
   });
   await app.refreshInventory();
-  app.selectSection(AppSection.settings);
+  if (openSettings) app.selectSection(AppSection.settings);
   final boundary = GlobalKey();
   await tester.pumpWidget(
     RepaintBoundary(
@@ -217,6 +218,93 @@ void main() {
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
   );
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      'Settings content stays in place on entry and child return: $platform',
+      (tester) async {
+        final unlock = Completer<VaultUnlockSettings>();
+        final signing = Completer<VaultSigningSettings>();
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        );
+        vault.onReadUnlockSettings = () => unlock.future;
+        vault.onReadSigningSettings = () => signing.future;
+        await _mount(
+          tester,
+          (
+            name: 'settings-motion',
+            size: const Size(375, 852),
+            textScale: 1,
+            brightness: Brightness.light,
+          ),
+          platform: platform,
+          vault: vault,
+          openSettings: false,
+        );
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: false);
+        await tester.pump();
+
+        const ids = [
+          VaultSemanticIds.settingsConnectWallet,
+          VaultSemanticIds.settingsUnlockMethod,
+          VaultSemanticIds.settingsOfflineUpdate,
+        ];
+        double opacityOf(Finder control) {
+          var opacity = 1.0;
+          tester.element(control).visitAncestorElements((element) {
+            if (element.widget case final Opacity fade) {
+              opacity *= fade.opacity;
+            }
+            return true;
+          });
+          return opacity;
+        }
+
+        Future<void> expectStationaryContent() async {
+          await tester.pump();
+          final positions = [
+            for (final id in ids) tester.getTopLeft(vaultControl(id)),
+          ];
+          expect(opacityOf(vaultControl(ids.first)), lessThan(1));
+          for (var frame = 0; frame < 56; frame++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            for (final (index, id) in ids.indexed) {
+              final position = tester.getTopLeft(vaultControl(id));
+              expect(position.dx, closeTo(positions[index].dx, .01));
+              expect(position.dy, closeTo(positions[index].dy, .01));
+            }
+          }
+          expect(opacityOf(vaultControl(ids.first)), 1);
+        }
+
+        await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await expectStationaryContent();
+        // Metadata arrival has its own layout; isolate route motion from it.
+        unlock.complete(vault.unlockSettings);
+        signing.complete(vault.signingSettings);
+        await tester.pumpAndSettle();
+        for (final id in [
+          VaultSemanticIds.settingsName,
+          VaultSemanticIds.settingsUnlockMethod,
+        ]) {
+          await Scrollable.ensureVisible(
+            tester.element(vaultControl(id)),
+            alignment: .5,
+          );
+          await tester.pumpAndSettle();
+          expect(vaultControl(id).hitTestable(), findsOneWidget);
+          await tester.tap(vaultControl(id));
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+          await expectStationaryContent();
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   for (final partial in [false, true]) {
     testWidgets(
