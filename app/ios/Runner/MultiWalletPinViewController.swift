@@ -978,11 +978,6 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     field.installRevealControl(reveal, credentialLabel: label.lowercased())
     field.font = IOSVaultFoundation.body.font(compatibleWith: traitCollection)
     field.adjustsFontForContentSizeCategory = true
-    if !isSetupMethodFlow {
-      field.attributedPlaceholder = NSAttributedString(
-        string: label, attributes: [.foregroundColor: IOSRecoveryStyle.secondary,
-          .font: IOSVaultFoundation.body.font(compatibleWith: traitCollection)])
-    }
   }
 
   private func concealPasswordFields() {
@@ -1598,7 +1593,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
           ?? IOSNativeCopy.walletPINDefaultWalletName)
     } else if credentialMethod == .password {
       switch purpose {
-      case .set: detail = isSetupMethodFlow ? nil : "Use 8–64 characters with a letter, number and symbol."
+      case .set: detail = IOSNativeCopy.passwordRequirements
       case .confirm: detail = "Enter the same password again."
       case .unlock: detail = "Passwords are case-sensitive."
       case .current: detail = "To change how this vault unlocks."
@@ -1621,16 +1616,6 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     feedbackLabel.textColor = message == nil
       ? IOSRecoveryStyle.secondary : Self.danger
     setKeypadEnabled(countdownDeadline == nil)
-    if !isSetupMethodFlow {
-      passwordField.attributedPlaceholder = NSAttributedString(
-        string: purpose == .confirm ? "Re-enter password" : "Password",
-        attributes: [.foregroundColor: IOSRecoveryStyle.secondary,
-          .font: IOSVaultFoundation.body.font(compatibleWith: traitCollection)]
-      )
-      passwordConfirmationField.attributedPlaceholder = NSAttributedString(
-        string: "Enter it again", attributes: [.foregroundColor: IOSRecoveryStyle.secondary,
-          .font: IOSVaultFoundation.body.font(compatibleWith: traitCollection)])
-    }
     applyCredentialMethod()
     updatePasswordFeedback()
     column.setCustomSpacing(choosingMethod ? 28 : 0, after: phaseCopySlot)

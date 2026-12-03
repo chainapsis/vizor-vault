@@ -4172,8 +4172,8 @@ final class VaultTests: XCTestCase {
         XCTAssertNil(field.leftView)
         XCTAssertNil(field.rightView)
       }
-      XCTAssertEqual(controller.testFirstField.placeholder, "Extra word")
-      XCTAssertEqual(controller.testConfirmationField.placeholder, "Enter it again")
+      XCTAssertNil(controller.testFirstField.placeholder)
+      XCTAssertNil(controller.testConfirmationField.placeholder)
       XCTAssertEqual(controller.testFirstLabel.text, "Extra word")
       XCTAssertEqual(controller.testConfirmationLabel.text, "Enter it again")
       XCTAssertFalse(controller.testFirstLabel.isAccessibilityElement)

@@ -177,8 +177,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     explanation.textAlignment = .center
     column.addArrangedSubview(explanation)
     column.setCustomSpacing(8, after: explanation)
-    configure(first, label: IOSNativeCopy.passphrase, placeholder: IOSNativeCopy.enterPassphrase)
-    configure(confirmation, label: IOSNativeCopy.confirmPassphrase, placeholder: IOSNativeCopy.enterPassphraseAgain)
+    configure(first, label: IOSNativeCopy.passphrase)
+    configure(confirmation, label: IOSNativeCopy.confirmPassphrase)
     first.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseInput
     confirmation.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseConfirmation
     column.addArrangedSubview(firstGroup)
@@ -296,7 +296,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     cancel()
   }
 
-  private func configure(_ field: UITextField, label: String, placeholder: String) {
+  private func configure(_ field: UITextField, label: String) {
     field.delegate = self
     field.isSecureTextEntry = true
     // Keep secure entry while suppressing credential AutoFill heuristics.
@@ -318,7 +318,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     field.layer.cornerRadius = 0
     field.layer.borderWidth = 0
     field.clipsToBounds = true
-    field.placeholder = placeholder
     field.font = IOSVaultFoundation.body.font(compatibleWith: traitCollection)
     updateFieldTypography(field)
     let height = field.heightAnchor.constraint(equalToConstant: ceil(field.font!.pointSize * 24 / 17))
@@ -543,12 +542,6 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     let font = IOSVaultFoundation.body.font(compatibleWith: traitCollection)
     field.font = font
     field.defaultTextAttributes = [.font: font, .kern: -0.41, .foregroundColor: IOSRecoveryStyle.heading]
-    if let placeholder = field.placeholder {
-      field.attributedPlaceholder = NSAttributedString(string: placeholder, attributes: [
-        .font: font, .kern: -0.41, .foregroundColor: IOSVaultFoundation.color(
-          light: IOSVaultFoundation.Light.inkTertiary, dark: IOSVaultFoundation.Dark.inkTertiary),
-      ])
-    }
   }
   private func setContentAccessibilityHidden(_ hidden: Bool) {
     if hidden {

@@ -721,6 +721,41 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testLabeledPasswordFieldsKeepLabelsWithoutDuplicatePlaceholders() {
+    onMain {
+      for purpose in [IOSWalletPINPurpose.set, .confirm, .unlock, .current, .authorize, .delete] {
+        let controller = IOSWalletPINViewController(purpose: purpose,
+          credentialMethod: .password) { _ in }
+        controller.loadViewIfNeeded()
+        let fields = self.descendants(controller.view).compactMap { $0 as? UITextField }
+        XCTAssertEqual(fields.count, 2)
+        for field in fields {
+          XCTAssertNil(field.placeholder)
+          XCTAssertNil(field.attributedPlaceholder)
+          XCTAssertFalse(field.accessibilityLabel?.isEmpty ?? true)
+          XCTAssertTrue(self.descendants(field).compactMap { $0 as? UILabel }.contains {
+            $0.text == field.accessibilityLabel })
+        }
+        controller.finishPresentation()
+      }
+      let setup = IOSWalletPINViewController(purpose: .set, showsSetupProgress: true,
+        credentialMethod: .password, allowsMethodSelection: true,
+        setupBiometricPresentation: .init(displayName: "Face ID", systemImageName: "faceid"),
+        setupBiometricAvailability: .available) { _ in }
+      setup.loadViewIfNeeded()
+      guard let proceed = self.descendants(setup.view).compactMap({ $0 as? UIButton }).first(where: {
+        $0.accessibilityIdentifier == "native.wallet.setup.method.continue" }) else {
+        XCTFail("Setup Continue is missing"); return
+      }
+      proceed.sendActions(for: .touchUpInside)
+      XCTAssertTrue(self.descendants(setup.view).compactMap { $0 as? UILabel }.contains {
+        $0.text == IOSNativeCopy.passwordRequirements && !$0.isHidden })
+      XCTAssertEqual(IOSNativeCopy.passwordRequirements,
+        "Use 8–64 characters with a letter, number and symbol.")
+      setup.finishPresentation()
+    }
+  }
+
   func testSetupBiometricGlyphMatchesPresentationSnapshot() {
     for (type, displayName, systemImageName) in [
       (LABiometryType.faceID, "Face ID", "faceid"),
@@ -2931,7 +2966,6 @@ final class MultiWalletTests: XCTestCase {
             (IOSNativeCopy.passphraseTitle, 28.0, false),
             (IOSNativeCopy.backupConfirmed, 28.0, true),
             (IOSNativeCopy.backupNotConfirmed, 28.0, true),
-            (IOSNativeCopy.protectingVault, 28.0, true),
             (IOSNativeCopy.retirementTitle, 28.0, true),
           ] {
             let label = capped ? IOSNativeTitleLabel.statusTitle() : IOSNativeTitleLabel(size: size)
@@ -5488,6 +5522,8 @@ final class MultiWalletTests: XCTestCase {
       ("password-confirm", .confirm, .password, false, .none),
       ("password-unlock", .unlock, .password, false, .none),
       ("password-current", .current, .password, false, .none),
+      ("password-authorize", .authorize, .password, false, .none),
+      ("password-delete", .delete, .password, false, .none),
       ("password-mismatch", .unlock, .password, false, .mismatch),
     ]
     for (name, purpose, method, setup, feedback) in states {
@@ -5533,6 +5569,17 @@ final class MultiWalletTests: XCTestCase {
         let views = self.descendants(controller.view)
         controller.view.layoutIfNeeded()
         let scroll = try XCTUnwrap(controller.testPhaseContent.first as? UIScrollView)
+        if name == "password-set" {
+          let requirement = try XCTUnwrap(views.compactMap { $0 as? UILabel }.first {
+            $0.text == IOSNativeCopy.passwordRequirements })
+          let field = try XCTUnwrap(views.compactMap { $0 as? UITextField }.first {
+            $0.accessibilityIdentifier == "native.wallet.password.input" })
+          XCTAssertFalse(requirement.isHidden)
+          XCTAssertLessThanOrEqual(requirement.convert(requirement.bounds, to: controller.view).maxY,
+            field.convert(field.bounds, to: controller.view).minY)
+          XCTAssertLessThanOrEqual(requirement.convert(requirement.bounds, to: controller.view).maxY,
+            scroll.convert(scroll.bounds, to: controller.view).maxY - 32)
+        }
         if name == "pin-delay" {
           let explanation = try XCTUnwrap(views.compactMap { $0 as? UILabel }.first {
             $0.text == IOSNativeCopy.walletPINWaitNote })

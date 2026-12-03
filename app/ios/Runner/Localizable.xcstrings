@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "native_password_requirements": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use 8–64 characters with a letter, number and symbol."
+          }
+        }
+      }
+    },
     "native_biometric_setup_unavailable": {
       "extractionState": "manual",
       "localizations": {
