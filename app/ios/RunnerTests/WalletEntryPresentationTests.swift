@@ -197,6 +197,94 @@ final class WalletEntryPresentationTests: XCTestCase {
 
 #if canImport(UIKit)
 extension WalletEntryPresentationTests {
+  func testPINWaitingSurfaceRelayoutsForRotationAndCompactWindow() {
+    checkWaitingSurfaceRelayout(method: .pin)
+  }
+
+  func testPasswordWaitingSurfaceRelayoutsForRotationAndCompactWindow() {
+    checkWaitingSurfaceRelayout(method: .password)
+  }
+
+  private func checkWaitingSurfaceRelayout(method: IOSWalletCredentialMethod) {
+    var window: UIWindow?, previous: UIWindow?, child: IOSWalletPINViewController?, waiting: UIView?
+    let shown = expectation(description: "credential presents before public handoff")
+    let detached = expectation(description: "private controller detaches before waiting resize")
+    onMain {
+      guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+        .first(where: { $0.activationState == .foregroundActive }) else {
+        XCTFail("An active scene is required"); shown.fulfill(); detached.fulfill(); return
+      }
+      previous = scene.windows.first { $0.isKeyWindow }
+      let presenter = UIViewController()
+      let ownedWindow = UIWindow(windowScene: scene)
+      ownedWindow.rootViewController = presenter
+      ownedWindow.makeKeyAndVisible()
+      window = ownedWindow
+      let controller = IOSWalletPINViewController(
+        purpose: .unlock, credentialMethod: method, allowsMethodSelection: true,
+        completion: { result in
+          if case .failure(.cancelled) = result {} else { XCTFail("Original cancellation changed") }
+        })
+      child = controller
+      controller.configureEntryPresentationHandoff { child in
+        guard let surface = child.makeEntryWaitingSurface() else { return false }
+        waiting = surface
+        ownedWindow.addSubview(surface)
+        child.dismissUnderEntryWaitingSurface()
+        return true
+      }
+      controller.afterCredentialDismissal { detached.fulfill() }
+      presenter.present(controller, animated: false) { shown.fulfill() }
+    }
+    wait(for: [shown], timeout: 2)
+    onMain { child?.interrupt() }
+    wait(for: [detached], timeout: 2)
+    onMain {
+      guard let surface = waiting else { XCTFail("Missing public surface"); return }
+      let nodes = NativeRecoveryTestUI.descendants(surface)
+      let title = nodes.first { $0.accessibilityIdentifier == "native.wallet.entry.waiting.title" }!
+      let spinner = nodes.first { $0 is UIActivityIndicatorView }!
+      let mark = nodes.first { $0 is UIImageView }!
+      let detailText = method == .password ? "Passwords are case-sensitive." : IOSWalletPINPurpose.unlock.detail
+      let detail = nodes.compactMap { $0 as? UILabel }.first { $0.text == detailText }!
+      XCTAssertFalse(nodes.contains { $0 is UITextField || $0 is UIButton })
+      surface.layoutIfNeeded()
+      let original = surface.bounds.size
+      let publicNodes = [mark, title, detail, spinner]
+      let originalFrames = publicNodes.map { $0.convert($0.bounds, to: surface) }
+      // Pure UIKit geometry under an actual scene; these sizes do not claim
+      // an iPad hardware run or a changed credential interaction contract.
+      for size in [CGSize(width: 1024, height: 768), CGSize(width: 568, height: 320),
+                   CGSize(width: 320, height: 480), original] {
+        surface.frame = CGRect(origin: .zero, size: size)
+        surface.setNeedsLayout()
+        surface.layoutIfNeeded()
+        let safe = surface.bounds.inset(by: surface.safeAreaInsets)
+        for publicNode in publicNodes {
+          let rect = publicNode.convert(publicNode.bounds, to: surface)
+          XCTAssertTrue(rect.width > 0 && rect.height > 0 && !rect.isNull && !rect.isInfinite)
+          XCTAssertGreaterThanOrEqual(rect.minX, safe.minX - 0.5)
+          XCTAssertGreaterThanOrEqual(rect.minY, safe.minY - 0.5)
+          XCTAssertLessThanOrEqual(rect.maxX, safe.maxX + 0.5)
+          XCTAssertLessThanOrEqual(rect.maxY, safe.maxY + 0.5,
+            "Public waiting content must reflow after rotation/resize")
+        }
+        XCTAssertLessThanOrEqual(title.convert(title.bounds, to: surface).maxY,
+          detail.convert(detail.bounds, to: surface).minY + 0.5)
+        XCTAssertLessThanOrEqual(detail.convert(detail.bounds, to: surface).maxY,
+          spinner.convert(spinner.bounds, to: surface).minY + 0.5)
+      }
+      for (publicNode, originalFrame) in zip(publicNodes, originalFrames) {
+        let restored = publicNode.convert(publicNode.bounds, to: surface)
+        XCTAssertEqual(restored.minX, originalFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(restored.minY, originalFrame.minY, accuracy: 0.5)
+        XCTAssertEqual(restored.width, originalFrame.width, accuracy: 0.5)
+        XCTAssertEqual(restored.height, originalFrame.height, accuracy: 0.5)
+      }
+    }
+    onMain { window?.isHidden = true; window?.rootViewController = nil; previous?.makeKey() }
+  }
+
   func testTerminalDuringRetryDelayRetainsOnlyFixedPublicUnlockCopy() {
     var window: UIWindow?, previous: UIWindow?, child: IOSWalletPINViewController?
     let shown = expectation(description: "delayed credential is presented")
