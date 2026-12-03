@@ -190,11 +190,7 @@ abstract final class ScreenCopy {
       'This request uses a different network. Use the same network as this vault in your wallet app, then scan again.';
   static const selectedOnPhone = 'Selected on this phone';
   static const scanResponse = 'Show to Vizor Wallet';
-  static const responseSendingInstruction =
-      'Screen stays awake. Scan this with Vizor Wallet to send.';
-  static const responseDelegatingInstruction =
-      'Screen stays awake. Scan this with Vizor Wallet to finish delegating.';
-  static const responseRequestInstruction =
+  static const responseInstruction =
       'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
   static const responseSent = 'Sent';
   static const intentTotal = 'Total', intentNone = 'None';
@@ -760,9 +756,7 @@ abstract final class ScreenCopy {
   static const reviewClosesIn = 'Review closes in';
   static const reviewOneMinuteAnnouncement =
       'One minute left to review this request.';
-  static const scanNextRequest = 'Sign next round';
-  static const responseNextInstruction =
-      'Then scan the next request from Vizor Wallet.';
+  static const scanNextRequest = 'Scan next request';
   static String voteResponseStep(int index, int count) =>
       'Round $index of $count · $stepTwoOfTwo';
   static const done = 'Done';

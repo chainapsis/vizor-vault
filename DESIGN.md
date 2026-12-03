@@ -253,9 +253,9 @@ radius and a 3-point stroke.
   bound detail routes. Exact values in these reviews keep recognized address
   prefixes together before grouping the remaining characters in fours.
   Approval appearance variants share the same binding and lifecycle logic.
-  Timed responses, native-only request types and ordinary continuation
-  responses retain the centered body title and existing response instructions;
-  untimed final payments and vote continuations use the canonical QR layout.
+  All signing responses use the canonical QR layout with one catalog title
+  and caption. Retain their native timer, step or round, continuation action,
+  QR playback controls and applicable viewing-data warnings.
 - **QR plate.** Keep the four-module quiet zone and hold the plate geometry
   across density changes. For multipart displays, expose the visible part
   and playback controls. A coarser level is available through **Scan not

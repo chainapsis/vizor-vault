@@ -2140,7 +2140,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (fixture.case in setOf("voting-single", "voting-multi")) {
             scrollFlutterToTop()
             revealFlutter("Round 1 of 1 · Step 2 of 2")
-            revealFlutter("Screen stays awake. Scan this with Vizor Wallet to finish delegating.")
+            revealFlutter("Screen stays awake. Scan this with Vizor Wallet to finish this request.")
         }
         if (fixture.case in setOf("base-owned-sapling-ironwood", "base-external-sapling-ironwood")) {
             revealFlutter("Anyone who scans this can see this vault's Sapling activity.")
@@ -2160,7 +2160,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             check(!retainedResponseCard(checkNotNull(uiAutomation.rootInActiveWindow)))
         } else if (completeResponse) {
-            awaitFlutter("Sign next round")
+            awaitFlutter("Scan next request")
             mainNow { check(activity.sharedSpendRuntimeDiagnostic().getInt("ownerCount") == 1) }
         }
         val readDelta = E2EVaultKeys.protectedReads.get() - reads

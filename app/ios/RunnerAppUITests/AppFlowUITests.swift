@@ -1985,7 +1985,7 @@ final class AppFlowUITests: XCTestCase {
     enterSelectedWalletPIN(expectedPrompt: 1)
     captureCanonicalSigningRoundResponse(profile: profile, suffix: "signed-response")
     reveal("Round 1 of 1 · Step 2 of 2")
-    reveal("Screen stays awake. Scan this with Vizor Wallet to finish delegating.")
+    reveal("Screen stays awake. Scan this with Vizor Wallet to finish this request.")
     tap(identifier: "vault.response.done")
     assertCleanUsableHomeAfterDone()
     waitForLockedHome()
