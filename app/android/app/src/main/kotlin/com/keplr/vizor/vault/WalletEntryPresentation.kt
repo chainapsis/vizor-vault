@@ -1,0 +1,92 @@
+package com.keplr.vizor.vault
+
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import java.util.concurrent.atomic.AtomicLong
+
+private val entryPresentationEpoch = AtomicLong(0)
+internal fun nextWalletEntryPresentationEpoch(): Long = entryPresentationEpoch.incrementAndGet().also { check(it > 0) }
+
+/** Presentation only: neither a native owner nor authority to open a wallet. */
+internal class WalletEntryPresentationGate(val epoch: Long) {
+    init { require(epoch > 0) }
+    private var concealed = false
+    private var opened: Boolean? = null
+    private var surface: String? = null
+    private var retired = false
+
+    fun concealed() { concealed = true }
+    fun completed(nativeOpened: Boolean) { if (!retired && opened == null) opened = nativeOpened }
+    fun retire() { retired = true }
+    fun rendered(reply: Any?) {
+        if (retired) return
+        val value = reply as? Map<*, *> ?: return
+        val replyEpoch = when (val candidate = value["epoch"]) {
+            is Int -> candidate.toLong()
+            is Long -> candidate
+            else -> return
+        }
+        if (value.keys != setOf("version", "epoch", "surface") ||
+            value["version"] !is Int || value["version"] != 1 || replyEpoch != epoch) return
+        val next = value["surface"]
+        if (next == "home" || next == "entryFailure") surface = next as String
+    }
+    fun ready(): Boolean = !retired && concealed && opened != null &&
+        (surface == "entryFailure" || (surface == "home" && opened == true))
+    fun wantsHome(): Boolean = surface == "home"
+}
+
+/** Contains only the original public heading and static mark, at their original bounds. */
+internal class WalletEntryWaitingPlate private constructor(root: ViewGroup, canvas: Int) : FrameLayout(root.context) {
+    init {
+        tag = "vault.wallet.entry.waiting"
+        setBackgroundColor(canvas)
+        isClickable = true
+        isFocusableInTouchMode = true
+        isSaveEnabled = false
+        isSaveFromParentEnabled = false
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        filterTouchesWhenObscured = true
+    }
+    private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
+    fun adoptAccessibility(siblings: List<Pair<View, Int>>) {
+        hiddenSiblings.addAll(siblings)
+        siblings.forEach { (view, _) -> view.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+    }
+    fun takeAccessibility(): List<Pair<View, Int>> = hiddenSiblings.toList().also { hiddenSiblings.clear() }
+    fun restoreAccessibility() = takeAccessibility().forEach { (view, previous) -> view.importantForAccessibility = previous }
+
+    companion object {
+        fun take(root: ViewGroup, title: TextView, mark: ImageView?, canvas: Int): WalletEntryWaitingPlate? {
+            val parent = root.parent as? ViewGroup ?: return null
+            val origin = IntArray(2).also(parent::getLocationOnScreen)
+            val plate = WalletEntryWaitingPlate(root, canvas)
+            // Move only these callback-free public views. No old container, input,
+            // accessibility observer, countdown, or credential owner is retained.
+            for (view in listOfNotNull(mark, title)) {
+                val location = IntArray(2).also(view::getLocationOnScreen)
+                val width = view.width
+                val height = view.height
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.animate().cancel()
+                view.alpha = 1f
+                view.translationX = 0f
+                view.translationY = 0f
+                view.isEnabled = false
+                view.isClickable = false
+                view.isFocusable = false
+                view.setOnClickListener(null)
+                view.setOnTouchListener(null)
+                plate.addView(view, LayoutParams(width, height).apply {
+                    leftMargin = location[0] - origin[0]
+                    topMargin = location[1] - origin[1]
+                })
+            }
+            return plate
+        }
+    }
+}

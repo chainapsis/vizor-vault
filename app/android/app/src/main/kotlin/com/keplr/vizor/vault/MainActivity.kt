@@ -284,7 +284,10 @@ open class MainActivity : FlutterActivity() {
         if (nativeScope != null) throw VaultFailure(VaultFailureCode.BUSY)
         if (!preserveSetupInterruption) pendingSetupInterruption = null
         val generation = ScanCaptureRootGeneration.next()
-        return NativeScope(kind, id, AndroidVaultStorageGate.process.reserveOwner(), generation).also { nativeScope = it }
+        return NativeScope(kind, id, AndroidVaultStorageGate.process.reserveOwner(), generation).also {
+            nativeScope = it
+            walletEntryMutationGeneration += 1
+        }
     }
     private fun finishScope(scope: NativeScope, verified: Boolean, delivery: () -> Unit = {}) {
         if (nativeScope !== scope) { runCatching(delivery); return }
@@ -367,6 +370,11 @@ open class MainActivity : FlutterActivity() {
     private val walletRetirementCoverGate = WalletRetirementCoverGate()
     private var walletEntryPrivacyCover: android.view.View? = null
     private var walletEntryLockFailureGuidance: android.view.View? = null
+    private val walletEntryRetirementAccessibility = mutableListOf<Pair<android.view.View, Int>>()
+    private fun restoreWalletEntryRetirementAccessibility() {
+        walletEntryRetirementAccessibility.forEach { (view, previous) -> view.importantForAccessibility = previous }
+        walletEntryRetirementAccessibility.clear()
+    }
 
     private fun beginWalletRetirementCover(epoch: Long) {
         walletRetirementCoverGate.begin(epoch)
@@ -374,6 +382,8 @@ open class MainActivity : FlutterActivity() {
         walletEntryLockFailureGuidance = null
         (walletEntryPrivacyCover as? android.widget.FrameLayout)?.let { cover ->
             if (cover.childCount == 0) addNativeVizorCoverMark(cover)
+            cover.bringToFront()
+            retireWalletEntryWaiting(keepAccessibility = true)
             return
         }
         val parent = findViewById<ViewGroup>(android.R.id.content)
@@ -387,6 +397,7 @@ open class MainActivity : FlutterActivity() {
         )
         walletEntryPrivacyCover = cover
         addNativeVizorCoverMark(cover)
+        retireWalletEntryWaiting(keepAccessibility = true)
     }
 
     private fun showWalletLockFailureGuidance() {
@@ -417,6 +428,7 @@ open class MainActivity : FlutterActivity() {
 
     private fun releaseWalletRetirementCoverIfReady(ready: Boolean) {
         if (!ready) return
+        restoreWalletEntryRetirementAccessibility()
         walletEntryPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
         walletEntryPrivacyCover = null
         walletEntryLockFailureGuidance = null
@@ -1252,17 +1264,112 @@ open class MainActivity : FlutterActivity() {
         return true
     }
 
-    private fun presentWalletAction(kind:Int,id:String=randomPrivateId(),walletName:String?=null,completion:(Result<Unit>)->Unit) {
+    private class EntryWaitingLease(val requestEpoch: Long, val window: android.view.Window) {
+        val gate = WalletEntryPresentationGate(nextWalletEntryPresentationEpoch())
+        var plate: WalletEntryWaitingPlate? = null
+        var mutationGeneration = 0L
+        var storageGeneration = 0L
+        var completedRustTicket: Long? = null
+        var homeStorageTicket: Long? = null
+        var published = false
+    }
+    private var walletEntryWaiting: EntryWaitingLease? = null
+    private var walletEntryMutationGeneration = 0L
+
+    private fun retireWalletEntryWaiting(keepAccessibility: Boolean = false) {
+        val previous = walletEntryWaiting ?: return
+        walletEntryWaiting = null
+        previous.gate.retire()
+        previous.plate?.let { plate ->
+            if (keepAccessibility) walletEntryRetirementAccessibility.addAll(plate.takeAccessibility())
+            else plate.restoreAccessibility()
+            (plate.parent as? ViewGroup)?.removeView(plate)
+        }
+        previous.plate = null
+    }
+
+    private fun publishWalletEntryWaiting(lease: EntryWaitingLease) {
+        if (lease.published || !isForeground || lease.requestEpoch != vaultInspectEpoch || window !== lease.window) return
+        // The new credential root is already opaque. Retire a previous visual
+        // lease only beneath that successor, never on a stale reply or timer.
+        retireWalletEntryWaiting()
+        walletEntryWaiting = lease
+        lease.mutationGeneration = walletEntryMutationGeneration
+        lease.storageGeneration = AndroidVaultStorageGate.process.presentationGeneration()
+        lease.published = true
+        runCatching {
+            accountChannel?.invokeMethod("walletEntryPresentation",
+                mapOf("version" to 1, "epoch" to lease.gate.epoch), object : MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        if (walletEntryWaiting !== lease) return
+                        lease.gate.rendered(result)
+                        releaseWalletEntryWaitingIfReady(lease)
+                    }
+                    override fun error(code: String, message: String?, details: Any?) = Unit
+                    override fun notImplemented() = Unit
+                })
+        }
+    }
+
+    private fun retainWalletEntryWaiting(lease: EntryWaitingLease, plate: WalletEntryWaitingPlate): Boolean {
+        if (walletEntryWaiting !== lease || !isForeground || lease.requestEpoch != vaultInspectEpoch ||
+            lease.mutationGeneration != walletEntryMutationGeneration ||
+            lease.storageGeneration != AndroidVaultStorageGate.process.presentationGeneration() || window !== lease.window) return false
+        val parent = findViewById<ViewGroup>(android.R.id.content)
+        parent.addView(plate, ViewGroup.LayoutParams(-1, -1))
+        lease.plate = plate
+        lease.gate.concealed()
+        releaseWalletEntryWaitingIfReady(lease)
+        return true
+    }
+
+    private fun completeWalletEntryWaiting(lease: EntryWaitingLease, opened: Boolean, storageTicket: Long? = null) {
+        if (walletEntryWaiting !== lease || lease.completedRustTicket != null) return
+        lease.completedRustTicket = rustAdmission.ticket()
+        lease.homeStorageTicket = storageTicket
+        lease.gate.completed(opened)
+        releaseWalletEntryWaitingIfReady(lease)
+    }
+
+    private fun releaseWalletEntryWaitingIfReady(lease: EntryWaitingLease) {
+        if (walletEntryWaiting !== lease || !lease.gate.ready() || !isForeground || isDestroyed ||
+            lease.requestEpoch != vaultInspectEpoch || lease.mutationGeneration != walletEntryMutationGeneration ||
+            lease.storageGeneration != AndroidVaultStorageGate.process.presentationGeneration() ||
+            window !== lease.window || lease.completedRustTicket?.let(rustAdmission::isCurrent) != true) return
+        val plate = lease.plate ?: return
+        if (plate.parent !== findViewById<ViewGroup>(android.R.id.content) || !plate.isAttachedToWindow) return
+        if (lease.gate.wantsHome() && (custodyFault || custodyBusy ||
+            lease.homeStorageTicket?.let(AndroidVaultStorageGate.process::isObservationCurrent) != true)) return
+        // The exact final Flutter frame is already rendered. This removes only
+        // callback-free public chrome; no authentication/custody state changes.
+        retireWalletEntryWaiting()
+    }
+
+    private fun presentWalletAction(kind:Int,id:String=randomPrivateId(),walletName:String?=null,
+        entryWaiting: EntryWaitingLease? = null, completion:(Result<Unit>)->Unit) {
         if(!isForeground||custodyBusy||custodyFault||walletFlow!=null){completion(Result.failure(VaultFailure(VaultFailureCode.BUSY)));return}
         val scope=try{reserveScope(ScopeKind.WALLET,id)}catch(error:Exception){completion(Result.failure(error));return}
+        // Restore the previous lease's accessibility baseline beneath an opaque
+        // successor before the new credential presenter records its own baseline.
+        val successorCover = if (entryWaiting != null &&
+            (walletEntryWaiting != null || walletEntryRetirementAccessibility.isNotEmpty())) {
+            nativeVizorPrivacyCover(this).also { cover ->
+                findViewById<ViewGroup>(android.R.id.content).addView(cover, ViewGroup.LayoutParams(-1, -1))
+                retireWalletEntryWaiting()
+                restoreWalletEntryRetirementAccessibility()
+            }
+        } else null
         lateinit var flow:AndroidWalletFlow
-        flow=AndroidWalletFlow(this,nativeVault,probeExecutor,kind,walletName){outcome->
+        flow=AndroidWalletFlow(this,nativeVault,probeExecutor,kind,walletName,
+            entryPresented = entryWaiting?.let { lease -> { publishWalletEntryWaiting(lease) } },
+            retainEntryWaiting = entryWaiting?.let { lease -> { plate -> retainWalletEntryWaiting(lease, plate) } }){outcome->
             if(walletFlow===flow){walletFlow=null;walletFlowId=null;walletFlowKind=null;retirementBack?.close();retirementBack=null}
             finishScope(scope,verifiedCustodyCleanup(outcome,nativeVault.hasCleanupFault)){completion(outcome)}
         }
         walletFlow=flow;walletFlowId=id;walletFlowKind=kind
         scope.committed=true
         flow.present()
+        if (entryWaiting?.published == true) successorCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
         if(Build.VERSION.SDK_INT>=33)retirementBack=RecoveryBack.register(this){handleWalletFlowBack(flow)}
     }
 
@@ -1409,6 +1516,7 @@ open class MainActivity : FlutterActivity() {
     private var setupFlow: SetupFlowOwner? = null
     private var setupReceipt: Map<String, Any>? = null
     private var setupReceiptSavingRevision: Long? = null
+    private var setupReceiptCanAwaitCompletion = false
     private var setupBeginPending = false
     private var setupFrameDeadline: Runnable? = null
     private val setupFrameHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -1460,6 +1568,7 @@ open class MainActivity : FlutterActivity() {
                     current.finish(actual) {
                         setupReceipt = it
                         setupReceiptSavingRevision = current.savingRevision
+                        setupReceiptCanAwaitCompletion = presented?.acceptedCreateSave == true
                     }
                 } else setupCallFailure(result, actual.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE))
                 pendingSetupInterruption = RecoverySetupInterruption.confirmed(mode, actual, verified && nativeScope == null)
@@ -1593,6 +1702,7 @@ open class MainActivity : FlutterActivity() {
             setupFlow = accepted
             setupReceipt = null
             setupReceiptSavingRevision = null
+            setupReceiptCanAwaitCompletion = false
             armFrame(accepted, 1L)
             result.success(accepted.snapshot())
         } catch (error: Exception) {
@@ -1620,6 +1730,7 @@ open class MainActivity : FlutterActivity() {
                     "awaitSetupCompletion" -> when {
                         owner != null -> owner.awaitCompletion(request, result::success)
                         receipt == null -> result.success(SetupFlowRequest.absent(request))
+                        !setupReceiptCanAwaitCompletion -> throw VaultFailure(VaultFailureCode.CANCELLED)
                         request.revision == receipt["revision"] || request.revision == setupReceiptSavingRevision -> result.success(receipt)
                         else -> throw VaultFailure(VaultFailureCode.CANCELLED)
                     }
@@ -2288,6 +2399,7 @@ open class MainActivity : FlutterActivity() {
                         if(!PresentationRequest.read(call.arguments))result.error("invalid_argument","Invalid wallet lock request.",null)
                         else if(!isForeground||custodyBusy||custodyFault)result.error("vault_busy","Wallet lock is unavailable now.",null)
                         else {
+                            walletEntryMutationGeneration += 1
                             probeExecutor.execute {
                                 val outcome=runCatching{
                                     val deadline=android.os.SystemClock.elapsedRealtime()+120_000
@@ -3478,13 +3590,15 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun presentVaultInspectUnlock(requestEpoch: Long, result: MethodChannel.Result) {
-        presentWalletAction(1) { outcome ->
+        val waiting = EntryWaitingLease(requestEpoch, window)
+        presentWalletAction(1, entryWaiting = waiting) { outcome ->
             if (!isForeground || requestEpoch != vaultInspectEpoch) {
                 result.error("vault_inactive", "Vault inspection was interrupted.", null)
                 return@presentWalletAction
             }
             val failure = outcome.exceptionOrNull() as? VaultFailure
             if (outcome.isFailure) {
+                completeWalletEntryWaiting(waiting, opened = false)
                 if (failure?.code == VaultFailureCode.CANCELLED && isForeground) {
                     result.success(VaultInspectContract.cancelled())
                 } else result.error(vaultChannelCode(failure?.code ?: VaultFailureCode.NATIVE),
@@ -3501,11 +3615,16 @@ open class MainActivity : FlutterActivity() {
                         if (!isForeground || requestEpoch != vaultInspectEpoch || custodyBusy ||
                             !rustAdmission.isCurrent(refreshedTicket) || refreshedStorageTicket == null ||
                             !AndroidVaultStorageGate.process.isObservationCurrent(refreshedStorageTicket)) {
+                            completeWalletEntryWaiting(waiting, opened = false)
                             result.error("vault_inactive", "Vault inspection was interrupted.", null)
                         } else if (refreshed.state != VaultInventoryState.LOCKED ||
                             refreshedEntry != VaultInspectContract.NativeEntry.OPENED) {
+                            completeWalletEntryWaiting(waiting, opened = false)
                             result.error("vault_unavailable", "Vault inspection did not complete.", null)
-                        } else result.success(VaultInspectContract.opened(refreshed))
+                        } else {
+                            completeWalletEntryWaiting(waiting, opened = true, storageTicket = refreshedStorageTicket)
+                            result.success(VaultInspectContract.opened(refreshed))
+                        }
                     }
                 }
             }

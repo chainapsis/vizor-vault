@@ -110,6 +110,8 @@ internal class AndroidRecoveryOverlay(
     private var biometricEnrollment: AndroidVaultBiometrics.PendingEnrollment? = null
     private var biometricPrompt: AutoCloseable? = null
     private val submission by lazy { AndroidRecoverySubmission(session, profile, coordinator, ::retrySetup) }
+    val acceptedCreateSave get() = mode == AndroidRecoverySession.Mode.CREATE &&
+        recoverySession != null && submission.wasAccepted
     private var restoreProgress: NativeSetupProgress? = null
     private var wordInputNumber: TextView? = null
     private var wordInputCard: LinearLayout? = null
