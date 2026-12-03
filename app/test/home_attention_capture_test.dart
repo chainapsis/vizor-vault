@@ -15,7 +15,7 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
-import 'account_name_editor_test.dart' show EditorStore;
+import 'support/account_name_fakes.dart' show EditorStore;
 import 'support/account_avatar_fakes.dart';
 import 'support/connection_state_fake.dart';
 import 'support/custody_fakes.dart';

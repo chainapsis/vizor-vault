@@ -20,7 +20,7 @@ import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 
-import 'account_name_editor_test.dart' show EditorStore;
+import 'support/account_name_fakes.dart' show EditorStore;
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';

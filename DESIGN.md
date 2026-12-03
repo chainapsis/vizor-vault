@@ -73,11 +73,6 @@ components:
   result-danger: {backgroundColor: "{colors.danger-soft}", height: 72px, width: 72px}
   result-neutral: {backgroundColor: "{colors.surface-sunken}", height: 72px, width: 72px}
   group-divider: {backgroundColor: "{colors.hairline}", height: 0.5px}
-  text-field:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.ink}"
-    typography: "{typography.body}"
-    rounded: "{rounded.row}"
 ---
 
 # Vizor Vault
@@ -233,9 +228,6 @@ radius and a 3-point stroke.
   the sunken surface and secondary ink, with activation removed. Fill, text
   and icon colors share one 120 ms ease-out interpolation on press and
   release; preserve the palette endpoints.
-- **Field.** The shared text field is for public data such as the wallet
-  label. Use a surface fill, a visible secondary hint and an outline that
-  changes from hairline to ink on focus or danger on error.
 - **Grouped rows.** Use a leading section label, a grouped card and dividers
   between rows. Settings rows are at least 60 points tall. Separate the
   label, value and trailing navigation or status control. Use an ink check

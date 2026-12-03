@@ -41,9 +41,6 @@ abstract final class VaultSemanticIds {
   static const settingsName = 'vault.settings.name';
   static const settingsNameInput = 'vault.settings.name.input';
   static const settingsProfileImage = 'vault.settings.profile_image';
-  static const settingsProfileImageSave = 'vault.settings.profile_image.save';
-  static const settingsProfileImageCancel =
-      'vault.settings.profile_image.cancel';
   static const settingsTheme = 'vault.settings.theme';
   static const settingsProtection = 'vault.settings.protection';
   static const settingsProtectionDetails = 'vault.settings.protection_details';
@@ -67,8 +64,6 @@ abstract final class VaultSemanticIds {
   static const settingsThemeLight = 'vault.settings.theme.light';
   static const settingsThemeDark = 'vault.settings.theme.dark';
   static const settingsNameSave = 'vault.settings.name.save';
-  static const settingsNameCancel = 'vault.settings.name.cancel';
-  static const settingsNameClear = 'vault.settings.name.clear';
   static const settingsQrAutoClose = 'vault.settings.qr_auto_close';
   static const settingsOneTimeAddressVerification =
       'vault.settings.one_time_address_verification';

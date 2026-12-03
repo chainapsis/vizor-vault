@@ -15,7 +15,7 @@ import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
-import 'account_name_editor_test.dart' show EditorStore;
+import 'support/account_name_fakes.dart' show EditorStore;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -14,7 +14,7 @@ import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig, settle;
-import 'account_name_editor_test.dart' show flushEditor;
+import 'support/account_name_fakes.dart' show flushEditor;
 import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/vault_semantic_finders.dart';
 

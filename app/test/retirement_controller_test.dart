@@ -21,7 +21,7 @@ import 'package:vizor_vault/features/connectivity/state/connection_state_control
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 
-import 'account_name_editor_test.dart' show EditorStore;
+import 'support/account_name_fakes.dart' show EditorStore;
 import 'support/account_avatar_fakes.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';

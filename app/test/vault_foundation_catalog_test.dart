@@ -3,11 +3,6 @@ import 'dart:ui' show SemanticsAction;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/theme/vault_icons.dart';
-import 'package:vizor_vault/core/design/widgets/badge_note.dart';
-import 'package:vizor_vault/core/design/motion/shaker.dart';
-import 'package:vizor_vault/core/design/motion/swap.dart';
-import 'package:vizor_vault/core/design/widgets/vault_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
@@ -52,8 +47,6 @@ void main() {
     testWidgets('foundation catalog ${viewport.name}', (tester) async {
       configureCaptureViewport(tester, viewport);
       final boundary = GlobalKey();
-      final controller = TextEditingController(text: 'Public fixture');
-      addTearDown(controller.dispose);
       var activated = 0;
       void action() => activated++;
 
@@ -127,35 +120,6 @@ void main() {
       );
       await press.cancel();
       expect(activated, 0);
-      await display(
-        'field',
-        StepScaffold(
-          title: 'Name and picture',
-          body: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              children: [
-                Shaker(
-                  trigger: 1,
-                  child: VaultTextField(
-                    controller: controller,
-                    label: 'Wallet name',
-                    error: true,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Swap(
-                  child: BadgeNote(
-                    icon: VaultIcons.warnLine,
-                    text: 'Public validation fixture',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: const [VaultButton(label: 'Save', onPressed: null)],
-        ),
-      );
     });
   }
 

@@ -100,7 +100,6 @@ IconData? _symbol(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.vote => VaultIcons.vote,
   VaultGlyph.wallet => VaultIcons.wallet,
   VaultGlyph.warning => VaultIcons.warnFill,
-  VaultGlyph.wifi => VaultIcons.wifi,
   _ => null,
 };
 
