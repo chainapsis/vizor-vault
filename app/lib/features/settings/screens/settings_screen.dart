@@ -467,15 +467,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   _Row(
                     icon: VaultIcons.layers,
-                    title: 'Open hidden vault',
-                    value: controller.hasPassphraseWallet ? 'Open' : null,
+                    title: controller.hasPassphraseWallet
+                        ? ShellCopy.closePassphraseWallet
+                        : ShellCopy.openAPassphraseWallet,
                     identifier: VaultSemanticIds.passphraseEntry,
                     onPressed: controller.canManageWallet
                         ? controller.hasPassphraseWallet
                               ? () => unawaited(
-                                  _push(
-                                    _OpenPassphrase(controller: controller),
-                                  ),
+                                  controller.closePassphraseWallet(),
                                 )
                               : () =>
                                     unawaited(controller.openPassphraseWallet())
@@ -1527,26 +1526,6 @@ class _OfflineCheckState extends State<_OfflineCheck> {
       actions: [VaultButton(label: 'Done', onPressed: done)],
     );
   }
-}
-
-class _OpenPassphrase extends StatelessWidget {
-  const _OpenPassphrase({required this.controller});
-  final AppController controller;
-
-  @override
-  Widget build(BuildContext context) => StepScaffold(
-    title: 'Open hidden vault',
-    onBack: () => Navigator.of(context).pop(),
-    actions: [
-      VaultButton(
-        label: 'Close now',
-        onPressed: () async {
-          await controller.closePassphraseWallet();
-          if (context.mounted) Navigator.of(context).pop();
-        },
-      ),
-    ],
-  );
 }
 
 class _SettingsLayout extends InheritedWidget {

@@ -21,11 +21,8 @@ import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart'
     show VaultSheetContents;
-import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultCloseButton;
 import 'package:vizor_vault/app/storage/vault_problem_details.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -386,13 +383,9 @@ void main() {
       expect(app.retirementBusy, isTrue);
       expect(find.text('Removing vault…'), findsOneWidget);
       expect(find.text('Remove this vault?'), findsNothing);
-      expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
-      expect(
-        vaultControlAncestor<VaultCloseButton>(VaultSemanticIds.actionClose),
-        findsOneWidget,
-      );
+      expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(find.text('Keep vault'), findsNothing);
-      await capture('removal-busy', ['Close']);
+      await capture('removal-busy', []);
       // No exact native receipt means deletion remains unconfirmed.
       receipt.completeError(const NativeFailure('retirement_unconfirmed'));
       await attempt;
@@ -400,17 +393,16 @@ void main() {
       expect(app.canCheckRetirement, isTrue);
       expect(find.text('Check vault removal'), findsOneWidget);
       expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
-      final check = vaultControlAncestor<VaultButton>(
+      final check = vaultControlAncestor<foundation.VaultButton>(
         VaultSemanticIds.retirementRecheck,
       );
-      await tester.scrollUntilVisible(check, 180);
       await tester.ensureVisible(check);
-      final button = tester.widget<VaultButton>(check);
+      final button = tester.widget<foundation.VaultButton>(check);
       expect(button.onPressed, app.checkRetirementAgain);
       expect(
         button.kind,
-        VaultButtonKind.secondary,
-        reason: 'Use the shared neutral secondary style',
+        foundation.VaultButtonKind.primary,
+        reason: 'Recheck is the primary result action',
       );
       await capture('removal-unconfirmed', ['Close', 'Check removal again']);
       await app.checkRetirementAgain();

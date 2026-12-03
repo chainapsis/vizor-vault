@@ -318,14 +318,15 @@ void main() {
       expect(retirement.launches, hasLength(1));
       expect(rig.app.retirementBusy, isTrue);
       expect(find.text('Removing vault…'), findsOneWidget);
-      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(find.bySemanticsIdentifier(VaultSemanticIds.toast), findsNothing);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
         scenario: 'retirement-busy',
         viewport: viewport,
-        primaryControls: const ['Close'],
+        primaryControls: const [],
         evidence: const {'state': 'native-removal-pending'},
         devicePixelRatio: 3,
       );
@@ -346,7 +347,7 @@ void main() {
       expect(find.text('Removal cancelled'), findsNothing);
       expect(find.text('Your vault remains on this phone.'), findsNothing);
       expect(find.text('Remove this vault?'), findsOneWidget);
-      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Slide to remove').hitTestable(), findsOneWidget);
       expect(
         vaultControl(VaultSemanticIds.retirementKeep).hitTestable(),

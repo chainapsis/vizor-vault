@@ -272,6 +272,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   Future<void> _performBack() async {
     if (_closingScan || _closingResponse) return;
+    if (controller.stage == AppStage.retirement && controller.retirementBusy) {
+      return;
+    }
     if (controller.stage == AppStage.unifiedScan) {
       await _closeUnifiedScan();
       return;
@@ -497,6 +500,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }.contains(controller.stage);
 
   bool get _allowsIosEdgeBack => switch (controller.stage) {
+    AppStage.retirement => !controller.retirementBusy,
     AppStage.welcome => controller.hasWalletAdditionRoute,
     AppStage.checklist ||
     AppStage.protection => !controller.busy || controller.canLeavePublicProbe,
@@ -507,7 +511,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     AppStage.walletFull ||
     AppStage.offlineUpdate ||
     AppStage.recoveryGuide ||
-    AppStage.retirement ||
     AppStage.phraseView ||
     AppStage.accountReveal ||
     AppStage.addressCheck ||

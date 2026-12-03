@@ -265,14 +265,11 @@ void main() {
       expect(find.text('Details'), findsNothing);
       expect(find.text('Details for support'), findsOneWidget);
       expect(find.textContaining('provider-private-code'), findsNothing);
+
       expect(find.textContaining('phrase_unavailable'), findsNothing);
       expect(find.textContaining('protected-attributes'), findsNothing);
       expect(find.textContaining('IOS-A03'), findsNothing);
 
-      await tester.scrollUntilVisible(
-        vaultControl(VaultSemanticIds.reviewSupportDetails),
-        200,
-      );
       await tester.ensureVisible(
         vaultControl(VaultSemanticIds.reviewSupportDetails),
       );
@@ -284,6 +281,33 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('provider-private-code'), findsNothing);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.pumpAndSettle();
+      final approval = find.byType(SlideToApprove);
+      final firstBinding = tester.widget<SlideToApprove>(approval).binding;
+      expect(
+        tester.widget<SlideToApprove>(approval).presentationLabel,
+        'Slide to view',
+      );
+      expect(
+        tester.widget<SlideToApprove>(approval).label,
+        ScreenCopy.slideToViewWords,
+      );
+      final firstAttempt = phrase.launches.single;
+      final retry = await dragApprovalPastVisualTrack(tester);
+      expect(phrase.launches, hasLength(1));
+      await retry.up();
+      await tester.pumpAndSettle();
+      expect(phrase.launches, hasLength(2));
+      expect(phrase.launches.last, isNot(firstAttempt));
+      expect(
+        tester.widget<SlideToApprove>(approval).binding,
+        isNot(firstBinding),
+      );
+      expect(app.phraseAcknowledged, isFalse);
+      await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
+      await tester.pumpAndSettle();
+      expect(app.stage, AppStage.shell);
     },
   );
 }

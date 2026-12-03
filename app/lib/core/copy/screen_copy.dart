@@ -398,11 +398,13 @@ abstract final class ScreenCopy {
   static const viewInPrivate = 'View in private';
   static const recoveryBackup = 'Secret passphrase';
   static const slideToViewWords = 'Slide to view secret passphrase';
+  static const slideToView = 'Slide to view';
   static const viewWords = 'View secret passphrase';
   static const closePhraseViewing = 'Close secret passphrase viewing';
   static const phraseViewingDetails =
       'Enter your secret passphrase only in the offline signer’s recovery screen. Never enter it in your wallet app or send it through a QR. Screen capture protection depends on your operating system. Keep cameras and other people away. A hidden vault also needs its exact passphrase. The secret passphrase does not include it.';
   static const viewingStopped = 'Viewing stopped';
+  static const securityLogCouldNotBeLoaded = 'Security log couldn’t be loaded';
   static const retryWhileAppActive = 'Try again while this app is active.';
   static const finishPhraseViewing =
       'Finish viewing on this phone before continuing.';

@@ -159,7 +159,8 @@ void main() {
                 key: boundary,
                 child: MaterialApp(
                   debugShowCheckedModeBanner: false,
-                  theme: buildAppTheme(brightness),
+                  theme: buildAppTheme(brightness)
+                      .copyWith(platform: TargetPlatform.iOS),
                   builder: (context, child) => MediaQuery(
                     data: MediaQuery.of(
                       context,
@@ -231,7 +232,7 @@ void main() {
             expect(app.retirementBusy, isTrue);
             expect(find.text('Removing vault…'), findsOneWidget);
             expect(find.text('Remove this vault?'), findsNothing);
-            expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
+            expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
             expect(
               vaultControlAncestor<VaultButton>(
                 VaultSemanticIds.actionPageClose,
@@ -239,27 +240,20 @@ void main() {
               findsNothing,
             );
             expect(find.text('Close'), findsNothing);
-            expect(
-              tester
-                  .widget<LinearProgressIndicator>(
-                    find.byType(LinearProgressIndicator),
-                  )
-                  .color,
-              tester.element(find.byType(RetirementScreen)).plumForeground,
-            );
-            final progressContext = tester.element(
-              find.byType(LinearProgressIndicator),
-            );
-            final track = ProgressIndicatorTheme.of(progressContext)
-                .linearTrackColor;
-            expect(track, progressContext.raisedSurface);
-            expect(track, isNot(progressContext.seal));
+            expect(find.byType(CircularProgressIndicator), findsOneWidget);
+            await tester.binding.handlePopRoute();
+            await tester.pump();
+            await tester.dragFrom(const Offset(10, 300), const Offset(180, 0));
+            await tester.pump(const Duration(milliseconds: 300));
+            expect(app.stage, AppStage.retirement);
+            expect(app.retirementBusy, isTrue);
+            expect(service.cancellations, isEmpty);
             receipt.complete(RetirementStatus.cancelled);
             await tester.pumpAndSettle();
             await tester.pump(const Duration(milliseconds: 351));
             await tester.pump();
             expect(app.retirementMessage, AppMessage.removalCancelled);
-            expect(find.byType(VaultShortStatusLayout), findsOneWidget);
+            expect(find.byType(VaultShortStatusLayout), findsNothing);
             final toast = find.bySemanticsIdentifier(VaultSemanticIds.toast);
             expect(toast, findsOneWidget);
             expect(
@@ -274,7 +268,7 @@ void main() {
             expect(find.text('Remove this vault?'), findsOneWidget);
             expect(app.canLaunchRetirement, isTrue);
             expect(app.retirementBusy, isFalse);
-            expect(find.byType(LinearProgressIndicator), findsNothing);
+            expect(find.byType(CircularProgressIndicator), findsNothing);
             expect(
               find.bySemanticsLabel('Slide to remove').hitTestable(),
               findsOneWidget,
@@ -298,6 +292,10 @@ void main() {
             expect(service.launches, hasLength(1));
             expect(app.custodyFault, isNull);
             expect(app.inventory!.state, VaultState.locked);
+            await tester.dragFrom(const Offset(10, 300), const Offset(180, 0));
+            await tester.pumpAndSettle();
+            expect(app.stage, AppStage.shell);
+            expect(service.cancellations, isEmpty);
             expect(tester.takeException(), isNull);
           } finally {
             semantics.dispose();
