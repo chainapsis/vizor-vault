@@ -1297,6 +1297,10 @@ open class MainActivity : FlutterActivity() {
         lease.mutationGeneration = walletEntryMutationGeneration
         lease.storageGeneration = AndroidVaultStorageGate.process.presentationGeneration()
         lease.published = true
+        emitWalletEntryWaiting(lease)
+    }
+
+    private fun emitWalletEntryWaiting(lease: EntryWaitingLease) {
         runCatching {
             accountChannel?.invokeMethod("walletEntryPresentation",
                 mapOf("version" to 1, "epoch" to lease.gate.epoch), object : MethodChannel.Result {
@@ -1309,6 +1313,33 @@ open class MainActivity : FlutterActivity() {
                     override fun notImplemented() = Unit
                 })
         }
+    }
+
+    /** Only a fresh native-ready inspect can replace a lost public render reply. */
+    private fun retryReadyWalletEntryWaiting(requestEpoch: Long, ticket: Long, storageTicket: Long) {
+        val previous = walletEntryWaiting ?: return
+        val plate = previous.plate ?: return
+        if (!previous.published || previous.completedRustTicket == null || !isForeground || isDestroyed ||
+            requestEpoch != vaultInspectEpoch || window !== previous.window || nativeScope != null || walletFlow != null ||
+            custodyBusy || custodyFault || !rustAdmission.isCurrent(ticket) ||
+            !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) ||
+            plate.parent !== findViewById<ViewGroup>(android.R.id.content) || !plate.isAttachedToWindow ||
+            !plate.isShown || plate.alpha != 1f || !plate.isOpaque) return
+        val next = EntryWaitingLease(requestEpoch, window)
+        next.plate = plate
+        next.mutationGeneration = walletEntryMutationGeneration
+        next.storageGeneration = storageTicket
+        next.completedRustTicket = ticket
+        next.homeStorageTicket = storageTicket
+        next.gate.concealed()
+        next.gate.completed(true)
+        // Keep the same opaque public view and its accessibility exclusion in
+        // place. Retiring the old epoch must neither detach nor restore it.
+        previous.plate = null
+        retireWalletEntryWaiting()
+        walletEntryWaiting = next
+        next.published = true
+        emitWalletEntryWaiting(next)
     }
 
     private fun retainWalletEntryWaiting(lease: EntryWaitingLease, plate: WalletEntryWaitingPlate): Boolean {
@@ -3542,6 +3573,7 @@ open class MainActivity : FlutterActivity() {
                 val nativeEntry = checkNotNull(readiness)
                 when (nativeEntry.first) {
                     VaultInspectContract.NativeEntry.OPENED -> {
+                        retryReadyWalletEntryWaiting(requestEpoch, ticket, checkNotNull(storageTicket))
                         result.success(VaultInspectContract.opened(inventory))
                         return@runOnUiThread
                     }

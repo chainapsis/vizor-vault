@@ -29,6 +29,7 @@ import '../motion/tilt_parallax.dart';
 import '../motion/unlock_motion.dart';
 import '../widgets/key_lane.dart';
 import '../widgets/lock_framing.dart';
+import '../widgets/lock_slot_geometry.dart';
 import '../widgets/lock_skeleton.dart';
 import '../widgets/padlock_look.dart';
 import '../widgets/padlock_preload.dart';
@@ -800,20 +801,8 @@ class _HomeContentState extends State<HomeContent>
   /// Scroll offsets change the paint transform without changing layout size.
   /// Read that transform when the scene paints so its camera and the slot use
   /// the same frame, including a restored scroll offset or a moving header.
-  Rect? _renderedSlot() {
-    final box = _lockSlot.currentContext?.findRenderObject() as RenderBox?;
-    final viewport =
-        _viewportKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null ||
-        viewport == null ||
-        !box.hasSize ||
-        !viewport.hasSize ||
-        !box.attached ||
-        !viewport.attached) {
-      return null;
-    }
-    return box.localToGlobal(Offset.zero, ancestor: viewport) & box.size;
-  }
+  Rect? _renderedSlot() =>
+      renderedLockSlot(slotKey: _lockSlot, viewportKey: _viewportKey);
 
   void _measureSlot() {
     if (!mounted) return;
