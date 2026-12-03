@@ -12,9 +12,11 @@ import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/widgets/step_scaffold.dart' show BackChevron, Dock;
+import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/task_components.dart' show VaultListRow;
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/motion/reveal.dart';
-import '../../../core/design/widgets/vault_components.dart' show VaultSurface;
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
@@ -33,7 +35,47 @@ class WelcomeScreen extends StatelessWidget {
   final VoidCallback? onReviewExposure, onBack;
 
   @override
-  Widget build(BuildContext context) => Theme(
+  Widget build(BuildContext context) {
+    if (notice case final message?) {
+      return Semantics(
+        identifier: VaultSemanticIds.screenWelcome,
+        container: true,
+        liveRegion: true,
+        child: ResultScaffold(
+          hero: const ResultBadge(tone: ResultTone.warn),
+          title: 'Setup needs attention',
+          detail: message,
+          showBack: onBack != null,
+          onBack: onBack,
+          handlesSystemBack: false,
+          supplement: onReviewExposure == null
+              ? null
+              : VaultListRow(
+                  label: ScreenCopy.recoveryWordsMayBeExposed,
+                  showChevron: true,
+                  onTap: onReviewExposure,
+                ),
+          actions: [
+            VaultButton(
+              key: const ValueKey('welcome-create'),
+              label: 'Set up new vault',
+              identifier: VaultSemanticIds.setupCreate,
+              onPressed: onCreate,
+            ),
+            VaultButton.secondary(
+              key: const ValueKey('welcome-restore'),
+              label: 'Restore from secret passphrase',
+              identifier: VaultSemanticIds.setupRestore,
+              onPressed: onRestore,
+            ),
+          ],
+        ),
+      );
+    }
+    return _brandedWelcome(context);
+  }
+
+  Widget _brandedWelcome(BuildContext context) => Theme(
     data: buildAppTheme(Brightness.dark)
         .copyWith(platform: Theme.of(context).platform),
     child: Builder(
@@ -70,7 +112,7 @@ class WelcomeScreen extends StatelessWidget {
                           constraints: BoxConstraints(
                             minHeight: bounds.maxHeight,
                           ),
-                          child: notice != null || onBack != null
+                          child: onBack != null
                               ? _currentContent(context)
                               : _WelcomeLayout(
                                   children: [
@@ -230,24 +272,6 @@ class WelcomeScreen extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: type.lead.copyWith(color: colors.inkSecondary),
                 ),
-                if (notice case final message?) ...[
-                  const SizedBox(height: 20),
-                  VaultSurface(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Semantics(liveRegion: true, child: Text(message)),
-                        if (onReviewExposure != null)
-                          TextButton(
-                            onPressed: onReviewExposure,
-                            child: const Text(
-                              ScreenCopy.recoveryWordsMayBeExposed,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
