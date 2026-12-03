@@ -6668,6 +6668,13 @@ final class AppFlowUITests: XCTestCase {
           screen.isEnabled
         let settingsTitleIsInActiveScreen =
           identifier == "vault.screen.settings" && expectedText == "Settings" && screen.isEnabled
+        // Lock's Flutter heading can also be a peer of its screen container.
+        // Require the exact active Continue button before accepting that copy.
+        let setupLockTitleIsInActiveScreen =
+          identifier == "vault.screen.setup_lock" &&
+          expectedText == "How do you want to unlock Vizor Vault?" && screen.isEnabled &&
+          resolvedAction(identifier: "vault.setup.lock.continue", ownerScreen: identifier,
+                         requireButton: true) != nil
         active = windows[0].descendants(matching: .any).matching(
           NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { candidate in
             guard candidate.exists, candidate.isEnabled, candidate.isHittable,
@@ -6677,7 +6684,8 @@ final class AppFlowUITests: XCTestCase {
             return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
               (frame.maxY <= screen.frame.minY ||
                 ((partialStatusIsInActiveScan || welcomeTitleIsInActiveScreen || accountHeaderIsInActiveScreen ||
-                    connectHeaderIsInActiveScreen || responseTitleIsInActiveScreen || settingsTitleIsInActiveScreen) &&
+                    connectHeaderIsInActiveScreen || responseTitleIsInActiveScreen || settingsTitleIsInActiveScreen ||
+                    setupLockTitleIsInActiveScreen) &&
                   screen.frame.contains(frame))) &&
               windows[0].frame.contains(frame) && app.frame.contains(frame)
           }
