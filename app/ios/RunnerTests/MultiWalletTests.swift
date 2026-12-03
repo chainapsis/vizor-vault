@@ -613,6 +613,16 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertEqual(controller.testPresentedPINCount, 2)
       XCTAssertEqual(toggle.currentTitle, "Use a password")
       XCTAssertFalse(controller.testKeypadArea.isHidden)
+      let keypadTop = controller.testKeypadArea.convert(
+        controller.testKeypadArea.bounds, to: controller.view).minY
+      for visible in [controller.testIndicators, controller.testFeedbackLabel] {
+        XCTAssertLessThanOrEqual(visible.convert(visible.bounds, to: controller.view).maxY,
+          keypadTop, "Cold PIN progress and guidance must fit above the keypad")
+      }
+      if let scroll = controller.testPhaseContent.first as? UIScrollView {
+        XCTAssertLessThanOrEqual(scroll.contentSize.height, scroll.bounds.height + 0.5,
+          "Cold PIN guidance must not sit beneath the overflow fade")
+      }
       XCTAssertTrue(self.descendants(controller.view).compactMap { $0 as? UISegmentedControl }
         .allSatisfy(\.isHidden))
       toggle.sendActions(for: .touchUpInside)

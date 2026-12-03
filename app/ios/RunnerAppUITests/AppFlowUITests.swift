@@ -96,7 +96,7 @@ final class AppFlowUITests: XCTestCase {
      "testPublicCreatedSeedPhraseGrid", "testPublicCreationProgressLight", "testPublicCreationProgressDark",
      "testPublicPINSetupSegments", "testPublicPasswordSetupChoiceAndConfirmation",
      "testPublicBiometricOptInSetup", "testPublicUnlockSetupLandscape",
-     "testPublicPasswordRestoreAndReauthorization",
+     "testPublicPasswordRestoreAndReauthorization", "testPublicStandaloneUnlockMethodSwitch",
      "testPublicRecoveryDesign", "testReceiveAddressQRAndRotation",
      "testPublicSetupHomeThenConnectQR"]
       .contains { name.contains($0) }
@@ -868,7 +868,8 @@ final class AppFlowUITests: XCTestCase {
         name.contains("testPublicPasswordSetupChoiceAndConfirmation") ||
         name.contains("testPublicBiometricOptInSetup") ||
         name.contains("testPublicUnlockSetupLandscape") ||
-        name.contains("testPublicPasswordRestoreAndReauthorization") {
+        name.contains("testPublicPasswordRestoreAndReauthorization") ||
+        name.contains("testPublicStandaloneUnlockMethodSwitch") {
       app.launchArguments += ["--vault-flow-motion-capture-e2e"]
     }
     if name.contains("testPublicBiometricOptInSetup") || name.contains("testPublicUnlockSetupLandscape") {
@@ -4487,6 +4488,25 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "native.wallet.pin.back")
   }
 
+  func testPublicStandaloneUnlockMethodSwitch() {
+    restoreFixture(deferFixtureNetworkSelection: true, setupPassword: "Password1!")
+    openSettings()
+    tap(identifier: "vault.settings.lock_wallet")
+    assertStandaloneUnlockMethodSwitch()
+  }
+
+  private func assertStandaloneUnlockMethodSwitch() {
+    wait("Enter a vault’s PIN")
+    XCTAssertFalse(element(identifier: "native.wallet.setup.method.continue").exists)
+    recordDesignScreen("vault-cold-unlock-pin", fullDisplay: true)
+    tap(identifier: "native.wallet.unlock.switch_method")
+    wait("Enter your password")
+    recordDesignScreen("vault-cold-unlock-password", fullDisplay: true)
+    tap(identifier: "native.wallet.unlock.switch_method")
+    wait("Enter a vault’s PIN")
+    recordDesignScreen("vault-cold-unlock-pin-return", fullDisplay: true)
+  }
+
   func testPublicPasswordRestoreAndReauthorization() {
     let password = "Password1!"
     restoreFixture(captureDesign: true, deferFixtureNetworkSelection: true, setupPassword: password)
@@ -4501,15 +4521,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.action.back")
     wait(identifier: "vault.screen.settings")
     tap(identifier: "vault.settings.lock_wallet")
-    wait("Enter a vault’s PIN")
-    XCTAssertFalse(element(identifier: "native.wallet.setup.method.continue").exists)
-    recordDesignScreen("vault-cold-unlock-pin", fullDisplay: true)
-    tap(identifier: "native.wallet.unlock.switch_method")
-    wait("Enter your password")
-    recordDesignScreen("vault-cold-unlock-password", fullDisplay: true)
-    tap(identifier: "native.wallet.unlock.switch_method")
-    wait("Enter a vault’s PIN")
-    recordDesignScreen("vault-cold-unlock-pin-return", fullDisplay: true)
+    assertStandaloneUnlockMethodSwitch()
     tap(identifier: "native.wallet.unlock.switch_method")
     wait("Enter your password")
     enterVaultPassword("WrongFixture2!")

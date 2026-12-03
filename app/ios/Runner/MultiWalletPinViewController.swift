@@ -547,7 +547,6 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
       self.refreshCountdown()
     }, for: .touchUpInside)
     column.insertArrangedSubview(unlockMethodSwitch, at: max(0, column.arrangedSubviews.count - 1))
-    column.setCustomSpacing(8, after: unlockMethodSwitch)
 
     setupChoiceArea.axis = .vertical
     setupChoiceArea.spacing = 10
@@ -822,7 +821,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     let keyboardVisible = view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + 1
     passwordContinueBottom.constant = keyboardVisible ? -16 : -max(16 - view.safeAreaInsets.bottom, 0)
     passwordContinueRestingBottom.constant = -max(16 - view.safeAreaInsets.bottom, 0)
-    let compactHeading = compact || countdownDeadline != nil ||
+    let compactHeading = compact || isStandaloneUnlock || countdownDeadline != nil ||
       (methodChosen && credentialMethod == .password && keyboardVisible)
     promptMarkHeight.constant = compactHeading ? 36 : 56
     let markGap: CGFloat = compactHeading ? 12 : 28
@@ -1634,7 +1633,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     setKeypadEnabled(countdownDeadline == nil)
     applyCredentialMethod()
     updatePasswordFeedback()
-    column.setCustomSpacing(isStandaloneUnlock ? 12 : choosingMethod ? 28 : 0, after: phaseCopySlot)
+    column.setCustomSpacing(choosingMethod ? 28 : 0, after: phaseCopySlot)
     view.setNeedsLayout()
     view.layoutIfNeeded()
   }
