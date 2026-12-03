@@ -179,108 +179,16 @@ Future<void> _confirmAndCheck(WidgetTester tester) async {
 void main() {
   setUpAll(loadCaptureFonts);
   _homeEntryRouteTests();
-  testWidgets('wallet loading presentation waits 300ms', (tester) async {
-    final signer = _controller(ProductNative());
-    final vault = MemoryVaultService();
-    final app = AppController(signer, vaultService: vault);
-    addTearDown(() {
-      app.dispose();
-      signer.dispose();
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: StorageScreen(controller: app),
-      ),
-    );
-    expect(find.text('Opening your wallet…'), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    await tester.pump(const Duration(milliseconds: 299));
-    expect(find.text('Opening your wallet…'), findsNothing);
-    await tester.pump(const Duration(milliseconds: 1));
-    expect(find.text('Opening your wallet…'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(
-      tester.getSize(find.byType(CircularProgressIndicator)),
-      const Size(32, 32),
-    );
-    expect(findVaultIcon(VaultGlyph.lock), findsNothing);
-    expect(find.byType(VaultStatusPanel), findsNothing);
-    expect(
-      find.text(ShellCopy.stayInThisAppWhileYourPhoneChecksAccess),
-      findsOneWidget,
-    );
-    expect(find.byType(VaultButton), findsNothing);
-    expect(vault.authenticatedInspections, 0);
-    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
-  });
-
-  testWidgets('wallet loading fast return never publishes stale copy', (
-    tester,
-  ) async {
-    final signer = _controller(ProductNative());
-    final app = AppController(signer, vaultService: MemoryVaultService());
-    addTearDown(() {
-      app.dispose();
-      signer.dispose();
-    });
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: StorageScreen(controller: app),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Opening your wallet…'), findsNothing);
-    await tester.pumpWidget(const MaterialApp(home: Text('Home')));
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Opening your wallet…'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-    'wallet loading reduced motion keeps the same delay and static indicator',
-    (tester) async {
-      final signer = _controller(ProductNative());
-      final app = AppController(signer, vaultService: MemoryVaultService());
-      addTearDown(() {
-        app.dispose();
-        signer.dispose();
-      });
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
-          ),
-          home: StorageScreen(controller: app),
-        ),
-      );
-      expect(find.text('Opening your wallet…'), findsNothing);
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Opening your wallet…'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(findVaultIcon(VaultGlyph.hourglass), findsOneWidget);
-      expect(findVaultIcon(VaultGlyph.lock), findsNothing);
-      expect(
-        find.text(ShellCopy.stayInThisAppWhileYourPhoneChecksAccess),
-        findsOneWidget,
-      );
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-
   for (final reduced in [false, true]) {
     testWidgets(
-      'storage loading stays complete at large text reduced=$reduced',
+      'entry waiting has no intermediate loading page reduced=$reduced',
       (tester) async {
         tester.view.physicalSize = const Size(320, 568);
         tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.reset);
         final signer = _controller(ProductNative());
-        final app = AppController(signer, vaultService: MemoryVaultService());
+        final vault = MemoryVaultService();
+        final app = AppController(signer, vaultService: vault);
         addTearDown(() {
           app.dispose();
           signer.dispose();
@@ -298,31 +206,22 @@ void main() {
             home: StorageScreen(controller: app),
           ),
         );
-        await tester.pump(const Duration(milliseconds: 299));
-        expect(find.text(ShellCopy.openingYourWallet), findsNothing);
-        await tester.pump(const Duration(milliseconds: 1));
-        expect(find.text(ShellCopy.openingYourWallet), findsOneWidget);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Opening your wallet…'), findsNothing);
         expect(
-          find.byType(CircularProgressIndicator),
-          reduced ? findsNothing : findsOneWidget,
+          find.text('Stay in this app while your phone checks access.'),
+          findsNothing,
         );
-        expect(
-          findVaultIcon(VaultGlyph.hourglass),
-          reduced ? findsOneWidget : findsNothing,
-        );
-        expect(findVaultIcon(VaultGlyph.lock), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(findVaultIcon(VaultGlyph.hourglass), findsNothing);
         expect(find.byType(VaultStatusPanel), findsNothing);
-        final guidance = find.text(
-          ShellCopy.stayInThisAppWhileYourPhoneChecksAccess,
-        );
-        await tester.ensureVisible(guidance);
-        await tester.pump();
-        expect(guidance.hitTestable(), findsOneWidget);
-        expect(tester.widget<Text>(guidance).maxLines, isNull);
-        expect(tester.getRect(guidance).right, lessThanOrEqualTo(320));
         expect(find.byType(VaultButton), findsNothing);
+        expect(vault.authenticatedInspections, 0);
         expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(const MaterialApp(home: Text('Home')));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Opening your wallet…'), findsNothing);
+        expect(find.text('Home'), findsOneWidget);
       },
     );
   }

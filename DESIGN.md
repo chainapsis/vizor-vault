@@ -328,6 +328,16 @@ action on release after 64 pt travel, or a 500 pt/s forward flick with at least
 the same directional rules in RTL and preserve route, input and native cleanup
 guards. Gestures never grant readiness or retain an outgoing private surface.
 
+Keep the current waiting surface through native entry and data preparation.
+Cold entry keeps the platform launch ground until its native or public
+successor is available. PIN/password completion retains the same wiped public
+heading and waiting layout after private controls and authentication ownership
+are gone; reveal the final Home or public failure only after its matching
+rendered frame. Do not insert an Opening your wallet page. First My address
+entry waits on Home until its native receive result exists; QR visibility still
+waits for its own presentation lease. Rotation and close conceal private pixels
+immediately while retaining geometry, then show the actual result.
+
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
 Closing a sheet or dialog does not replay it.

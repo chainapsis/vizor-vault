@@ -36,9 +36,6 @@ abstract final class ShellCopy {
   static const settings = 'Settings';
   static const notice = 'Notice';
   static const back = 'Back';
-  static const openingYourWallet = 'Opening your wallet…';
-  static const stayInThisAppWhileYourPhoneChecksAccess =
-      'Stay in this app while your phone checks access.';
   static const viewRecoveryWords = 'View secret passphrase';
   static const troubleUnlocking = 'Trouble unlocking?';
   static const reviewRecoverySteps = 'Review recovery steps';
