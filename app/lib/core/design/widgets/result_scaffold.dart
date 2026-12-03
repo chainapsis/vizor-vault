@@ -27,7 +27,8 @@ import 'task_components.dart' show showVaultDetailsSheet;
 ///  * an [assurance] ("Nothing was signed."), in the colour for good news,
 ///    directly over the actions, where it is seen at the moment of deciding.
 ///
-/// The words never shrink. If they leave the picture less than its own
+/// Titles scale up to 1.5x so their words fit a narrow phone. Other text
+/// keeps the system scaler. If the words leave the picture less than its own
 /// height, the picture is drawn smaller; if they don't fit at all (large
 /// text, a short phone) the groups stack and the page scrolls.
 class ResultScaffold extends StatelessWidget {
@@ -98,6 +99,8 @@ class ResultScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
+    final titleScaler = MediaQuery.textScalerOf(context)
+        .clamp(maxScaleFactor: 1.5);
     final titleStyle = (this.titleStyle ?? t.title).copyWith(color: c.ink);
     // Not small print: it says what to do, so it is set large, in the ink,
     // a step heavier than body text.
@@ -119,10 +122,13 @@ class ResultScaffold extends StatelessWidget {
           child: Semantics(
             header: true,
             liveRegion: true,
-            child: BalancedText(
-              title,
-              textAlign: TextAlign.center,
-              style: titleStyle,
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: titleScaler),
+              child: BalancedText(
+                title,
+                textAlign: TextAlign.center,
+                style: titleStyle,
+              ),
             ),
           ),
         ),
@@ -160,11 +166,15 @@ class ResultScaffold extends StatelessWidget {
           // words can have the middle of the page.
           final scaler = MediaQuery.textScalerOf(context);
           final width = math.max(0.0, room.maxWidth - 2 * VaultSpace.page);
-          double heightOf(String text, TextStyle style) {
+          double heightOf(
+            String text,
+            TextStyle style, {
+            TextScaler? textScaler,
+          }) {
             final painter = TextPainter(
               text: TextSpan(text: text, style: style),
               textDirection: Directionality.of(context),
-              textScaler: scaler,
+              textScaler: textScaler ?? scaler,
             )..layout(maxWidth: width);
             final height = painter.height;
             painter.dispose();
@@ -172,7 +182,7 @@ class ResultScaffold extends StatelessWidget {
           }
 
           final wordsHeight =
-              heightOf(title, titleStyle) +
+              heightOf(title, titleStyle, textScaler: titleScaler) +
               _titleGap +
               heightOf(detail, detailStyle);
           final footHeight = assurance == null
@@ -344,19 +354,34 @@ class ResultSupportAction extends StatelessWidget {
           context,
           title: ScreenCopy.detailsForSupport,
           child: Builder(
-            builder: (sheetContext) => Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                support!,
-                const SizedBox(height: 24),
-                VaultButton.secondary(
-                  label: ScreenCopy.close,
-                  onPressed: () => Navigator.of(sheetContext).pop(),
-                ),
-              ],
+            builder: (sheetContext) => ResultSupportContents(
+              support: support!,
+              onClose: () => Navigator.of(sheetContext).pop(),
             ),
           ),
         ),
+  );
+}
+
+/// The shared diagnostic body and final exit inside a support sheet.
+class ResultSupportContents extends StatelessWidget {
+  const ResultSupportContents({
+    super.key,
+    required this.support,
+    required this.onClose,
+  });
+
+  final Widget support;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      support,
+      const SizedBox(height: 24),
+      VaultButton.secondary(label: ScreenCopy.close, onPressed: onClose),
+    ],
   );
 }
