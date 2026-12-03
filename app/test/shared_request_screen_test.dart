@@ -2471,7 +2471,7 @@ void main() {
             )
             .getSemanticsData()
             .tooltip,
-        ScreenCopy.cancelRequest,
+        ScreenCopy.close,
       );
       final button = close;
       expect(tester.getSize(button), const Size(48, 48));
@@ -2492,7 +2492,7 @@ void main() {
           boundaryKey: value.boundaryKey,
           scenario: 'request-camera-denied',
           viewport: viewport,
-          primaryControls: ['Open Settings', ScreenCopy.cancelRequest],
+          primaryControls: ['Open Settings', ScreenCopy.close],
         );
         final scroll = tester.state<ScrollableState>(
           find.byType(Scrollable).first,
@@ -2505,7 +2505,7 @@ void main() {
             boundaryKey: value.boundaryKey,
             scenario: 'request-camera-denied-bottom',
             viewport: viewport,
-            primaryControls: ['Open Settings', ScreenCopy.cancelRequest],
+            primaryControls: ['Open Settings', ScreenCopy.close],
           );
         }
       }
