@@ -62,12 +62,6 @@
   "key": [
     "flutter"
   ],
-  "key_off": [
-    "flutter"
-  ],
-  "link": [
-    "flutter"
-  ],
   "list": [
     "flutter"
   ],
@@ -133,8 +127,5 @@
   ],
   "warning_circle": [
     "native"
-  ],
-  "wifi": [
-    "flutter"
   ]
 }

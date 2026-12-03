@@ -91,18 +91,6 @@ abstract final class ScreenCopy {
   static const later = 'Later';
   static const connectVizorWallet = 'Connect Vizor Wallet';
   static const readyShowMyQr = "I'm ready, show my QR code";
-  static const connectStepWalletOne = '1 Vizor Wallet';
-  static const connectStepVault = '2 Vizor Vault';
-  static const connectStepWalletThree = '3 Vizor Wallet';
-  static const goToImportWallet = 'Go to “Import Wallet”';
-  static const thenSelectConnectVault = 'Then select Connect Vizor Vault.';
-  static const revealConnectQr = 'Reveal connect QR Code';
-  static const tapButtonOnThisPhone = 'Tap the button below on this phone.';
-  static const scanWithVizor = 'Scan with Vizor Wallet App';
-  static const pointWalletCamera =
-      "Point Vizor Wallet's camera at this screen.";
-  static String setBirthdate(String month) => 'Set the birth date to $month';
-  static const importWalletFromVault = 'Import Wallet from the Vault';
   static const yourVaultIsReady = 'Your Vault is Ready';
   static const deviceReadinessCheck = 'Device readiness check';
   static const checkingPhoneProtection = 'Checking your phone readiness…';
@@ -255,63 +243,24 @@ abstract final class ScreenCopy {
   static const detailsForSupport = 'Details for support';
   static const settings = 'Settings';
   static const experimentalFeatureIsOff = 'Experimental feature is off';
-  static const save = 'Save';
-  static const saving = 'Saving';
 
   // Account naming.
-  static const accountNameTooLong =
-      'This name is too long. Try a shorter name.';
-  static const accountNameInvalid =
-      'Use a single line without control characters.';
-  static const accountNameSaveFailed =
-      'Account name could not be saved. Try again.';
-  static const accountNameField = 'Name';
-  static const accountNameHelper = 'Leave blank to use Account 0.';
-  static const clearAccountName = 'Clear name';
   static String accountNameCounter(int count, int maximum) => '$count/$maximum';
   static String accountNumberNonBreaking(String number) =>
       'Account\u00a0$number';
 
   // Account connection.
-  static const viewingAccessWarning =
-      'Anyone who copies this QR keeps the same viewing access, even after you hide it.';
   static const closeAccountQr = 'Close account QR';
   static const accountQr = 'Account QR';
   static const hideAccountQr = 'Hide account QR';
-  static const viewingAccessCapabilities =
-      'WITH VIEWING ACCESS, YOUR WALLET APP';
-  static const viewingAccessPayments = 'Sees every payment, amount and memo';
-  static const viewingAccessHistory = 'In this account, past and future.';
-  static const viewingAccessPublicAddresses =
-      'Tracks public receiving and refund addresses';
-  static const viewingAccessCreateAddresses =
-      'It can also create them for this account.';
-  static const viewingAccessCannotSpend = 'Can’t spend or sign';
-  static const viewingAccessKeysStay =
-      'Your secret passphrase and signing keys stay on this phone.';
-  static const howToConnect = 'How to connect';
-  static const connectChooseVault =
-      'In your wallet app, choose to connect Vizor Vault.';
-  static const connectScanQr =
-      "Tap “I'm ready, show my QR code”, then scan it.";
-  static const connectOtherPhone = 'On your other phone · Vizor';
-  static const connectThisPhone = 'On this phone · Vizor Vault';
   static const connectCheckWalletStart =
       'Check the wallet start it shows, then continue.';
   static String sharedWalletStartHeight(int height) =>
       'Shared as block $height';
   static String walletStartHeightSummary(int height) =>
       'Wallet start: block $height or earlier';
-  static const connectConfirmAccount =
-      'Your wallet app should show Account found with the same account and network.';
-  static String createdWalletStart(String month) =>
-      'Set the wallet start to $month or earlier.';
-  static String restoredWalletStart(String month) =>
-      'Set the wallet start to the wallet’s original date. If you don’t know it, pick an earlier date, not $month.';
   static const unknownWalletStart =
       'This phone doesn’t know when this vault was created. Pick the earliest date you might have used this secret passphrase.';
-  static const walletStartEarlierFootnote =
-      'An earlier start date is always safe. Your wallet app just takes longer to catch up.';
   static String createdWalletStartSummary(String month) =>
       'Wallet start: $month or earlier';
   static String restoredWalletStartSummary(String month) =>

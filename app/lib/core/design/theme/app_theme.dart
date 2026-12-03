@@ -16,7 +16,6 @@ abstract final class AppColors {
   static const vaultLockPink = Color(0xFFEE568D);
   static const offlineAirplaneFill = Color(0xFFFD7E35);
   static const lightPrimary = VizorNeutral.p800Light;
-  static const connectionPhoneOutline = Color(0xFFA9ABAB);
   static const recipientShieldedDark = Color(0xFFCF92A8);
   static const cautionInkDark = VaultAmber.inkDark;
   static const cautionInkLight = VaultAmber.inkLight;

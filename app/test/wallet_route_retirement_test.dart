@@ -1,19 +1,13 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
-import 'package:vizor_vault/features/wallet/screens/account_name_editor.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/features/setup/screens/how_it_works_screen.dart';
-import 'package:vizor_vault/core/copy/screen_copy.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/vault_semantic_finders.dart';
@@ -77,94 +71,6 @@ void main() {
       lock.complete();
       await pending;
       await tester.pumpAndSettle();
-    },
-  );
-
-  testWidgets('wallet Lock removes all old routes without an exit animation', (
-    tester,
-  ) async {
-    final rig = RetirementRig();
-    addTearDown(rig.dispose);
-    await rig.app.refreshInventory();
-    rig.app.selectSection(AppSection.settings);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: ProductShell(controller: rig.app),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final context = tester.element(find.byType(SettingsScreen));
-    unawaited(
-      showAccountNameEditorSheet(context, controller: rig.app.accountNames),
-    );
-    await tester.pumpAndSettle();
-    final field = tester.widget<TextField>(
-      find.byKey(const ValueKey('account-name-input')),
-    );
-    expect(field.controller!.text, 'Main');
-    final locked = Completer<void>();
-    rig.vault.onLock = () => locked.future;
-    rig.vault.onEntry = () async => const VaultEntryCancelled();
-    final pending = rig.app.lockWallet();
-    await tester.pump();
-    expect(find.byKey(const ValueKey('account-name-input')), findsNothing);
-    expect(find.byType(BottomSheet), findsNothing);
-    locked.complete();
-    await pending;
-    rig.names.stored = AccountDisplayName.fromLocalInput('Second');
-    rig.vault.onEntry = null;
-    await rig.app.inspectStorage();
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-    expect(rig.names.stored!.customLabel, 'Second');
-  });
-
-  testWidgets(
-    'an in-flight Save is refused by its original session while the editor is alive',
-    (tester) async {
-      const channel = MethodChannel('com.keplr.vizor.vault/native');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      WalletSelectionController.observe('0100000000000000');
-      final controller = AccountDisplayNameController(
-        PlatformAccountDisplayNameClient(),
-      );
-      addTearDown(controller.dispose);
-      final write = Completer<Object?>();
-      var writes = 0;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'vaultPresentationWrite');
-        expect((call.arguments as Map)['session'], '0100000000000000');
-        writes++;
-        return write.future;
-      });
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: AccountNameEditor(
-              controller: controller,
-              onFinished: (_) => fail('stale Save accepted'),
-            ),
-          ),
-        ),
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('account-name-input')),
-        'Old wallet name',
-      );
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pump();
-      expect(writes, 1);
-      controller.invalidate();
-      WalletSelectionController.observe('0200000000000000');
-      expect(find.byType(AccountNameEditor), findsOneWidget);
-      write.completeError(PlatformException(code: 'vault_inactive'));
-      await tester.pumpAndSettle();
-      expect(controller.value.isDefault, isTrue);
-      expect(find.text(ScreenCopy.accountNameSaveFailed), findsOneWidget);
-      expect(tester.takeException(), isNull);
     },
   );
 
