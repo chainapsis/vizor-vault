@@ -261,7 +261,10 @@ radius and a 3-point stroke.
   for a real previous step. Quiet result actions use 16/22 semibold text and
   at least 44-point targets, growing when words wrap. Optional sanitized support
   uses the existing floating sheet and its unchanged header, with Close at the
-  end of the body. Keep typed causes, retry admission and exit/cleanup guards.
+  end of the body. ResultSupportContents supplies the shared diagnostic body
+  and final Close for result and Home-attention support routes; its caller
+  retains sheet dismissal and retirement. Keep typed causes, retry admission
+  and exit/cleanup guards.
   Review leads with the amount, its unit on a separate line and 44 points of
   vertical room. Use a separate recipient card, then a 20-point gap before
   message, fee and total facts. Put caveated types among those facts; ordinary
@@ -814,9 +817,12 @@ The actual hidden-vault mismatch retains its 16/22 medium message and 34-point
 reserve. Other native input, composition, limit and finishing statuses retain
 their existing row metrics. The exact-space warning keeps its existing native
 label treatment; exact comparison alone does not supply a designed warning.
-Designed result titles and factual rows reflow and scroll at full system scale.
-Native-only status and removal titles retain the existing VaultStatusTitle
-scale cap of 1.5; their body copy retains the system scaler.
+ResultScaffold titles keep title30/36 at normal size and scale up to 1.5x,
+matching the existing native-only VaultStatusTitle ceiling. These headings
+are already large; the shared ceiling keeps complete title words within the
+272-point reading width of a 320-point phone. BalancedText never narrows below
+a fitting word. Body, facts, assurance and actions retain full system scaling,
+reflow and scrolling. Do not add screen-specific title fitting or size overrides.
 
 ### Blocking results and recovery guidance
 
@@ -824,8 +830,9 @@ Blocking request outcomes and refusals use ResultScaffold: the hero
 stands 28 pt above a centered title30/36 and lead20/26 medium detail with20pt
 between, and the hero and words are centered together in the room above the foot,
 at least 24 pt below the bar; then plain green 18/24 semibold assurance with26pt
-shield and36pt clearance above actions. Measure full-scaled words; scale only
-artwork into remaining room, or stack and scroll all body content. Update uses
+shield and36pt clearance above actions. Measure titles with the shared heading
+ceiling and other words at full system scale; scale only artwork into remaining
+room, or stack and scroll all body content. Update uses
 logo176. Optional navigation context
 stays in the bar. Only a confirmed pre-approval refusal receives Nothing was signed.
 A signed/uncertain response, storage fault or phrase failure never inherits it.
