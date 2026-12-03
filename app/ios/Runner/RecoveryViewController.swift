@@ -88,6 +88,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var closed = false
   private var setupWordsRevealed = false
   private var started = false
+  private var setupReadyForRecovery = false
   private var disappearanceStarted = false
   private var disappeared = false
   private var dismissalScheduled = false
@@ -154,6 +155,7 @@ final class IOSRecoveryViewController: UIViewController {
 
   #if DEBUG
   private var testCapture: (() -> CaptureState)?
+  var testForeground: (() -> Bool)?
   var testScreenFocus: ((UIView) -> Void)?
   var testVoiceOverNotice: IOSRecoveryVoiceOverNotice { voiceOverNotice }
   convenience init(testMode: IOSRecoverySession.Mode, native: IOSRecoveryNative = IOSDirectRecoveryNative(),
@@ -256,6 +258,13 @@ final class IOSRecoveryViewController: UIViewController {
       object: nil, queue: .main) { [weak self] notification in
         self?.keyboardFrameChanged(notification, hiding: true)
       })
+    for name in [UIApplication.didBecomeActiveNotification, UIScene.didActivateNotification] {
+      observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+        guard let self else { return }
+        if let scene = note.object as? UIWindowScene, scene !== self.attachedScene { return }
+        self.resumeSetupWhenForeground()
+      })
+    }
     if #available(iOS 17.0, *) {
       registerForTraitChanges([UITraitSceneCaptureState.self]) { (owner: IOSRecoveryViewController, _: UITraitCollection) in
         owner.captureChanged()
@@ -289,10 +298,33 @@ final class IOSRecoveryViewController: UIViewController {
     committer.beginSetup { [weak self] result in
       guard let self, !self.closed else { return }
       switch result {
-      case .success: self.showRecoveryAfterPIN()
+      case .success:
+        self.setupReadyForRecovery = true
+        self.resumeSetupWhenForeground()
       case .failure(let failure): self.finish(.failure(failure))
       }
     }
+  }
+
+  private var foregroundIsActive: Bool {
+    #if DEBUG
+    if let testForeground { return testForeground() }
+    #endif
+    return UIApplication.shared.applicationState == .active &&
+      attachedScene?.activationState == .foregroundActive
+  }
+
+  private func resumeSetupWhenForeground() {
+    guard setupReadyForRecovery, !closed else { return }
+    guard let window = attachedWindow, let scene = attachedScene,
+          window === view.window, scene === view.window?.windowScene else {
+      finish(.failure(.unavailable)); return
+    }
+    // OS authentication can complete before its scene becomes active. Keep
+    // the admitted setup concealed until the same foreground scene returns.
+    guard foregroundIsActive else { shield.isHidden = false; return }
+    setupReadyForRecovery = false
+    showRecoveryAfterPIN()
   }
 
   private func showRecoveryAfterPIN() {
@@ -365,6 +397,7 @@ final class IOSRecoveryViewController: UIViewController {
     // viewDidAppear performs the first complete scene/capture admission check.
     guard started, !closed, viewIfLoaded?.window != nil else { return }
     if captureState() == .captured { finish(.failure(.screenCaptureActive)); return }
+    if setupReadyForRecovery { resumeSetupWhenForeground(); return }
     if UIApplication.shared.applicationState != .active || attachedScene?.activationState != .foregroundActive {
       interruptSetup(); return
     }
@@ -389,8 +422,8 @@ final class IOSRecoveryViewController: UIViewController {
     if visibleWords && shield.isHidden { finish(.failure(.recoveryScreenshotExposure)) }
   }
   private func displayIsSafe() -> Bool {
-    captureState() == .safe && UIApplication.shared.applicationState == .active &&
-      attachedScene?.activationState == .foregroundActive && attachedWindow === view.window && attachedScene === view.window?.windowScene
+    captureState() == .safe && foregroundIsActive &&
+      attachedWindow === view.window && attachedScene === view.window?.windowScene
   }
 
   private func render(postFocus: Bool = true) throws {
@@ -1150,6 +1183,7 @@ final class IOSRecoveryViewController: UIViewController {
   private func finish(_ result: Result<Void, IOSVaultFailure>) {
     guard !closed else { return }
     closed = true
+    setupReadyForRecovery = false
     showingPasscodeDraftWords = false
     shield.isHidden = false
     column.accessibilityElementsHidden = true
