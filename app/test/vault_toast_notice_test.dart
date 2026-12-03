@@ -25,6 +25,8 @@ void main() {
     AppMessage.appearanceSaveFailed,
     AppMessage.vaultCredentialChangeFailed,
     AppMessage.vaultBiometricsChangeFailed,
+    AppMessage.vaultFaceIdChangeFailed,
+    AppMessage.vaultTouchIdChangeFailed,
     ControllerMessageCode.experimentalSettingSaveFailed,
     ControllerMessageCode.connectionSettingsOpenFailed,
     ControllerMessageCode.applicationSettingsOpenFailed,

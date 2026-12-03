@@ -3757,7 +3757,7 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private var nativeCorpusAccountLabel: String {
-    name.contains("testPassphraseWalletNativeFlow") ? "Hidden vault (Account 0)" : "Account 0"
+    name.contains("testPassphraseWalletNativeFlow") ? "Hidden vault" : "Account 0"
   }
 
   private func nativeCorpusSourceLabel(_ review: NativeCorpusReview) -> String {

@@ -103,7 +103,7 @@ void main() {
             boundaryKey: key,
             scenario: 'multi-wallet-settings-bottom',
             viewport: profile,
-            primaryControls: const ['Lock vault', 'Add more vaults'],
+            primaryControls: const ['Lock Vizor Vault', 'Add another vault'],
           );
         }
       });

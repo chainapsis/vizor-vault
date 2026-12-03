@@ -22,6 +22,8 @@ enum AppMessage {
   vaultCredentialChanged,
   vaultCredentialChangeFailed,
   vaultBiometricsChangeFailed,
+  vaultFaceIdChangeFailed,
+  vaultTouchIdChangeFailed,
   setupCancelled,
   setupExpired,
   setupCleanupUncertain,
@@ -59,6 +61,12 @@ enum AppMessage {
   remainingRequestsCancelled,
   addressCleanup,
 }
+
+AppMessage biometricChangeFailedAppMessage(String? name) => switch (name) {
+  'Face ID' => AppMessage.vaultFaceIdChangeFailed,
+  'Touch ID' => AppMessage.vaultTouchIdChangeFailed,
+  _ => AppMessage.vaultBiometricsChangeFailed,
+};
 
 AppMessage biometricPolicyChangeAppMessage(BiometricPolicyChange change) =>
     switch (change) {

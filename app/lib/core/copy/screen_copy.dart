@@ -79,7 +79,6 @@ abstract final class ScreenCopy {
   static const vaultQrCode = 'Scan with Vizor Wallet';
   static const walletLabel = 'Vault';
   static const walletStarted = 'Started';
-  static const hiddenWalletQrScope = 'Hidden vault (Account 0)';
   static const pickWalletStartOnVizor = 'Pick the start date in Vizor Wallet.';
   static String birthdateMonth(String month) => 'Birthdate: $month';
   static const accountQrAccessCaution =
