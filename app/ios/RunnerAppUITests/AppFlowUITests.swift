@@ -5667,10 +5667,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("open-settings-action-start")
     openSettings()
     let settings = "vault.screen.settings"
-    wait(identifier: settings)
-    let heading = app.staticTexts["Settings"]
-    XCTAssertTrue(heading.exists && !heading.frame.isEmpty &&
-      element(identifier: settings).frame.contains(heading.frame))
+    waitForScreen(identifier: settings, expectedText: "Settings")
     exerciseSlowSettingsEdgeBack()
     reveal(identifier: "vault.settings.lock_wallet")
     XCTAssertTrue(element(identifier: "vault.settings.lock_wallet").isHittable)
