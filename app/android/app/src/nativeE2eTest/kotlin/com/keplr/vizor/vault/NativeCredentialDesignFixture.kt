@@ -1,0 +1,182 @@
+package com.keplr.vizor.vault
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Actual native component layouts with public fixtures; never custody/authentication evidence. */
+internal class NativeCredentialDesignFixture(private val actor: Instrumentation) {
+    private lateinit var activity: E2EMainActivity
+    private lateinit var directory: File
+    private val frames = JSONArray()
+    private var surface: View? = null
+    private var cleanup: (() -> Unit)? = null
+
+    fun run(arguments: Bundle) {
+        val result = Bundle()
+        try {
+            check(actor.targetContext.packageName == "com.keplr.vizor.vault.e2e")
+            AppAppearance.write(actor.targetContext, AppAppearance.Theme.LIGHT)
+            directory = File(actor.targetContext.filesDir,
+                "native-credential-design/${checkNotNull(arguments.getString("profile"))}").apply { mkdirs() }
+            activity = actor.startActivitySync(Intent(actor.targetContext, E2EMainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("vaultPublicRecoveryFixture", true)
+                .putExtra("vaultE2ERootNamespace", "credential-design-${java.util.UUID.randomUUID()}")) as E2EMainActivity
+            actor.waitForIdleSync()
+            for (setup in listOf(true, false)) {
+                main {
+                    activity.intent.putExtra("vaultBiometricVisualAvailable", true)
+                    val view = WalletCredentialChoiceOverlay(activity, setup, { _, _ -> }, {})
+                    view.present(root()); surface = view; cleanup = view::close
+                }
+                capture(if (setup) "01-method" else "02-change-method"); close()
+            }
+            main {
+                activity.intent.putExtra("vaultBiometricVisualAvailable", false)
+                val view = WalletCredentialChoiceOverlay(activity, true, { _, _ -> }, {})
+                view.present(root()); surface = view; cleanup = view::close
+            }
+            capture("01u-biometric-capability"); close()
+            for (purpose in WalletPasscodePurpose.entries) {
+                main {
+                    val view = WalletPasscodeOverlay(activity, purpose,
+                        { bytes, done -> bytes.fill(0); done(Result.success(ByteArray(0))) },
+                        { it(Result.success(Unit)) }, {}, walletName = "Public Fixture",
+                        showsSetupProgress = purpose == WalletPasscodePurpose.SET)
+                    view.present(root()); surface = view; cleanup = view::close
+                }
+                capture("pin-${purpose.name.lowercase()}")
+                if (purpose == WalletPasscodePurpose.SET) {
+                    main { for (digit in 1..6) check(descendants(checkNotNull(surface)).filterIsInstance<Button>()
+                        .single { it.text.toString() == digit.toString() }.performClick()) }
+                    capture("pin-confirm")
+                }
+                close()
+            }
+            for (purpose in WalletPasscodePurpose.entries) {
+                main {
+                    val view = WalletPasswordOverlay(activity, purpose,
+                        { bytes, done -> bytes.fill(0); done(Result.success(ByteArray(0))) },
+                        { it(Result.success(Unit)) }, {}, walletName = "Public Fixture",
+                        showsSetupProgress = false)
+                    view.present(root()); surface = view; cleanup = view::close
+                }
+                capture("password-${purpose.name.lowercase()}", keyboard = true)
+                if (purpose == WalletPasscodePurpose.SET) {
+                    main {
+                        descendants(checkNotNull(surface)).filterIsInstance<EditText>().single().setText("PublicFixture1!")
+                        check(descendants(checkNotNull(surface)).filterIsInstance<Button>()
+                            .single { it.text.toString() == "Continue" }.performClick())
+                    }
+                    capture("password-confirm", keyboard = true)
+                }
+                close()
+            }
+            main {
+                val view = WalletPasswordOverlay(activity, WalletPasscodePurpose.SET,
+                    { bytes, done -> bytes.fill(0); done(Result.success(ByteArray(0))) },
+                    { it(Result.success(Unit)) }, {}, showsSetupProgress = true)
+                view.present(root()); surface = view; cleanup = view::close
+            }
+            capture("06-password-setup", keyboard = true); close()
+            main {
+                val view = AndroidPassphraseOverlay(activity, "public-layout-only", activity.nativeVault, { true }, {})
+                // No beginPassphrase or submit: this component render has no authorization owner.
+                root().addView(view, ViewGroup.LayoutParams(-1, -1))
+                surface = view; cleanup = view::close
+                descendants(view).filterIsInstance<EditText>().first().requestFocus()
+            }
+            capture("10-hidden-entry", keyboard = true); close()
+            main {
+                val session = AndroidRecoverySession(activity.createRecoveryNative { false },
+                    SystemClock::elapsedRealtime, AndroidRecoverySession.Mode.CREATE)
+                val view = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, activity.nativeVault) {}
+                view.present(root()); surface = view; cleanup = view::close
+            }
+            capture("11-backup-covered")
+            main { check(checkNotNull(surface).findViewById<View>(R.id.vault_native_recovery_show_words).performClick()) }
+            capture("11-backup-revealed")
+            main {
+                val view = checkNotNull(surface)
+                AndroidRecoveryOverlay::class.java.getDeclaredMethod("clearColumn").apply { isAccessible = true }.invoke(view)
+                AndroidRecoveryOverlay::class.java.declaredMethods.single { it.name == "renderStatus" }
+                    .apply { isAccessible = true }.invoke(view,
+                        activity.getString(R.string.native_recovery_protecting_title), null,
+                        NativeVizorGlyph.LOCK, NativeVizorStyle(activity).heading, false, null, true)
+            }
+            capture("committing"); close()
+            File(directory, "receipt.json").writeText(JSONObject()
+                .put("publicFixtureOnly", true).put("protectedReadOrCommitInvoked", false)
+                .put("osAuthenticationEstablished", false).put("secureWindowRestoredAfterEachPublicScreenshot", true)
+                .put("systemKeyboardPixelsIncluded", true).put("frames", frames).toString(2))
+            result.putString("nativeCredentialDirectory", directory.absolutePath)
+            actor.finish(Activity.RESULT_OK, result)
+        } catch (error: Throwable) {
+            result.putString("nativeCredentialFailure", "${error.javaClass.simpleName}: ${error.stackTrace.firstOrNull()}")
+            actor.finish(Activity.RESULT_CANCELED, result)
+        } finally { if (cleanup != null) close() }
+    }
+
+    private fun root(): ViewGroup = activity.findViewById(android.R.id.content)
+    private fun main(action: () -> Unit) = actor.runOnMainSync(action)
+    private fun close() {
+        main {
+            cleanup?.invoke(); cleanup = null
+            surface = null
+            activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                .hideSoftInputFromWindow(root().windowToken, 0)
+        }
+        actor.waitForIdleSync()
+    }
+    private fun capture(name: String, keyboard: Boolean = false) {
+        SystemClock.sleep(650); actor.waitForIdleSync()
+        if (keyboard) {
+            main {
+                val field = descendants(checkNotNull(surface)).filterIsInstance<EditText>().first()
+                field.requestFocus()
+                activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                    .showSoftInput(field, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            }
+            val deadline = SystemClock.elapsedRealtime() + 3_000
+            while (SystemClock.elapsedRealtime() < deadline &&
+                checkNotNull(surface).rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true) {
+                SystemClock.sleep(50)
+            }
+            check(checkNotNull(surface).rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true)
+            SystemClock.sleep(250); actor.waitForIdleSync()
+        }
+        main {
+            val view = checkNotNull(surface)
+            check(view.isShown && view.width > 0 && view.height > 0)
+            check(activity.packageName == "com.keplr.vizor.vault.e2e")
+            check(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            // The isolated actor owns only public fixture input. Production
+            // capture policy is unchanged; restore it before advancing.
+            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        try {
+            SystemClock.sleep(120); actor.waitForIdleSync()
+            val bitmap = checkNotNull(actor.uiAutomation.takeScreenshot())
+            try {
+                File(directory, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                frames.put(JSONObject().put("id", name).put("width", bitmap.width).put("height", bitmap.height))
+            } finally { bitmap.recycle() }
+        } finally {
+            main { activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        }
+    }
+    private fun descendants(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+}

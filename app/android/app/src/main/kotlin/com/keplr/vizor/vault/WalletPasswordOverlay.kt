@@ -63,7 +63,7 @@ internal class WalletPasswordOverlay(
     private var cancelledByUser = false
     private var waitUntil = 0L
     private var returnCover: View? = null
-    private val contentWidth = dp(minOf(420, resources.configuration.screenWidthDp - 40))
+    private val contentWidth = dp(minOf(420, resources.configuration.screenWidthDp - 48))
     override val blocksUserBack get() = running
 
     private val title = NativeVizorText(context, VaultFoundationTokens.title).apply {
@@ -86,8 +86,7 @@ internal class WalletPasswordOverlay(
         isSingleLine = true
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        if (showsSetupProgress && purpose == WalletPasscodePurpose.SET)
-            typeface = VaultFoundationTokens.body.typeface()
+        typeface = VaultFoundationTokens.body.typeface()
         imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -95,7 +94,7 @@ internal class WalletPasswordOverlay(
         setAutofillHints(null)
         setTextColor(style.heading)
         setHintTextColor(style.secondary)
-        textSize = 18f
+        textSize = VaultFoundationTokens.body.sizeSp
         background = passwordFieldBackground()
         setPadding(dp(16), dp(12), dp(48), dp(12))
         filters = arrayOf(android.text.InputFilter.LengthFilter(64))
@@ -105,8 +104,7 @@ internal class WalletPasswordOverlay(
         hint = "Enter it again"
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        if (showsSetupProgress && purpose == WalletPasscodePurpose.SET)
-            typeface = VaultFoundationTokens.body.typeface()
+        typeface = VaultFoundationTokens.body.typeface()
         imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -114,7 +112,7 @@ internal class WalletPasswordOverlay(
         setAutofillHints(null)
         setTextColor(style.heading)
         setHintTextColor(style.secondary)
-        textSize = 18f
+        textSize = VaultFoundationTokens.body.sizeSp
         background = passwordFieldBackground()
         setPadding(dp(16), dp(12), dp(48), dp(12))
         filters = arrayOf(android.text.InputFilter.LengthFilter(64))
@@ -122,6 +120,8 @@ internal class WalletPasswordOverlay(
     private val setupMode get() = showsSetupProgress && purpose == WalletPasscodePurpose.SET
     private val ruleLength = NativeVizorText(context, VaultFoundationTokens.callout)
     private val ruleMixed = NativeVizorText(context, VaultFoundationTokens.callout)
+    private val lengthRuleIcon = ImageView(context)
+    private val mixedRuleIcon = ImageView(context)
     private lateinit var closeControl: ImageButton
     private lateinit var submit: Button
 
@@ -153,13 +153,19 @@ internal class WalletPasswordOverlay(
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), 0, dp(20), dp(24))
+            setPadding(0, 0, 0, dp(16))
         }
         closeControl = nativeSecretWordClose(context, resources.getString(R.string.native_cancel), canvas,
             style.heading) { navigateBack() }
-        if (showsSetupProgress) closeControl.setImageResource(R.drawable.vault_icon_back)
-        val header = NativeVizorHeader(context, null, closeControl, leading = showsSetupProgress).apply {
+        if (showsSetupProgress || purpose == WalletPasscodePurpose.SET ||
+            purpose == WalletPasscodePurpose.DELETE || purpose == WalletPasscodePurpose.REAUTHORIZE) {
+            closeControl.setImageResource(R.drawable.vault_icon_back)
+            nativeCredentialBack(closeControl)
+        }
+        val header = NativeVizorHeader(context, null, closeControl, leading = showsSetupProgress || purpose == WalletPasscodePurpose.SET ||
+            purpose == WalletPasscodePurpose.DELETE || purpose == WalletPasscodePurpose.REAUTHORIZE).apply {
             minimumHeight = dp(52)
+            setPadding(dp(10), 0, dp(10), 0)
             setupProgress?.let { addView(it, LayoutParams(dp(148), dp(44), Gravity.CENTER)) }
         }
         if (purpose == WalletPasscodePurpose.UNLOCK) header.removeView(closeControl)
@@ -169,35 +175,37 @@ internal class WalletPasswordOverlay(
             gravity = Gravity.CENTER_HORIZONTAL
         }
         if (!setupMode) body.addView(ImageView(context).apply {
-            setImageResource(R.drawable.vault_prompt_mark)
-            setColorFilter(style.secondary)
+            setImageResource(R.drawable.vault_credential_mark)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(32); bottomMargin = dp(12) })
+        }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(16); bottomMargin = dp(28) })
         body.addView(title, LinearLayout.LayoutParams(-1, -2).apply {
-            if (setupMode) topMargin = dp(50)
+            if (setupMode) topMargin = dp(16)
         })
         body.addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         fun fieldRow(field: EditText, labelText: String): FrameLayout = FrameLayout(context).apply {
-            val fieldHeight = if (setupMode) dp(72) else LayoutParams.WRAP_CONTENT
-            if (setupMode) {
-                field.id = View.generateViewId()
-                field.contentDescription = labelText
-                field.gravity = Gravity.CENTER_VERTICAL
-            }
+            val fieldHeight = LayoutParams.WRAP_CONTENT
+            minimumHeight = dp(72)
+            field.id = View.generateViewId()
+            field.contentDescription = labelText
+            field.gravity = Gravity.CENTER_VERTICAL
             addView(field, LayoutParams(-1, fieldHeight))
-            val fieldLabel = if (setupMode) NativeVizorText(context, VaultFoundationTokens.footnote).apply {
+            val fieldLabel = NativeVizorText(context, VaultFoundationTokens.footnote).apply {
                 text = labelText
                 setTextColor(style.secondary)
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 labelFor = field.id
-            } else null
-            fieldLabel?.let { label ->
+            }
+            fieldLabel.let { label ->
                 addView(label, LayoutParams(-2, -2, Gravity.START or Gravity.TOP).apply {
                     marginStart = dp(16)
                     topMargin = dp(8)
                 })
                 field.hint = null
-                field.setPadding(dp(16), dp(20), dp(48), dp(2))
+                field.minimumHeight = dp(72)
+                val labelHeight = kotlin.math.ceil(android.util.TypedValue.applyDimension(
+                    android.util.TypedValue.COMPLEX_UNIT_SP, VaultFoundationTokens.footnote.lineHeightSp,
+                    resources.displayMetrics).toDouble()).toInt()
+                field.setPadding(dp(16), labelHeight + dp(14), dp(48), dp(8))
                 field.typeface = VaultFoundationTokens.body.typeface()
             }
             addView(ImageButton(context).apply {
@@ -208,7 +216,7 @@ internal class WalletPasswordOverlay(
                 setOnClickListener {
                     val hidden = field.transformationMethod is PasswordTransformationMethod
                     field.transformationMethod = if (hidden) null else PasswordTransformationMethod.getInstance()
-                    if (setupMode) field.typeface = VaultFoundationTokens.body.typeface()
+                    field.typeface = VaultFoundationTokens.body.typeface()
                     contentDescription = if (hidden) "Hide password" else "Show password"
                     field.setSelection(field.text.length)
                 }
@@ -220,20 +228,26 @@ internal class WalletPasswordOverlay(
                 EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             body.addView(fieldRow(confirmation, "Enter it again"),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-            listOf(ruleLength, ruleMixed).forEach { rule ->
-                body.addView(rule.apply { setTextColor(style.secondary) },
-                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            listOf(ruleLength to lengthRuleIcon, ruleMixed to mixedRuleIcon).forEachIndexed { index, (rule, icon) ->
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                    icon.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                    addView(icon, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) })
+                    addView(rule.apply { setTextColor(style.secondary) }, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+                body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (index == 0) 16 else 10) })
             }
         }
         body.addView(message, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         submit = Button(context).apply {
             text = resources.getString(R.string.native_recovery_continue)
+            textSize = VaultFoundationTokens.headline.sizeSp
+            typeface = VaultFoundationTokens.headline.typeface()
             isAllCaps = false
             setTextColor(nativeVizorPrimaryText(context))
             background = nativeVizorPrimaryBackground(context)
             setOnClickListener { submitPassword() }
         }
-        if (!setupMode) body.addView(submit, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(20) })
         switchCredential?.let { switch ->
             body.addView(Button(context).apply {
                 text = "Use a 6-digit PIN"
@@ -249,7 +263,7 @@ internal class WalletPasswordOverlay(
             addView(body, LayoutParams(-1, -2))
         }
         column.addView(scroll, LinearLayout.LayoutParams(contentWidth, 0, 1f))
-        if (setupMode) column.addView(submit,
+        column.addView(submit,
             LinearLayout.LayoutParams(contentWidth, dp(54)).apply { topMargin = dp(12) })
         addView(column, LayoutParams(-1, -1, Gravity.CENTER_HORIZONTAL))
         setOnApplyWindowInsetsListener { _, insets ->
@@ -288,11 +302,22 @@ internal class WalletPasswordOverlay(
     }
 
     private fun updateCopy() {
+        val leading = showsSetupProgress || purpose == WalletPasscodePurpose.SET ||
+            purpose == WalletPasscodePurpose.DELETE || purpose == WalletPasscodePurpose.REAUTHORIZE
+        closeControl.setImageResource(if (leading) R.drawable.vault_icon_back else R.drawable.vault_icon_close)
+        closeControl.contentDescription = resources.getString(if (leading) R.string.native_wallet_back else R.string.native_cancel)
+        (closeControl.layoutParams as? LayoutParams)?.let { params ->
+            params.gravity = (if (leading) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+            params.width = dp(if (leading) 48 else 44); params.height = dp(if (leading) 48 else 44)
+            closeControl.layoutParams = params
+        }
+        if (leading) nativeCredentialBack(closeControl)
         setupProgress?.update(SetupProgressModel.setPassword)
         title.text = when {
             setupMode -> "Set a password"
             purpose == WalletPasscodePurpose.SET && first != null -> "Confirm password"
             purpose == WalletPasscodePurpose.SET -> "Set a password"
+            purpose == WalletPasscodePurpose.OLD_PASSCODE -> resources.getString(R.string.native_wallet_current_password)
             purpose == WalletPasscodePurpose.REAUTHORIZE -> "Enter your password"
             purpose == WalletPasscodePurpose.DELETE -> "Enter this vault’s password"
             else -> "Enter your password"
@@ -302,6 +327,7 @@ internal class WalletPasswordOverlay(
             purpose == WalletPasscodePurpose.SET && first != null -> "Enter the same password again."
             purpose == WalletPasscodePurpose.SET -> "Use 8–64 characters with a letter, number and symbol."
             purpose == WalletPasscodePurpose.UNLOCK -> "Passwords are case-sensitive."
+            purpose == WalletPasscodePurpose.OLD_PASSCODE -> resources.getString(R.string.native_wallet_current_detail)
             authorizationDetail != null -> authorizationDetail
             purpose == WalletPasscodePurpose.DELETE -> resources.getString(
                 R.string.native_wallet_remove_body,
@@ -309,7 +335,8 @@ internal class WalletPasswordOverlay(
             else -> ""
         }
         detail.visibility = if (setupMode) GONE else VISIBLE
-        if (!setupMode) input.hint = if (first == null) "Password" else "Enter it again"
+        input.hint = null
+        input.typeface = VaultFoundationTokens.body.typeface()
         refreshSubmit()
     }
 
@@ -482,8 +509,10 @@ internal class WalletPasswordOverlay(
             firstBytes?.fill(0)
             val matches = confirmation.text.isNotEmpty() && passwordTextMatches(input.text, confirmation.text)
             val mismatch = confirmation.text.length >= input.text.length && confirmation.text.isNotEmpty() && !matches
-            ruleLength.text = "${if (longEnough) "✓" else "○"}  At least 8 characters"
-            ruleMixed.text = "${if (mixed) "✓" else "○"}  English letters, numbers and symbols"
+            ruleLength.text = "At least 8 characters"
+            updateRuleIcon(lengthRuleIcon, longEnough)
+            ruleMixed.text = "English letters, numbers and symbols"
+            updateRuleIcon(mixedRuleIcon, mixed)
             ruleLength.setTextColor(if (longEnough) style.heading else style.secondary)
             ruleMixed.setTextColor(if (mixed) style.heading else style.secondary)
             confirmation.background = passwordFieldBackground(mismatch)
@@ -494,6 +523,20 @@ internal class WalletPasswordOverlay(
             bytes?.fill(0)
             submit.isEnabled = controlsEnabled && valid
         }
+    }
+
+    private fun updateRuleIcon(icon: ImageView, satisfied: Boolean) {
+        val dark = AppAppearance.isDark(context)
+        val ok = if (dark) VaultFoundationTokens.Dark.ok else VaultFoundationTokens.Light.ok
+        icon.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            if (satisfied) setColor(ok) else {
+                setColor(Color.TRANSPARENT); setStroke(dp(1), style.secondary)
+            }
+        }
+        icon.setImageResource(if (satisfied) R.drawable.vault_icon_check else 0)
+        icon.setColorFilter(if (dark) VaultFoundationTokens.Dark.canvas else Color.WHITE)
+        icon.setPadding(dp(4), dp(4), dp(4), dp(4))
     }
 
     private fun eraseInput() { input.text?.clear(); confirmation.text?.clear() }
@@ -518,7 +561,7 @@ internal class WalletPasswordOverlay(
             ((left?.getOrNull(index)?.toInt() ?: 0) xor (right.getOrNull(index)?.toInt() ?: 0))
         return difference == 0
     }
-    private fun passwordFieldBackground(error: Boolean = false) = if (setupMode) {
+    private fun passwordFieldBackground(error: Boolean = false) = run {
         nativeRecoveryControl(
             fill = style.base,
             ink = if (error) danger else style.heading,
@@ -526,10 +569,8 @@ internal class WalletPasswordOverlay(
             focusWidth = dp(VaultFoundationTokens.outlineWidth.toInt()),
             outline = if (error) danger else hairline,
             outlineWidth = dp(1),
+            rippleAlpha = 0,
         )
-    } else {
-        nativeRecoveryControl(style.base, if (error) danger else style.secondary,
-            dp(12).toFloat(), dp(if (error) 2 else 1))
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
 }

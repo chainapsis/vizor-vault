@@ -83,8 +83,7 @@ internal class WalletPasscodeOverlay(
         else VaultFoundationTokens.Light.canvas
     private val danger = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.danger
         else VaultFoundationTokens.Light.danger
-    private val compact = resources.configuration.screenWidthDp < 360 &&
-        resources.configuration.fontScale >= 1.5f
+    private val compact = resources.configuration.screenWidthDp < 360
     private val input = WalletPasscode()
     private var first: ByteArray? = null
     private var active = true
@@ -106,8 +105,8 @@ internal class WalletPasscodeOverlay(
     private var keysEnabled = true
     private var waitUntil = 0L
     private var returnCover: View? = null
-    private val bodyRole = VaultFoundationTokens.body.let { if (compact) it.copy(lineHeightSp = 21f) else it }
-    private val messageRole = VaultFoundationTokens.callout.let { if (compact) it.copy(lineHeightSp = 19f) else it }
+    private val bodyRole = VaultFoundationTokens.body
+    private val messageRole = VaultFoundationTokens.callout
     private fun promptLabel() = NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f).apply {
         gravity = Gravity.CENTER
         setTextColor(style.heading)
@@ -213,8 +212,7 @@ internal class WalletPasscodeOverlay(
             orientation = LinearLayout.VERTICAL
             gravity =
                 Gravity.CENTER_HORIZONTAL
-            val edge = dp(if (compact) 8 else 16)
-            setPadding(edge, 0, edge, dp(if (compact) 12 else 24))
+            setPadding(0, 0, 0, dp(16))
         }
         closeControl = nativeSecretWordClose(
             context,
@@ -225,6 +223,7 @@ internal class WalletPasscodeOverlay(
         if (setupProgress != null) closeControl.setImageResource(R.drawable.vault_icon_back)
         val headerRow = NativeVizorHeader(context, null, closeControl, leading = setupProgress != null).apply {
             minimumHeight = dp(if (setupProgress == null) 44 else 52)
+            setPadding(dp(10), 0, dp(10), 0)
             setupProgress?.let { addView(it, LayoutParams(dp(148), dp(44), Gravity.CENTER)) }
         }
         if (purpose == WalletPasscodePurpose.UNLOCK) {
@@ -239,16 +238,15 @@ internal class WalletPasscodeOverlay(
             orientation = LinearLayout.VERTICAL
             gravity =
                 Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(if (compact) 10 else 16), 0, 0)
+            setPadding(dp(24), dp(16), dp(24), 0)
         }
-        val markSize = dp(if (compact) 36 else 56)
+        val markSize = dp(56)
         body.addView(ImageView(context).apply {
-            setImageResource(R.drawable.vault_prompt_mark)
-            setColorFilter(style.secondary)
+            setImageResource(R.drawable.vault_credential_mark)
             scaleType = ImageView.ScaleType.FIT_CENTER
             isSaveEnabled = false
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(markSize, markSize).apply { bottomMargin = dp(12) })
+        }, LinearLayout.LayoutParams(markSize, markSize).apply { bottomMargin = dp(28) })
         val titleSlot = FrameLayout(context).apply {
             addView(title, LayoutParams(-1, -2))
         }
@@ -285,25 +283,29 @@ internal class WalletPasscodeOverlay(
             addView(dots, LinearLayout.LayoutParams(-1, dp(30)))
             addView(message, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
-        body.addView(status, LinearLayout.LayoutParams(-1, -2, 1f))
+        body.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24); bottomMargin = dp(24) })
         dots.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         dots.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         dots.contentDescription = resources.getString(R.string.native_wallet_digits_entered, 0)
-        val keypad = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val keypad = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
+        }
         val keySurface = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.surface
             else VaultFoundationTokens.Light.surface
-        val keySize = if (compact) 48 else 76
-        val rowGap = if (compact) 4 else 16
+        val keySize = 76
+        val keyGap = if (compact) 12 else 24
+        val rowGap = 16
         repeat(4) { row ->
             val line = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 // The image-only erase key has a different baseline from a digit.
                 isBaselineAligned = false
+                clipChildren = false; clipToPadding = false
             }
             repeat(3) { col ->
                 val digit = if (row < 3) row * 3 + col + 1 else if (col == 1) 0 else -1
                 val keyParams = LinearLayout.LayoutParams(dp(keySize), dp(keySize)).apply {
-                    if (col > 0) marginStart = dp(24)
+                    if (col > 0) marginStart = dp(keyGap)
                 }
                 if (row == 3 && col == 0) line.addView(
                     View(context),
@@ -352,7 +354,7 @@ internal class WalletPasscodeOverlay(
                         )
                         backgroundTintList = null
                         stateListAnimator = null
-                        elevation = 0f
+                        elevation = if (digit >= 0 && !AppAppearance.isDark(context)) dp(2).toFloat() else 0f
                         filterTouchesWhenObscured = true
                         setOnClickListener {
                             if (active && !running && !phaseInputPending && SystemClock.elapsedRealtime() >= waitUntil) {
@@ -397,11 +399,9 @@ internal class WalletPasscodeOverlay(
                 if (row > 0) topMargin = dp(rowGap)
             })
         }
-        scroll.addView(body)
-        column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        column.addView(keypad, LinearLayout.LayoutParams(dp(3 * keySize + 48), -2))
+        body.addView(keypad, LinearLayout.LayoutParams(dp(3 * keySize + 2 * keyGap), -2))
         switchCredential?.let { switch ->
-            column.addView(Button(context).apply {
+            body.addView(Button(context).apply {
                 text = "Use a password"
                 isAllCaps = false
                 setTextColor(style.heading)
@@ -416,6 +416,8 @@ internal class WalletPasscodeOverlay(
                 }
             }, LinearLayout.LayoutParams(dp(276), dp(48)).apply { topMargin = dp(12) })
         }
+        scroll.addView(body)
+        column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         addView(column, LayoutParams(-1, -1))
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
@@ -504,6 +506,7 @@ internal class WalletPasscodeOverlay(
                 R.string.native_wallet_remove_body,
                 walletName?.takeIf { it.isNotEmpty() } ?: resources.getString(R.string.native_wallet_default_name),
             )
+            WalletPasscodePurpose.OLD_PASSCODE -> resources.getString(R.string.native_wallet_current_detail)
             else -> authorizationDetail
         }
         purposeDetail.visibility = if (detail == null) View.GONE else View.VISIBLE
@@ -515,10 +518,13 @@ internal class WalletPasscodeOverlay(
         val back = purpose == WalletPasscodePurpose.SET || purpose == WalletPasscodePurpose.DELETE
         val leading = back || purpose == WalletPasscodePurpose.REAUTHORIZE
         closeControl.setImageResource(if (leading) R.drawable.vault_icon_back else R.drawable.vault_icon_close)
+        if (leading) nativeCredentialBack(closeControl)
         closeControl.contentDescription = resources.getString(
             if (back) R.string.native_wallet_back else R.string.native_cancel)
         (closeControl.layoutParams as? LayoutParams)?.let { params ->
             params.gravity = (if (leading) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+            params.width = dp(if (leading) 48 else 44)
+            params.height = dp(if (leading) 48 else 44)
             closeControl.layoutParams = params
         }
         description?.visibility = if (purpose == WalletPasscodePurpose.SET) View.VISIBLE else View.GONE
@@ -537,6 +543,7 @@ internal class WalletPasscodeOverlay(
                 purpose == WalletPasscodePurpose.SET -> R.string.native_wallet_set
                 purpose == WalletPasscodePurpose.DELETE -> R.string.native_wallet_remove
                 purpose == WalletPasscodePurpose.REAUTHORIZE -> R.string.native_wallet_reauthorize
+                purpose == WalletPasscodePurpose.OLD_PASSCODE -> R.string.native_wallet_current_pin
                 else -> R.string.native_wallet_enter
             }
         )

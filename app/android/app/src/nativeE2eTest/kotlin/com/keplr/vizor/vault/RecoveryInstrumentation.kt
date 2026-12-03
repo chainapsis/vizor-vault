@@ -134,6 +134,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var currentPairedImmediateNoteCount: Int? = null
     private var accountQrFailureDiagnostic: String? = null
     private var nativeSetupDesignArguments: Bundle? = null
+    private var nativeCredentialDesignArguments: Bundle? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -141,6 +142,11 @@ class RecoveryInstrumentation : Instrumentation() {
         if (lane == "security-log") {
             securityLogTheme = checkNotNull(AppAppearance.Theme.parse(arguments.getString("appearance")))
             check(securityLogTheme != AppAppearance.Theme.SYSTEM)
+        }
+        if (lane == "native-credential-design") {
+            nativeCredentialDesignArguments = Bundle(arguments)
+            start()
+            return
         }
         if (lane == "native-setup-design") {
             nativeSetupDesignArguments = Bundle(arguments)
@@ -341,6 +347,7 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
+        nativeCredentialDesignArguments?.let { NativeCredentialDesignFixture(this).run(it); return }
         nativeSetupDesignArguments?.let { NativeSetupDesignFixture(this).run(it); return }
         val report = Bundle()
         check(!byteBoundaryPath && !intakeBudgetPath && !sharedSpendPath && currentPairedNamespace == null) {
@@ -4013,7 +4020,7 @@ class RecoveryInstrumentation : Instrumentation() {
         progress(lock, 0.25f)
         capture("unlock-method")
         if (usePIN) {
-            enterPublicTestWalletPasscode(activity, skipSetupBiometrics = false,
+            enterPublicTestWalletPasscode(activity,
                 selectSetupBiometrics = true, captureSetupPage = { title, _ ->
                 val setting = title == R.string.native_wallet_set
                 progress(lock, if (setting) 0.5f else 0.75f)
@@ -4030,13 +4037,15 @@ class RecoveryInstrumentation : Instrumentation() {
             capture("set-password")
             enterPassword(password)
         }
-        progress(lock, 1f)
-        capture("biometrics-choice")
-        skipWalletBiometrics(window)
+        // The fixture reports unavailable enrollment after the single method-page opt-in.
+        // No second biometric-choice page is allowed.
+        await { descendants(window).filterIsInstance<TextView>().any {
+            it.isShown && it.text.toString() == activity.getString(R.string.native_biometric_setup_later)
+        } }
         progress(backup, 0.08f)
         if (creating) {
             await { descendants(window).filterIsInstance<TextView>().any {
-                it.isShown && it.text.toString() == "Your Secret Passphrase"
+                it.isShown && it.text.toString() == "Your secret passphrase"
             } }
             capture("backup")
             report.putString("stream", "Public synthetic credential setup passed through Back up.\n")
@@ -9283,7 +9292,6 @@ class RecoveryInstrumentation : Instrumentation() {
         activity: E2EMainActivity,
         setPasscode: Boolean = true,
         unlock: Boolean = false,
-        skipSetupBiometrics: Boolean = true,
         selectSetupBiometrics: Boolean = false,
         captureSetupPage: ((Int, WalletPasscodeOverlay) -> Unit)? = null,
     ) {
@@ -9337,11 +9345,6 @@ class RecoveryInstrumentation : Instrumentation() {
                 it is WalletPasscodeOverlay && it.isShown
             }
         }
-        if (setPasscode && skipSetupBiometrics && mainNowResult {
-            descendants(activity.window.decorView).filterIsInstance<WalletBiometricSetupOverlay>().any { it.isShown }
-        }) {
-            skipWalletBiometrics(activity.window.decorView)
-        }
     }
 
     private fun selectWalletCredential(window: View, title: String, biometrics: Boolean = false) = mainNow {
@@ -9357,13 +9360,6 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         check(descendants(overlay).filterIsInstance<Button>().single {
             it.isShown && it.text.toString() == "Continue"
-        }.performClick())
-    }
-
-    private fun skipWalletBiometrics(window: View) = mainNow {
-        val overlay = descendants(window).filterIsInstance<WalletBiometricSetupOverlay>().single { it.isShown }
-        check(descendants(overlay).filterIsInstance<Button>().single {
-            it.text.toString() == "Not now"
         }.performClick())
     }
 

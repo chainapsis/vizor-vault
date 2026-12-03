@@ -38,6 +38,7 @@ internal abstract class NativeSecretWordCell(
     private val enteredReview: Boolean = false,
     private val restoreCard: Boolean = false,
     private val alignsNumberToWord: Boolean = false,
+    private val setupBackup: Boolean = false,
 ) : View(context) {
     private val usesFoundationType = readOnlyPhrase
     private val wordPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -104,6 +105,7 @@ internal abstract class NativeSecretWordCell(
     }
     private val sideInset: Int get() = if (restoreCard) dp(20) else if (inPhraseCard || enteredReview) 0 else dp(8)
     private val wordX: Float get() {
+        if (setupBackup) return sideInset.toFloat()
         if (enteredReview) return sideInset + maxOf(dp(30).toFloat(), ceil(numberPaint.measureText("24"))) + dp(if (restoreCard) 8 else 6)
         val gap = if (inPhraseCard) dp(10).toFloat() else dp(6).toFloat()
         return sideInset + maxOf(if (inPhraseCard) dp(22).toFloat() else 0f, ceil(numberPaint.measureText("24"))) + gap
@@ -119,23 +121,26 @@ internal abstract class NativeSecretWordCell(
             inPhraseCard -> ceil(46.75f * resources.displayMetrics.density).toInt()
             else -> dp(if (isClickable) 48 else 40)
         }
-        val desired = maxOf(minimum, ceil(wordPaint.fontSpacing * lines + dp(16)).toInt())
+        val desired = if (setupBackup) maxOf(dp(44), ceil(numberPaint.fontSpacing + wordPaint.fontSpacing + dp(6)).toInt())
+            else maxOf(minimum, ceil(wordPaint.fontSpacing * lines + dp(16)).toInt())
         setMeasuredDimension(width, if (restoreCard) resolveSize(desired, heightMeasureSpec) else desired)
     }
     override fun onDraw(canvas: Canvas) {
         val word = if (revealFraction < 0.5f) "******" else word().orEmpty()
         val available = maxOf(1f, width - wordX - rightInset)
         val lines = if (readOnlyPhrase || enteredReview) 1 else NativeRecoveryWordLayout.lineCount(wordPaint, word, available)
-        val top = maxOf(dp(8).toFloat(), (height - wordPaint.fontSpacing * lines) / 2)
+        val top = if (setupBackup) dp(2) + numberPaint.fontSpacing
+            else maxOf(dp(8).toFloat(), (height - wordPaint.fontSpacing * lines) / 2)
         val baseline = top - wordPaint.fontMetrics.ascent
         val wordInk = if (readOnlyPhrase) {
             if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.onDarkCard else VaultFoundationTokens.Light.onDarkCard
         } else heading
         val numberInk = if (readOnlyPhrase) (wordInk and 0x00ffffff) or (153 shl 24) else if (enteredReview) { if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.inkTertiary else VaultFoundationTokens.Light.inkTertiary } else secondary
         numberPaint.color = if (enteredReview && isActivated) { if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.accentInk else VaultFoundationTokens.Light.accent } else numberInk
-        numberPaint.textAlign = if (inPhraseCard) Paint.Align.RIGHT else Paint.Align.LEFT
-        val numberX = if (inPhraseCard) wordX - dp(10) else sideInset.toFloat()
-        val numberBaseline = if (alignsNumberToWord) baseline else
+        numberPaint.textAlign = if (inPhraseCard && !setupBackup) Paint.Align.RIGHT else Paint.Align.LEFT
+        val numberX = if (inPhraseCard && !setupBackup) wordX - dp(10) else sideInset.toFloat()
+        val numberBaseline = if (setupBackup) dp(2) - numberPaint.fontMetrics.ascent
+            else if (alignsNumberToWord) baseline else
             maxOf(dp(8).toFloat(), (height - numberPaint.fontSpacing) / 2) - numberPaint.fontMetrics.ascent
         val ordinal = (position + 1).toString().let { if (alignsNumberToWord) it.padStart(2, '0') else it }
         canvas.drawText(ordinal, numberX, numberBaseline, numberPaint)
@@ -192,6 +197,7 @@ internal class NativeSecretWordGrid(
     private val cells: List<View>,
     private val inPhraseCard: Boolean = false,
     private val readOnlyPhrase: Boolean = false,
+    private val setupBackup: Boolean = false,
 ) : LinearLayout(context) {
     private var columns = 0
     init {
@@ -215,7 +221,7 @@ internal class NativeSecretWordGrid(
                 val row = LinearLayout(context).apply { orientation = HORIZONTAL; isSaveEnabled = false }
                 repeat(columns) { index ->
                     row.addView(group.getOrNull(index) ?: View(context), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (index > 0) marginStart = dp(if (inPhraseCard) 16 else 4)
+                        if (index > 0) marginStart = dp(if (setupBackup) 8 else if (inPhraseCard) 16 else 4)
                     })
                 }
                 addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -237,6 +243,7 @@ internal class NativeSeedPhraseCard(
     title: String?,
     cells: List<View>,
     readOnlyPhrase: Boolean = false,
+    setupBackup: Boolean = false,
 ) : LinearLayout(context) {
     init {
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -247,9 +254,10 @@ internal class NativeSeedPhraseCard(
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         val usesFoundation = readOnlyPhrase
-        val horizontal = dp(24)
-        val vertical = dp(if (usesFoundation) 24 else 32)
-        setPadding(if (usesFoundation) dp(18) else horizontal, vertical, horizontal, vertical)
+        val horizontal = dp(if (setupBackup) 12 else 24)
+        val vertical = dp(if (setupBackup) 12 else if (usesFoundation) 24 else 32)
+        setPadding(if (usesFoundation && !setupBackup) dp(18) else horizontal, vertical, horizontal,
+            if (setupBackup) dp(8) else vertical)
         background = GradientDrawable().apply {
             val plate = if (!usesFoundation) style.phraseCard else if (AppAppearance.isDark(context))
                 VaultFoundationTokens.Dark.darkCard else VaultFoundationTokens.Light.darkCard
@@ -283,7 +291,7 @@ internal class NativeSeedPhraseCard(
             }.apply {
                 orientation = HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                if (usesFoundation) setPadding(dp(5), 0, 0, 0)
+                if (usesFoundation && !setupBackup) setPadding(dp(5), 0, 0, 0)
             }
             val heading = if (usesFoundation) NativeVizorText(context, 16f, 21f).apply {
                 typeface = VaultFoundationTokens.headline.typeface()
@@ -302,8 +310,8 @@ internal class NativeSeedPhraseCard(
                 setTextColor(if (usesFoundation) (onCard and 0x00ffffff) or (153 shl 24) else style.phraseWord)
                 isAccessibilityHeading = true
                 isSaveEnabled = false
-            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { if (readOnlyPhrase) marginEnd = dp(12) })
-            if (readOnlyPhrase) titleRow.addView(NativeVizorText(context, 16f, 21f).apply {
+            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { if (readOnlyPhrase && !setupBackup) marginEnd = dp(12) })
+            if (readOnlyPhrase && !setupBackup) titleRow.addView(NativeVizorText(context, 16f, 21f).apply {
                 typeface = VaultFoundationTokens.headline.typeface(); fontFeatureSettings = "tnum"; setLogicalTracking(-0.31f)
                 setText(R.string.native_recovery_card_total)
                 maxLines = Int.MAX_VALUE; ellipsize = null
@@ -315,16 +323,16 @@ internal class NativeSeedPhraseCard(
                 isSaveEnabled = false
             })
             addView(titleRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(if (usesFoundation) 12 else 18)
+                bottomMargin = dp(if (setupBackup) 8 else if (usesFoundation) 12 else 18)
             })
         }
         addView(NativeSecretWordGrid(context, cells, inPhraseCard = true,
-            readOnlyPhrase = readOnlyPhrase))
+            readOnlyPhrase = readOnlyPhrase, setupBackup = setupBackup))
     }
 }
 
 internal class NativeSeedPhraseIntroduction(context: Context, setup: Boolean = false) : LinearLayout(context) {
-    val title = NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = false)
+    val title = NativeVizorText(context, if (setup) VaultFoundationTokens.title2 else VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = false)
 
     init {
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()

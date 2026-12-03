@@ -347,10 +347,11 @@ Match the shared roles, palette, scale and progress. For creation and restore,
 use three segments: **Prepare**, **Lock**, and **Back up**. Inside **Lock**, fill
 25% when choosing a method, 50% when setting a PIN and 75% when confirming it,
 or 60% when setting and confirming a password on the same screen. Fill the
-segment completely at the biometric confirmation screen when the person
-opts in. Show the method cards, an **Extra security** switch, and **Continue**
-on the method screen. Disable the switch with a reason when no eligible
-biometric is enrolled.
+segment completely for the direct OS biometric prompt when the person
+opts in on the method page. Show the method cards, an **Extra security**
+switch, and **Continue** on the method screen. Hide the switch when there is
+no hardware; otherwise disable it with the actual unavailable reason. When Android reports no enrolled strong biometric,
+offer Set up through the OS biometric enrollment settings.
 
 Place a static Vault mark above the PIN prompt. Render the PIN as six dots over
 a round keypad. Show a back arrow on setup screens. The password setup screen
@@ -363,10 +364,12 @@ ask for the selected vault's PIN or password. On removal with a PIN, use
 **Enter this vault’s PIN** as the only heading, with the vault in the detail.
 If biometrics are enabled, use the operating-system prompt after the credential
 succeeds. Use the reported Face ID, Touch ID, or Optic ID name and a neutral
-label for an unknown type. Show the opt-in confirmation as a page with the
-biometric symbol, the active credential in its heading, **Use** and **Not now**
-actions. Put an **Unlock method** row with the selected credential in
-Settings. Its page offers a change of that credential and biometric control.
+label for an unknown type. Ask for optional biometrics once on the method
+page. After the PIN or password is confirmed and checked, proceed directly
+to the OS prompt. On cancellation
+or temporary failure, continue without enrollment and explain that it can be
+enabled later in Settings. Keep storage and cleanup failures blocked. Put
+an **Unlock method** row with the selected credential in Settings. Its page offers a change of that credential and biometric control.
 Keep interactive content centered at a readable width on iPad and scroll it
 when the keyboard or a narrow window reduces space.
 Show Delete when there is a digit to remove, keep all six dots while a
@@ -376,7 +379,7 @@ for an incorrect credential or a timed wait. Show the remaining delay.
 Waits start after the sixth incorrect attempt with tiers of 1, 5, 15 and
 60 minutes.
 
-Show **Your Secret Passphrase** with the words covered until **Show words**.
+Show **Your secret passphrase** with the words covered until **Show words**.
 Show all 24 numbered words in one scrolling grid, in row order. In Settings,
 place **Your Secret Passphrase** in the navigation bar using headline 17/22
 semibold, with the selected vault name as a centered 16/21 semibold body eyebrow.
@@ -384,7 +387,9 @@ Show no additional paper instruction. Keep the shield note **Anyone who sees
 these words can take your funds.** Dock **Hide** below the approved all-24 grid;
 hiding immediately conceals words and completes the same native owner cleanup.
 Use 24 pt content/action sides, a 54 pt minimum primary action and bottom padding
-of max(safe-area bottom, 16). Use three columns when they fit and two at larger sizes. Put the shield and dashed
+of max(safe-area bottom, 16). Use three columns when they fit and two at larger sizes. Show the range once
+on the setup backup card; place each backup ordinal above its word with a
+rule below. Settings retains its existing word-card layout. Put the shield and dashed
 protection note below the grid. In the read-only grid, fit each complete word
 horizontally when needed and keep its full line height and the gap after its
 ordinal. Use the same row order when re-showing words from Settings after a
@@ -415,8 +420,9 @@ Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
 cleanup run independently of animation.
 
-Keep the existing presentation for backup-confirmation, invalid-checksum,
-commit and return-to-draft states. Recovery views with design evidence use
+Use a system sans title and indeterminate spinner while committing. Keep the
+existing presentation for backup-confirmation, invalid-checksum and
+return-to-draft states. Recovery views with design evidence use
 fixed logical tracking; native text defaults retain tracking that scales with
 the text, including credential and extra-word views outside this recovery
 composition. Quiz feedback and the entered-word review sheet have their own
