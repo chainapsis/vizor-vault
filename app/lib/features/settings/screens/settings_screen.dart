@@ -33,6 +33,7 @@ import '../../../core/design/haptics.dart';
 import '../../connectivity/widgets/connection_signal_panel.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_toast_notice.dart';
 import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
@@ -391,7 +392,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     unawaited(controller.openPassphraseWallet())
                         : null,
                   ),
-                  if (controller.passphraseMessage case final message?)
+                  if (controller.passphraseMessage case final message?
+                      when !isVaultToastCode(message))
                     _PreferenceNotice(text: AppCopy.message(message)),
                   _Row(
                     icon: VaultIcons.add,
@@ -529,7 +531,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         : null,
                   ),
                   if (controller.oneTimeAddressVerification.message
-                      case final message?)
+                      case final message? when !isVaultToastCode(message.code))
                     _PreferenceNotice(text: controllerMessageText(message)),
                   if (!controller.oneTimeAddressVerification.available &&
                       !controller.oneTimeAddressVerification.busy &&
@@ -1270,7 +1272,8 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                         : null,
                   ),
                 },
-                if (controller.walletSecurityMessage case final message?)
+                if (controller.walletSecurityMessage case final message?
+                    when !isVaultToastCode(message))
                   _PreferenceNotice(text: AppCopy.message(message)),
               ],
             ),

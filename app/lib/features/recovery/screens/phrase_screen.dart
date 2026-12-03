@@ -11,6 +11,7 @@ import '../../../core/design/widgets/task_components.dart';
 import '../../../app/storage/vault_problem_details.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/design/widgets/vault_toast_notice.dart';
 
 class PhraseScreen extends StatelessWidget {
   const PhraseScreen({
@@ -55,7 +56,9 @@ class PhraseScreen extends StatelessWidget {
               controller.storageProblem,
             ),
           ),
-    status: controller.phraseMessage != null
+    status:
+        controller.phraseMessage != null &&
+            !isVaultToastCode(controller.phraseMessage)
         ? Column(
             mainAxisSize: MainAxisSize.min,
             children: [

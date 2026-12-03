@@ -6,6 +6,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+import 'package:vizor_vault/core/copy/app_copy.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -264,6 +268,21 @@ void main() {
         state: VaultState.locked,
         profile: 'android-strongbox',
       );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformCapabilityClient.channel,
+        (call) async {
+          if (call.method == 'recommendedToastTimeout') {
+            return {'version': 1, 'milliseconds': 4000};
+          }
+          throw MissingPluginException();
+        },
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          PlatformCapabilityClient.channel,
+          null,
+        );
+      });
       final retirement = RecordingRetirementService();
       final rig = _app(vault, retirement: retirement);
       addTearDown(() {
@@ -280,9 +299,13 @@ void main() {
 
       final receipt = Completer<RetirementStatus>();
       retirement.onLaunch = (_) => receipt.future;
-      final pending = rig.app.launchRetirement();
+      tester.widget<SlideToApprove>(find.byType(SlideToApprove)).onCompleted();
       await tester.pump(const Duration(milliseconds: 300));
+      expect(retirement.launches, hasLength(1));
+      expect(rig.app.retirementBusy, isTrue);
       expect(find.text('Removing vault…'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.bySemanticsIdentifier(VaultSemanticIds.toast), findsNothing);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -294,21 +317,53 @@ void main() {
       );
 
       receipt.complete(RetirementStatus.cancelled);
-      await pending;
-      await tester.pump(const Duration(milliseconds: 300));
-      final cancelled = find.text('Removal cancelled');
-      await tester.scrollUntilVisible(cancelled, 180);
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Your vault remains on this phone.'), findsOneWidget);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 351));
+      await tester.pump();
+      expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+      expect(rig.app.retirementBusy, isFalse);
+      expect(rig.app.canLaunchRetirement, isTrue);
+      final toast = find.bySemanticsIdentifier(VaultSemanticIds.toast);
+      expect(toast, findsOneWidget);
+      expect(
+        tester.getSemantics(toast).label,
+        AppCopy.message(AppMessage.removalCancelled),
+      );
+      expect(find.text('Removal cancelled'), findsNothing);
+      expect(find.text('Your vault remains on this phone.'), findsNothing);
+      expect(find.text('Remove this vault?'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.text('Slide to remove').hitTestable(), findsOneWidget);
+      expect(
+        vaultControl(VaultSemanticIds.retirementKeep).hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<SlideToApprove>(find.byType(SlideToApprove)).enabled,
+        isTrue,
+      );
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
-        scenario: 'retirement-cancelled-bottom',
+        scenario: 'retirement-cancelled-toast',
         viewport: viewport,
         primaryControls: const ['Slide to remove', 'Keep vault'],
-        evidence: const {'state': 'cancelled', 'scroll': 'notice-visible'},
+        evidence: const {'state': 'cancelled', 'scroll': 'initial-page'},
         devicePixelRatio: 3,
       );
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(toast, findsNothing);
+      await rig.app.refreshInventory();
+      await tester.pumpAndSettle();
+      expect(toast, findsNothing);
+      expect(rig.app.retirementMessage, AppMessage.removalCancelled);
+      await tester.tap(
+        vaultControl(VaultSemanticIds.retirementKeep).hitTestable(),
+      );
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(retirement.launches, hasLength(1));
     });
 
     for (final topic in [

@@ -15,6 +15,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import androidx.core.content.ContextCompat
 import io.flutter.FlutterInjector
 import io.flutter.embedding.android.FlutterActivity
@@ -1709,6 +1710,19 @@ open class MainActivity : FlutterActivity() {
                 val result = securityLogObserver.wrap(call, originalResult)
                 if (securityLogObserver.handle(call, result)) return@setMethodCallHandler
                 if (ConnectionSettings.handle(this, call, result)) return@setMethodCallHandler
+                if (call.method == "recommendedToastTimeout") {
+                    try {
+                        val payload = VaultToastTiming.reply(call.arguments) { duration, flags ->
+                            getSystemService(AccessibilityManager::class.java)
+                                .getRecommendedTimeoutMillis(duration, flags)
+                        }
+                        if (payload == null) result.error("invalid_argument", "Invalid toast timing request.", null)
+                        else result.success(payload)
+                    } catch (_: Exception) {
+                        result.error("toast_timing_unavailable", "Toast timing is unavailable.", null)
+                    }
+                    return@setMethodCallHandler
+                }
                 if (!qrPreferencePolicyReady && call.method in setOf(
                         "startUnifiedScan", "startSigningScan", "startVaultAddressScan", "revealAccount", "revealReceiveAddress")) {
                     result.error("qr_preference_unavailable", "Check the QR setting before trying again.", null)
