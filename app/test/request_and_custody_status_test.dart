@@ -466,16 +466,8 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        find.byType(
-          id == 'recovery-expired' ? VaultStatusPanel : ResultScaffold,
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.text('Details for support'),
-        id == 'recovery-expired' ? findsOneWidget : findsNothing,
-      );
+      expect(find.byType(ResultScaffold), findsOneWidget);
+      expect(find.text('Details for support'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

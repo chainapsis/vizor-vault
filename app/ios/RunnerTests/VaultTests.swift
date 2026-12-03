@@ -7231,6 +7231,8 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
 
     sessions.beforePairingFinish = nil
+    // NativeBridge locks selection separately from coordinator background cleanup.
+    try selectedStore.lockUntilSettled()
     try unlockFixedSelectedWallet(selectedStore)
     onMain { coordinator.didBecomeActive() }
     XCTAssertNotNil(export(coordinator))
@@ -7270,6 +7272,8 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
 
     sessions.beforePairingRender = nil
+    // NativeBridge locks selection separately from coordinator background cleanup.
+    try selectedStore.lockUntilSettled()
     try unlockFixedSelectedWallet(selectedStore)
     onMain { coordinator.didBecomeActive() }
     XCTAssertNotNil(export(coordinator))
