@@ -126,6 +126,66 @@ fn two_matching_slots_are_a_storage_error_not_the_first_wallet() {
 }
 
 #[test]
+fn selected_verification_keeps_all_slot_validation_and_charges_foreign_credentials() {
+    for credential in [pin(), Passcode::from_bytes(b"ExactCase1!").unwrap()] {
+        for variant in 0..4 {
+            let root = RootRecord::generate().unwrap();
+            let mut doc = VaultDocument::empty(&root).unwrap();
+            let keys = doc.keys(&credential).unwrap();
+            let foreign = Passcode::from_digits(b"654321").unwrap();
+            let foreign_keys = doc.keys(&foreign).unwrap();
+            let valid = plain();
+            let mut malformed = plain();
+            malformed.0[178] = 1;
+            doc.slots[0] = doc
+                .encrypt_slot(0, [1; 16], 1, keys[..32].try_into().unwrap(), &plain())
+                .unwrap();
+            if variant > 0 {
+                let second_key = if variant == 3 {
+                    &foreign_keys[32..64]
+                } else {
+                    &keys[32..64]
+                };
+                doc.slots[1] = doc
+                    .encrypt_slot(
+                        1,
+                        [2; 16],
+                        1,
+                        second_key.try_into().unwrap(),
+                        if variant == 2 { &malformed } else { &valid },
+                    )
+                    .unwrap();
+            }
+            doc.generation = 1;
+            let selected = doc.selection(0);
+            let mut budget = AttemptBudget::fresh(root.store_id(), now(0));
+            let reservation = budget
+                .begin(AttemptKind::Reauthorize, now(0), &root)
+                .unwrap();
+            let checkpoint = reservation.checkpoint().to_vec();
+            let mut attempt = budget
+                .acknowledge_reserved(reservation, &checkpoint)
+                .unwrap();
+            let result = doc.verify_selected_passcode(
+                selected,
+                if variant == 3 { &foreign } else { &credential },
+                &mut attempt,
+            );
+            match variant {
+                0 => assert_eq!(result, Ok(())),
+                1 => assert_eq!(result, Err(MultiWalletError::Ambiguous)),
+                2 => assert_eq!(result, Err(MultiWalletError::InvalidDocument)),
+                3 => assert_eq!(result, Err(MultiWalletError::PasscodeMismatch)),
+                _ => unreachable!(),
+            }
+            budget.complete(attempt, now(0)).unwrap();
+            assert_eq!(budget.failures(), if variant == 0 { 0 } else { 1 });
+            assert!(doc.selection(0) == selected);
+        }
+    }
+}
+
+#[test]
 fn owned_secret_types_erase_in_place_and_moves_preserve_the_allocation() {
     fn erases_on_drop<T: Zeroize + ZeroizeOnDrop>() {}
     erases_on_drop::<Passcode>();
