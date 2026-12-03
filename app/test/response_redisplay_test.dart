@@ -592,7 +592,7 @@ void main() {
     ),
     (
       code: 'network_mismatch',
-      action: ScreenCopy.closeRequest,
+      action: ScreenCopy.close,
       opensVaultSettings: false,
       opensApplicationSettings: false,
     ),

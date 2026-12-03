@@ -732,10 +732,9 @@ void main() {
       await tester.pump();
       expect(find.text('Request closed'), findsOneWidget);
       expect(find.text('Try again'), findsOneWidget);
-      expect(find.text('Details for support'), findsOneWidget);
-      await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
-      await tester.pump();
-      expect(find.text('Code: inactive'), findsOneWidget);
+      expect(find.text('Details for support'), findsNothing);
+      expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
+      expect(find.text('Code: inactive'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
