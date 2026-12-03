@@ -2,7 +2,7 @@ import CoreText
 import UIKit
 
 enum IOSVaultIcon: String, CaseIterable {
-  case back, check, close, eye, info, lock, shield, warning
+  case back, check, close, eye, lock, shield, warning
   case priorityHigh = "priority_high"
   case chevronRight = "chevron_right"
 
