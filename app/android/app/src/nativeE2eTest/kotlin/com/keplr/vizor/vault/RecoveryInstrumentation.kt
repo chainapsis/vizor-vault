@@ -8055,8 +8055,14 @@ class RecoveryInstrumentation : Instrumentation() {
         polishAppearance?.let { AppAppearance.write(targetContext, it) }
         val fileProfile = polishAppearance?.let { "${it.wire}-$profile" } ?: profile
         val publicPhraseReshow = polishCaptureIds == setOf("recovery-words", "recovery-words-bottom")
+        val publicBackupCapture = polishCaptureIds?.any {
+            it in setOf("create-introduction", "create-confirm-exhausted", "create-save", "create-protecting")
+        } == true
         val intent = fixtureIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (publicPhraseReshow) intent.putExtra("vaultMultiWalletStoreMode", true)
+        if (publicPhraseReshow || publicBackupCapture) intent.putExtra("vaultMultiWalletStoreMode", true)
+        // Existing isolated public-restored fixture for visual CREATE coverage;
+        // this does not establish generated-backup or hardware custody correctness.
+        if (publicBackupCapture) intent.putExtra("vaultPublicRecoveryFixture", true)
         val activity = startActivitySync(intent) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
@@ -8196,7 +8202,7 @@ class RecoveryInstrumentation : Instrumentation() {
         fun recordPublicBackup(id: String) {
             val backup = SetupBackupUi(this)
             await { when (id) {
-                "create-introduction" -> backup.introductionVisible()
+                "create-introduction" -> backup.introductionVisible() && backup.revealEnabled()
                 "create-confirm-exhausted" -> backup.exhaustedVisible()
                 "create-save", "create-confirm-done" -> backup.confirmedVisible() && backup.saveEnabled()
                 "create-protecting" -> backup.confirmedVisible() && backup.savingVisible() && !backup.saveEnabled()
@@ -8214,7 +8220,9 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             try {
                 waitForIdleSync()
-                Thread.sleep(100)
+                // Settle the public entrance fade for a static After; this
+                // neither acknowledges its frame nor drives native work.
+                Thread.sleep(350)
                 val bitmap = checkNotNull(uiAutomation.takeScreenshot())
                 try {
                     java.io.File(directory, "polish-android-$id-$fileProfile-s1.png")
