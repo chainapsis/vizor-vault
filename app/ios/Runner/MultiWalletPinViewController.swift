@@ -2051,6 +2051,9 @@ final class IOSWalletPINAttemptFlow {
     let result: Result<IOSWalletAttemptResult, IOSVaultFailure>
     if cleanupFailed { result = .failure(.storage) }
     else if case .failure(.storage) = outcome { result = .failure(.storage) }
+    else if case .failure(let failure) = outcome, failure.isBiometricPolicyChange {
+      result = .failure(failure)
+    }
     else if case .success(let value) = outcome,
             value.outcome == .ok, revokedSuccessCleanup == nil { result = .success(value) }
     else { result = .failure(.cancelled) }
