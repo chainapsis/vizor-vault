@@ -102,6 +102,6 @@
     <string name="native_biometric_not_enrolled">Set up a strong fingerprint or face on this phone first.</string>
     <string name="native_biometric_locked_out_setup_later">Biometrics are locked. Turn them on later in Settings › Unlock method.</string>
     <string name="native_biometric_unavailable">Biometrics aren\'t available right now. Continue with your PIN or password.</string>
-    <string name="native_biometric_set_up">Set up</string>
+    <string name="native_biometric_setup_settings_later">You can turn this on later in Settings &gt; Unlock method.</string>
     <string name="native_biometric_setup_later">Biometrics are off. You can turn them on later in Settings › Unlock method.</string>
 </resources>

@@ -1312,6 +1312,43 @@ class RecoveryInputPresentationTest {
         }
     }
 
+    @Config(sdk = [35])
+    @Test fun unavailableSetupOffersCredentialContinuationWithoutExternalEnrollment() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val manager = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(
+            activity.getSystemService(android.hardware.biometrics.BiometricManager::class.java))
+        try {
+            for (status in listOf(android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED,
+                    android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE)) {
+                manager.setCanAuthenticate(false)
+                manager.setAuthenticatorType(status)
+                var selected: Pair<WalletCredentialMethod, Boolean>? = null
+                val overlay = WalletCredentialChoiceOverlay(activity, true,
+                    { method, biometric -> selected = method to biometric }, {})
+                overlay.present(root)
+                settle(root, 375, 812)
+                val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
+                assertTrue(labels.contains(activity.getString(R.string.native_biometric_setup_settings_later)))
+                assertTrue(labels.contains(activity.getString(if (status ==
+                    android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED)
+                    R.string.native_biometric_not_enrolled else R.string.native_biometric_unavailable)))
+                assertFalse(descendants(overlay).filterIsInstance<android.widget.Switch>().single().isEnabled)
+                val buttons = descendants(overlay).filterIsInstance<Button>().filter { it !is android.widget.Switch }
+                assertEquals(listOf("Continue"), buttons.map { it.text.toString() })
+                assertTrue(buttons.single().performClick())
+                assertEquals(WalletCredentialMethod.PIN to false, selected)
+                assertNull(shadowOf(activity).nextStartedActivity)
+                overlay.close()
+            }
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
     @Test fun unavailableOptionalSetupEnrollmentContinuesOnceWithoutAnotherOptIn() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()

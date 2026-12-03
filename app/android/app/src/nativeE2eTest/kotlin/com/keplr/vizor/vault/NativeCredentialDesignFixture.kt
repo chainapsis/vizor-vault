@@ -34,6 +34,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             AppAppearance.write(actor.targetContext, AppAppearance.Theme.LIGHT)
             compactOnly = arguments.getString("states") == "compact-credentials"
             backupOnly = arguments.getString("states") == "backup-large"
+            val availabilityOnly = arguments.getString("states") == "biometric-availability"
             focusPurpose = arguments.getString("purpose")?.also { value ->
                 check(compactOnly && WalletPasscodePurpose.entries.any { it.name == value })
             }
@@ -45,7 +46,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 .putExtra("vaultE2ERootNamespace", "credential-design-${java.util.UUID.randomUUID()}")) as E2EMainActivity
             actor.waitForIdleSync()
             if (!compactOnly && !backupOnly) {
-            for (setup in listOf(true, false)) {
+            for (setup in if (availabilityOnly) listOf(false) else listOf(true, false)) {
                 main {
                     activity.intent.putExtra("vaultBiometricVisualAvailable", true)
                     val view = WalletCredentialChoiceOverlay(activity, setup, { _, _ -> }, {})
@@ -60,6 +61,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             }
             capture("01u-biometric-capability"); close()
             }
+            if (!availabilityOnly) {
             for (purpose in WalletPasscodePurpose.entries.filter {
                 (!compactOnly || it in setOf(WalletPasscodePurpose.UNLOCK, WalletPasscodePurpose.OLD_PASSCODE)) && focusPurpose == null && !backupOnly
             }) {
@@ -151,6 +153,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                         NativeVizorGlyph.LOCK, NativeVizorStyle(activity).heading, false, null, true)
             }
             capture("committing"); close()
+            }
             }
             File(directory, "receipt.json").writeText(JSONObject()
                 .put("publicFixtureOnly", true).put("protectedReadOrCommitInvoked", false)

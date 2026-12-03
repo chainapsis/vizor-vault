@@ -350,8 +350,11 @@ or 60% when setting and confirming a password on the same screen. Fill the
 segment completely for the direct OS biometric prompt when the person
 opts in on the method page. Show the method cards, an **Extra security**
 switch, and **Continue** on the method screen. Hide the switch when there is
-no hardware; otherwise disable it with the actual unavailable reason. When Android reports no enrolled strong biometric,
-offer Set up through the OS biometric enrollment settings.
+no hardware; otherwise disable it with the actual unavailable reason and explain
+that it can be turned on later in Settings > Unlock method. Do not launch
+external enrollment or settings from setup: leaving the app cancels setup.
+Outside setup, an external settings action is allowed only when returning loses
+nothing beyond needing to unlock again; otherwise keep the same text-only treatment.
 
 Place a static Vault mark above the PIN prompt. Render the PIN as six dots over
 a round keypad. Show a back arrow on setup screens. The password setup screen

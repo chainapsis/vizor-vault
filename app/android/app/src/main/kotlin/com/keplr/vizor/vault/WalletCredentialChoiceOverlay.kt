@@ -125,20 +125,11 @@ internal class WalletCredentialChoiceOverlay(
             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
             biometricRow.elevation = if (dark) 0f else dp(2).toFloat()
             body.addView(biometricRow, LinearLayout.LayoutParams(contentWidth, -2))
-            if (biometricAvailability == AndroidVaultBiometrics.Availability.NOT_ENROLLED) {
-                body.addView(Button(context).apply {
-                    text = resources.getString(R.string.native_biometric_set_up)
-                    isAllCaps = false
-                    setTextColor(style.heading)
-                    background = nativeRecoveryControl(sunken, style.heading, dp(22).toFloat(), dp(2))
-                    setOnClickListener {
-                        val intent = android.content.Intent(android.provider.Settings.ACTION_BIOMETRIC_ENROLL)
-                            .putExtra(android.provider.Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,
-                                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
-                        try { activity.startActivity(intent) }
-                        catch (_: android.content.ActivityNotFoundException) { isEnabled = false }
-                    }
-                }, LinearLayout.LayoutParams(contentWidth, dp(48)).apply { topMargin = dp(8) })
+            if (!biometricAvailable) {
+                body.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
+                    text = resources.getString(R.string.native_biometric_setup_settings_later)
+                    setTextColor(style.secondary)
+                }, LinearLayout.LayoutParams(contentWidth, -2).apply { topMargin = dp(8) })
             }
         }
 
