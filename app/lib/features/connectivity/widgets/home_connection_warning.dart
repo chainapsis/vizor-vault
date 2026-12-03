@@ -157,6 +157,10 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
   bool _checking = false;
   int _misses = 0;
 
+  bool get _hasDetectedNetwork =>
+      widget.connections.observation.networkStatus ==
+      NetworkConnectionStatus.detected;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.connections,
@@ -219,7 +223,10 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
             children: [
               if (online && widget.connections.settingsFailure == null)
                 ConnectionSignalPanel(
-                  signal: ConnectionSignal.active,
+                  signal: _hasDetectedNetwork
+                      ? ConnectionSignal.active
+                      : ConnectionSignal.manual,
+                  currentUi: !_hasDetectedNetwork,
                   height: 144,
                   surface: context.colors.canvas,
                 )
@@ -410,7 +417,9 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           Column(
             children: [
               BalancedText(
-                'This phone is connected to a network',
+                _hasDetectedNetwork
+                    ? 'This phone is connected to a network'
+                    : ScreenCopy.setPhoneOffline,
                 textAlign: TextAlign.center,
                 style: context.type.title2.copyWith(color: context.colors.ink),
               ),

@@ -10,6 +10,7 @@ import 'package:vizor_vault/core/design/theme/tokens.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
     as foundation;
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
@@ -44,6 +45,145 @@ void main() {
     ConnectionSignalPanel.debugDisableMotion = true;
     addTearDown(() => ConnectionSignalPanel.debugDisableMotion = false);
   });
+
+  for (final sample in [
+    (
+      name: 'Android Bluetooth only',
+      observation: const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.on,
+        wifi: ConnectionSetting.off,
+        bluetooth: ConnectionSetting.on,
+        locationServices: ConnectionSetting.off,
+        usbDebugging: UsbDebuggingSetting.unknown,
+      ),
+      detected: false,
+    ),
+    (
+      name: 'Android Location Services only',
+      observation: const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.on,
+        wifi: ConnectionSetting.off,
+        bluetooth: ConnectionSetting.off,
+        locationServices: ConnectionSetting.on,
+        usbDebugging: UsbDebuggingSetting.unknown,
+      ),
+      detected: false,
+    ),
+    (
+      name: 'Android all known settings active',
+      observation: const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.off,
+        wifi: ConnectionSetting.on,
+        bluetooth: ConnectionSetting.on,
+        locationServices: ConnectionSetting.on,
+        usbDebugging: UsbDebuggingSetting.unknown,
+      ),
+      detected: false,
+    ),
+    (
+      name: 'iOS Location Services with no detected path',
+      observation: const ConnectionObservation.networkPath(
+        NetworkConnectionStatus.notDetected,
+        {},
+        ConnectionSetting.on,
+      ),
+      detected: false,
+    ),
+    (
+      name: 'iOS detected path',
+      observation: const ConnectionObservation.networkPath(
+        NetworkConnectionStatus.detected,
+        {ConnectionInterface.wifi},
+        ConnectionSetting.off,
+      ),
+      detected: true,
+    ),
+    (
+      name: 'iOS detected path and Location Services',
+      observation: const ConnectionObservation.networkPath(
+        NetworkConnectionStatus.detected,
+        {ConnectionInterface.cellular},
+        ConnectionSetting.on,
+      ),
+      detected: true,
+    ),
+  ]) {
+    testWidgets('network claim follows observed path: ${sample.name}', (
+      tester,
+    ) async {
+      configureCaptureViewport(
+        tester,
+        remainingScreenViewports.first,
+        safeArea: true,
+      );
+      final service = ConnectionFake()
+        ..support = sample.observation.support
+        ..result = sample.observation;
+      final connections = ConnectionStateController(service)
+        ..onLifecycle(AppLifecycleState.resumed);
+      final native = CustodyObservationNative();
+      final rig = RetirementRig(native: native, connections: connections);
+      addTearDown(() async {
+        await rig.dispose();
+        connections.dispose();
+      });
+      await rig.app.refreshInventory();
+      await connections.refresh();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: rig.app, connectionState: connections),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (find.byType(BottomSheet).evaluate().isEmpty) {
+        await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
+        await tester.pumpAndSettle();
+      }
+      final probes = native.probeCalls;
+      expect(
+        find.text('This phone is connected to a network'),
+        sample.detected ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text(ScreenCopy.setPhoneOffline),
+        sample.detected ? findsNothing : findsOneWidget,
+      );
+      final signal = tester.widget<ConnectionSignalPanel>(
+        find.byType(ConnectionSignalPanel),
+      );
+      expect(
+        signal.signal,
+        sample.detected ? ConnectionSignal.active : ConnectionSignal.manual,
+      );
+      expect(signal.currentUi, !sample.detected);
+      expect(rig.app.homeConnectionBlocked, isTrue);
+      expect(rig.app.ignoredOfflineRisk, isFalse);
+      expect(
+        find.text(ScreenCopy.ignoreAndProceed).hitTestable(),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(ScreenCopy.checkAgain));
+      await tester.pumpAndSettle();
+      expect(rig.app.homeConnectionBlocked, isTrue);
+      expect(rig.app.ignoredOfflineRisk, isFalse);
+      expect(
+        find.text('This phone is connected to a network'),
+        sample.detected ? findsOneWidget : findsNothing,
+      );
+      expect(native.probeCalls, probes);
+      await tester.tap(
+        vaultControl(VaultSemanticIds.homeIgnoreConnectionWarning),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(rig.app.ignoredOfflineRisk, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final viewport in remainingScreenViewports.where(
     (viewport) => viewport.size.width != 375,
@@ -94,11 +234,8 @@ void main() {
         }
         final sheet = find.byType(VaultSheetContents);
         expect(tester.widget<VaultSheetContents>(sheet).showTitle, isFalse);
-        expect(find.text('Set this phone offline'), findsNothing);
-        expect(
-          find.text('This phone is connected to a network'),
-          findsOneWidget,
-        );
+        expect(find.text('Set this phone offline'), findsOneWidget);
+        expect(find.text('This phone is connected to a network'), findsNothing);
         final orb = find.byType(ConnectionSignalPanel);
         expect(tester.getSize(orb).height, 144);
         final orbBounds = tester.getRect(orb);

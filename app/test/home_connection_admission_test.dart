@@ -121,11 +121,14 @@ void main() {
           await tester.ensureVisible(action);
           await tester.tap(action);
           await tester.pumpAndSettle();
-          expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
+          expect(
+            find.text(ScreenCopy.setPhoneOffline),
+            ios ? findsNothing : findsOneWidget,
+          );
           expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
           expect(
             find.text('This phone is connected to a network'),
-            findsOneWidget,
+            ios ? findsOneWidget : findsNothing,
           );
           expect(find.byType(VaultFloatingSheet), findsOneWidget);
           expect(find.byType(ConnectionSignalPanel), findsOneWidget);
@@ -263,7 +266,7 @@ void main() {
     await tester.ensureVisible(find.text(ScreenCopy.checkAgain));
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
-    expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
+    expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
     expect(rig.app.homeConnectionBlocked, isTrue);
     service.result = const ConnectionObservation(
       support: ConnectionSupport.observed,

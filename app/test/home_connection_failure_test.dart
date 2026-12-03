@@ -60,8 +60,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
-      expect(find.text(ScreenCopy.setPhoneOffline), findsNothing);
-      expect(find.text('This phone is connected to a network'), findsOneWidget);
+      expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
+      expect(find.text('This phone is connected to a network'), findsNothing);
       expect(find.text(ScreenCopy.openLocationSettings), findsNothing);
       expect(find.text(ScreenCopy.homeLocationSettingsAdvice), findsNothing);
       final semantics = tester.ensureSemantics();
