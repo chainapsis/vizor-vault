@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../scanning/native/camera_permission_client.dart';
 import '../../../core/native/custody_fault.dart';
+import '../../../core/native/biometric_policy_change.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_outcome.dart';
 import '../../../core/native/native_support_diagnostic.dart';
@@ -24,6 +25,7 @@ Duration Function() _sharedRequestClock() {
 }
 
 const _responseFailureCodes = {
+  ...biometricPolicyChangeCodes,
   'unified_scan_unavailable',
   'invalid_selected_scan_state',
   'invalid_selected_scan_consume',
@@ -369,6 +371,8 @@ final class SharedRequestController extends ChangeNotifier {
       : unconfirmedResponseMessage;
   CustodyFault? get custodyFault => _custodyFault;
   NativeSupportDiagnostic? get supportDiagnostic => _supportDiagnostic;
+  int _biometricPolicyChangeSerial = 0;
+  int get biometricPolicyChangeSerial => _biometricPolicyChangeSerial;
   ResponseFailureBoundary? get responseFailureBoundary =>
       _responseFailureBoundary;
   String? get responseFailureCode => _responseFailureCode;
@@ -384,6 +388,7 @@ final class SharedRequestController extends ChangeNotifier {
       }.contains(phase);
   bool get canStart =>
       !_disposed &&
+      !isBiometricPolicyChangeControllerMessage(message) &&
       _active &&
       !_cleanupFault &&
       _custodyFault == null &&
@@ -1820,6 +1825,15 @@ final class SharedRequestController extends ChangeNotifier {
 
   void _recordFailure(Object failure) {
     if (failure is NativeFailure) {
+      if (BiometricPolicyChange.fromCode(failure.code) != null) {
+        if (BiometricPolicyChange.fromCode(_responseFailureCode ?? '') ==
+            null) {
+          ++_biometricPolicyChangeSerial;
+        }
+        _responseFailureCode = failure.code;
+        _supportDiagnostic = null;
+        return;
+      }
       _supportDiagnostic ??= failure.diagnostic;
       _responseFailureCode ??= _boundedResponseFailureCode(failure.code);
     }
@@ -1854,6 +1868,11 @@ final class SharedRequestController extends ChangeNotifier {
         current.cleanupGeneration != _generation) {
       return;
     }
+    if (current.revokedWhileSigning &&
+        failure is NativeFailure &&
+        BiometricPolicyChange.fromCode(failure.code) != null) {
+      _recordFailure(failure);
+    }
     _custodyFault ??= current.terminalFault;
     if (failure is NativeFailure &&
         failure is! CustodyFault &&
@@ -1877,6 +1896,11 @@ final class SharedRequestController extends ChangeNotifier {
     Object failure, {
     bool signing = false,
   }) => switch (failure) {
+    NativeFailure(:final code)
+        when BiometricPolicyChange.fromCode(code) != null =>
+      ControllerMessage.biometricPolicyChanged(
+        BiometricPolicyChange.fromCode(code)!,
+      ),
     NativeFailure(code: 'expired') => expiredMessage,
     NativeFailure(code: 'denied') =>
       signing

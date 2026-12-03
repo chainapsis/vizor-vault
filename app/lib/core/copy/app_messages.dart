@@ -1,3 +1,5 @@
+import '../native/biometric_policy_change.dart';
+
 /// Presentation codes only; no authentication, custody or route authority.
 enum AppMessage {
   appearanceLoadFailed,
@@ -42,6 +44,11 @@ enum AppMessage {
   accountQrPresentationFailed,
   accountRevealStorage,
   accountRevealActive,
+  biometricPolicyChangedFaceId,
+  biometricPolicyChangedTouchId,
+  biometricPolicyChangedOpticId,
+  biometricPolicyChangedFingerprint,
+  biometricPolicyChangedBiometrics,
   removalCancelled,
   removalUnconfirmed,
   removalCleanupUncertain,
@@ -52,3 +59,22 @@ enum AppMessage {
   remainingRequestsCancelled,
   addressCleanup,
 }
+
+AppMessage biometricPolicyChangeAppMessage(BiometricPolicyChange change) =>
+    switch (change) {
+      BiometricPolicyChange.faceId => AppMessage.biometricPolicyChangedFaceId,
+      BiometricPolicyChange.touchId => AppMessage.biometricPolicyChangedTouchId,
+      BiometricPolicyChange.opticId => AppMessage.biometricPolicyChangedOpticId,
+      BiometricPolicyChange.fingerprint =>
+        AppMessage.biometricPolicyChangedFingerprint,
+      BiometricPolicyChange.biometrics =>
+        AppMessage.biometricPolicyChangedBiometrics,
+    };
+
+bool isBiometricPolicyChangeAppMessage(AppMessage? message) => const {
+  AppMessage.biometricPolicyChangedFaceId,
+  AppMessage.biometricPolicyChangedTouchId,
+  AppMessage.biometricPolicyChangedOpticId,
+  AppMessage.biometricPolicyChangedFingerprint,
+  AppMessage.biometricPolicyChangedBiometrics,
+}.contains(message);
