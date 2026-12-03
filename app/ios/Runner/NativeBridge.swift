@@ -2455,6 +2455,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           let failure = IOSMultiWalletStore.failure(for: attempt.outcome)
           result(Self.flutterError(code: failure.channelCode,
             message: "The selected wallet was not removed."))
+        case .failure(.cancelled):
+          result(["version": 1, "id": id, "status": "cancelled"])
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode,
             message: "The selected wallet was not removed."))

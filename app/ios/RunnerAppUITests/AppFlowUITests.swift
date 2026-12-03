@@ -4570,6 +4570,11 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "native.wallet.unlock.switch_method").exists)
     recordDesignScreen("vault-password-delete", fullDisplay: true)
     tap(identifier: "native.wallet.pin.back")
+    wait(identifier: "vault.retirement.keep")
+    XCTAssertFalse(element("Check vault removal").exists)
+    XCTAssertFalse(element(identifier: "vault.retirement.recheck").exists)
+    recordDesignScreen("vault-password-removal-cancelled")
+    tap(identifier: "vault.retirement.keep")
     wait(identifier: "vault.screen.settings")
   }
 
