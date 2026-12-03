@@ -320,7 +320,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           signal?.bluetooth == ConnectionSetting.off &&
           signal?.locationServices == ConnectionSetting.off;
       final currentLayout =
-          (!activeConnections && !offlineChecked) ||
           controller.qrAutoClose.busy ||
           !controller.qrAutoClose.available ||
           controller.qrAutoClose.message != null ||
@@ -1207,7 +1206,6 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       final active = settings != null && controller.canManageWalletSecurity;
       return _SettingsLayout(
         current:
-            readState != _UnlockSettingsReadState.available ||
             controller.walletSecurityMessage != null ||
             settings?.biometricAvailable == false,
         child: StepScaffold(
@@ -1217,9 +1215,18 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
             _Section(
               children: [
                 _Row(
-                  icon: settings?.usesPassword == true
+                  icon: settings == null
+                      ? VaultIcons.lock
+                      : settings.usesPassword
                       ? VaultIcons.password
                       : VaultIcons.pin,
+                  iconColor: settings == null
+                      ? context.colors.inkSecondary
+                      : null,
+                  titleColor: settings == null
+                      ? context.colors.inkSecondary
+                      : null,
+                  chevron: settings != null,
                   title: switch (settings?.usesPassword) {
                     true => 'Change password',
                     false => 'Change PIN',
@@ -1244,6 +1251,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                     title: 'Biometrics',
                     value: ShellCopy.loading,
                     identifier: VaultSemanticIds.settingsBiometrics,
+                    chevron: false,
                   ),
                   _UnlockSettingsReadState.failed => _Row(
                     icon: VaultIcons.shield,
@@ -1346,47 +1354,43 @@ class _OfflineCheckState extends State<_OfflineCheck> {
         : complete
         ? 'Connection settings checked'
         : 'Check this phone';
-    final ios = Theme.of(context).platform == TargetPlatform.iOS;
-    final currentLayout =
-        data == null ||
-        (ios
-            ? data.networkStatus == NetworkConnectionStatus.unknown ||
-                  data.locationServices == ConnectionSetting.unknown
-            : [
-                data.airplaneMode,
-                data.wifi,
-                data.bluetooth,
-                data.locationServices,
-              ].contains(ConnectionSetting.unknown));
     final sections = DeviceCheckGroups(
       checks: checks,
       groupGap: 16,
-      currentUi: currentLayout,
       confirmed: _confirmed.contains,
       onToggle: (id) => setState(() {
         if (!_confirmed.add(id)) _confirmed.remove(id);
       }),
     ).sections;
-    if (currentLayout) {
-      return _CurrentOfflineCheck(
-        heading: heading,
-        signal: blocking ? ConnectionSignal.active : ConnectionSignal.manual,
-        sections: sections,
-      );
-    }
     void done() => Navigator.of(context).pop();
     return StepScaffold(
       centered: true,
       onBack: done,
       hero: Column(
         children: [
-          ConnectionSignalPanel(
-            signal: blocking
-                ? ConnectionSignal.active
-                : complete
-                ? ConnectionSignal.observedOff
-                : ConnectionSignal.manual,
-          ),
+          if (!blocking && !complete)
+            Container(
+              key: const ValueKey('offline-check-manual-mark'),
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: context.colors.surfaceSunken,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                VaultIcons.airplane,
+                size: 24,
+                color: context.colors.inkSecondary,
+              ),
+            )
+          else
+            ConnectionSignalPanel(
+              signal: blocking
+                  ? ConnectionSignal.active
+                  : complete
+                  ? ConnectionSignal.observedOff
+                  : ConnectionSignal.manual,
+            ),
           const SizedBox(height: 24),
           Swap(
             duration: VaultMotion.base,
@@ -1553,47 +1557,92 @@ class _CurrentSettingsRow extends StatelessWidget {
         color: pressed ? c.surfaceSunken : c.surface,
         constraints: const BoxConstraints(minHeight: 60),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-        child: Row(
-          children: [
-            if (icon case final glyph?) ...[
-              SizedBox(
-                width: 26,
-                child: Icon(glyph, size: 24, color: iconColor ?? c.ink),
-              ),
-              const SizedBox(width: 14),
-            ],
-            Expanded(
-              child: Text(
-                title,
-                style: t.body.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color:
-                      (pressed ? pressedTitleColor : null) ??
-                      titleColor ??
-                      c.ink,
-                ),
-              ),
-            ),
-            if (value case final text?) ...[
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  text,
-                  textAlign: TextAlign.end,
-                  style: t.body.copyWith(
-                    color:
-                        (pressed ? pressedValueColor : null) ??
-                        valueColor ??
-                        c.inkSecondary,
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final titleStyle = t.body.copyWith(
+              fontWeight: FontWeight.w500,
+              color:
+                  (pressed ? pressedTitleColor : null) ?? titleColor ?? c.ink,
+            );
+            final valueStyle = t.body.copyWith(
+              color:
+                  (pressed ? pressedValueColor : null) ??
+                  valueColor ??
+                  c.inkSecondary,
+            );
+            double widthOf(String text, TextStyle style) {
+              final painter = TextPainter(
+                text: TextSpan(text: text, style: style),
+                textScaler: MediaQuery.textScalerOf(context),
+                textDirection: Directionality.of(context),
+              )..layout();
+              final width = painter.width;
+              painter.dispose();
+              return width;
+            }
+
+            final contentWidth =
+                bounds.maxWidth - (icon == null ? 0 : 40) - (chevron ? 30 : 0);
+            final text = value;
+            final naturalValue = text == null ? 0.0 : widthOf(text, valueStyle);
+            final valueWidth = naturalValue.clamp(0.0, 132.0);
+            final largestWord = title
+                .split(RegExp(r'\s+'))
+                .map((word) => widthOf(word, titleStyle))
+                .fold(0.0, (a, b) => a > b ? a : b);
+            final stacked =
+                text != null &&
+                (largestWord > contentWidth - valueWidth - 12 ||
+                    (MediaQuery.textScalerOf(context).scale(16) > 20 &&
+                        widthOf(title, titleStyle) + naturalValue + 12 >
+                            contentWidth));
+            final label = Text(title, style: titleStyle);
+            final fact = text == null
+                ? null
+                : Text(
+                    text,
+                    textAlign: stacked ? TextAlign.start : TextAlign.end,
+                    style: valueStyle,
+                  );
+            final content = fact == null
+                ? label
+                : stacked
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [label, const SizedBox(height: 8), fact],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: label),
+                      const SizedBox(width: 12),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 132),
+                        child: fact,
+                      ),
+                    ],
+                  );
+            return Row(
+              children: [
+                if (icon case final glyph?) ...[
+                  SizedBox(
+                    width: 26,
+                    child: Icon(glyph, size: 24, color: iconColor ?? c.ink),
                   ),
-                ),
-              ),
-            ],
-            if (chevron) ...[
-              const SizedBox(width: 6),
-              Icon(VaultIcons.chevronRight, size: 24, color: c.inkSecondary),
-            ],
-          ],
+                  const SizedBox(width: 14),
+                ],
+                Expanded(child: content),
+                if (chevron) ...[
+                  const SizedBox(width: 6),
+                  Icon(
+                    VaultIcons.chevronRight,
+                    size: 24,
+                    color: c.inkSecondary,
+                  ),
+                ],
+              ],
+            );
+          },
         ),
       ),
     );
@@ -1690,48 +1739,6 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _CurrentOfflineCheck extends StatelessWidget {
-  const _CurrentOfflineCheck({
-    required this.heading,
-    required this.signal,
-    required this.sections,
-  });
-  final String heading;
-  final ConnectionSignal signal;
-  final List<Widget> sections;
-
-  @override
-  Widget build(BuildContext context) {
-    final ios = Theme.of(context).platform == TargetPlatform.iOS;
-    void done() => Navigator.of(context).pop();
-    return StepScaffold(
-      centered: true,
-      onBack: done,
-      hero: Column(
-        children: [
-          ConnectionSignalPanel(currentUi: true, signal: signal),
-          const SizedBox(height: 20),
-          Text(
-            heading,
-            textAlign: TextAlign.center,
-            style: ios ? context.type.title : context.type.title2,
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Check the items below on this phone.',
-            textAlign: TextAlign.center,
-            style: context.type.body.copyWith(
-              color: context.colors.inkSecondary,
-            ),
-          ),
-        ],
-      ),
-      content: sections,
-      actions: [VaultButton(label: 'Done', onPressed: done)],
     );
   }
 }

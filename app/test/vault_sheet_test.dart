@@ -94,6 +94,80 @@ void main() {
     },
   );
 
+  testWidgets(
+    'hero title stays an accessible route name and preserves body state',
+    (t) async {
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      var showTitle = true;
+      late StateSetter update;
+      final semantics = t.ensureSemantics();
+      try {
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: StatefulBuilder(
+                  builder: (context, setState) {
+                    update = setState;
+                    return VaultFloatingSheet(
+                      maxHeight: 720,
+                      child: VaultSheetContents(
+                        title: 'Set this phone offline',
+                        showTitle: showTitle,
+                        constrainBody: true,
+                        onClose: () {},
+                        child: const TextField(),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.enterText(find.byType(TextField), 'Public draft');
+        final original = t.widget<EditableText>(find.byType(EditableText));
+        for (final visible in [false, true, false]) {
+          update(() => showTitle = visible);
+          await t.pumpAndSettle();
+          final current = t.widget<EditableText>(find.byType(EditableText));
+          expect(current.controller, same(original.controller));
+          expect(current.controller.text, 'Public draft');
+          expect(current.focusNode, same(original.focusNode));
+          expect(current.focusNode.hasFocus, isTrue);
+          expect(
+            find.text('Set this phone offline'),
+            visible ? findsOneWidget : findsNothing,
+          );
+          if (!visible) {
+            final route = find.byWidgetPredicate(
+              (widget) =>
+                  widget is Semantics &&
+                  widget.properties.namesRoute == true &&
+                  widget.properties.label == 'Set this phone offline',
+            );
+            expect(route, findsOneWidget);
+            expect(
+              t.getSemantics(route).getSemanticsData().label,
+              'Set this phone offline',
+            );
+          }
+          expect(
+            vaultControl(VaultSemanticIds.actionClose).hitTestable(),
+            findsOneWidget,
+          );
+          expect(t.takeException(), isNull);
+        }
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
   for (final direction in TextDirection.values) {
     testWidgets('sheet title and Close respect $direction', (t) async {
       t.view.physicalSize = const Size(390, 844);

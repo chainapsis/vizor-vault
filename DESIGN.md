@@ -697,7 +697,7 @@ all four edges, the canvas fill and a 36 × 5 grip. The bottom gap is 16 points
 on iOS, including the home-indicator clearance; other hosts add their bottom
 navigation inset. Above the keyboard, the gap is its inset plus 16 points.
 The frame owns this clearance once; content does not add bottom safe padding.
-Every sheet has a semibold title at the start
+Sheets have a semibold title at the start
 and a 32-point circular Close at the directional end, inside a 48-point hit
 target. Headers use 32-point top and 16-point side padding, with 16 points
 between the title and body and 24 points below the body. The title wraps at full
@@ -705,6 +705,9 @@ system text scale and grows the fixed header while reserving space for Close.
 It stays visible while the body scrolls. When a short keyboard viewport cannot
 fit the title and body, they scroll together under the fixed Close. Existing
 keyboard, draft-state and dismiss semantics are retained.
+Hero-led informational sheets can hide the visual title while keeping the
+same accessible route name and Close target. Their hero stays above the
+scrolling facts and the existing actions stay fixed within the shared frame.
 
 ### Product language
 
@@ -734,6 +737,9 @@ ring, raised grid and one pick haptic when selection actually changes. Use Vault
 name as the hint; keep its existing .6 on-dark alpha for readable contrast.
 Existing native-bound editing, saving, replacement and error states remain
 authoritative.
+
+The shared device-check groups label observed facts **Vizor Vault checks**
+and keep personal confirmations separate.
 
 The connection panel uses source 164 pt height, 64 pt symbol, 4800 ms amber ripples
 and green ASCII texture. Manual/unknown is a separate neutral state. Stop its
@@ -789,6 +795,8 @@ Native-only storage, recovery guidance, phrase consent, capacity and confirmed
 removal keep their existing presentation, 16-point page gutter and 68-point
 navigation slots. Capacity keeps its title/body and Done callback without an
 invented result badge. Removal keeps its no-action close/reopen terminal.
+Phrase consent uses full-scaling title2 and the quiet DetailsLink with its
+44-point hit target; preserve the full warning, native-view slider and binding.
 VaultStatusBlock retains its status title, 10-point body gap and 16/24 secondary
 body; VaultStatusPanel limits the status block to 310 points and uses VaultSurface
 for support. Active loading keeps its original delay and owner.

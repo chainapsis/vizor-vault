@@ -6,6 +6,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/features/home/screens/home_content.dart';
+import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter/services.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
@@ -24,6 +26,7 @@ import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/vault_icon_finders.dart';
 
 const _surfaceViewports = <CaptureViewport>[
   (
@@ -112,6 +115,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(vaultControl(VaultSemanticIds.homeWalletName), findsOneWidget);
+      final homeFinder = find.byType(HomeContent, skipOffstage: false);
+      final homeState = tester.state(homeFinder);
+      expect(tester.widget<HomeContent>(homeFinder).scanBusy, isFalse);
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -126,29 +132,33 @@ void main() {
       vault.onInventory = () => pendingInventory.future;
       final refresh = rig.app.refreshInventory();
       await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
       expect(
         find.text(
           'Finish the current action on this phone before scanning or changing settings.',
         ),
         findsNothing,
       );
-      final scan = vaultControl(VaultSemanticIds.actionScanRequest);
       expect(rig.app.inventoryBusy, isTrue);
       expect(rig.app.busy, isTrue);
       expect(rig.app.stage, AppStage.shell);
-      expect(tester.widget<Semantics>(scan).properties.enabled, isFalse);
-      expect(
-        tester
-            .widget<foundation.VaultButton>(
-              vaultControlAncestor<foundation.VaultButton>(
-                VaultSemanticIds.actionScanRequest,
-              ),
-            )
-            .onPressed,
-        isNull,
+      expect(tester.state(homeFinder), same(homeState));
+      final home = tester.widget<HomeContent>(homeFinder);
+      expect(home.scanBusy, isTrue);
+      expect(home.onScan, isNull);
+      expect(home.onSettings, isNull);
+      expect(home.onConnect, isNull);
+      expect(home.onAddress, isNull);
+      expect(vaultControl(VaultSemanticIds.actionScanRequest), findsNothing);
+      final progress = find.descendant(
+        of: find.byKey(const ValueKey('home-scan-busy')),
+        matching: findVaultIcon(VaultGlyph.hourglass),
       );
-      await tester.tap(scan);
-      await tester.pump();
+      // Capture viewports request reduced motion, so the compact slot is static.
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(progress, findsOneWidget);
+      expect(tester.getSize(progress), const Size(16, 16));
+      expect(find.text(ShellCopy.loading), findsOneWidget);
       await rig.app.openUnifiedScan();
       expect(rig.app.stage, AppStage.shell);
       await captureDesignSurface(
@@ -156,7 +166,7 @@ void main() {
         boundaryKey: boundary,
         scenario: 'home-busy',
         viewport: viewport,
-        primaryControls: const ['Scan request'],
+        primaryControls: const [],
         evidence: const {'state': 'inventory-busy'},
         devicePixelRatio: 3,
       );
@@ -165,7 +175,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(rig.app.inventoryBusy, isFalse);
       expect(rig.app.stage, AppStage.shell);
-      expect(tester.widget<Semantics>(scan).properties.enabled, isTrue);
+      expect(tester.state(homeFinder), same(homeState));
+      expect(tester.widget<HomeContent>(homeFinder).scanBusy, isFalse);
+      expect(tester.widget<HomeContent>(homeFinder).onScan, isNotNull);
+      expect(find.text(ShellCopy.loading), findsNothing);
+      expect(vaultControl(VaultSemanticIds.actionScanRequest), findsOneWidget);
     });
 
     for (final (scene, fullLabel, compactLabel, cancelLabel) in const [

@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
@@ -32,6 +35,9 @@ import 'package:vizor_vault/features/connectivity/native/connection_state_client
 import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
+
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 
 class _Names implements AccountDisplayNameClient {
   @override
@@ -140,16 +146,20 @@ Future<GlobalKey> _mount(
   bool hidden = false,
   ConnectionStateController? connections,
   TargetPlatform? platform,
+  MemoryVaultService? vault,
+  TextDirection? direction,
 }) async {
   configureCaptureViewport(tester, viewport, safeArea: true);
   final signer = VaultController(CustodyObservationNative());
   final app = AppController(
     signer,
     connections: connections,
-    vaultService: MemoryVaultService(
-      state: VaultState.locked,
-      profile: 'android-strongbox',
-    ),
+    vaultService:
+        vault ??
+        MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
     accountDisplayNameStore: _Names(),
     accountAvatarStore: MemoryAvatarStore(),
     passphraseService: PassphraseFake()
@@ -174,9 +184,12 @@ Future<GlobalKey> _mount(
       child: AppAppearanceScope(
         controller: appearance,
         child: MaterialApp(
+          builder: direction == null
+              ? null
+              : (context, child) =>
+                    Directionality(textDirection: direction, child: child!),
           debugShowCheckedModeBanner: false,
-          theme: buildAppTheme(viewport.brightness)
-              .copyWith(platform: platform),
+          theme: buildAppTheme(viewport.brightness, platform: platform),
           home: ProductShell(controller: app),
         ),
       ),
@@ -218,6 +231,389 @@ void main() {
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
   );
+
+  for (final partial in [false, true]) {
+    testWidgets(
+      'manual Settings and Offline preserve the designed family: partial=$partial',
+      (tester) async {
+        final service = ConnectionFake()
+          ..support = partial
+              ? ConnectionSupport.observed
+              : ConnectionSupport.iosPath
+          ..result = partial
+              ? const ConnectionObservation(
+                  support: ConnectionSupport.observed,
+                  airplaneMode: ConnectionSetting.unknown,
+                  wifi: ConnectionSetting.on,
+                  bluetooth: ConnectionSetting.unknown,
+                  locationServices: ConnectionSetting.off,
+                  usbDebugging: UsbDebuggingSetting.unknown,
+                )
+              : const ConnectionObservation.unknown(ConnectionSupport.iosPath);
+        final connections = ConnectionStateController(service)
+          ..onLifecycle(AppLifecycleState.resumed);
+        addTearDown(connections.dispose);
+        await connections.refresh();
+        await _mount(
+          tester,
+          remainingScreenViewports.firstWhere((v) => v.name == '320-200-light'),
+          connections: connections,
+          platform: partial ? TargetPlatform.android : TargetPlatform.iOS,
+        );
+        expect(find.text('Name and picture'), findsOneWidget);
+        expect(find.text('Add another vault'), findsOneWidget);
+        expect(find.text('Lock Vizor Vault'), findsOneWidget);
+        final app = tester
+            .widget<ProductShell>(find.byType(ProductShell))
+            .controller;
+        final offline = vaultControl(VaultSemanticIds.settingsProtection);
+        expect(
+          find.descendant(
+            of: offline,
+            matching: find.text(partial ? 'Online' : 'Check manually'),
+          ),
+          findsOneWidget,
+        );
+        final label = tester.widget<Text>(
+          find.descendant(of: offline, matching: find.text('Offline check')),
+        );
+        expect(
+          label.style!.fontSize,
+          tester.element(offline).type.callout.fontSize,
+        );
+        final blocked = app.homeConnectionBlocked;
+        await Scrollable.ensureVisible(tester.element(offline), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(offline);
+        await tester.pumpAndSettle();
+        expect(find.text('Check manually'), findsNothing);
+        expect(
+          find.text('Vizor Vault checks'),
+          partial ? findsOneWidget : findsNothing,
+        );
+        expect(
+          tester
+              .widgetList<StatusRow>(find.byType(StatusRow))
+              .map((row) => (row.label, row.value)),
+          partial
+              ? equals([('Wi-Fi', 'On'), ('Location Services', 'Off')])
+              : isEmpty,
+        );
+        if (partial) {
+          expect(
+            tester
+                .widget<ConnectionSignalPanel>(
+                  find.byType(ConnectionSignalPanel),
+                )
+                .signal,
+            ConnectionSignal.active,
+          );
+        } else {
+          expect(find.byType(ConnectionSignalPanel), findsNothing);
+          expect(
+            tester.getSize(
+              find.byKey(const ValueKey('offline-check-manual-mark')),
+            ),
+            const Size.square(48),
+          );
+        }
+        final rows = tester
+            .widgetList<ConfirmRow>(find.byType(ConfirmRow))
+            .toList();
+        expect(
+          rows.map((row) => row.label),
+          partial
+              ? ['Turn on Airplane Mode', 'Turn off Bluetooth']
+              : [
+                  'Check network connection',
+                  'Turn on Airplane Mode',
+                  'Turn off Wi-Fi',
+                  'Turn off Bluetooth',
+                  'Turn off Location Services',
+                ],
+        );
+        for (final row in rows) {
+          final control = find.widgetWithText(ConfirmRow, row.label);
+          await tester.ensureVisible(control);
+          await tester.pumpAndSettle();
+          await tester.tap(control);
+          await tester.pumpAndSettle();
+          expect(tester.widget<ConfirmRow>(control).checked, isTrue);
+        }
+        expect(connections.observation.airplaneMode, ConnectionSetting.unknown);
+        expect(app.homeConnectionBlocked, blocked);
+        expect(app.ignoredOfflineRisk, isFalse);
+        expect(
+          find.text(partial ? 'This phone is not offline' : 'Check this phone'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+        expect(app.homeConnectionBlocked, blocked);
+        expect(app.ignoredOfflineRisk, isFalse);
+        expect(service.opens, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final legacy in [false, true]) {
+    for (final direction in TextDirection.values) {
+      testWidgets(
+        '375pt Settings keeps values and controls at the directional end: $direction legacy=$legacy',
+        (tester) async {
+          final connections = ConnectionStateController(ConnectionFake())
+            ..onLifecycle(AppLifecycleState.resumed);
+          addTearDown(connections.dispose);
+          await connections.refresh();
+          await _mount(
+            tester,
+            (
+              name: '375-ios',
+              size: const Size(375, 812),
+              textScale: 1.0,
+              brightness: Brightness.light,
+            ),
+            connections: connections,
+            platform: TargetPlatform.iOS,
+            direction: direction,
+            fail: legacy,
+          );
+          for (final (id, label, value) in [
+            (VaultSemanticIds.settingsUnlockMethod, 'Unlock method', 'PIN'),
+            (
+              VaultSemanticIds.settingsProtection,
+              'Offline check',
+              'Check manually',
+            ),
+          ]) {
+            final row = vaultControl(id);
+            await tester.ensureVisible(row);
+            await tester.pumpAndSettle();
+            final bounds = tester.getRect(row);
+            final title = tester.getRect(
+              find.descendant(of: row, matching: find.text(label)),
+            );
+            final fact = tester.getRect(
+              find.descendant(of: row, matching: find.text(value)),
+            );
+            final chevron = tester.getRect(
+              find.descendant(
+                of: row,
+                matching: find.byIcon(VaultIcons.chevronRight),
+              ),
+            );
+            final titleParagraph = tester.renderObject<RenderParagraph>(
+              find.descendant(of: row, matching: find.text(label)),
+            );
+            final factParagraph = tester.renderObject<RenderParagraph>(
+              find.descendant(of: row, matching: find.text(value)),
+            );
+            final minLabel = titleParagraph.getMinIntrinsicWidth(
+              double.infinity,
+            );
+            final naturalValue = factParagraph
+                .getMaxIntrinsicWidth(double.infinity)
+                .clamp(0.0, 132.0);
+            final available = direction == TextDirection.ltr
+                ? chevron.left - 6 - title.left
+                : title.right - chevron.right - 6;
+            if (fact.top >= title.bottom + 7.9) {
+              expect(minLabel + 12 + naturalValue, greaterThan(available));
+            } else {
+              expect(title.center.dy, closeTo(fact.center.dy, 1));
+              expect(
+                direction == TextDirection.ltr ? fact.right : fact.left,
+                closeTo(
+                  direction == TextDirection.ltr
+                      ? chevron.left - 6
+                      : chevron.right + 6,
+                  .01,
+                ),
+              );
+            }
+            expect(
+              direction == TextDirection.ltr ? chevron.right : chevron.left,
+              closeTo(
+                direction == TextDirection.ltr
+                    ? bounds.right - 18
+                    : bounds.left + 18,
+                .01,
+              ),
+            );
+          }
+          final qr = vaultControl(VaultSemanticIds.settingsQrAutoClose);
+          await tester.ensureVisible(qr);
+          await tester.pumpAndSettle();
+          final toggle = tester.getRect(
+            find.descendant(of: qr, matching: find.byType(Switch)),
+          );
+          final row = tester.getRect(qr);
+          if (direction == TextDirection.ltr) {
+            expect(toggle.right, greaterThan(row.right - 30));
+          } else {
+            expect(toggle.left, lessThan(row.left + 30));
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+  for (final viewport in [
+    ...remainingScreenViewports.where(
+      (v) => v.name == '393-light' || v.name == '320-200-dark',
+    ),
+    (
+      name: '375-ios',
+      size: const Size(375, 812),
+      textScale: 1.0,
+      brightness: Brightness.light,
+    ),
+  ]) {
+    testWidgets(
+      'unlock loading and read failure preserve quiet metadata rows ${viewport.name}',
+      (tester) async {
+        final vault = MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        );
+        final read = Completer<VaultUnlockSettings>();
+        vault.onReadUnlockSettings = () => read.future;
+        var mutations = 0;
+        vault.onChangePasscode = (_) async {
+          mutations++;
+          return PasscodeChangeOutcome.changed;
+        };
+        vault.onConfigureBiometrics = () async {
+          mutations++;
+        };
+        await _mount(
+          tester,
+          viewport,
+          vault: vault,
+          platform: viewport.name == '375-ios' ? TargetPlatform.iOS : null,
+        );
+        final unlock = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+        await Scrollable.ensureVisible(tester.element(unlock), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(unlock);
+        await tester.pumpAndSettle();
+        final credential = vaultControl(
+          VaultSemanticIds.settingsChangePasscode,
+        );
+        final biometric = vaultControl(VaultSemanticIds.settingsBiometrics);
+        void expectUnknownCredential() {
+          expect(
+            find.descendant(
+              of: credential,
+              matching: find.text(ShellCopy.changePasscode),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: credential,
+              matching: find.byIcon(VaultIcons.lock),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: credential,
+              matching: find.byIcon(VaultIcons.chevronRight),
+            ),
+            findsNothing,
+          );
+          expect(
+            tester.widget<Semantics>(credential).properties.enabled,
+            isFalse,
+          );
+          final text = tester.widget<Text>(
+            find.descendant(
+              of: credential,
+              matching: find.text(ShellCopy.changePasscode),
+            ),
+          );
+          expect(
+            text.style!.color,
+            tester.element(credential).colors.inkSecondary,
+          );
+          expect(
+            text.style!.fontSize,
+            tester.element(credential).type.callout.fontSize,
+          );
+        }
+
+        expectUnknownCredential();
+        expect(
+          find.descendant(
+            of: biometric,
+            matching: find.text(ShellCopy.loading),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: biometric,
+            matching: find.byIcon(VaultIcons.chevronRight),
+          ),
+          findsNothing,
+        );
+        read.completeError(const NativeFailure('vault_unavailable'));
+        await tester.pumpAndSettle();
+        expectUnknownCredential();
+        expect(
+          find.descendant(
+            of: biometric,
+            matching: find.text(ShellCopy.couldnTLoadTapToRetry),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: biometric,
+            matching: find.byIcon(VaultIcons.chevronRight),
+          ),
+          findsOneWidget,
+        );
+        final retry = Completer<VaultUnlockSettings>();
+        vault.onReadUnlockSettings = () => retry.future;
+        final reads = vault.unlockSettingsReads;
+        await tester.ensureVisible(biometric);
+        await tester.tap(biometric);
+        await tester.pumpAndSettle();
+        expect(vault.unlockSettingsReads, reads + 1);
+        expect(
+          find.descendant(
+            of: biometric,
+            matching: find.text(ShellCopy.loading),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: biometric,
+            matching: find.byIcon(VaultIcons.chevronRight),
+          ),
+          findsNothing,
+        );
+        expect(tester.widget<Semantics>(biometric).properties.enabled, isFalse);
+        retry.complete(vault.unlockSettings);
+        await tester.pumpAndSettle();
+        final bounds = tester.getRect(credential);
+        final chevron = tester.getRect(
+          find.descendant(
+            of: credential,
+            matching: find.byIcon(VaultIcons.chevronRight),
+          ),
+        );
+        expect(chevron.right, closeTo(bounds.right - 18, .01));
+        expect(tester.widget<Semantics>(credential).properties.enabled, isTrue);
+        expect(mutations, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('enlarged switch explanation keeps complete words', (
     tester,
@@ -454,7 +850,7 @@ void main() {
   );
 
   testWidgets(
-    'manual Settings summary keeps current rows and unknown observations',
+    'manual Settings summary keeps the designed family and unknown observations',
     (tester) async {
       const observation = ConnectionObservation(
         support: ConnectionSupport.observed,
@@ -475,14 +871,14 @@ void main() {
         connections: connections,
         platform: TargetPlatform.android,
       );
-      expect(find.text('Add more vaults'), findsOneWidget);
-      expect(find.text('Add another vault'), findsNothing);
-      expect(find.text('Lock Vault'), findsOneWidget);
-      expect(find.text('Lock Vizor Vault'), findsNothing);
+      expect(find.text('Add more vaults'), findsNothing);
+      expect(find.text('Add another vault'), findsOneWidget);
+      expect(find.text('Lock Vault'), findsNothing);
+      expect(find.text('Lock Vizor Vault'), findsOneWidget);
       final label = find.text('Show secret passphrase');
       expect(
         tester.widget<Text>(label).style!.fontSize,
-        tester.element(label).type.body.fontSize,
+        tester.element(label).type.callout.fontSize,
       );
       final offline = vaultControl(VaultSemanticIds.settingsProtection);
       await Scrollable.ensureVisible(tester.element(offline), alignment: .5);

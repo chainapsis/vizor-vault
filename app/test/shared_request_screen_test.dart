@@ -964,6 +964,7 @@ void main() {
     testWidgets(
       'local refusal $code shows its cause and the appropriate next action',
       (tester) async {
+        var exits = 0;
         final service = RecordingSharedSpendService();
         service.onStart = (_) async => throw NativeFailure(code);
         service.installChannel();
@@ -979,7 +980,10 @@ void main() {
             theme: buildAppTheme(Brightness.light),
             home: SharedRequestScreen(
               controller: controller,
-              onExit: () async {},
+              onExit: () async {
+                exits++;
+                await controller.close();
+              },
               presentationService: _PresentationService(),
             ),
           ),
@@ -1003,7 +1007,9 @@ void main() {
             code == 'binding_mismatch' ||
             code == 'unsupported_version';
         final designed =
-            code == 'binding_mismatch' || code == 'unsupported_version';
+            code == 'binding_mismatch' ||
+            code == 'unsupported_version' ||
+            code == 'external_sapling_recipient';
         expect(
           find.byType(ResultScaffold),
           designed ? findsOneWidget : findsNothing,
@@ -1067,6 +1073,23 @@ void main() {
           );
         }
         expect(service.approvals, isEmpty);
+        if (code == 'external_sapling_recipient') {
+          expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
+          expect(
+            find.text(ScreenCopy.externalSaplingRecipientRefusalDetail),
+            findsOneWidget,
+          );
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.actionCloseRequest),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(
+            vaultControl(VaultSemanticIds.actionCloseRequest).hitTestable(),
+          );
+          await _pumpFrames(tester);
+          expect(exits, 1);
+          expect(service.approvals, isEmpty);
+        }
       },
     );
   }
