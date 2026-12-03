@@ -323,10 +323,10 @@ void main() {
         expect(
           rows.map((row) => row.label),
           partial
-              ? ['Turn on Airplane mode', 'Turn off Bluetooth']
+              ? ['Turn on Airplane Mode', 'Turn off Bluetooth']
               : [
                   'Check network connection',
-                  'Turn on Airplane mode',
+                  'Turn on Airplane Mode',
                   'Turn off Wi-Fi',
                   'Turn off Bluetooth',
                   'Turn off Location Services',
