@@ -209,7 +209,7 @@ void main() {
       expect(find.text('Connection settings checked'), findsOneWidget);
       final airplane = tester.widget<StatusRow>(
         find.byWidgetPredicate(
-          (widget) => widget is StatusRow && widget.label == 'Airplane mode',
+          (widget) => widget is StatusRow && widget.label == 'Airplane Mode',
         ),
       );
       expect(airplane.state, CheckState.ok);

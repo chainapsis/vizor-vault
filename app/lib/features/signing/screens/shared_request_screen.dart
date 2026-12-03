@@ -416,7 +416,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         child: SharedScanPresentation(
           permissionRequired: true,
           requestViewfinder: true,
-          cameraDenied: cameraSettings && !roundClose,
+          cameraDenied: cameraSettings,
           title: ScreenCopy.scanRequest,
           message: controllerMessageText(cameraNotice),
           camera: const SizedBox.shrink(),
@@ -442,13 +442,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                   onPressed: controller.start,
                 )
               : null,
-          permissionSupport: _supportDetails(controller),
-          permissionFooter: VaultButton(
-            label: ScreenCopy.closeRequest,
-            semanticsIdentifier: VaultSemanticIds.actionCloseRequest,
-            kind: VaultButtonKind.secondary,
-            onPressed: widget.onExit,
-          ),
         ),
       );
     }
@@ -473,6 +466,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         ownsScreenIdentifier: false,
         child: SharedScanPresentation(
           requestViewfinder: true,
+          permissionPending: controller.phase == RequestPhase.permission,
           key: ValueKey(visual?.owner ?? id),
           camera: receiving && !nativeVerifying && !completing
               ? _camera(id, handle)

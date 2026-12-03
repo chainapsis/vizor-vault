@@ -87,6 +87,16 @@ final class _DeniedCamera implements CameraPermissionClient {
   Future<bool> requestPermission() async => false;
 }
 
+final class _PendingCamera implements CameraPermissionClient {
+  final reply = Completer<bool>();
+  int requests = 0;
+  @override
+  Future<bool> requestPermission() {
+    requests++;
+    return reply.future;
+  }
+}
+
 final class _CameraPreview {
   String? handle;
   void Function(Map<String, dynamic>)? result;
@@ -2356,7 +2366,7 @@ void main() {
   }
 
   for (final viewport in remainingScreenViewports) {
-    testWidgets('request permission card ${viewport.name}', (tester) async {
+    testWidgets('request permission page ${viewport.name}', (tester) async {
       configureCaptureViewport(tester, viewport, safeArea: true);
       final semantics = tester.ensureSemantics();
       final value = rig(permissionCamera: _DeniedCamera());
@@ -2376,12 +2386,20 @@ void main() {
       );
       expect(find.byType(SharedScanPresentation), findsOneWidget);
       expect(find.byType(VaultStatusPanel), findsNothing);
-      expect(find.byType(ResultBadge), findsOneWidget);
+      expect(find.byType(ResultBadge), findsNothing);
       expect(find.text(ScreenCopy.allowCameraToScan), findsOneWidget);
       expect(find.text(ScreenCopy.cameraSettingsGuidance), findsOneWidget);
       final close = vaultControl(VaultSemanticIds.requestCancel);
-      expect(tester.getSemantics(close).label, ScreenCopy.backToHomeAfterScan);
-      final button = vaultControl(VaultSemanticIds.actionClose);
+      expect(
+        tester
+            .getSemantics(
+              find.descendant(of: close, matching: find.byType(IconButton)),
+            )
+            .getSemanticsData()
+            .tooltip,
+        ScreenCopy.cancelRequest,
+      );
+      final button = close;
       expect(tester.getSize(button), const Size(48, 48));
       final style = tester
           .widget<Text>(find.text(ScreenCopy.allowCameraToScan))
@@ -2389,9 +2407,9 @@ void main() {
       final headingContext = tester.element(
         find.text(ScreenCopy.allowCameraToScan),
       );
-      expect(style.fontFamily, headingContext.type.title.fontFamily);
-      expect(style.fontSize, headingContext.type.title.fontSize);
-      expect(style.height, headingContext.type.title.height);
+      expect(style.fontFamily, headingContext.type.title2.fontFamily);
+      expect(style.fontSize, headingContext.type.title2.fontSize);
+      expect(style.height, headingContext.type.title2.height);
       expect(close.hitTestable(), findsOneWidget);
 
       if (const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {
@@ -2400,7 +2418,7 @@ void main() {
           boundaryKey: value.boundaryKey,
           scenario: 'request-camera-denied',
           viewport: viewport,
-          primaryControls: ['Open Settings', ScreenCopy.backToHomeAfterScan],
+          primaryControls: ['Open Settings', ScreenCopy.cancelRequest],
         );
         final scroll = tester.state<ScrollableState>(
           find.byType(Scrollable).first,
@@ -2413,7 +2431,7 @@ void main() {
             boundaryKey: value.boundaryKey,
             scenario: 'request-camera-denied-bottom',
             viewport: viewport,
-            primaryControls: ['Open Settings', ScreenCopy.backToHomeAfterScan],
+            primaryControls: ['Open Settings', ScreenCopy.cancelRequest],
           );
         }
       }
@@ -2431,34 +2449,104 @@ void main() {
     });
   }
 
+  testWidgets(
+    'request permission waiting keeps one future and Close cancels its exact owner',
+    (tester) async {
+      final camera = _PendingCamera();
+      final value = rig(permissionCamera: camera);
+      final starting = value.controller.start();
+      await _mountScreen(tester, value);
+      expect(value.controller.phase, RequestPhase.permission);
+      expect(find.text(ScreenCopy.scanRequest), findsOneWidget);
+      expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
+      expect(find.text(ScreenCopy.allowCameraAccess), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.actionRetry), findsNothing);
+      expect(vaultControl(VaultSemanticIds.actionCloseRequest), findsNothing);
+      expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
+      await _pumpFrames(tester);
+      expect(camera.requests, 1);
+      await tester.tap(vaultControl(VaultSemanticIds.requestCancel));
+      await _pumpFrames(tester);
+      expect(value.exitCalls, 1);
+      camera.reply.complete(true);
+      await starting;
+      await _pumpFrames(tester);
+      expect(camera.requests, 1);
+      expect(value.controller.hasOwner, isFalse);
+      expect(value.controller.phase, RequestPhase.idle);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final code in [
     ControllerMessageCode.cameraAccessReturnAndRetry,
     ControllerMessageCode.cameraAccessRetry,
     ControllerMessageCode.applicationSettingsOpenFailed,
   ]) {
-    testWidgets('request access failure remains inside the card: $code', (
-      tester,
-    ) async {
-      final value = rig(permissionCamera: _DeniedCamera());
-      value.controller.message = ControllerMessage(code);
-      await _mountScreen(tester, value, onOpenApplicationSettings: () async {});
-      expect(find.byType(SharedScanPresentation), findsOneWidget);
-      expect(find.byType(VaultStatusPanel), findsNothing);
-      expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
-      expect(
-        find.text(controllerMessageText(ControllerMessage(code))),
-        findsOneWidget,
-      );
-      expect(vaultControl(VaultSemanticIds.actionOpenSettings), findsNothing);
-      expect(vaultControl(VaultSemanticIds.actionCloseRequest), findsOneWidget);
-      await tester.tap(vaultControl(VaultSemanticIds.actionRetry));
+    testWidgets(
+      'request access failure remains on the permission page: $code',
+      (tester) async {
+        final value = rig(permissionCamera: _DeniedCamera());
+        value.controller.message = ControllerMessage(code);
+        await _mountScreen(
+          tester,
+          value,
+          onOpenApplicationSettings: () async {},
+        );
+        expect(find.byType(SharedScanPresentation), findsOneWidget);
+        expect(find.byType(VaultStatusPanel), findsNothing);
+        expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
+        expect(
+          find.text(controllerMessageText(ControllerMessage(code))),
+          findsOneWidget,
+        );
+        expect(vaultControl(VaultSemanticIds.actionOpenSettings), findsNothing);
+        expect(vaultControl(VaultSemanticIds.actionCloseRequest), findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.reviewSupportDetails),
+          findsNothing,
+        );
+        expect(vaultControl(VaultSemanticIds.requestCancel), findsOneWidget);
+        await tester.tap(vaultControl(VaultSemanticIds.actionRetry));
+        await _pumpFrames(tester);
+        expect(
+          value.controller.message?.code,
+          ControllerMessageCode.cameraPermissionRequired,
+        );
+      },
+    );
+  }
+
+  testWidgets(
+    'selected camera start failure reuses the request permission form and retry callback',
+    (tester) async {
+      final value = rig();
+      await value.controller.start();
+      await _mountScreen(tester, value);
+      final previousId = value.controller.operationId!;
+      final handle = value.controller.stableScanHandle!;
+      value.controller.acceptSelectedCameraResult(previousId, handle, {
+        'ok': false,
+        'error': 'camera_start_failed',
+      });
       await _pumpFrames(tester);
+      expect(value.controller.phase, RequestPhase.idle);
       expect(
         value.controller.message?.code,
-        ControllerMessageCode.cameraPermissionRequired,
+        ControllerMessageCode.cameraAccessRetry,
       );
-    });
-  }
+      expect(find.text(ScreenCopy.scanRequest), findsOneWidget);
+      expect(find.text(ScreenCopy.cameraAccessNeeded), findsOneWidget);
+      expect(vaultControl(VaultSemanticIds.reviewSupportDetails), findsNothing);
+      expect(vaultControl(VaultSemanticIds.actionCloseRequest), findsNothing);
+      await tester.tap(vaultControl(VaultSemanticIds.actionRetry));
+      await _pumpFrames(tester);
+      expect(value.controller.phase, RequestPhase.scanning);
+      expect(value.controller.operationId, isNot(previousId));
+      await _closeController(tester, value.controller);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   for (final viewport in captureViewports.where(
     (v) => v.brightness == Brightness.light,

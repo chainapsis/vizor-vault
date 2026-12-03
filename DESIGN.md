@@ -638,7 +638,11 @@ even when every personal checkbox is checked.
 ### Scan, review and response
 
 - Use the labelled Close control and corner-bracket viewfinder in Scan.
-  Use a light permission card when camera access is required. Offer the
+  Request permission waiting, retry and denied states share one fullscreen dark
+  page with a title at the start and Close at the end, without a card or grip.
+  Use a neutral 56-point scan mark, 20 points before the title, 12 before the
+  body, 24-point body sides and 40 points below the header. Keep the existing
+  action in the Dock; permission waiting has no duplicate action. Offer the
   labelled flashlight toggle when available and show a spinner with
   **Checking request…** during verification. Keep native camera content out
   of the accessibility tree and expose the task controls and status.

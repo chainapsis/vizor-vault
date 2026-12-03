@@ -73,7 +73,7 @@ String controllerMessageText(
   ControllerMessageCode.unifiedScanGuidance =>
     'Show a signing request or receiving address from your wallet app.',
   ControllerMessageCode.unifiedScanSigningRequest =>
-    'This is a signing request. Use Scan Request on Home.',
+    'This is a signing request. Use Scan request on Home.',
   ControllerMessageCode.roundContinuationUnavailable => "This request continues signing this phone already closed. Cancel it in your wallet app, then start again.",
   ControllerMessageCode.unifiedScanPaymentLink => "Payment links can't be checked here. Show the plain address QR in your wallet app.",
   ControllerMessageCode.unifiedScanUnsupported =>
