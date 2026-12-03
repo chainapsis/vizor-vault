@@ -394,7 +394,11 @@ void main() {
               ? find.byWidgetPredicate(
                   (widget) => widget is DetailRow && widget.label == 'Account',
                 )
-              : find.byKey(const ValueKey('intent-from-alias'));
+              : find.byWidgetPredicate(
+                  (widget) =>
+                      widget is DetailRow &&
+                      widget.label == ScreenCopy.signingWith,
+                );
           final roundFinder = find.text(
             scenario == 'voting'
                 ? 'Voting power · Round 1 of 2'
