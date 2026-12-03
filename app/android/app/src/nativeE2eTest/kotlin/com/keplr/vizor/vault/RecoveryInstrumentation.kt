@@ -2992,7 +2992,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.twoAppRequestFrames = linked1.frames
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            awaitFlutterScreenText(FlutterScreenId.REQUEST_SCAN, "Request unavailable")
+            awaitFlutterScreenText(FlutterScreenId.REQUEST_SCAN, "This payment can't be signed here")
             check(activity.selectedPayloadReads.get() == selectedReadsBeforeBadStage)
             clickFlutter(FlutterControlId.ACTION_CLOSE_REQUEST)
             awaitSigningRoundHome(expectedOwners = 0)
@@ -3475,7 +3475,7 @@ class RecoveryInstrumentation : Instrumentation() {
         walkthroughCheckpoint("round_child_before_scan")
         try {
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            awaitFlutter("Request unavailable")
+            awaitFlutter("This payment can't be signed here")
             check(E2EVaultKeys.protectedReads.get() == readsBeforeRejectedContinuation)
             check(activity.appFaultCounters.finishCalls.get() == finishBeforeRejectedContinuation)
             walkthroughCheckpoint("closed_round_continuation_rejected")
