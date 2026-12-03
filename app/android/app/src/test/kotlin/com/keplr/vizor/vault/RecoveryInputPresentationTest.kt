@@ -1179,6 +1179,43 @@ class RecoveryInputPresentationTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun emptyPinFeedbackTakesNoSpaceAndReturnsForMismatchAndWaitAtEveryWidth() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        try {
+            for (width in listOf(320, 360, 375)) {
+                activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+                    screenWidthDp = width; fontScale = 1.3f
+                }, activity.resources.displayMetrics)
+                val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.UNLOCK,
+                    { _, _ -> error("No credential attempt") }, { it(Result.success(Unit)) }, {})
+                try {
+                    overlay.present(root)
+                    settle(root, width, 740)
+                    val message = WalletPasscodeOverlay::class.java.getDeclaredField("message")
+                        .apply { isAccessible = true }.get(overlay) as TextView
+                    assertEquals("$width idle feedback reserve", View.GONE, message.visibility)
+                    overlay.showFeedback(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH))
+                    settle(root, width, 740)
+                    assertEquals(View.VISIBLE, message.visibility)
+                    assertTrue(message.text.isNotEmpty())
+                    message.text = ""
+                    settle(root, width, 740)
+                    assertEquals(View.GONE, message.visibility)
+                    overlay.showFeedback(VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = 60_000))
+                    settle(root, width, 740)
+                    assertEquals(View.VISIBLE, message.visibility)
+                    assertTrue(message.text.isNotEmpty())
+                } finally { overlay.close(); shadowOf(Looper.getMainLooper()).idle() }
+            }
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
     @Config(qualifiers = "w320dp-h740dp")
     @Test fun compactPasswordTitlesStayInTheViewportWithTheKeyboardAcrossPurposes() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
