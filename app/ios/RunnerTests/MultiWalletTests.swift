@@ -618,6 +618,20 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
+  func testNativeMethodActionKeepsReadableWidthOnIPad() throws {
+    try IOSRecoveryStyle.registerFonts()
+    let controller = IOSWalletPINViewController(purpose: .set,
+      showsSetupProgress: true, allowsMethodSelection: true) { _ in }
+    controller.loadViewIfNeeded()
+    controller.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+    controller.view.layoutIfNeeded()
+    let action = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }.first {
+      $0.accessibilityIdentifier == "native.wallet.setup.method.continue" })
+    XCTAssertEqual(action.bounds.width, 420, accuracy: 1)
+    XCTAssertEqual(action.convert(action.bounds, to: controller.view).midX, 512, accuracy: 1)
+    controller.finishPresentation(revealing: false)
+  }
+
   func testSetupBiometricPromptDisablesBackWithoutAnotherChoice() throws {
     var terminalResults = 0
     let controller = IOSWalletPINViewController(purpose: .set) { _ in terminalResults += 1 }
@@ -5505,6 +5519,15 @@ final class MultiWalletTests: XCTestCase {
           XCTAssertGreaterThan(feedback.bounds.height, 0)
           XCTAssertLessThanOrEqual(feedback.convert(feedback.bounds, to: controller.view).maxY,
             scroll.convert(scroll.bounds, to: controller.view).maxY - 32)
+        }
+        if name.hasPrefix("password-") {
+          let action = try XCTUnwrap(views.compactMap { $0 as? UIButton }.first {
+            $0.accessibilityIdentifier == "native.wallet.password.continue" })
+          let keyboard = controller.view.keyboardLayoutGuide.layoutFrame
+          let gap: CGFloat = keyboard.height > controller.view.safeAreaInsets.bottom + 1
+            ? 16 : max(16 - controller.view.safeAreaInsets.bottom, 0)
+          XCTAssertLessThanOrEqual(action.convert(action.bounds, to: controller.view).maxY,
+            keyboard.minY - gap + 0.5)
         }
         try NativePolishCapture.record("credential-\(name)", profile: profile,
           controller: controller, test: self)

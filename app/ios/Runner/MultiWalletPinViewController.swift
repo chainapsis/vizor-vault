@@ -267,6 +267,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private var scrollToKeypadBottom: NSLayoutConstraint!
   private var scrollToKeyboardBottom: NSLayoutConstraint!
   private var scrollToPasswordContinue: NSLayoutConstraint?
+  private var passwordContinueBottom: NSLayoutConstraint!
   private var scrollToMethodContinue: NSLayoutConstraint!
   private var methodContinueBottom: NSLayoutConstraint!
   private var keypadWidth: NSLayoutConstraint!
@@ -450,6 +451,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     delayExplanation.textColor = IOSRecoveryStyle.secondary
     delayExplanation.textAlignment = .center
     delayExplanation.isHidden = true
+    delayExplanation.widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
     delayExplanation.setContentCompressionResistancePriority(.required, for: .vertical)
     let phaseCopy = UIStackView(arrangedSubviews: [promptLabel, detailLabel, delayExplanation])
     phaseCopy.axis = .vertical
@@ -689,9 +691,13 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     passwordContinue.useTypography(IOSVaultFoundation.headline)
     view.addSubview(methodContinue)
     methodContinueBottom = methodContinue.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+    let methodWidth = methodContinue.widthAnchor.constraint(equalTo: column.widthAnchor)
+    methodWidth.priority = .defaultHigh
     NSLayoutConstraint.activate([
-      methodContinue.leadingAnchor.constraint(equalTo: column.leadingAnchor),
-      methodContinue.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+      methodWidth,
+      methodContinue.centerXAnchor.constraint(equalTo: column.centerXAnchor),
+      methodContinue.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor),
+      methodContinue.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
       methodContinue.heightAnchor.constraint(greaterThanOrEqualToConstant: 54),
       methodContinueBottom,
     ])
@@ -701,13 +707,14 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
       view.addSubview(passwordContinue)
       let preferredWidth = passwordContinue.widthAnchor.constraint(equalTo: column.widthAnchor)
       preferredWidth.priority = .defaultHigh
+      passwordContinueBottom = passwordContinue.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
       NSLayoutConstraint.activate([
         preferredWidth,
         passwordContinue.centerXAnchor.constraint(equalTo: column.centerXAnchor),
         passwordContinue.widthAnchor.constraint(lessThanOrEqualTo: column.widthAnchor),
         passwordContinue.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
         passwordContinue.heightAnchor.constraint(greaterThanOrEqualToConstant: 54),
-        passwordContinue.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -12),
+        passwordContinueBottom,
       ])
       scrollToPasswordContinue = scroll.bottomAnchor.constraint(equalTo: passwordContinue.topAnchor, constant: -8)
     }
@@ -798,6 +805,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
       traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     let size: CGFloat = compact ? 48 : 76
     let keyboardVisible = view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + 1
+    passwordContinueBottom.constant = keyboardVisible ? -16 : -max(16 - view.safeAreaInsets.bottom, 0)
     let compactHeading = compact || countdownDeadline != nil ||
       (methodChosen && credentialMethod == .password && keyboardVisible)
     promptMarkHeight.constant = compactHeading ? 36 : 56
@@ -863,7 +871,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     let promptHeight = prompt.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
     guard detail.text?.isEmpty == false else { return promptHeight }
     let waitHeight = delayExplanation.isHidden ? 0 : 12 +
-      delayExplanation.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+      delayExplanation.sizeThatFits(CGSize(width: min(420, width), height: .greatestFiniteMagnitude)).height
     return promptHeight + 12 +
       detail.sizeThatFits(CGSize(width: min(330, width), height: .greatestFiniteMagnitude)).height + waitHeight
   }
