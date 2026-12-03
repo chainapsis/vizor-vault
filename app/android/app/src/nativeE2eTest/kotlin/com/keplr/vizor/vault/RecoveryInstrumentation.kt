@@ -1903,7 +1903,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "signing-round authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect Vizor Wallet")
+        awaitAccountExportReady()
         startAccountDisclosure(activity)
         authorizeAccountDisclosure(activity)
         stage = "signing-round account QR image and hide action"
@@ -4517,6 +4517,16 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
+    private fun awaitAccountExportReady() {
+        // Home also labels its Connect action with this title. Require the
+        // owned destination screen and usable approval role before proceeding.
+        awaitFlutterScreenText(
+            FlutterScreenId.ACCOUNT_EXPORT,
+            "Connect Vizor Wallet",
+            readyAction = FlutterControlId.ACCOUNT_EXPORT_APPROVE,
+        )
+    }
+
     private fun startAccountDisclosure(activity: E2EMainActivity) {
         mainNow {
             activity.pairingContextExport?.fill(0)
@@ -4542,7 +4552,7 @@ class RecoveryInstrumentation : Instrumentation() {
         activity.pairingContextExport?.fill(0)
         activity.pairingContextExport = null
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect Vizor Wallet")
+        awaitAccountExportReady()
         startAccountDisclosure(activity)
         authorizeAccountDisclosure(activity)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
@@ -4651,7 +4661,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "canonical paired authenticated account display"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect Vizor Wallet")
+        awaitAccountExportReady()
         startAccountDisclosure(activity)
         authorizeAccountDisclosure(activity)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
@@ -5064,7 +5074,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native producer authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect Vizor Wallet")
+        awaitAccountExportReady()
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
@@ -5099,7 +5109,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native corpus authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect Vizor Wallet")
+        awaitAccountExportReady()
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
@@ -5177,7 +5187,7 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "native Immediate authenticated pairing identity"
         scrollFlutterToTop()
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect Vizor Wallet")
+        awaitAccountExportReady()
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         check(activity.testAuth.overlay?.isShown != true)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
@@ -6025,7 +6035,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(flutterNode(baseWalletName) == null)
         check(flutterNode("Close hidden vault now")?.let { it.isVisibleToUser && it.isEnabled && it.isClickable } == true)
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect Vizor Wallet")
+        awaitAccountExportReady()
         startAccountDisclosure(activity)
         authorizeAccountDisclosure(activity)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
@@ -6205,7 +6215,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAccountNavigation(activity: E2EMainActivity, report: Bundle) {
         stage = "Flutter viewing-key acknowledgement and denied authentication"
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
-        awaitFlutter("Connect Vizor Wallet")
+        awaitAccountExportReady()
         startAccountDisclosure(activity)
         await { activity.testAuth.overlay?.isShown == true }
         check(activity.pairingContextExport == null)
@@ -6216,7 +6226,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(activity.pairingContextExport == null)
         check(E2EVaultKeys.protectedReads.get() == readsBeforeCancellation)
         check(activity.selectedPayloadReads.get() == selectedReadsBeforeCancellation)
-        awaitFlutter("Connect Vizor Wallet")
+        awaitAccountExportReady()
         stage = "Flutter credential-gated account QR display"
         startAccountDisclosure(activity)
         authorizeAccountDisclosure(activity)
@@ -6271,6 +6281,7 @@ class RecoveryInstrumentation : Instrumentation() {
         // A second fresh protected reveal must succeed. A stale-id hide could
         // otherwise return absent while the first native display stays busy.
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
+        awaitAccountExportReady()
         startAccountDisclosure(activity)
         authorizeAccountDisclosure(activity)
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
