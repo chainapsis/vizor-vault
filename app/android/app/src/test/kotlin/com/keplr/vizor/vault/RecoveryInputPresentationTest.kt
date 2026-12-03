@@ -1136,6 +1136,105 @@ class RecoveryInputPresentationTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Config(qualifiers = "w320dp-h740dp")
+    @Test fun compactPasswordTitlesStayInTheViewportWithTheKeyboardAcrossPurposes() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+            screenWidthDp = 320; fontScale = 1.3f
+        }, activity.resources.displayMetrics)
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        try {
+            for (purpose in WalletPasscodePurpose.entries) {
+                val overlay = WalletPasswordOverlay(activity, purpose,
+                    { _, _ -> error("No credential attempt") }, { it(Result.success(Unit)) }, {},
+                    walletName = "Public Fixture",
+                    switchCredential = if (purpose == WalletPasscodePurpose.UNLOCK) ({}) else null)
+                try {
+                    overlay.present(root)
+                    settle(root, 320, 740)
+                    overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
+                        .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 24))
+                        .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 285))
+                        .setVisible(WindowInsets.Type.ime(), true).build())
+                    settle(root, 320, 740)
+                    fun checkVisible() {
+                        val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
+                        val bounds = android.graphics.Rect(0, 0, scroll.width, scroll.height)
+                        overlay.offsetDescendantRectToMyCoords(scroll, bounds)
+                        val title = descendants(overlay).filterIsInstance<NativeVizorText>().single {
+                            it.isAccessibilityHeading && it.lineBoxSp == VaultFoundationTokens.title.lineHeightSp
+                        }
+                        val visible = android.graphics.Rect(0, 0, title.width, title.height)
+                        overlay.offsetDescendantRectToMyCoords(title, visible)
+                        assertTrue("$purpose title clipped: $visible / $bounds", bounds.contains(visible))
+                        assertEquals(title.text.length, title.layout.getLineEnd(title.layout.lineCount - 1))
+                        val field = descendants(overlay).filterIsInstance<EditText>().first()
+                        val fieldBounds = android.graphics.Rect(0, 0, field.width, field.height)
+                        overlay.offsetDescendantRectToMyCoords(field, fieldBounds)
+                        assertTrue("$purpose input clipped: $fieldBounds / $bounds", bounds.contains(fieldBounds))
+                    }
+                    checkVisible()
+                    if (purpose == WalletPasscodePurpose.SET) {
+                        descendants(overlay).filterIsInstance<EditText>().single().setText("PublicFixture1!")
+                        descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "Continue" }.performClick()
+                        settle(root, 320, 740)
+                        checkVisible()
+                    }
+                } finally { overlay.close(); shadowOf(Looper.getMainLooper()).idle() }
+            }
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
+    @Config(qualifiers = "w320dp-h740dp")
+    @Test fun compactPinShowsAllTenKeysAndDeleteWithoutScrollingAtFontScale13() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+            screenWidthDp = 320; fontScale = 1.3f
+        }, activity.resources.displayMetrics)
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        try {
+            for (purpose in listOf(WalletPasscodePurpose.UNLOCK, WalletPasscodePurpose.OLD_PASSCODE)) {
+                val overlay = WalletPasscodeOverlay(activity, purpose,
+                    { _, _ -> error("No credential attempt") }, { it(Result.success(Unit)) }, {},
+                    switchCredential = if (purpose == WalletPasscodePurpose.UNLOCK) ({}) else null)
+                try {
+                    overlay.present(root)
+                    overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
+                        .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 24)).build())
+                    settle(root, 320, 740)
+                    val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
+                    assertEquals(0, scroll.scrollY)
+                    val bounds = android.graphics.Rect(0, 0, scroll.width, scroll.height)
+                    overlay.offsetDescendantRectToMyCoords(scroll, bounds)
+                    val keys = descendants(overlay).filterIsInstance<Button>().filter { it.text.toString().toIntOrNull() != null }
+                    assertEquals(10, keys.size)
+                    fun visible(key: View) {
+                        val rect = android.graphics.Rect(0, 0, key.width, key.height)
+                        overlay.offsetDescendantRectToMyCoords(key, rect)
+                        assertTrue("$purpose key clipped: $rect / $bounds", bounds.contains(rect))
+                        assertEquals(76, key.height)
+                    }
+                    keys.forEach(::visible)
+                    keys.single { it.text.toString() == "0" }.performClick()
+                    settle(root, 320, 740)
+                    val erase = descendants(overlay).filterIsInstance<Button>().single { it.contentDescription == "Delete" }
+                    assertEquals(View.VISIBLE, erase.visibility)
+                    visible(erase)
+                } finally { overlay.close(); shadowOf(Looper.getMainLooper()).idle() }
+            }
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
     @Config(qualifiers = "w320dp-h640dp")
     @Test fun currentPinKeepsItsDetailAndSixDotsAt320WithEnlargedTextAndReachableKeys() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()

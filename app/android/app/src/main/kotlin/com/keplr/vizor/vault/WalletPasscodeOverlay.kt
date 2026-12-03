@@ -130,6 +130,14 @@ internal class WalletPasscodeOverlay(
     private val message = NativeVizorText(context, messageRole).apply {
         gravity = Gravity.CENTER
         minLines = 1
+        if (compact) visibility = GONE
+        addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                visibility = if (compact && s.isNullOrEmpty()) GONE else VISIBLE
+            }
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
         minimumHeight = kotlin.math.ceil(TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP, messageRole.lineHeightSp, resources.displayMetrics,
         ).toDouble()).toInt()
@@ -222,7 +230,7 @@ internal class WalletPasscodeOverlay(
         ) { navigateBack() }
         if (setupProgress != null) closeControl.setImageResource(R.drawable.vault_icon_back)
         val headerRow = NativeVizorHeader(context, null, closeControl, leading = setupProgress != null).apply {
-            minimumHeight = dp(if (setupProgress == null) 44 else 52)
+            minimumHeight = dp(if (setupProgress != null) 52 else if (compact) 48 else 44)
             setPadding(dp(10), 0, dp(10), 0)
             setupProgress?.let { addView(it, LayoutParams(dp(148), dp(44), Gravity.CENTER)) }
         }
@@ -238,15 +246,17 @@ internal class WalletPasscodeOverlay(
             orientation = LinearLayout.VERTICAL
             gravity =
                 Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(16), dp(24), 0)
+            setPadding(dp(24), dp(if (compact) 4 else 16), dp(24), 0)
         }
-        val markSize = dp(56)
-        body.addView(ImageView(context).apply {
+        val mark = ImageView(context).apply {
             setImageResource(R.drawable.vault_credential_mark)
             scaleType = ImageView.ScaleType.FIT_CENTER
             isSaveEnabled = false
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(markSize, markSize).apply { bottomMargin = dp(28) })
+        }
+        if (!compact) body.addView(mark, LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+            bottomMargin = dp(28)
+        }) else if (setupProgress == null) headerRow.addView(mark, LayoutParams(dp(32), dp(32), Gravity.CENTER))
         val titleSlot = FrameLayout(context).apply {
             addView(title, LayoutParams(-1, -2))
         }
@@ -272,7 +282,7 @@ internal class WalletPasscodeOverlay(
             body.addView(slot, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
         body.addView(purposeDetail, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, -2).apply {
-            topMargin = dp(12)
+            topMargin = dp(if (compact) 8 else 12)
         })
         val status = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -283,7 +293,9 @@ internal class WalletPasscodeOverlay(
             addView(dots, LinearLayout.LayoutParams(-1, dp(30)))
             addView(message, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         }
-        body.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24); bottomMargin = dp(24) })
+        body.addView(status, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(if (compact) 12 else 24); bottomMargin = dp(if (compact) 12 else 24)
+        })
         dots.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         dots.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         dots.contentDescription = resources.getString(R.string.native_wallet_digits_entered, 0)
@@ -294,7 +306,7 @@ internal class WalletPasscodeOverlay(
             else VaultFoundationTokens.Light.surface
         val keySize = 76
         val keyGap = if (compact) 12 else 24
-        val rowGap = 16
+        val rowGap = if (compact) 12 else 16
         repeat(4) { row ->
             val line = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL

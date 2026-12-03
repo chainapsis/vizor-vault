@@ -22,12 +22,15 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
     private val frames = JSONArray()
     private var surface: View? = null
     private var cleanup: (() -> Unit)? = null
+    private var compactOnly = false
+    private var stage = "startup"
 
     fun run(arguments: Bundle) {
         val result = Bundle()
         try {
             check(actor.targetContext.packageName == "com.keplr.vizor.vault.e2e")
             AppAppearance.write(actor.targetContext, AppAppearance.Theme.LIGHT)
+            compactOnly = arguments.getString("states") == "compact-credentials"
             directory = File(actor.targetContext.filesDir,
                 "native-credential-design/${checkNotNull(arguments.getString("profile"))}").apply { mkdirs() }
             activity = actor.startActivitySync(Intent(actor.targetContext, E2EMainActivity::class.java)
@@ -35,6 +38,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 .putExtra("vaultPublicRecoveryFixture", true)
                 .putExtra("vaultE2ERootNamespace", "credential-design-${java.util.UUID.randomUUID()}")) as E2EMainActivity
             actor.waitForIdleSync()
+            if (!compactOnly) {
             for (setup in listOf(true, false)) {
                 main {
                     activity.intent.putExtra("vaultBiometricVisualAvailable", true)
@@ -49,15 +53,26 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 view.present(root()); surface = view; cleanup = view::close
             }
             capture("01u-biometric-capability"); close()
-            for (purpose in WalletPasscodePurpose.entries) {
+            }
+            for (purpose in WalletPasscodePurpose.entries.filter {
+                !compactOnly || it in setOf(WalletPasscodePurpose.UNLOCK, WalletPasscodePurpose.OLD_PASSCODE)
+            }) {
                 main {
                     val view = WalletPasscodeOverlay(activity, purpose,
                         { bytes, done -> bytes.fill(0); done(Result.success(ByteArray(0))) },
                         { it(Result.success(Unit)) }, {}, walletName = "Public Fixture",
-                        showsSetupProgress = purpose == WalletPasscodePurpose.SET)
+                        showsSetupProgress = purpose == WalletPasscodePurpose.SET,
+                        switchCredential = if (purpose == WalletPasscodePurpose.UNLOCK) ({}) else null)
                     view.present(root()); surface = view; cleanup = view::close
                 }
                 capture("pin-${purpose.name.lowercase()}")
+                if (compactOnly) {
+                    main {
+                        check(descendants(checkNotNull(surface)).filterIsInstance<Button>()
+                            .single { it.text.toString() == "0" }.performClick())
+                    }
+                    capture("pin-${purpose.name.lowercase()}-entered")
+                }
                 if (purpose == WalletPasscodePurpose.SET) {
                     main { for (digit in 1..6) check(descendants(checkNotNull(surface)).filterIsInstance<Button>()
                         .single { it.text.toString() == digit.toString() }.performClick()) }
@@ -70,7 +85,8 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                     val view = WalletPasswordOverlay(activity, purpose,
                         { bytes, done -> bytes.fill(0); done(Result.success(ByteArray(0))) },
                         { it(Result.success(Unit)) }, {}, walletName = "Public Fixture",
-                        showsSetupProgress = false)
+                        showsSetupProgress = false,
+                        switchCredential = if (purpose == WalletPasscodePurpose.UNLOCK) ({}) else null)
                     view.present(root()); surface = view; cleanup = view::close
                 }
                 capture("password-${purpose.name.lowercase()}", keyboard = true)
@@ -84,6 +100,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 }
                 close()
             }
+            if (!compactOnly) {
             main {
                 val view = WalletPasswordOverlay(activity, WalletPasscodePurpose.SET,
                     { bytes, done -> bytes.fill(0); done(Result.success(ByteArray(0))) },
@@ -117,6 +134,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                         NativeVizorGlyph.LOCK, NativeVizorStyle(activity).heading, false, null, true)
             }
             capture("committing"); close()
+            }
             File(directory, "receipt.json").writeText(JSONObject()
                 .put("publicFixtureOnly", true).put("protectedReadOrCommitInvoked", false)
                 .put("osAuthenticationEstablished", false).put("secureWindowRestoredAfterEachPublicScreenshot", true)
@@ -124,7 +142,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             result.putString("nativeCredentialDirectory", directory.absolutePath)
             actor.finish(Activity.RESULT_OK, result)
         } catch (error: Throwable) {
-            result.putString("nativeCredentialFailure", "${error.javaClass.simpleName}: ${error.stackTrace.firstOrNull()}")
+            result.putString("nativeCredentialFailure", "$stage: ${error.javaClass.simpleName}: ${error.stackTrace.firstOrNull()}")
             actor.finish(Activity.RESULT_CANCELED, result)
         } finally { if (cleanup != null) close() }
     }
@@ -141,6 +159,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
         actor.waitForIdleSync()
     }
     private fun capture(name: String, keyboard: Boolean = false) {
+        stage = name
         SystemClock.sleep(650); actor.waitForIdleSync()
         if (keyboard) {
             main {
@@ -160,6 +179,22 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
         main {
             val view = checkNotNull(surface)
             check(view.isShown && view.width > 0 && view.height > 0)
+            if (compactOnly) {
+                fun fullyVisible(target: View) {
+                    val rect = android.graphics.Rect()
+                    check(target.getGlobalVisibleRect(rect) && rect.height() == target.height && rect.width() == target.width)
+                }
+                if (view is WalletPasscodeOverlay) {
+                    check(descendants(view).filterIsInstance<android.widget.ScrollView>().single().scrollY == 0)
+                    descendants(view).filterIsInstance<Button>()
+                        .filter { it.text.toString().toIntOrNull() != null }.also { check(it.size == 10) }
+                        .forEach(::fullyVisible)
+                    if (name.endsWith("-entered")) fullyVisible(descendants(view).filterIsInstance<Button>()
+                        .single { it.contentDescription == "Delete" })
+                }
+                if (view is WalletPasswordOverlay) fullyVisible(descendants(view).filterIsInstance<NativeVizorText>()
+                    .single { it.isAccessibilityHeading && it.lineBoxSp == VaultFoundationTokens.title.lineHeightSp })
+            }
             check(activity.packageName == "com.keplr.vizor.vault.e2e")
             check(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
             // The isolated actor owns only public fixture input. Production

@@ -63,6 +63,7 @@ internal class WalletPasswordOverlay(
     private var cancelledByUser = false
     private var waitUntil = 0L
     private var returnCover: View? = null
+    private val compact = resources.configuration.screenWidthDp < 360
     private val contentWidth = dp(minOf(420, resources.configuration.screenWidthDp - 48))
     override val blocksUserBack get() = running
 
@@ -79,6 +80,14 @@ internal class WalletPasswordOverlay(
     private val message = NativeVizorText(context, VaultFoundationTokens.callout).apply {
         gravity = Gravity.CENTER
         minLines = 1
+        if (compact) visibility = GONE
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                visibility = if (compact && s.isNullOrEmpty()) GONE else VISIBLE
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
         setTextColor(danger)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
@@ -169,19 +178,24 @@ internal class WalletPasswordOverlay(
             setupProgress?.let { addView(it, LayoutParams(dp(148), dp(44), Gravity.CENTER)) }
         }
         if (purpose == WalletPasscodePurpose.UNLOCK) header.removeView(closeControl)
+        if (compact && !setupMode) header.addView(ImageView(context).apply {
+            setImageResource(R.drawable.vault_credential_mark)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LayoutParams(dp(32), dp(32), Gravity.CENTER))
         column.addView(header, LinearLayout.LayoutParams(-1, -2))
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            if (compact) setPadding(0, dp(8), 0, 0)
         }
-        if (!setupMode) body.addView(ImageView(context).apply {
+        if (!setupMode && !compact) body.addView(ImageView(context).apply {
             setImageResource(R.drawable.vault_credential_mark)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(16); bottomMargin = dp(28) })
         body.addView(title, LinearLayout.LayoutParams(-1, -2).apply {
-            if (setupMode) topMargin = dp(16)
+            if (setupMode) topMargin = dp(if (compact) 8 else 16)
         })
-        body.addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        body.addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 8 else 12) })
         fun fieldRow(field: EditText, labelText: String): FrameLayout = FrameLayout(context).apply {
             val fieldHeight = LayoutParams.WRAP_CONTENT
             minimumHeight = dp(72)
@@ -222,7 +236,7 @@ internal class WalletPasswordOverlay(
                 }
             }, LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
         }
-        body.addView(fieldRow(input, "Password"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28) })
+        body.addView(fieldRow(input, "Password"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 8 else 28) })
         if (setupMode) {
             input.imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
                 EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
