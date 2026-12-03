@@ -223,9 +223,9 @@ class SigningIntentReview extends StatelessWidget {
     if (singlePayment && onOpenDetails != null) {
       final recipient = recipients.single;
       final spend = spends.single;
-      final selectedAlias = isPassphraseWallet
-          ? ModelCopy.account0
-          : accountName.signingLabel;
+      final selectedAlias =
+          walletName ??
+          (isPassphraseWallet ? ModelCopy.account0 : accountName.signingLabel);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -255,7 +255,7 @@ class SigningIntentReview extends StatelessWidget {
                 if (spend.network == SpendNetwork.testnet)
                   ExcludeSemantics(
                     child: Text(
-                      '${walletName ?? selectedAlias} · ${ScreenCopy.zcashTestnet}',
+                      '$selectedAlias · ${ScreenCopy.zcashTestnet}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
@@ -294,10 +294,7 @@ class SigningIntentReview extends StatelessWidget {
                     : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
               ),
               if (round != null && round.roundCount > 1)
-                DetailRow(
-                  label: ScreenCopy.signingWith,
-                  value: walletName ?? selectedAlias,
-                ),
+                DetailRow(label: ScreenCopy.signingWith, value: selectedAlias),
               DetailRow(label: 'Tx fee', value: formatZat(fee!)),
               if (feeAboveStandard) const NetworkFeeWarning(),
               DetailRow(label: 'Change · yours', value: formatZat(change)),

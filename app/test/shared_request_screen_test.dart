@@ -1353,58 +1353,77 @@ void main() {
   testWidgets(
     'single payment memo types share canonical layout and frozen details',
     (tester) async {
-      for (final (fixture, current) in [
-        ('text-memo', false),
-        ('empty-memo', false),
-        ('binary-memo', true),
-      ]) {
-        final value = rig(nativeReview: _nativeMigrationReview(fixture));
-        await _reachReview(tester, value, walletName: 'Vault 1');
-        final frozen = value.controller.review! as SharedRoundReviewReady;
-        final review = frozen.review.members.single.review.review;
-        final output = review.paymentDestinations.single;
-        expect(
-          output.memo!.kind,
-          current
-              ? ReviewMemoKind.arbitrary
-              : fixture == 'empty-memo'
-              ? ReviewMemoKind.empty
-              : ReviewMemoKind.text,
-        );
-        final immutableMemo = output.memo!.hex;
+      final semantics = tester.ensureSemantics();
+      try {
+        for (final (fixture, current) in [
+          ('text-memo', false),
+          ('empty-memo', false),
+          ('binary-memo', true),
+        ]) {
+          final value = rig(nativeReview: _nativeMigrationReview(fixture));
+          await _reachReview(tester, value, walletName: 'Vault 1');
+          final frozen = value.controller.review! as SharedRoundReviewReady;
+          final review = frozen.review.members.single.review.review;
+          final output = review.paymentDestinations.single;
+          expect(
+            output.memo!.kind,
+            current
+                ? ReviewMemoKind.arbitrary
+                : fixture == 'empty-memo'
+                ? ReviewMemoKind.empty
+                : ReviewMemoKind.text,
+          );
+          final immutableMemo = output.memo!.hex;
+          expect(
+            tester
+                .getSemantics(
+                  find.byKey(const ValueKey('review-action-amount')),
+                )
+                .label,
+            '${ScreenCopy.actionAmount(ScreenCopy.youSend, formatZat(output.amountZat))}\nFrom Vault 1\n · ${ScreenCopy.zcashTestnet}',
+          );
+          expect(
+            find.text('Vault 1 · ${ScreenCopy.zcashTestnet}'),
+            findsOneWidget,
+          );
 
-        expect(find.byType(CurrentAddressBlock), findsNothing);
-        expect(find.byType(CurrentReviewActionAmount), findsNothing);
-        expect(
-          tester.widget<PayeeCard>(find.byType(PayeeCard)).address,
-          output.address,
-        );
-        expect(
-          tester.widget<AmountHero>(find.byType(AmountHero)).amount,
-          formatReviewZecAmount(output.amountZat),
-        );
+          expect(find.byType(CurrentAddressBlock), findsNothing);
+          expect(find.byType(CurrentReviewActionAmount), findsNothing);
+          expect(
+            tester.widget<PayeeCard>(find.byType(PayeeCard)).address,
+            output.address,
+          );
+          expect(
+            tester.widget<AmountHero>(find.byType(AmountHero)).amount,
+            formatReviewZecAmount(output.amountZat),
+          );
 
-        final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
-        await tester.ensureVisible(details);
-        await tester.pumpAndSettle();
-        await tester.tap(details);
-        await tester.pumpAndSettle();
+          final details = vaultControl(
+            VaultSemanticIds.reviewTransactionDetails,
+          );
+          await tester.ensureVisible(details);
+          await tester.pumpAndSettle();
+          await tester.tap(details);
+          await tester.pumpAndSettle();
 
-        expect(
-          tester
-              .widget<PaymentDetailsScreen>(find.byType(PaymentDetailsScreen))
-              .review,
-          same(review),
-        );
+          expect(
+            tester
+                .widget<PaymentDetailsScreen>(find.byType(PaymentDetailsScreen))
+                .review,
+            same(review),
+          );
 
-        expect(value.controller.review, same(frozen));
-        expect(output.memo!.hex, immutableMemo);
-        expect(value.finishCalls, 0);
-        await tester.tap(find.text('Back to review'));
-        await tester.pumpAndSettle();
-        expect(value.controller.review, same(frozen));
-        expect(value.finishCalls, 0);
-        await _closeController(tester, value.controller);
+          expect(value.controller.review, same(frozen));
+          expect(output.memo!.hex, immutableMemo);
+          expect(value.finishCalls, 0);
+          await tester.tap(find.text('Back to review'));
+          await tester.pumpAndSettle();
+          expect(value.controller.review, same(frozen));
+          expect(value.finishCalls, 0);
+          await _closeController(tester, value.controller);
+        }
+      } finally {
+        semantics.dispose();
       }
     },
   );
