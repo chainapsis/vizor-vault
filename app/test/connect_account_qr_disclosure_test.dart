@@ -123,7 +123,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(rig.account.reveals, hasLength(1));
       expect(rig.app.accountDisplay, isNull);
-      expect(rig.app.accountMessage, isNotNull);
+      expect(rig.app.accountMessage, isNull);
       expect(tester.widget<VaultButton>(button).onPressed, isNotNull);
       expect(tester.takeException(), isNull);
     },

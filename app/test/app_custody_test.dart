@@ -164,7 +164,7 @@ void main() {
       RecoveryProfile.androidStrongBox,
     ));
     expect(app.inventory!.state, VaultState.empty);
-    expect(AppCopy.optional(app.recoveryMessage), contains('cancelled'));
+    expect(app.recoveryMessage, isNull);
   });
 
   for (final (platform, profile, expected) in [
@@ -192,7 +192,7 @@ void main() {
         expect(native.probeCalls, 1);
         expect(recovery.calls, [(RecoveryMode.restore, expected)]);
         expect(app.stage, AppStage.protection);
-        expect(AppCopy.optional(app.recoveryMessage), contains('cancelled'));
+        expect(app.recoveryMessage, isNull);
       },
     );
   }
@@ -238,7 +238,7 @@ void main() {
     await launchRecoveryThroughLock(app, RecoveryMode.create);
 
     expect(app.stage, AppStage.protection);
-    expect(AppCopy.optional(app.recoveryMessage), contains('cancelled'));
+    expect(app.recoveryMessage, isNull);
   });
 
   test('restore entry does not probe noncanonical current custody', () async {
