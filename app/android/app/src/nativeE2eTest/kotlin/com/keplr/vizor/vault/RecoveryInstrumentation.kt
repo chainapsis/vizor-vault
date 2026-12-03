@@ -8601,13 +8601,27 @@ class RecoveryInstrumentation : Instrumentation() {
                 AndroidRecoveryOverlay::class.java.getDeclaredField("recoverySession").apply { isAccessible = true }
                     .get(checkNotNull(recovery())) as AndroidRecoverySession
             fun answer(option: Int) {
+                // Native quiz feedback deliberately disables clicks until its
+                // next rendered choices. Looper idle alone does not prove that.
+                await { mainNowResult {
+                    descendants(checkNotNull(recovery())).filterIsInstance<Button>().any {
+                        it.tag == "backup-option-$option" && it.isShown && it.isEnabled && it.isClickable
+                    }
+                } }
+                val previous = mainNowResult { quizSession().quizGeneration }
                 mainNow {
                     val choice = descendants(checkNotNull(recovery())).filterIsInstance<Button>().single {
                         it.tag == "backup-option-$option"
                     }
-                    check(choice.isEnabled && choice.performClick())
+                    check(choice.isEnabled && choice.isClickable && choice.performClick())
                 }
-                waitForIdleSync()
+                await { mainNowResult {
+                    val overlay = checkNotNull(recovery())
+                    quizSession().quizGeneration > previous && (overlay.isPubliclyDetached ||
+                        descendants(overlay).filterIsInstance<Button>().any {
+                            it.tag == "backup-option-$option" && it.isShown && it.isEnabled && it.isClickable
+                        })
+                } }
             }
             await { recovery() != null && quizSession().quizIndex == 0 }
             record("create-confirm")
