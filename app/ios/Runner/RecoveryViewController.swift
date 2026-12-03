@@ -88,7 +88,12 @@ final class IOSRecoveryViewController: UIViewController {
   private var disappeared = false
   private var dismissalScheduled = false
   private var returnCover: UIView?
-  private var initialSetupCover: IOSSetupInitialFrameCover?
+  private var initialSetupCover: IOSSetupFrameCover?
+  private weak var publicSetupPresenter: UIViewController?
+  private var publicSetupTransition: ((IOSSetupBackupPhase, Bool) -> Void)?
+  private var publicSaveAccepted: (() -> Void)?
+  private var publicBackupSuspended = false
+  private var publicBackupResume: IOSSetupBackupAction?
   private var setupChoiceSuspended = false
   private var setupChoiceHandoff = false
   private var finishResult: Result<Void, IOSVaultFailure>?
@@ -286,6 +291,15 @@ final class IOSRecoveryViewController: UIViewController {
       completeIfReady()
       return
     }
+    if publicBackupSuspended {
+      guard attachedWindow === view.window, attachedScene === view.window?.windowScene,
+            captureState() == .safe, foregroundIsActive,
+            publicBackupResume != nil else { finish(.failure(.inactive)); return }
+      publicBackupSuspended = false; publicBackupResume = nil
+      disappearanceStarted = false; disappeared = false
+      revealRecoveryContent()
+      return
+    }
     if setupChoiceSuspended {
       guard attachedWindow === view.window, attachedScene === view.window?.windowScene,
             captureState() == .safe, foregroundIsActive else {
@@ -351,7 +365,20 @@ final class IOSRecoveryViewController: UIViewController {
       let submission = IOSRecoverySubmission(session: session, committer: committer)
       self.submission = submission
       configurePasscodeBack(for: submission)
+      if mode == .create, publicSetupTransition != nil {
+        handoffBackup(.backupIntroduction)
+        return
+      }
+      revealRecoveryContent()
+    } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
+  }
+
+  private func revealRecoveryContent() {
+    do {
+      view.accessibilityElementsHidden = false
+      idle.beginSecret(owner: secretWakeOwner)
       try render()
+      guard !closed, !setupChoiceHandoff, !publicBackupSuspended else { return }
       let entryContent = [scroll, entryHeader, primary].compactMap { $0 }
       entryAppearance.prepare(entryContent, over: view)
       guard displayIsSafe() else { finish(.failure(captureFailure)); return }
@@ -367,7 +394,7 @@ final class IOSRecoveryViewController: UIViewController {
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     updatePrimaryBottom()
-    if started, !closed, !setupChoiceSuspended,
+    if started, !closed, !setupChoiceSuspended, !publicBackupSuspended,
        attachedWindow !== view.window || attachedScene !== view.window?.windowScene {
       finish(.failure(.unavailable))
     }
@@ -383,7 +410,7 @@ final class IOSRecoveryViewController: UIViewController {
   }
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
-    if setupChoiceSuspended { return }
+    if setupChoiceSuspended || publicBackupSuspended { return }
     disappeared = true
     completeIfReady()
   }
@@ -426,8 +453,13 @@ final class IOSRecoveryViewController: UIViewController {
   func acknowledgeSetupChoiceFrame() -> Bool {
     precondition(Thread.isMainThread)
     guard !closed, !setupChoiceHandoff, presentingViewController == nil,
-          viewIfLoaded?.window == nil, !started || setupChoiceSuspended else { return false }
-    if !started { return initialSetupCover?.acknowledge() == true }
+          viewIfLoaded?.window == nil, !started || setupChoiceSuspended || publicBackupSuspended else { return false }
+    if let initialSetupCover {
+      guard initialSetupCover.acknowledge() else { return false }
+      self.initialSetupCover = nil
+      return true
+    }
+    guard started else { return false }
     guard let cover = returnCover, cover.window === attachedWindow,
           cover.superview === attachedWindow, !cover.isHidden, cover.alpha == 1 else { return false }
     returnCover = nil
@@ -435,9 +467,90 @@ final class IOSRecoveryViewController: UIViewController {
     return true
   }
 
-  func retainInitialSetupCover(_ cover: IOSSetupInitialFrameCover) {
+  func retainInitialSetupCover(_ cover: IOSSetupFrameCover) {
     precondition(Thread.isMainThread && !started && initialSetupCover == nil && !isViewLoaded)
     initialSetupCover = cover
+  }
+
+  func configurePublicBackup(from presenter: UIViewController,
+                             accepted: @escaping () -> Void,
+                             transition: @escaping (IOSSetupBackupPhase, Bool) -> Void) {
+    precondition(Thread.isMainThread && !started)
+    publicSetupPresenter = presenter
+    publicSaveAccepted = accepted
+    publicSetupTransition = transition
+  }
+
+  func finishSetupFrameCover() {
+    initialSetupCover?.finish(); initialSetupCover = nil
+  }
+
+  func continuePublicBackup(_ action: IOSSetupBackupAction) throws {
+    precondition(Thread.isMainThread)
+    guard mode == .create, !closed, publicBackupSuspended, !setupChoiceHandoff,
+          initialSetupCover == nil, let session, publicSetupTransition != nil,
+          presentingViewController == nil, viewIfLoaded?.window == nil else { throw IOSVaultFailure.invalidInput }
+    switch action {
+    case .revealWords:
+      guard session.phase == .revealing, !setupWordsRevealed else { throw IOSVaultFailure.invalidInput }
+      setupWordsRevealed = true
+      publicBackupResume = action
+    case .showWordsAgain:
+      guard session.phase == .confirmationExhausted else { throw IOSVaultFailure.invalidInput }
+      try session.returnToQuizWords()
+      setupWordsRevealed = true
+      publicBackupResume = action
+    case .save:
+      guard session.phase == .backupConfirmed else { throw IOSVaultFailure.invalidInput }
+      try submitRecovery()
+    }
+  }
+
+  /// Retain the draft/proof/root while removing only the exact secret child.
+  /// No word-bearing retry or restore form is eligible for this public handoff.
+  private func handoffBackup(_ phase: IOSSetupBackupPhase) {
+    guard mode == .create, !closed, let session, let publicSetupTransition,
+          let source = publicSetupPresenter, !setupChoiceHandoff,
+          !showingPasscodeDraftWords else { return }
+    let valid: Bool
+    switch phase {
+    case .backupIntroduction: valid = session.phase == .revealing && !setupWordsRevealed
+    case .backupExhausted: valid = session.phase == .confirmationExhausted
+    case .backupConfirmed: valid = session.phase == .backupConfirmed
+    case .saving: valid = session.phase == .committing && submission?.ownsAcceptedWork == true
+    }
+    guard valid else { finish(.failure(.native)); return }
+    let detached = presentingViewController == nil && viewIfLoaded?.window == nil
+    guard (detached && publicBackupSuspended) || (presentingViewController === source && displayIsSafe()),
+          presentedViewController == nil,
+          let cover = IOSSetupFrameCover.install(over: source, detaching: detached ? nil : self) else {
+      // A failed visual handoff cannot revoke an already accepted save. Keep
+      // its pending command until the actual worker and cleanup settle.
+      if phase == .saving { return }
+      finish(.failure(.unavailable)); return
+    }
+    initialSetupCover = cover
+    shield.isHidden = false
+    view.accessibilityElementsHidden = true
+    view.endEditing(true)
+    idle.endSecret(owner: secretWakeOwner)
+    clearColumn()
+    publicBackupSuspended = true
+    setupChoiceHandoff = true
+    let complete = {
+      self.setupChoiceHandoff = false
+      if self.closed {
+        self.disappeared = true; self.completeIfReady(); return
+      }
+      guard self.presentingViewController == nil, self.viewIfLoaded?.window == nil,
+            source.viewIfLoaded?.window === self.attachedWindow,
+            source.viewIfLoaded?.window?.windowScene === self.attachedScene else {
+        if phase == .saving { return }
+        self.finish(.failure(.unavailable)); return
+      }
+      publicSetupTransition(phase, self.committer.setupBiometricNotice != nil)
+    }
+    if detached { complete() } else { source.dismiss(animated: false, completion: complete) }
   }
 
   private func captureState() -> CaptureState {
@@ -494,6 +607,10 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func render(postFocus: Bool = true) throws {
     guard let session else { return }
+    if mode == .create, publicSetupTransition != nil {
+      if session.phase == .backupConfirmed { handoffBackup(.backupConfirmed); return }
+      if session.phase == .confirmationExhausted { handoffBackup(.backupExhausted); return }
+    }
     if session.phase == .committing && !showingPasscodeDraftWords {
       showCommitBusy()
       return
@@ -628,6 +745,7 @@ final class IOSRecoveryViewController: UIViewController {
       self.quizFeedback = nil
       self.mutate {
         try self.render(); self.scroll.setContentOffset(.zero, animated: false)
+        guard !self.setupChoiceHandoff, !self.publicBackupSuspended, !self.closed else { return }
         self.column.alpha = 0
         self.column.transform = UIAccessibility.isReduceMotionEnabled ? .identity : CGAffineTransform(translationX: 0, y: 8)
         self.quizSwap = UIViewPropertyAnimator(duration: 0.280,
@@ -1129,8 +1247,14 @@ final class IOSRecoveryViewController: UIViewController {
     showingPasscodeDraftWords = false
     showCommitBusy()
     idle.endSecret(owner: secretWakeOwner)
-    try submission?.submit { self.finish($0) }
-    if !closed { try render() }
+    try submission?.submit(accepted: { [weak self] in
+      guard let self, self.mode == .create else { return }
+      self.publicSaveAccepted?()
+    }) { self.finish($0) }
+    if !closed, mode == .create, publicSetupTransition != nil,
+       submission?.ownsAcceptedWork == true, !showingPasscodeDraftWords {
+      handoffBackup(.saving)
+    } else if !closed { try render() }
   }
 
   private func showCommitBusy() {
@@ -2706,10 +2830,9 @@ final class IOSNativeEntryAppearance: NSObject {
   }
 }
 
-/// An initial public setup frame has no recovery child to dismiss. Install its
-/// own ground before admission can reset the previous native presentation, and
-/// keep the original accessibility state until the exact frame or cleanup.
-final class IOSSetupInitialFrameCover {
+/// Keep each public setup frame covered and its source accessibility excluded
+/// until the exact rendered frame or the admitted owner's terminal cleanup.
+final class IOSSetupFrameCover {
   private weak var presenter: UIViewController?
   private weak var sourceView: UIView?
   private weak var window: UIWindow?
@@ -2718,15 +2841,19 @@ final class IOSSetupInitialFrameCover {
   private let cover: UIView
   private var released = false
 
-  static func install(over presenter: UIViewController) -> IOSSetupInitialFrameCover? {
+  static func install(over presenter: UIViewController,
+                      detaching child: UIViewController? = nil) -> IOSSetupFrameCover? {
     precondition(Thread.isMainThread)
-    guard let view = presenter.viewIfLoaded, let window = view.window,
-          let scene = window.windowScene, presenter.presentedViewController == nil,
+    guard let view = presenter.viewIfLoaded,
+          (child == nil && presenter.presentedViewController == nil)
+            || (child != nil && presenter.presentedViewController === child && child?.presentedViewController == nil),
+          let window = child?.viewIfLoaded?.window ?? view.window,
+          let scene = window.windowScene,
           !presenter.isBeingPresented, !presenter.isBeingDismissed,
-          let cover = IOSNativeReturnMotion.install(over: presenter) else { return nil }
+          let cover = IOSNativeReturnMotion.install(over: child ?? presenter) else { return nil }
     cover.isOpaque = true
     cover.accessibilityIdentifier = "vault.native.setup_frame_cover"
-    let owner = IOSSetupInitialFrameCover(presenter: presenter, view: view,
+    let owner = IOSSetupFrameCover(presenter: presenter, view: view,
       window: window, scene: scene, cover: cover)
     view.accessibilityElementsHidden = true
     view.endEditing(true)

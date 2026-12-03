@@ -1,5 +1,13 @@
 import Foundation
 
+enum IOSSetupBackupPhase: String {
+  case backupIntroduction, backupExhausted, backupConfirmed, saving
+}
+
+enum IOSSetupBackupAction: String {
+  case revealWords, showWordsAgain, save
+}
+
 /// Public UI correlation only. Custody tokens, credentials and word data are
 /// owned by the native recovery presentation and never enter these maps.
 struct IOSSetupFlowRequest {
@@ -9,14 +17,18 @@ struct IOSSetupFlowRequest {
   let mode: IOSRecoverySession.Mode?
   let method: IOSWalletCredentialMethod?
   let useBiometrics: Bool?
+  let action: IOSSetupBackupAction?
 
   static func parse(_ command: String, _ arguments: Any?) -> Self? {
     let keys: Set<String>
     switch command {
     case "beginSetupFlow": keys = ["version", "id", "mode", "profile"]
-    case "continueSetupFlow": keys = ["version", "id", "generation", "revision", "method", "useBiometrics"]
+    case "continueSetupFlow":
+      if (arguments as? [String: Any])?["action"] != nil {
+        keys = ["version", "id", "generation", "revision", "action"]
+      } else { keys = ["version", "id", "generation", "revision", "method", "useBiometrics"] }
     case "readSetupFlow", "cancelSetupFlow": keys = ["version", "id", "generation"]
-    case "acknowledgeSetupFrame": keys = ["version", "id", "generation", "revision"]
+    case "acknowledgeSetupFrame", "awaitSetupCompletion": keys = ["version", "id", "generation", "revision"]
     default: return nil
     }
     guard let source = arguments as? [String: Any], Set(source.keys) == keys,
@@ -26,6 +38,7 @@ struct IOSSetupFlowRequest {
     var mode: IOSRecoverySession.Mode?
     var method: IOSWalletCredentialMethod?
     var biometrics: Bool?
+    var action: IOSSetupBackupAction?
     if command == "beginSetupFlow" {
       guard source["profile"] as? String == "ios-keychain-device-passcode" else { return nil }
       switch source["mode"] as? String {
@@ -34,7 +47,10 @@ struct IOSSetupFlowRequest {
       default: return nil
       }
     }
-    if command == "continueSetupFlow" {
+    if command == "continueSetupFlow", keys.contains("action") {
+      guard let value = source["action"] as? String, let parsed = IOSSetupBackupAction(rawValue: value) else { return nil }
+      action = parsed
+    } else if command == "continueSetupFlow" {
       switch source["method"] as? String {
       case "pin": method = .pin
       case "password": method = .password
@@ -49,7 +65,7 @@ struct IOSSetupFlowRequest {
     guard !keys.contains("generation") || generation != nil,
           !keys.contains("revision") || revision != nil else { return nil }
     return Self(id: id, generation: generation, revision: revision,
-      mode: mode, method: method, useBiometrics: biometrics)
+      mode: mode, method: method, useBiometrics: biometrics, action: action)
   }
 
   private static func integer(_ value: Any?) -> Int64? {
@@ -73,20 +89,31 @@ final class IOSSetupFlowOwner {
   typealias Reply = (Snapshot) -> Void
   typealias Start = (IOSWalletCredentialMethod, Bool, @escaping () -> Void) throws -> Void
   private enum Phase: String {
-    case lockChoice, nativeFlow, completed, cancelled, cancelledAfterBackupExhaustion, failed
+    case lockChoice, nativeFlow, backupIntroduction, backupExhausted, backupConfirmed, saving
+    case completed, cancelled, cancelledAfterBackupExhaustion, failed
   }
+  private enum NativeReturn { case credentials, words }
   static let frameBudget: TimeInterval = 10
   let id: String
   let generation: Int64
+  private let mode: IOSRecoverySession.Mode
   private(set) var revision: Int64 = 1
   private var phase: Phase = .lockChoice
   private var method: IOSWalletCredentialMethod = .pin
   private var useBiometrics = false
   private let capability: IOSVaultBiometrics.SetupCapability
   private let start: Start
+  private let continueBackup: (IOSSetupBackupAction) throws -> Void
   private let cancelPresentation: () -> Void
   private let releaseFrameCover: () -> Bool
   private var pendingContinue: Reply?
+  private var completionWaiter: Reply?
+  private var savingRevision: Int64?
+  private var acceptedCreateSave = false
+  private var backupActionInFlight = false
+  private var nativeReturn: NativeReturn?
+  private var biometricNoticeLater = false
+  private var frameExpired = false
   private var cancellationWaiters: [Reply] = []
   private var cancelling = false
   private var acknowledged = false
@@ -94,20 +121,27 @@ final class IOSSetupFlowOwner {
   private var interruptedFailure: IOSVaultFailure?
   private var frameExpiry: DispatchWorkItem?
 
-  init(id: String, generation: Int64,
+  init(id: String, generation: Int64, mode: IOSRecoverySession.Mode,
        capability: IOSVaultBiometrics.SetupCapability,
-       start: @escaping Start, cancel: @escaping () -> Void,
+       start: @escaping Start, continueBackup: @escaping (IOSSetupBackupAction) throws -> Void,
+       cancel: @escaping () -> Void,
        releaseFrameCover: @escaping () -> Bool) {
     precondition(generation > 0)
-    self.id = id; self.generation = generation; self.capability = capability
+    self.id = id; self.generation = generation; self.mode = mode; self.capability = capability
     self.start = start; cancelPresentation = cancel
+    self.continueBackup = continueBackup
     self.releaseFrameCover = releaseFrameCover
   }
 
   deinit { frameExpiry?.cancel() }
 
-  var isTerminal: Bool { phase != .lockChoice && phase != .nativeFlow }
-  var isPublicChoice: Bool { phase == .lockChoice }
+  var isTerminal: Bool {
+    switch phase {
+    case .completed, .cancelled, .cancelledAfterBackupExhaustion, .failed: return true
+    default: return false
+    }
+  }
+  var isPublicChoice: Bool { !isTerminal && phase != .nativeFlow }
 
   func matches(_ request: IOSSetupFlowRequest) -> Bool {
     id == request.id && generation == request.generation
@@ -129,13 +163,15 @@ final class IOSSetupFlowOwner {
       case .unavailable: value["biometricAvailability"] = "unavailable"
       case .noHardware: value["biometricAvailability"] = "noHardware"
       }
+    } else if phase == .backupIntroduction {
+      value["biometricNotice"] = biometricNoticeLater ? "later" : "none"
     } else if phase == .failed { value["code"] = Self.failureCode(failure ?? .native) }
     return value
   }
 
   func awaitPublicFrame() {
     precondition(Thread.isMainThread)
-    guard phase == .lockChoice, !acknowledged, !cancelling else { return }
+    guard isPublicChoice, !acknowledged, !cancelling, !frameExpired else { return }
     frameExpiry?.cancel()
     let expected = revision
     let work = DispatchWorkItem { [weak self] in self?.expirePublicFrame(revision: expected) }
@@ -144,14 +180,19 @@ final class IOSSetupFlowOwner {
   }
 
   func expirePublicFrame(revision expected: Int64) {
-    guard phase == .lockChoice, revision == expected, !acknowledged, !cancelling else { return }
+    guard isPublicChoice, revision == expected, !acknowledged, !cancelling, !frameExpired else { return }
+    frameExpired = true
+    frameExpiry?.cancel(); frameExpiry = nil
+    // Saving's visual deadline cannot cancel, retry or renew accepted work.
+    // Its exact opaque cover remains until the real terminal cleanup.
+    if phase == .saving { return }
     interrupt(.expired)
   }
 
   func acknowledge(_ request: IOSSetupFlowRequest) throws -> Snapshot {
     precondition(Thread.isMainThread)
     guard matches(request), request.revision == revision,
-          phase == .lockChoice, !cancelling else { throw IOSVaultFailure.invalidInput }
+          isPublicChoice, !cancelling, !frameExpired else { throw IOSVaultFailure.invalidInput }
     if !acknowledged {
       guard releaseFrameCover() else { throw IOSVaultFailure.inactive }
       acknowledged = true
@@ -163,14 +204,31 @@ final class IOSSetupFlowOwner {
 
   func proceed(_ request: IOSSetupFlowRequest, reply: @escaping Reply) throws {
     precondition(Thread.isMainThread)
+    if let action = request.action {
+      guard matches(request), request.revision == revision, mode == .create,
+            acknowledged, !frameExpired, !cancelling, !backupActionInFlight, pendingContinue == nil,
+            (phase == .backupIntroduction && action == .revealWords)
+              || (phase == .backupExhausted && action == .showWordsAgain)
+              || (phase == .backupConfirmed && action == .save) else { throw IOSVaultFailure.invalidInput }
+      pendingContinue = reply
+      backupActionInFlight = true
+      if action != .save {
+        phase = .nativeFlow; revision += 1; acknowledged = false
+        nativeReturn = .words
+      }
+      do { try continueBackup(action) }
+      catch { interrupt((error as? IOSVaultFailure) ?? .native) }
+      return
+    }
     guard matches(request), request.revision == revision, phase == .lockChoice,
-          acknowledged, !cancelling, pendingContinue == nil,
+          acknowledged, !frameExpired, !cancelling, pendingContinue == nil,
           let method = request.method, let useBiometrics = request.useBiometrics,
           !useBiometrics || capability.availability == .available else {
       throw IOSVaultFailure.invalidInput
     }
     self.method = method; self.useBiometrics = useBiometrics
     phase = .nativeFlow; revision += 1; acknowledged = false
+    nativeReturn = .credentials
     pendingContinue = reply
     let expected = revision
     do {
@@ -182,11 +240,64 @@ final class IOSSetupFlowOwner {
 
   private func returnedToChoice(revision expected: Int64) {
     precondition(Thread.isMainThread)
-    guard phase == .nativeFlow, revision == expected, !cancelling else { return }
+    guard phase == .nativeFlow, nativeReturn == .credentials, revision == expected, !cancelling else { return }
     phase = .lockChoice; revision += 1
+    nativeReturn = nil
+    acknowledged = false; frameExpired = false
     let reply = pendingContinue; pendingContinue = nil
     awaitPublicFrame()
     reply?(snapshot)
+  }
+
+  /// Only the accepted native submission reports this fact. It does not expose
+  /// a frame or start work, and precedes a possible synchronous terminal reply.
+  func acceptCreateSave() {
+    precondition(Thread.isMainThread)
+    guard mode == .create, phase == .backupConfirmed, backupActionInFlight,
+          pendingContinue != nil, !isTerminal else { return }
+    acceptedCreateSave = true
+  }
+
+  /// The exact recovery child is already concealed and detached under ground.
+  func presentBackup(_ next: IOSSetupBackupPhase, biometricNoticeLater: Bool = false) {
+    precondition(Thread.isMainThread)
+    guard mode == .create, !isTerminal, !cancelling, pendingContinue != nil else { return }
+    if next == .saving {
+      guard phase == .backupConfirmed, acceptedCreateSave, backupActionInFlight else { return }
+    } else {
+      guard phase == .nativeFlow,
+            (next == .backupIntroduction && nativeReturn == .credentials)
+              || (next != .backupIntroduction && nativeReturn == .words) else { return }
+    }
+    switch next {
+    case .backupIntroduction: phase = .backupIntroduction
+    case .backupExhausted: phase = .backupExhausted
+    case .backupConfirmed: phase = .backupConfirmed
+    case .saving: phase = .saving
+    }
+    revision += 1
+    nativeReturn = nil
+    if next == .saving { savingRevision = revision }
+    self.biometricNoticeLater = biometricNoticeLater
+    acknowledged = false; frameExpired = false; backupActionInFlight = false
+    let reply = pendingContinue; pendingContinue = nil
+    awaitPublicFrame()
+    reply?(snapshot)
+  }
+
+  func awaitCompletion(_ request: IOSSetupFlowRequest, reply: @escaping Reply) throws {
+    precondition(Thread.isMainThread)
+    guard matches(request), let requested = request.revision, acceptedCreateSave else {
+      throw IOSVaultFailure.invalidInput
+    }
+    if isTerminal {
+      guard requested == revision || requested == savingRevision else { throw IOSVaultFailure.invalidInput }
+      reply(snapshot)
+      return
+    }
+    guard phase == .saving, requested == savingRevision else { throw IOSVaultFailure.invalidInput }
+    guard completionWaiter == nil else { throw IOSVaultFailure.busy }
+    completionWaiter = reply
   }
 
   func cancel(reply: @escaping Reply) {
@@ -225,9 +336,11 @@ final class IOSSetupFlowOwner {
       }
     }
     let reply = pendingContinue; pendingContinue = nil
+    let completion = completionWaiter; completionWaiter = nil
     let waiters = cancellationWaiters; cancellationWaiters.removeAll()
     let final = snapshot
     reply?(final)
+    completion?(final)
     waiters.forEach { $0(final) }
   }
 

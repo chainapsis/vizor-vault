@@ -684,7 +684,10 @@ final class IOSRecoverySubmission {
     ownsCustody && !closing && !delivered && committer.resumePasscodeEntry()
   }
 
-  func submit(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) throws {
+  var ownsAcceptedWork: Bool { ownsCustody && !closing && !delivered }
+
+  func submit(accepted onAcceptedWork: (() -> Void)? = nil,
+              completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) throws {
     guard !closing, !delivered, !ownsCustody else { throw IOSVaultFailure.cancelled }
     var admissionKnown = false
     var early: Result<Void, IOSVaultFailure>?
@@ -714,6 +717,7 @@ final class IOSRecoverySubmission {
     ownsCustody = accepted
     acceptedWork = accepted
     admissionKnown = true
+    if accepted { onAcceptedWork?() }
     if let early { deliver(early) }
   }
 
