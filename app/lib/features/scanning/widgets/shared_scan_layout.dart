@@ -113,7 +113,7 @@ class SharedScanPresentation extends StatelessWidget {
     BuildContext context,
     QrCameraTorchController torch,
   ) {
-    if (requestViewfinder &&
+    if ((requestViewfinder || addressViewfinder) &&
         (permissionPending || permissionRequired || cameraDenied)) {
       return Semantics(
         identifier: VaultSemanticIds.screenRequestScan,
