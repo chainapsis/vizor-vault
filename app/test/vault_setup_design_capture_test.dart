@@ -4,13 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
-import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -93,7 +94,16 @@ void main() {
         } else if (scene == 'storage-fault' || scene.startsWith('phrase-')) {
           phrase.onLaunch = () async => throw scene == 'storage-fault'
               ? const CustodyFault.corrupt()
-              : const NativeFailure('phrase_unavailable');
+              : NativeFailure(
+                  'phrase_unavailable',
+                  diagnostic: scene == 'phrase-support'
+                      ? NativeSupportDiagnostic.fromNative({
+                          'version': 1,
+                          'phase': 'phrase-presentation',
+                          'reason': 'view-detached',
+                        })
+                      : null,
+                );
           app.openPhraseView();
           app.acknowledgePhrase(true);
           await app.launchPhraseView();
@@ -161,25 +171,56 @@ void main() {
         }
         final statusEvidence = <String, Object?>{};
         if (scene == 'phrase-failure') {
-          final layoutFinder = find.byType(VaultShortStatusLayout);
+          final layoutFinder = find.byType(ResultScaffold);
           expect(layoutFinder, findsOneWidget);
-          final layout = tester.widget<VaultShortStatusLayout>(layoutFinder);
-          final usable = tester.getRect(layoutFinder);
-          final content = tester.getRect(find.byWidget(layout.child));
-          final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
-          if (content.height <= usable.height) {
-            expect(content.center.dy, closeTo(usable.center.dy, 0.1));
-            expect(scroll.position.maxScrollExtent, lessThanOrEqualTo(1));
+          final layout = tester.widget<ResultScaffold>(layoutFinder);
+          final scaffold = tester.widget<StepScaffold>(
+            find.descendant(
+              of: layoutFinder,
+              matching: find.byType(StepScaffold),
+            ),
+          );
+          final usable = tester.getRect(find.byWidget(scaffold.body!));
+          final hero = tester.getRect(find.byWidget(layout.hero));
+          final title = tester.getRect(find.text(layout.title));
+          final detail = tester.getRect(find.text(layout.detail));
+          final content = hero.expandToInclude(title).expandToInclude(detail);
+          final scrolls = find.descendant(
+            of: layoutFinder,
+            matching: find.byType(Scrollable),
+          );
+          final maxScrollExtent = scrolls.evaluate().fold<double>(0, (
+            maximum,
+            element,
+          ) {
+            final state = (element as StatefulElement).state as ScrollableState;
+            return state.position.maxScrollExtent > maximum
+                ? state.position.maxScrollExtent
+                : maximum;
+          });
+          expect(hero.bottom, lessThanOrEqualTo(title.top));
+          expect(title.bottom, lessThanOrEqualTo(detail.top));
+          expect(content.left, greaterThanOrEqualTo(usable.left - 0.1));
+          expect(content.right, lessThanOrEqualTo(usable.right + 0.1));
+          if (content.bottom > usable.bottom + 0.1) {
+            expect(maxScrollExtent, greaterThan(0));
           } else {
-            expect(content.top, closeTo(usable.top, 0.1));
-            expect(scroll.position.maxScrollExtent, greaterThan(0));
+            expect(content.top, greaterThanOrEqualTo(usable.top - 0.1));
           }
+          expect(
+            vaultControl(VaultSemanticIds.phraseApprove).hitTestable(),
+            findsOneWidget,
+          );
+          expect(
+            vaultControl(VaultSemanticIds.phraseClose).hitTestable(),
+            findsOneWidget,
+          );
           statusEvidence.addAll({
             'statusBodyHeight': usable.height,
             'statusContentHeight': content.height,
             'statusContentCenterY': content.center.dy,
             'usableBodyCenterY': usable.center.dy,
-            'statusMaxScrollExtent': scroll.position.maxScrollExtent,
+            'statusMaxScrollExtent': maxScrollExtent,
           });
         }
         if (scene == 'protection-ios') {
@@ -225,24 +266,28 @@ void main() {
           },
         );
         if (scene == 'phrase-failure' && viewport.textScale > 1) {
-          final dock = find.byType(ReviewApprovalDock);
-          final dockRect = tester.getRect(dock);
-          await tester.ensureVisible(
-            vaultControl(VaultSemanticIds.reviewSupportDetails),
+          final approve = vaultControl(VaultSemanticIds.phraseApprove);
+          final approveRect = tester.getRect(approve);
+          final result = tester.widget<ResultScaffold>(
+            find.byType(ResultScaffold),
           );
+          final bodyScroll = find.descendant(
+            of: find.byType(ResultScaffold),
+            matching: find.byType(SingleChildScrollView),
+          );
+          expect(bodyScroll, findsOneWidget);
+          await tester.drag(bodyScroll, const Offset(0, -200));
           await tester.pumpAndSettle();
-          expect(
-            find.text('Details for support').hitTestable(),
-            findsOneWidget,
-          );
-          expect(tester.getRect(dock), dockRect);
+          expect(find.text(result.detail).hitTestable(), findsOneWidget);
+          expect(approve.hitTestable(), findsOneWidget);
+          expect(tester.getRect(approve), approveRect);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
             scenario: 'setup-phrase-failure-bottom',
             viewport: viewport,
             primaryControls: ['Slide to view secret passphrase'],
-            evidence: {'fixedDockAfterScrolling': true, ...statusEvidence},
+            evidence: {'fixedActionsAfterScrolling': true, ...statusEvidence},
           );
         }
         if (scene == 'protection-pending') {
