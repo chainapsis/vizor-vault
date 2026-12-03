@@ -13,6 +13,40 @@ final class IOSVaultBiometrics {
     let systemImageName: String
   }
 
+  /// Presentation only. This snapshot never authenticates or changes enrollment.
+  enum SetupAvailability: Equatable {
+    case available, noHardware, notEnrolled, lockedOut, unavailable
+  }
+
+  struct SetupCapability: Equatable {
+    let presentation: Presentation
+    let availability: SetupAvailability
+  }
+
+  static func setupCapability() -> SetupCapability {
+    let context = LAContext()
+    var error: NSError?
+    let available = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+    return SetupCapability(
+      presentation: presentation(for: context.biometryType),
+      availability: setupAvailability(
+        type: context.biometryType, canEvaluate: available, error: error))
+  }
+
+  static func setupAvailability(
+    type: LABiometryType, canEvaluate: Bool, error: NSError?
+  ) -> SetupAvailability {
+    if canEvaluate { return .available }
+    guard let error, error.domain == LAError.errorDomain,
+          let code = LAError.Code(rawValue: error.code) else { return .unavailable }
+    switch code {
+    case .biometryNotEnrolled: return .notEnrolled
+    case .biometryLockout: return .lockedOut
+    case .biometryNotAvailable where type == .none: return .noHardware
+    default: return .unavailable
+    }
+  }
+
   enum PolicyAvailabilityDisposition: Equatable {
     case retireEnrollment, cancelled, unavailable, storage
   }
