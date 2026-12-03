@@ -5520,6 +5520,8 @@ final class MultiWalletTests: XCTestCase {
       ("password-confirm", .confirm, .password, false, .none),
       ("password-unlock", .unlock, .password, false, .none),
       ("password-current", .current, .password, false, .none),
+      ("password-authorize", .authorize, .password, false, .none),
+      ("password-delete", .delete, .password, false, .none),
       ("password-mismatch", .unlock, .password, false, .mismatch),
     ]
     for (name, purpose, method, setup, feedback) in states {
@@ -5565,6 +5567,17 @@ final class MultiWalletTests: XCTestCase {
         let views = self.descendants(controller.view)
         controller.view.layoutIfNeeded()
         let scroll = try XCTUnwrap(controller.testPhaseContent.first as? UIScrollView)
+        if name == "password-set" {
+          let requirement = try XCTUnwrap(views.compactMap { $0 as? UILabel }.first {
+            $0.text == IOSNativeCopy.passwordRequirements })
+          let field = try XCTUnwrap(views.compactMap { $0 as? UITextField }.first {
+            $0.accessibilityIdentifier == "native.wallet.password.input" })
+          XCTAssertFalse(requirement.isHidden)
+          XCTAssertLessThanOrEqual(requirement.convert(requirement.bounds, to: controller.view).maxY,
+            field.convert(field.bounds, to: controller.view).minY)
+          XCTAssertLessThanOrEqual(requirement.convert(requirement.bounds, to: controller.view).maxY,
+            scroll.convert(scroll.bounds, to: controller.view).maxY - 32)
+        }
         if name == "pin-delay" {
           let explanation = try XCTUnwrap(views.compactMap { $0 as? UILabel }.first {
             $0.text == IOSNativeCopy.walletPINWaitNote })
