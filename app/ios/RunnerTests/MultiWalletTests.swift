@@ -721,8 +721,8 @@ final class MultiWalletTests: XCTestCase {
     }
   }
 
-  func testLabeledPasswordFieldsKeepLabelsWithoutDuplicatePlaceholders() throws {
-    try NativePolishCapture.main {
+  func testLabeledPasswordFieldsKeepLabelsWithoutDuplicatePlaceholders() {
+    onMain {
       for purpose in [IOSWalletPINPurpose.set, .confirm, .unlock, .current, .authorize, .delete] {
         let controller = IOSWalletPINViewController(purpose: purpose,
           credentialMethod: .password) { _ in }
@@ -743,8 +743,10 @@ final class MultiWalletTests: XCTestCase {
         setupBiometricPresentation: .init(displayName: "Face ID", systemImageName: "faceid"),
         setupBiometricAvailability: .available) { _ in }
       setup.loadViewIfNeeded()
-      let proceed = try XCTUnwrap(self.descendants(setup.view).compactMap { $0 as? UIButton }.first {
-        $0.accessibilityIdentifier == "native.wallet.setup.method.continue" })
+      guard let proceed = self.descendants(setup.view).compactMap({ $0 as? UIButton }).first(where: {
+        $0.accessibilityIdentifier == "native.wallet.setup.method.continue" }) else {
+        XCTFail("Setup Continue is missing"); return
+      }
       proceed.sendActions(for: .touchUpInside)
       XCTAssertTrue(self.descendants(setup.view).compactMap { $0 as? UILabel }.contains {
         $0.text == IOSNativeCopy.passwordRequirements && !$0.isHidden })
