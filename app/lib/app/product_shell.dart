@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/setup/screens/how_it_works_screen.dart';
 import '../features/setup/screens/setup_lock_screen.dart';
+import '../features/setup/screens/setup_backup_screens.dart';
 import '../core/design/widgets/step_progress.dart';
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -95,6 +96,23 @@ class ProductShell extends StatelessWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         controller.acknowledgeRetiredWalletFrame(epoch);
       });
+      final entryFrame = controller.pendingWalletEntryPresentation;
+      final entrySurface = controller.walletEntryPresentationSurface;
+      if (entryFrame != null && entrySurface != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          WidgetsBinding.instance.scheduleFrame();
+          await WidgetsBinding.instance.endOfFrame;
+          if (context.mounted &&
+              identical(
+                context
+                    .findAncestorWidgetOfExactType<ProductShell>()
+                    ?.controller,
+                controller,
+              )) {
+            controller.acknowledgeWalletEntryFrame(entryFrame, entrySurface);
+          }
+        });
+      }
       return VaultToastHost(
         key: ValueKey(epoch),
         enabled:
@@ -475,9 +493,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }
 
   Object get _pageIdentity {
+    if (controller.waitingForReceiveAddress) return AppStage.shell;
     final frame = controller.setupFlow.publicFrame;
     if (frame != null) {
-      return ('setup-lock', frame);
+      return ('setup-flow', frame);
     }
     return switch (controller.stage) {
       AppStage.checklist => (
@@ -494,21 +513,25 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     };
   }
 
-  bool get _ordinaryPage => const {
-    AppStage.welcome,
-    AppStage.checklist,
-    AppStage.protection,
-    AppStage.shell,
-    AppStage.recoveryGuide,
-    AppStage.retirement,
-    AppStage.requestReview,
-    AppStage.walletFull,
-    AppStage.offlineUpdate,
-    AppStage.storageBlocked,
-  }.contains(controller.stage);
+  bool get _ordinaryPage =>
+      controller.waitingForReceiveAddress ||
+      const {
+        AppStage.welcome,
+        AppStage.checklist,
+        AppStage.protection,
+        AppStage.shell,
+        AppStage.recoveryGuide,
+        AppStage.retirement,
+        AppStage.requestReview,
+        AppStage.walletFull,
+        AppStage.offlineUpdate,
+        AppStage.storageBlocked,
+      }.contains(controller.stage);
 
   bool get _allowsIosEdgeBack => controller.setupFlow.publicFrame != null
-      ? controller.setupLockInteractive
+      ? controller.setupFlowCanGoBack &&
+            controller.setupFlow.publicFrame!.phase !=
+                SetupFlowPhase.backupExhausted
       : switch (controller.stage) {
           AppStage.retirement => !controller.retirementBusy,
           AppStage.welcome => controller.hasWalletAdditionRoute,
@@ -554,31 +577,82 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     );
   }
 
-  Widget _setupLock(SetupFlowSnapshot frame) {
+  Widget _setupPublicFrame(SetupFlowSnapshot frame) {
     final flow = controller.setupFlow;
+    final back = controller.setupFlowCanGoBack
+        ? () => unawaited(_goBack())
+        : null;
+    VoidCallback? action(SetupBackupAction value) =>
+        controller.setupBackupCanAct
+        ? () => unawaited(flow.continueBackup(value))
+        : null;
+    final (identifier, screen) = switch (frame.phase) {
+      SetupFlowPhase.lockChoice => (
+        VaultSemanticIds.screenSetupLock,
+        SetupLockScreen(
+          method: flow.method,
+          useBiometrics: flow.useBiometrics,
+          biometricName: frame.biometricName!,
+          biometricAvailability: frame.biometricAvailability!,
+          onMethodChanged: controller.setupLockInteractive
+              ? flow.selectMethod
+              : null,
+          onUseBiometricsChanged: controller.setupLockInteractive
+              ? flow.selectBiometrics
+              : null,
+          onContinue: controller.setupLockCanContinue
+              ? () => unawaited(flow.continueFlow())
+              : null,
+          onBack: back,
+        ),
+      ),
+      SetupFlowPhase.backupIntroduction => (
+        VaultSemanticIds.screenSetupBackupIntroduction,
+        SetupBackupIntroductionScreen(
+          showBiometricReminder:
+              frame.biometricNotice == SetupBiometricNotice.later,
+          onShowWords: action(SetupBackupAction.revealWords),
+          onBack: back,
+        ),
+      ),
+      SetupFlowPhase.backupExhausted => (
+        VaultSemanticIds.screenSetupBackupExhausted,
+        SetupBackupExhaustedScreen(
+          onShowWords: action(SetupBackupAction.showWordsAgain),
+        ),
+      ),
+      SetupFlowPhase.backupConfirmed || SetupFlowPhase.saving => (
+        VaultSemanticIds.screenSetupBackupConfirmed,
+        SetupBackupConfirmedScreen(
+          saving: frame.phase == SetupFlowPhase.saving,
+          onSave: action(SetupBackupAction.save),
+          onBack: back,
+        ),
+      ),
+      _ => throw StateError('Not a public setup frame'),
+    };
     return ScanPresentationCommit(
       binding: frame,
-      onRendered: () => controller.acknowledgeSetupLockFrame(frame),
-      child: SetupLockScreen(
-        method: flow.method,
-        useBiometrics: flow.useBiometrics,
-        biometricName: frame.biometricName!,
-        biometricAvailability: frame.biometricAvailability!,
-        onMethodChanged: controller.setupLockInteractive
-            ? flow.selectMethod
-            : null,
-        onUseBiometricsChanged: controller.setupLockInteractive
-            ? flow.selectBiometrics
-            : null,
-        onContinue: controller.setupLockCanContinue
-            ? () => unawaited(flow.continueFlow())
-            : null,
-        onBack: controller.setupLockInteractive
-            ? () => unawaited(_goBack())
-            : null,
-      ),
+      onRendered: () => controller.acknowledgeSetupFrame(frame),
+      child: frame.phase == SetupFlowPhase.lockChoice
+          ? screen
+          : Semantics(identifier: identifier, child: screen),
     );
   }
+
+  Widget _mainShell() => VaultEntryTransition(
+    completionSerial: _entrySerial,
+    child: MainShell(
+      homeKey: _homeKey,
+      controller: controller,
+      connectionState: widget.connectionState,
+      firstRun: _showHomeIntroduction,
+      onDismissIntroduction: () {
+        controller.acknowledgeHomeIntroduction();
+        setState(() => _showHomeIntroduction = false);
+      },
+    ),
+  );
 
   Widget _buildShell(BuildContext context) => SetupProgressScope(
     listenable: controller,
@@ -617,9 +691,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               !(controller.stage == AppStage.requestReview &&
                   controller.requests.phase == RequestPhase.responded),
           child: switch (controller.stage) {
-            _ when controller.setupFlow.publicFrame != null => _setupLock(
-              controller.setupFlow.publicFrame!,
-            ),
+            _ when controller.setupFlow.publicFrame != null =>
+              _setupPublicFrame(controller.setupFlow.publicFrame!),
             _ when controller.recoveryPresentationCovered => const Scaffold(),
             AppStage.loading ||
             AppStage.storageBlocked => StorageScreen(controller: controller),
@@ -666,6 +739,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.offlineUpdate => OfflineUpdateScreen(
               onDone: controller.closeOfflineUpdate,
             ),
+            AppStage.accountReveal when controller.waitingForReceiveAddress =>
+              _mainShell(),
             AppStage.accountReveal =>
               controller.showingReceiveAddress
                   ? ReceiveAddressScreen(controller: controller)
@@ -683,19 +758,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.walletFull => WalletFullScreen(
               onDone: () => unawaited(controller.closeWalletFull()),
             ),
-            AppStage.shell => VaultEntryTransition(
-              completionSerial: _entrySerial,
-              child: MainShell(
-                homeKey: _homeKey,
-                controller: controller,
-                connectionState: widget.connectionState,
-                firstRun: _showHomeIntroduction,
-                onDismissIntroduction: () {
-                  controller.acknowledgeHomeIntroduction();
-                  setState(() => _showHomeIntroduction = false);
-                },
-              ),
-            ),
+            AppStage.shell => _mainShell(),
             AppStage.unifiedScan => UnifiedScanScreen(
               controller: controller.unified,
               connectionWarningIgnored: controller.ignoredOfflineRisk,
@@ -779,17 +842,9 @@ class StorageScreen extends StatelessWidget {
     final loading = controller.stage == AppStage.loading;
     final problem = controller.storageProblem;
     if (loading) {
-      return const Scaffold(
-        body: SafeArea(
-          child: VaultPage(
-            horizontalInset: 16,
-            child: VaultDelayedIndicator(
-              reducedChild: _StorageLoadingContents(),
-              child: _StorageLoadingContents(),
-            ),
-          ),
-        ),
-      );
+      // Cold entry retains the platform launch screen. Credential reentry
+      // retains its native public waiting layout until the final frame ACK.
+      return const Scaffold();
     }
     final recoveryPrimary = problem.requiresRestart || !problem.canInspect;
     final explained =
@@ -858,46 +913,6 @@ class StorageScreen extends StatelessWidget {
       ],
     );
   }
-}
-
-class _StorageLoadingContents extends StatelessWidget {
-  const _StorageLoadingContents();
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) => SingleChildScrollView(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: bounds.maxHeight),
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox.square(
-                  dimension: 32,
-                  child: VaultMotion.reduced(context)
-                      ? const VaultIcon(VaultGlyph.hourglass)
-                      : const CircularProgressIndicator(strokeWidth: 2.5),
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  ShellCopy.openingYourWallet,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  ShellCopy.stayInThisAppWhileYourPhoneChecksAccess,
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 class MainShell extends StatelessWidget {

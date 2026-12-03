@@ -29,15 +29,20 @@ private class ManualVaultScheduler : VaultScheduler {
     val timers = mutableListOf<Timer>()
     var clock = 100L
     var rejectNextWorker = false
+    var inlineWork = false
     override fun now() = clock
     private var isMain = true
 
     override fun requireMain() { check(isMain) }
     override fun worker(body: () -> Unit) {
         if (rejectNextWorker) { rejectNextWorker = false; throw IllegalStateException() }
-        workers.addLast(body)
+        if (inlineWork) {
+            val previous = isMain
+            isMain = false
+            try { body() } finally { isMain = previous }
+        } else workers.addLast(body)
     }
-    override fun main(body: () -> Unit) { mains.addLast(body) }
+    override fun main(body: () -> Unit) { if (inlineWork) mainNow(body) else mains.addLast(body) }
     override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable = Timer(milliseconds, body).also { timers.add(it) }
     fun workerOne() {
         isMain = false
@@ -2050,6 +2055,72 @@ class VaultCoordinatorTest {
         repeat(24) { recovery.chooseQuiz(recovery.quizGeneration, 0) }
         assertTrue(recovery.quizVerified)
         return AndroidRecoverySubmission(recovery, AndroidVaultProfile.STRONGBOX, f.coordinator, f::creationRetry)
+    }
+
+    @Test fun immediateAcceptedRecoveryRecordsAcceptanceBeforeItsTerminalCallback() {
+        val f = fixture()
+        f.scheduler.inlineWork = true
+        val submission = submission(f)
+        var terminal: Result<Unit>? = null
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) {
+            assertTrue(submission.wasAccepted)
+            terminal = it
+        }
+        assertTrue(checkNotNull(terminal).isSuccess)
+        assertTrue(submission.wasAccepted)
+        assertFalse(submission.hasAcceptedWork)
+        assertTrue(f.blobs.contains())
+    }
+
+    @Test fun synchronousRecoveryRefusalNeverRecordsAcceptedSaveWork() {
+        val f = fixture()
+        f.coordinator.pause()
+        val submission = submission(f)
+        var terminal: Result<Unit>? = null
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) {
+            assertFalse(submission.wasAccepted)
+            terminal = it
+        }
+        assertTrue(checkNotNull(terminal).isFailure)
+        assertFalse(submission.wasAccepted)
+        assertFalse(f.blobs.contains())
+    }
+
+    @Test fun lostSavingFrameAfterTenSecondsCannotCancelHeldCommitOrReleaseItsRoot() {
+        val f = fixture()
+        val submission = submission(f)
+        var cancellations = 0
+        lateinit var owner: SetupFlowOwner
+        owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+            { true }, { _, _ -> }, {
+                cancellations++
+                submission.cancel { cleanup -> owner.finish(if (cleanup.isSuccess)
+                    submission.terminalOutcome ?: Result.failure(VaultFailure(VaultFailureCode.CANCELLED)) else cleanup) }
+            })
+        val lock = SetupFlowRequest(owner.id, owner.generation, 1, method = WalletCredentialMethod.PIN)
+        owner.acknowledge(lock)
+        owner.continueFlow(lock) {}
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { owner.finish(it) }
+        assertTrue(submission.hasAcceptedWork)
+        owner.publishPublic(SetupBackupPhase.SAVING)
+        val saving = SetupFlowRequest(owner.id, owner.generation, 3)
+        var completed: Map<String, Any>? = null
+        owner.awaitCompletion(saving) { completed = it }
+        f.scheduler.clock += SETUP_FRAME_ACK_WAIT_MS + 1
+        owner.revokeSavingFrame()
+        assertEquals(0, cancellations)
+        assertTrue(f.owner.isCurrent)
+        assertNull(f.storageGate.observationTicket())
+        assertTrue(f.coordinator.isBusy)
+        assertFalse(f.blobs.contains())
+        assertNull(completed)
+        f.scheduler.drain()
+        assertTrue(f.blobs.contains())
+        assertEquals("completed", completed!!["phase"])
+        assertEquals(0, cancellations)
+        assertFalse(f.coordinator.hasCleanupFault)
+        try { owner.acknowledge(saving); fail("Old frame cannot uncover terminal") }
+        catch (failure: VaultFailure) { assertEquals(VaultFailureCode.CANCELLED, failure.code) }
     }
 
     @Test fun recoveryCancelWaitsForQueuedPreparationAndRejectsReplacementUntilClean() {

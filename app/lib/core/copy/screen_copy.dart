@@ -399,8 +399,6 @@ abstract final class ScreenCopy {
   static const removingWallet = 'Removing vault…';
   static const checkWalletRemoval = 'Check vault removal';
   static const removeThisWallet = 'Remove this vault?';
-  static String removingWalletDescription(String account) =>
-      'Keep this app open while this phone removes $account.';
   static const removalUnconfirmed =
       'Vault removal could not be confirmed. Check this vault before trying again.';
   static String removeWalletDescription(String account) =>

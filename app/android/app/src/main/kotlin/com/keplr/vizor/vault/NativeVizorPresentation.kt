@@ -366,6 +366,11 @@ internal object NativeEntryMotion {
     const val BODY_DURATION_MS = 140L
     private val bodies = java.util.WeakHashMap<ViewGroup, List<View>>()
     private val returns = java.util.WeakHashMap<ViewGroup, View>()
+    private val returnFrames = java.util.WeakHashMap<View, Runnable>()
+
+    private fun cancelReturnFrame(cover: View) {
+        returnFrames.remove(cover)?.let(cover::removeCallbacks)
+    }
     private val reveals = java.util.WeakHashMap<ViewGroup, Any>()
     private val pendingDraws = java.util.WeakHashMap<ViewGroup, ViewTreeObserver.OnDrawListener>()
 
@@ -374,6 +379,7 @@ internal object NativeEntryMotion {
         // The incoming opaque root replaces only this helper's public cover.
         (root.parent as? ViewGroup)?.let { parent ->
             returns.remove(parent)?.let { cover ->
+                cancelReturnFrame(cover)
                 cover.animate().cancel()
                 parent.removeView(cover)
             }
@@ -478,10 +484,25 @@ internal object NativeEntryMotion {
             parent.addView(cover, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             returns.put(parent, cover)?.let { previous ->
+                cancelReturnFrame(previous)
                 previous.animate().cancel()
                 parent.removeView(previous)
             }
         }
+    }
+
+    /** The exact admitted entry plate replaces only its own underlying return cover. */
+    fun retireEntryReturnCover(cover: View?, plate: WalletEntryWaitingPlate): Boolean {
+        cover ?: return false
+        val parent = cover.parent as? ViewGroup ?: return false
+        if (returns[parent] !== cover || plate.parent !== parent || !plate.isAttachedToWindow ||
+            plate.visibility != View.VISIBLE || plate.alpha != 1f ||
+            parent.indexOfChild(plate) <= parent.indexOfChild(cover)) return false
+        returns.remove(parent)
+        cancelReturnFrame(cover)
+        cover.animate().cancel()
+        parent.removeView(cover)
+        return true
     }
 
     fun revealFlutter(cover: View?) {
@@ -489,6 +510,7 @@ internal object NativeEntryMotion {
         val parent = cover.parent as? ViewGroup ?: return
         if (returns[parent] !== cover) return
         if (!ValueAnimator.areAnimatorsEnabled()) {
+            cancelReturnFrame(cover)
             returns.remove(parent)
             parent.removeView(cover)
             return
@@ -497,12 +519,14 @@ internal object NativeEntryMotion {
         cover.animate().setDuration(RETURN_DURATION_MS)
         // Terminal delivery/cleanup has already run. Start only the visual
         // reveal on a subsequent frame, without retaining the private surface.
-        cover.postOnAnimation {
-            if (returns[parent] !== cover || cover.parent !== parent) return@postOnAnimation
+        cancelReturnFrame(cover)
+        val frame = Runnable {
+            returnFrames.remove(cover)
+            if (returns[parent] !== cover || cover.parent !== parent) return@Runnable
             if (!cover.isAttachedToWindow || cover.windowVisibility != View.VISIBLE) {
                 returns.remove(parent)
                 parent.removeView(cover)
-                return@postOnAnimation
+                return@Runnable
             }
             cover.animate().alpha(0f).setDuration(RETURN_DURATION_MS)
                 .setInterpolator(DecelerateInterpolator()).withEndAction {
@@ -510,6 +534,8 @@ internal object NativeEntryMotion {
                     parent.removeView(cover)
                 }.start()
         }
+        returnFrames[cover] = frame
+        cover.postOnAnimation(frame)
     }
 }
 

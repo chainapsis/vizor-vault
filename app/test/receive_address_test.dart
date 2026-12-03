@@ -13,6 +13,7 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
+import 'package:vizor_vault/core/qr/widgets/qr_presentation_surface.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -38,10 +39,12 @@ AccountDisplay _display(String seed) => AccountDisplay.fromReceiveAddress(
 
 class _Presentation implements QrPresentationClient {
   final open = <String>{};
+  Completer<void>? beginGate;
 
   @override
   Future<void> begin(String id, {bool boostBrightness = true}) async {
     expect(boostBrightness, isFalse);
+    await beginGate?.future;
     open.add(id);
   }
 
@@ -121,95 +124,221 @@ void main() {
   );
 
   testWidgets(
-    'rotation hides and releases the exact old presentation before requesting the next',
+    'native presentation and close waits preserve layout without private semantics',
     (tester) async {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      final signer = VaultController(CustodyObservationNative());
-      final account = RecordingAccountService();
-      final presentation = _Presentation();
-      final oldDisplay = _display('q');
-      final nextDisplay = _display('z');
-      final cancellation = Completer<void>();
-      account.onReceiveAddressReveal = () async =>
-          account.receiveAddressReveals.length == 1 ? oldDisplay : nextDisplay;
-      account.onCancel = () => cancellation.future;
-      final controller = AppController(
-        signer,
-        passphraseService: PassphraseFake(),
-        accountService: account,
-        vaultService: MemoryVaultService(
-          state: VaultState.locked,
-          profile: RecoveryProfile.androidStrongBox.wireId,
-        ),
-      );
-      addTearDown(() async {
-        await tester.pumpWidget(const SizedBox.shrink());
-        controller.dispose();
-        signer.dispose();
-        await account.privacy.close();
-      });
-      await controller.refreshInventory();
-      controller.openReceiveAddress();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(Brightness.light),
-          home: ListenableBuilder(
-            listenable: controller,
-            builder: (_, _) => ReceiveAddressScreen(
-              controller: controller,
-              presentationService: presentation,
+      final semantics = tester.ensureSemantics();
+      try {
+        final signer = VaultController(CustodyObservationNative());
+        final account = RecordingAccountService()
+          ..onReceiveAddressReveal = () async => _display('q');
+        final gate = Completer<void>();
+        final cancelGate = Completer<void>();
+        account.onCancel = () => cancelGate.future;
+        final presentation = _Presentation()..beginGate = gate;
+        final controller = AppController(
+          signer,
+          passphraseService: PassphraseFake(),
+          accountService: account,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+        );
+        addTearDown(() async {
+          if (!gate.isCompleted) gate.complete();
+          if (!cancelGate.isCompleted) cancelGate.complete();
+          await tester.pumpWidget(const SizedBox.shrink());
+          controller.dispose();
+          signer.dispose();
+          await account.privacy.close();
+        });
+        await controller.refreshInventory();
+        controller.openReceiveAddress();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) => ReceiveAddressScreen(
+                controller: controller,
+                presentationService: presentation,
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final revealed = vaultControl(VaultSemanticIds.receiveAddressValue);
-      expect(revealed, findsOneWidget);
-      expect(
-        find.text(ScreenCopy.shieldedReceiveWallet(controller.homeWalletName)),
-        findsOneWidget,
-      );
-      expect(
-        find.text(
-          ScreenCopy.receiveWalletExplanation(controller.homeWalletName),
-        ),
-        findsNothing,
-      );
-      expect(
-        tester.getTopLeft(find.text(ScreenCopy.checkAnAddress)).dy,
-        lessThan(tester.getTopLeft(find.text(ScreenCopy.done)).dy),
-      );
-      final close = vaultControl(VaultSemanticIds.actionClose).hitTestable();
-      expect(close, findsOneWidget);
-      expect(
-        tester.getCenter(close).dx,
-        lessThan(tester.getCenter(revealed).dx),
-      );
-      final oldId = account.receiveAddressReveals.single;
-      expect(presentation.open, {oldId});
-      await tester.ensureVisible(
-        vaultControl(VaultSemanticIds.receiveAddressRotate),
-      );
-      await tester.tap(vaultControl(VaultSemanticIds.receiveAddressRotate));
-      await tester.pump();
-      expect(revealed, findsNothing);
-      expect(oldDisplay.isClosed, isTrue);
-      expect(
-        tester.getTopLeft(find.text(ScreenCopy.done)).dy,
-        lessThan(tester.getTopLeft(find.text(ScreenCopy.checkAnAddress)).dy),
-      );
-      expect(account.cancellations, [oldId]);
-      expect(account.receiveAddressReveals, [oldId]);
-      cancellation.complete();
-      await tester.pumpAndSettle();
-      expect(
-        account.reveals,
-        isEmpty,
-        reason: 'Receive never discloses the account key.',
-      );
-      expect(presentation.open, {account.receiveAddressReveals.last});
-      expect(controller.accountDisplay, same(nextDisplay));
-      expect(revealed, findsOneWidget);
+        );
+        await tester.pumpAndSettle();
+        final pending = tester.getRect(find.byType(QrPresentationSurface));
+        expect(presentation.open, isEmpty);
+        expect(find.bySemanticsLabel(_publicAddress('q')), findsNothing);
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.receiveAddressQr),
+          findsNothing,
+        );
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(presentation.open, {account.receiveAddressReveals.single});
+        expect(tester.getRect(find.byType(QrPresentationSurface)), pending);
+        expect(find.bySemanticsLabel(_publicAddress('q')), findsOneWidget);
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.receiveAddressQr),
+          findsOneWidget,
+        );
+        final checkBefore = tester.getRect(
+          find.text(ScreenCopy.checkAnAddress),
+        );
+        final doneBefore = tester.getRect(find.text(ScreenCopy.done));
+        final displayed = controller.accountDisplay!;
+        final closing = controller.closeAccountReveal();
+        await tester.pump();
+        expect(displayed.isClosed, isTrue);
+        expect(find.bySemanticsLabel(_publicAddress('q')), findsNothing);
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.receiveAddressQr),
+          findsNothing,
+        );
+        expect(
+          tester.getRect(find.text(ScreenCopy.checkAnAddress)),
+          checkBefore,
+        );
+        expect(tester.getRect(find.text(ScreenCopy.done)), doneBefore);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        cancelGate.complete();
+        await closing;
+        expect(controller.stage, AppStage.shell);
+        expect(account.receiveAddressReveals, hasLength(1));
+      } finally {
+        semantics.dispose();
+      }
     },
   );
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets(
+      'rotation preserves layout while releasing the exact old presentation at ${scale}x',
+      (tester) async {
+        tester.view.physicalSize = const Size(393, 852);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final signer = VaultController(CustodyObservationNative());
+        final account = RecordingAccountService();
+        final presentation = _Presentation();
+        final oldDisplay = _display('q');
+        final nextDisplay = _display('z');
+        final cancellation = Completer<void>();
+        account.onReceiveAddressReveal = () async =>
+            account.receiveAddressReveals.length == 1
+            ? oldDisplay
+            : nextDisplay;
+        account.onCancel = () => cancellation.future;
+        final controller = AppController(
+          signer,
+          passphraseService: PassphraseFake(),
+          accountService: account,
+          vaultService: MemoryVaultService(
+            state: VaultState.locked,
+            profile: RecoveryProfile.androidStrongBox.wireId,
+          ),
+        );
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          controller.dispose();
+          signer.dispose();
+          await account.privacy.close();
+        });
+        await controller.refreshInventory();
+        controller.openReceiveAddress();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) => ReceiveAddressScreen(
+                controller: controller,
+                presentationService: presentation,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final revealed = vaultControl(VaultSemanticIds.receiveAddressValue);
+        expect(revealed, findsOneWidget);
+        expect(
+          find.text(
+            ScreenCopy.shieldedReceiveWallet(controller.homeWalletName),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.text(
+            ScreenCopy.receiveWalletExplanation(controller.homeWalletName),
+          ),
+          findsNothing,
+        );
+        expect(
+          tester.getTopLeft(find.text(ScreenCopy.checkAnAddress)).dy,
+          lessThan(tester.getTopLeft(find.text(ScreenCopy.done)).dy),
+        );
+        final close = vaultControl(VaultSemanticIds.actionClose).hitTestable();
+        expect(close, findsOneWidget);
+        expect(
+          tester.getCenter(close).dx,
+          lessThan(tester.getCenter(revealed).dx),
+        );
+        final oldId = account.receiveAddressReveals.single;
+        expect(presentation.open, {oldId});
+        await tester.ensureVisible(
+          vaultControl(VaultSemanticIds.receiveAddressRotate),
+        );
+        final checkBefore = tester.getRect(
+          find.text(ScreenCopy.checkAnAddress),
+        );
+        final doneBefore = tester.getRect(find.text(ScreenCopy.done));
+        final scroll = tester
+            .state<ScrollableState>(
+              find
+                  .ancestor(of: revealed, matching: find.byType(Scrollable))
+                  .first,
+            )
+            .position;
+        final extentBefore = scroll.maxScrollExtent;
+        final offsetBefore = scroll.pixels;
+        await tester.tap(vaultControl(VaultSemanticIds.receiveAddressRotate));
+        await tester.pump();
+        expect(revealed, findsNothing);
+        expect(oldDisplay.isClosed, isTrue);
+        expect(
+          tester.getTopLeft(find.text(ScreenCopy.done)).dy,
+          greaterThan(
+            tester.getTopLeft(find.text(ScreenCopy.checkAnAddress)).dy,
+          ),
+        );
+        expect(
+          tester.getRect(find.text(ScreenCopy.checkAnAddress)),
+          checkBefore,
+        );
+        expect(tester.getRect(find.text(ScreenCopy.done)), doneBefore);
+        expect(scroll.maxScrollExtent, closeTo(extentBefore, .01));
+        expect(scroll.pixels, closeTo(offsetBefore, .01));
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(account.cancellations, [oldId]);
+        expect(account.receiveAddressReveals, [oldId]);
+        cancellation.complete();
+        await tester.pumpAndSettle();
+        expect(
+          account.reveals,
+          isEmpty,
+          reason: 'Receive never discloses the account key.',
+        );
+        expect(presentation.open, {account.receiveAddressReveals.last});
+        expect(controller.accountDisplay, same(nextDisplay));
+        expect(revealed, findsOneWidget);
+      },
+    );
+  }
 }

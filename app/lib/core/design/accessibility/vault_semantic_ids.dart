@@ -27,6 +27,17 @@ abstract final class VaultSemanticIds {
   static const setupLockMethodPassword = 'vault.setup.lock.method.password';
   static const setupLockBiometricsSwitch = 'vault.setup.lock.biometrics.switch';
   static const setupLockContinue = 'vault.setup.lock.continue';
+  static const screenSetupBackupIntroduction =
+      'vault.screen.setup_backup_introduction';
+  static const screenSetupBackupExhausted =
+      'vault.screen.setup_backup_exhausted';
+  static const screenSetupBackupConfirmed =
+      'vault.screen.setup_backup_confirmed';
+  static const setupBackupRevealWords = 'vault.setup.backup.reveal_words';
+  static const setupBackupShowWordsAgain =
+      'vault.setup.backup.show_words_again';
+  static const setupBackupSave = 'vault.setup.backup.save';
+  static const setupCommitBusy = 'vault.setup.commit.busy';
 
   static const setupCreate = 'vault.setup.create';
   static const setupRestore = 'vault.setup.restore';

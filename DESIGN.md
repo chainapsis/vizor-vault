@@ -328,6 +328,16 @@ action on release after 64 pt travel, or a 500 pt/s forward flick with at least
 the same directional rules in RTL and preserve route, input and native cleanup
 guards. Gestures never grant readiness or retain an outgoing private surface.
 
+Keep the current waiting surface through native entry and data preparation.
+Cold entry keeps the platform launch ground until its native or public
+successor is available. PIN/password completion retains the same wiped public
+heading and waiting layout after private controls and authentication ownership
+are gone; reveal the final Home or public failure only after its matching
+rendered frame. Do not insert an Opening your wallet page. First My address
+entry waits on Home until its native receive result exists; QR visibility still
+waits for its own presentation lease. Rotation and close conceal private pixels
+immediately while retaining geometry, then show the actual result.
+
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
 Closing a sheet or dialog does not replay it.
@@ -362,8 +372,12 @@ conceal Flutter input and semantics before native credential entry. On iOS,
 Set Back erases native fields and returns to the same owner's Flutter Lock;
 Confirm Back returns to native Set. Android Set/password Back cancels setup,
 while PIN Confirm Back clears the first PIN and returns to Set. A phase handoff
-uses opaque ground, never a captured secret image. Keep remaining backup/restore
-pages native until their public phases move in a later change.
+uses opaque ground, never a captured secret image. Creation's covered-word
+introduction, Check your paper and Backup confirmed use the shared Flutter
+scaffold under the same native owner. Render only fixed decorative placeholders
+before Show words; all actual words, quiz choices, draft and proof stay native.
+Each public action waits for its exact rendered-frame ACK. Restore keeps its
+native word-24/checksum/Continue form through its covered-word busy state.
 Match the shared roles, palette, scale and progress. For creation and restore,
 use three segments: **Prepare**, **Lock**, and **Back up**. Inside **Lock**, fill
 25% when choosing a method, 50% when setting a PIN and 75% when confirming it,
@@ -433,8 +447,11 @@ fresh authorization for the selected vault.
 Keep the Back up progress during the setup quiz. Each **Select word N**
 prompt offers five rows with chevrons and shows the remaining wrong picks.
 After backup confirmation, keep that page visible while Save publishes the
-vault. Show an indeterminate spinner inside the disabled Save button, announce
-**Protecting your vault**, and disable page navigation until settlement. Keep
+vault. Keep the Save vault caption in its disabled 54 pt minimum capsule,
+with an 18 pt leading spinner and 8 pt gap; grow with large text. Announce
+**Protecting your vault** as its busy value and disable page navigation from
+the Save tap until settlement. Presentation ACKs grant no persistence or Home
+authority; native accepted work and exact cleanup determine the result. Keep
 the completed restore page with the same in-button busy treatment on Continue.
 Successful storage and native cleanup return directly to Home; keep existing
 failure and retry states without a separate full-page committing screen.

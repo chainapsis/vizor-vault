@@ -501,38 +501,30 @@ class MultiWalletInstrumentation : Instrumentation() {
                     step = "$case-submit-pin"
                     enterSetAndConfirmPasscode(activity)
                     step = "$case-recovery-owner"
-                    val wantedPhase = if (restoring) AndroidRecoverySession.Phase.ENTERING
-                        else AndroidRecoverySession.Phase.REVEALING
-                    awaitCondition(step) {
-                        result?.exceptionOrNull()?.let { throw it }
-                        runOnMainValue {
-                            val views = descendants(activity.window.decorView).toList()
-                            val pad = views.filterIsInstance<WalletPasscodeOverlay>().singleOrNull { it.isShown }
-                            if (pad != null) {
-                                val delayed = descendants(pad).filterIsInstance<TextView>()
-                                    .any { it.isShown && it.text.startsWith("Try again in ") }
-                                if (delayed) throw VaultFailure(VaultFailureCode.PASSCODE_DELAYED)
-                                false
-                            } else views.filterIsInstance<AndroidRecoveryOverlay>()
+                    if (restoring) {
+                        awaitCondition(step) {
+                            result?.exceptionOrNull()?.let { throw it }
+                            descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
                                 .singleOrNull { it.isShown }?.let {
-                                    recoverySession(it).phase == wantedPhase
+                                    recoverySession(it).phase == AndroidRecoverySession.Phase.ENTERING
                                 } == true
                         }
-                    }
-                    if (restoring) {
                         if (stage != "restore-entry") {
                             step = "$case-restore-all-entered"
                             fillPublicRestore()
                         }
                     } else {
+                        awaitCondition(step) {
+                            result?.exceptionOrNull()?.let { throw it }
+                            SetupBackupUi(this).introductionVisible()
+                        }
                         if (stage != "masked") {
-                            onMain { check(descendants(activity.window.decorView).filterIsInstance<Button>()
-                                .single { it.isShown && it.id == R.id.vault_native_recovery_show_words }.performClick()) }
+                            SetupBackupUi(this).revealWords()
                             if (stage in setOf("quiz", "quiz-complete")) {
                                 primary()
                                 if (stage == "quiz-complete") {
                                     repeat(24) { index -> onMain { check(activity.answerGeneratedQuiz() == index + 1) } }
-                                    awaitCondition(step) { hasTitle("Backup confirmed") }
+                                    awaitCondition(step) { SetupBackupUi(this).confirmedVisible() }
                                 }
                             }
                         }
@@ -543,7 +535,9 @@ class MultiWalletInstrumentation : Instrumentation() {
             if (background) {
                 check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
             } else {
-                onMain {
+                val backup = SetupBackupUi(this)
+                if (backup.introductionVisible() || backup.confirmedVisible() || backup.exhaustedVisible()) backup.exit()
+                else onMain {
                     descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
                         .single { it.isShown }.close()
                 }
@@ -582,14 +576,9 @@ class MultiWalletInstrumentation : Instrumentation() {
                     primary()
                 } else {
                     step = "h1-created-words-masked"
-                    awaitCondition(step) { hasTitle("Your secret passphrase") }
-                    onMain {
-                        val views = descendants(activity.window.decorView).toList()
-                        assertMaskedRecoveryGrid(activity.window.decorView)
-                        check(views.filterIsInstance<Button>().single {
-                            it.isShown && it.id == R.id.vault_native_recovery_show_words
-                        }.performClick())
-                    }
+                    awaitCondition(step) { SetupBackupUi(this).introductionVisible() }
+                    onMain { check(descendants(activity.window.decorView).none { it is NativeSecretWordCell }) }
+                    SetupBackupUi(this).revealWords()
                     waitForIdleSync()
                     step = "h1-created-words-revealed"
                     onMain {
@@ -608,8 +597,8 @@ class MultiWalletInstrumentation : Instrumentation() {
                         onMain { check(activity.answerGeneratedQuiz() == question) }
                         waitForIdleSync()
                     }
-                    awaitCondition("h1-backup-confirmed") { hasTitle("Backup confirmed") }
-                    primary()
+                    awaitCondition("h1-backup-confirmed") { SetupBackupUi(this).confirmedVisible() }
+                    SetupBackupUi(this).save()
                 }
                 openCompletedVault()
                 activity.clearGeneratedWords()
