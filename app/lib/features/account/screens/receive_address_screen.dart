@@ -91,12 +91,14 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
     // immediately. Retain only their layout size during the exact cleanup wait.
     _rememberBodySize();
     final display = controller.accountDisplay;
+    if (display == null && !controller.accountBusy) _concealedSize = null;
     final id = controller.accountDisplayId;
     final wallet = controller.hasPassphraseWallet
         ? AppCopy.passphraseWallet
         : controller.homeWalletName;
     final blocked = controller.homeConnectionBlocked;
     final message = controller.accountMessage;
+    final showRetry = display == null && _concealedSize == null && !blocked;
     final done = VaultButton(
       label: ScreenCopy.done,
       onPressed: controller.closeAccountReveal,
@@ -181,14 +183,14 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen> {
           else if (controller.accountBusy && _concealedSize != null)
             // Keep geometry only: the old native display is already closed.
             SizedBox.fromSize(size: _concealedSize)
-          else if (controller.accountBusy)
+          else if (controller.accountBusy && !showRetry)
             const Center(child: CircularProgressIndicator()),
         ],
         actions: [
-          if (display == null && !blocked && !controller.busy)
+          if (showRetry)
             VaultButton.secondary(
               label: ScreenCopy.showMyAddress,
-              onPressed: controller.revealAccount,
+              onPressed: controller.busy ? null : controller.revealAccount,
             ),
           VaultButton.plain(
             label: ScreenCopy.checkAnAddress,

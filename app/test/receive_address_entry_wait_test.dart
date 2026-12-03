@@ -205,6 +205,8 @@ void main() {
     expect(find.byType(ReceiveAddressScreen), findsOneWidget);
     expect(find.text(ScreenCopy.showMyAddress), findsOneWidget);
     final page = tester.element(find.byType(ReceiveAddressScreen));
+    final retry = tester.getRect(find.text(ScreenCopy.showMyAddress));
+    final heading = tester.getRect(find.text(ScreenCopy.myAddress));
     final next = Completer<AccountDisplay>();
     rig.account.onReceiveAddressReveal = () => next.future;
     await tester.tap(find.text(ScreenCopy.showMyAddress));
@@ -212,11 +214,49 @@ void main() {
     expect(rig.app.waitingForReceiveAddress, isFalse);
     expect(tester.element(find.byType(ReceiveAddressScreen)), same(page));
     expect(find.byType(HomeContent), findsNothing);
+    expect(tester.getRect(find.text(ScreenCopy.myAddress)), heading);
+    expect(find.text(ScreenCopy.showMyAddress), findsOneWidget);
+    expect(tester.getRect(find.text(ScreenCopy.showMyAddress)), retry);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await tester.tapAt(retry.center);
+    await _paint(tester);
+    expect(rig.account.receiveAddressReveals, hasLength(2));
     next.complete(_display('r'));
     await _paint(tester);
     await tester.pumpAndSettle();
     expect(vaultControl(VaultSemanticIds.receiveAddressQr), findsOneWidget);
     expect(rig.account.receiveAddressReveals, hasLength(2));
+  });
+
+  testWidgets('a deferred rotation returns to a usable stable retry form', (
+    tester,
+  ) async {
+    final rig = await mount(tester);
+    rig.account.onReceiveAddressReveal = () async => _display('q');
+    await open(tester);
+    await tester.pumpAndSettle();
+    rig.account.onReceiveAddressReveal = () async =>
+        throw const NativeFailure('vault_busy');
+    await tester.ensureVisible(
+      vaultControl(VaultSemanticIds.receiveAddressRotate),
+    );
+    await tester.tap(vaultControl(VaultSemanticIds.receiveAddressRotate));
+    await _paint(tester);
+    await tester.pumpAndSettle();
+    final retry = find.text(ScreenCopy.showMyAddress);
+    expect(retry, findsOneWidget);
+    final bounds = tester.getRect(retry);
+    final next = Completer<AccountDisplay>();
+    rig.account.onReceiveAddressReveal = () => next.future;
+    await tester.tap(retry);
+    await _paint(tester);
+    expect(tester.getRect(retry), bounds);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    next.complete(_display('r'));
+    await _paint(tester);
+    await tester.pumpAndSettle();
+    expect(vaultControl(VaultSemanticIds.receiveAddressQr), findsOneWidget);
+    expect(rig.account.receiveAddressReveals, hasLength(3));
   });
 
   testWidgets(
