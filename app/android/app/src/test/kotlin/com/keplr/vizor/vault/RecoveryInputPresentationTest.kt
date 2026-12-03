@@ -1179,6 +1179,45 @@ class RecoveryInputPresentationTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun wrongPasswordFeedbackStaysInsideTheKeyboardViewportAt320WithEnlargedText() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+            screenWidthDp = 320; fontScale = 1.3f
+        }, activity.resources.displayMetrics)
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        try {
+            for (purpose in listOf(WalletPasscodePurpose.UNLOCK, WalletPasscodePurpose.OLD_PASSCODE)) {
+                val overlay = WalletPasswordOverlay(activity, purpose,
+                    { _, _ -> error("No credential attempt") }, { it(Result.success(Unit)) }, {})
+                try {
+                    overlay.present(root)
+                    settle(root, 320, 740)
+                    overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
+                        .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 24))
+                        .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 285))
+                        .setVisible(WindowInsets.Type.ime(), true).build())
+                    overlay.showFeedback(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH))
+                    settle(root, 320, 740)
+                    val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
+                    val bounds = android.graphics.Rect(0, 0, scroll.width, scroll.height)
+                    overlay.offsetDescendantRectToMyCoords(scroll, bounds)
+                    val label = descendants(overlay).filterIsInstance<TextView>()
+                        .single { it.text.toString() == "That password didn’t open a vault." }
+                    val textBounds = android.graphics.Rect(0, 0, label.width, label.height)
+                    overlay.offsetDescendantRectToMyCoords(label, textBounds)
+                    assertTrue("$purpose feedback clipped: $textBounds / $bounds", bounds.contains(textBounds))
+                    assertEquals(label.text.length, label.layout.getLineEnd(label.layout.lineCount - 1))
+                    assertTrue(label.height >= label.layout.height)
+                } finally { overlay.close(); shadowOf(Looper.getMainLooper()).idle() }
+            }
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
     @Test fun emptyPinFeedbackTakesNoSpaceAndReturnsForMismatchAndWaitAtEveryWidth() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()

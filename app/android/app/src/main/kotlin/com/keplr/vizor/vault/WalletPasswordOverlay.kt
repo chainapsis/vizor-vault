@@ -85,11 +85,13 @@ internal class WalletPasswordOverlay(
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 visibility = if (compact && s.isNullOrEmpty()) GONE else VISIBLE
+                revealFeedback()
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
         setTextColor(danger)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> revealFeedback() }
     }
     private val input = SecurePasswordEditText(context).apply {
         isSingleLine = true
@@ -284,6 +286,7 @@ internal class WalletPasswordOverlay(
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
                 android.view.WindowInsets.Type.ime())
             setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            revealFeedback()
             insets
         }
         input.addTextChangedListener(object : TextWatcher {
@@ -451,6 +454,13 @@ internal class WalletPasswordOverlay(
     fun showFeedback(failure: VaultFailure) {
         if (!active || running || finished.get()) return
         renderFeedback(failure)
+    }
+
+    private fun revealFeedback() {
+        message.post {
+            if (active && !running && !finished.get() && message.isShown && message.text.isNotEmpty())
+                message.requestRectangleOnScreen(android.graphics.Rect(0, 0, message.width, message.height), true)
+        }
     }
 
     private fun navigateBack() {
