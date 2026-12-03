@@ -5327,21 +5327,28 @@ final class AppFlowUITests: XCTestCase {
     record.name = "app-phrase-cases.json"; record.lifetime = .keepAlways; add(record)
     tap(identifier: "vault.phrase.close"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
     openRemoval()
-    reveal(identifier: "vault.native.retirement.confirm"); XCTAssertEqual(element(identifier: "vault.native.retirement.confirm").label, "Remove vault")
-    XCTAssertFalse(element(identifier: "vault.native.retirement.confirm").isEnabled)
+    XCTAssertTrue(element(identifier: "vault.retirement.approve").isEnabled)
     let removalScreenshot = XCTAttachment(screenshot: app.screenshot())
     removalScreenshot.name = "app-retirement-confirm.png"; removalScreenshot.lifetime = .keepAlways; add(removalScreenshot)
-    tap(identifier: "vault.native.retirement.keep")
-    wait("Removal cancelled. This vault is still on this phone.")
-    tap(identifier: "vault.native.retirement.keep"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
+    // Public consent belongs to Flutter; keeping the vault never launches auth.
+    tap(identifier: "vault.retirement.keep")
+    reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
     openRemoval()
-    tap(identifier: "vault.native.retirement.acknowledge")
-    XCTAssertTrue(element(identifier: "vault.native.retirement.confirm").isEnabled)
-    XCUIDevice.shared.press(.home)
-    XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
-    app.activate()
+    slideToApprove(identifier: "vault.retirement.approve")
+    wait(identifier: "native.wallet.pin.back")
+    XCTAssertFalse(element(identifier: "vault.screen.retirement").isHittable)
+    tap(identifier: "native.wallet.pin.back")
     wait("Removal cancelled. This vault is still on this phone.")
-    tap(identifier: "vault.native.retirement.keep"); reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
+    wait(identifier: "vault.retirement.approve")
+    // Retrying consent creates a fresh credential operation; Back must settle
+    // its own cancelled receipt without a protected read or removal.
+    slideToApprove(identifier: "vault.retirement.approve")
+    wait(identifier: "native.wallet.pin.back")
+    tap(identifier: "native.wallet.pin.back")
+    wait("Removal cancelled. This vault is still on this phone.")
+    wait(identifier: "vault.retirement.approve")
+    tap(identifier: "vault.retirement.keep")
+    reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
     tap(identifier: "vault.phrase.entry"); slideToApprove(identifier: "vault.phrase.approve")
     authenticate("Return corrupt fixture")
     wait("Your wallet data didn't pass its check")
@@ -5374,8 +5381,8 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element("Your wallet data didn't pass its check").exists)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     let retirementCases = try JSONSerialization.data(withJSONObject: ["schema": "vault.ios-retirement-app.v1", "syntheticOnly": true,
-      "cases": ["nativeCheckbox", "cancelledHealthy", "preconfirmBackground", "corruptVault", "freshEmptyAfterRemoval",
-        "freshRestore", "healthyVault", "nativeConfirmation", "noProtectedReadDuringRemoval"]], options: [.sortedKeys])
+      "cases": ["flutterConsent", "keepBeforeApproval", "credentialBack", "credentialBackRetry", "corruptVault",
+        "freshEmptyAfterRemoval", "freshRestore", "healthyVault", "noProtectedReadDuringRemoval"]], options: [.sortedKeys])
     let retirementRecord = XCTAttachment(data: retirementCases, uniformTypeIdentifier: "public.json")
     retirementRecord.name = "app-retirement-cases.json"; retirementRecord.lifetime = .keepAlways; add(retirementRecord)
   }
@@ -6245,33 +6252,23 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func openRemoval() {
-    tap(identifier: "vault.retirement.entry"); slideToApprove(identifier: "vault.retirement.approve")
-    waitForScreen(
-      identifier: "vault.native.retirement.screen",
-      expectedText: "This phone will stop signing for this vault. Keep a recovery copy, or verify that your funds have moved to another wallet, before continuing."
-    )
+    tap(identifier: "vault.retirement.entry")
+    waitForScreen(identifier: "vault.screen.retirement", expectedText: "Remove this vault?")
+    wait(identifier: "vault.retirement.approve")
+    XCTAssertTrue(element(identifier: "vault.retirement.keep").isHittable)
   }
   private func removeFixture() {
-    if welcomeFlow {
-      tap(identifier: "vault.retirement.entry")
-      slideToApprove(identifier: "vault.retirement.approve")
-      wait(identifier: "native.wallet.pin.back")
-      XCTAssertFalse(element(identifier: "vault.native.retirement.confirm").exists)
-      authenticate("Allow")
-      wait("Vault removed")
-      wait("Close Vizor Vault and open it again.")
-      app.terminate()
-      // Last-slot removal reaches the removed terminal, not Welcome. Only a
-      // real cold relaunch may inspect the now-empty current document.
-      launchOnFixtureNetwork()
-      waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
-      return
-    }
-    openRemoval(); tap(identifier: "vault.native.retirement.acknowledge"); tap(identifier: "vault.native.retirement.confirm")
+    openRemoval()
+    slideToApprove(identifier: "vault.retirement.approve")
+    wait(identifier: "native.wallet.pin.back")
     authenticate("Allow")
-    wait("Vault removed from this phone. Any other copies are unchanged.")
-    wait("Set up new vault")
-    XCTAssertFalse(element(identifier: "vault.native.retirement.confirm").exists)
+    wait("Vault removed")
+    wait("Close Vizor Vault and open it again.")
+    app.terminate()
+    // A confirmed removal reaches the same terminal regardless of occupancy.
+    // Only a cold relaunch may inspect the now-empty current document.
+    launchOnFixtureNetwork()
+    waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
   }
 
   private func readNativeWordGrid(

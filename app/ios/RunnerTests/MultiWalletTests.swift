@@ -3243,7 +3243,6 @@ final class MultiWalletTests: XCTestCase {
             (IOSNativeCopy.passphraseTitle, 28.0, false),
             (IOSNativeCopy.backupConfirmed, 28.0, true),
             (IOSNativeCopy.backupNotConfirmed, 28.0, true),
-            (IOSNativeCopy.retirementTitle, 28.0, true),
           ] {
             let label = capped ? IOSNativeTitleLabel.statusTitle() : IOSNativeTitleLabel(size: size)
             label.text = copy

@@ -200,6 +200,20 @@ void main() {
               find.bySemanticsLabel('Slide to remove').hitTestable(),
               findsOneWidget,
             );
+            expect(service.launches, isEmpty);
+            expect(service.cancellations, isEmpty);
+            await tester.tap(
+              vaultControl(VaultSemanticIds.retirementKeep).hitTestable(),
+            );
+            await tester.pumpAndSettle();
+            expect(app.stage, AppStage.shell);
+            expect(app.section, AppSection.settings);
+            expect(service.launches, isEmpty);
+            expect(service.cancellations, isEmpty);
+            app.openRetirement();
+            await tester.pumpAndSettle();
+            expect(find.text('Remove this vault?'), findsOneWidget);
+            expect(find.byType(CheckboxListTile), findsNothing);
             expect(tester.takeException(), isNull);
             if (const bool.fromEnvironment('UIUX_ROUND2_CAPTURE')) {
               final rendered =

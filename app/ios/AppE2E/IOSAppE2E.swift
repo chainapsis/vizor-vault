@@ -5457,8 +5457,6 @@ private final class IOSAppE2EAuthentication {
       switch presented {
       case let phrase as IOSPhraseViewController:
         presenter = phrase
-      case let retirement as IOSRetirementViewController:
-        presenter = retirement
       case let pin as IOSWalletPINViewController:
         presenter = pin
       case let recovery as IOSRecoveryViewController:

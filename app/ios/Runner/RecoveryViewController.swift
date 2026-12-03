@@ -34,10 +34,6 @@ enum IOSNativeAccessibilityID {
   static let phraseScreen = "vault.native.phrase.screen"
   static let phraseDone = "vault.native.phrase.done"
   static let phraseClose = "vault.native.phrase.close"
-  static let retirementScreen = "vault.native.retirement.screen"
-  static let retirementAcknowledge = "vault.native.retirement.acknowledge"
-  static let retirementConfirm = "vault.native.retirement.confirm"
-  static let retirementKeep = "vault.native.retirement.keep"
 
   static func recoveryWord(_ position: Int) -> String {
     "vault.native.recovery.word.\(position)"
