@@ -13,9 +13,10 @@ import '../motion/vault_motion.dart';
 import '../../../features/signing/review/review_presentation.dart';
 import '../accessibility/vault_identified_semantics.dart';
 import 'vault_icon.dart';
+import 'vault_toast.dart';
 import 'step_scaffold.dart' show CloseButtonRound;
 
-AppBar vaultAppBar(
+PreferredSizeWidget vaultAppBar(
   BuildContext context, {
   required Widget title,
   Widget? leading,
@@ -66,7 +67,7 @@ AppBar vaultAppBar(
     contentHeight = painter.height;
     painter.dispose();
   }
-  return AppBar(
+  final bar = AppBar(
     backgroundColor: backgroundColor,
     automaticallyImplyLeading: false,
     centerTitle: true,
@@ -95,6 +96,10 @@ AppBar vaultAppBar(
         ? [SizedBox(width: leadingWidth)]
         : null,
     toolbarHeight: (contentHeight + 12).clamp(52.0, double.infinity),
+  );
+  return PreferredSize(
+    preferredSize: bar.preferredSize,
+    child: VaultToastAnchor(child: bar),
   );
 }
 

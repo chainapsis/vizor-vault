@@ -63,6 +63,8 @@ import '../core/design/accessibility/vault_semantic_ids.dart';
 import '../core/design/accessibility/vault_identified_semantics.dart';
 import '../core/design/widgets/vault_icon.dart';
 import '../core/design/widgets/note.dart';
+import '../core/design/widgets/vault_toast.dart';
+import 'vault_toast_presenter.dart';
 
 /// All wallet-owned routes live below this boundary. Replacing its Navigator
 /// disposes sheets, dialogs and pushed pages in the first locked frame, without
@@ -88,16 +90,30 @@ class ProductShell extends StatelessWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         controller.acknowledgeRetiredWalletFrame(epoch);
       });
-      return _WalletRouteBoundary(
-        key: ValueKey(controller.walletPresentationEpoch),
-        allowApplicationBack:
-            controller.stage == AppStage.welcome &&
-            !controller.hasWalletAdditionRoute,
-        child: _ProductShellPage(
+      return VaultToastHost(
+        key: ValueKey(epoch),
+        enabled:
+            controller.hasLockedVault &&
+            controller.hasViewingContext &&
+            (controller.stage == AppStage.shell ||
+                controller.stage == AppStage.retirement ||
+                (controller.stage == AppStage.accountReveal &&
+                    controller.accountDisplay == null)),
+        nativeCovered: controller.nativePresentationCovered,
+        contextToken: (controller.section, controller.stage),
+        child: VaultToastPresenter(
           controller: controller,
-          cameraBuilder: cameraBuilder,
-          connectionState: connectionState,
-          applicationSettingsService: applicationSettingsService,
+          child: _WalletRouteBoundary(
+            allowApplicationBack:
+                controller.stage == AppStage.welcome &&
+                !controller.hasWalletAdditionRoute,
+            child: _ProductShellPage(
+              controller: controller,
+              cameraBuilder: cameraBuilder,
+              connectionState: connectionState,
+              applicationSettingsService: applicationSettingsService,
+            ),
+          ),
         ),
       );
     },
@@ -106,7 +122,6 @@ class ProductShell extends StatelessWidget {
 
 class _WalletRouteBoundary extends StatefulWidget {
   const _WalletRouteBoundary({
-    super.key,
     required this.child,
     required this.allowApplicationBack,
   });
@@ -126,6 +141,7 @@ class _WalletRouteBoundaryState extends State<_WalletRouteBoundary> {
     },
     child: Navigator(
       key: _navigator,
+      observers: [?VaultToastHost.observerOf(context)],
       onGenerateRoute: (_) => PageRouteBuilder<void>(
         transitionDuration: Duration.zero,
         reverseTransitionDuration: Duration.zero,
