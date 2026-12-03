@@ -6923,7 +6923,7 @@ final class VaultTests: XCTestCase {
       coordinator.didBecomeActive()
       coordinator.exportAccount(id: Self.accountRevealId, kind: .receiveAddress) { result in
         XCTAssertNil(result.failure)
-        XCTAssertNotNil((try? result.get())?.0.withBytes { $0.count })
+        XCTAssertNotNil((try? result.get())?.0?.withBytes { $0.count })
         ready.fulfill()
       }
     }
