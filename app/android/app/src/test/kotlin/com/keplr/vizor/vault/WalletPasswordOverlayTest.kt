@@ -155,6 +155,32 @@ class WalletPasswordOverlayTest {
         }
     }
 
+    @Test fun everyPurposeUsesSansPasswordTextBeforeAndAfterReveal() {
+        for (purpose in WalletPasscodePurpose.entries) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+            val activity = controller.get()
+            val root = FrameLayout(activity)
+            activity.setContentView(root)
+            val overlay = WalletPasswordOverlay(activity, purpose, { _, _ -> error("Not submitted") },
+                { it(Result.success(Unit)) }, {}, showsSetupProgress = purpose == WalletPasscodePurpose.SET)
+            try {
+                overlay.present(root)
+                descendants(overlay).filterIsInstance<EditText>().forEach { field ->
+                    assertEquals("$purpose placeholder", VaultFoundationTokens.body.typeface(), field.typeface)
+                    val eye = descendants(field.parent as View).filterIsInstance<android.widget.ImageButton>().single()
+                    field.setText("PublicFixture1!")
+                    eye.performClick()
+                    assertEquals("$purpose shown", VaultFoundationTokens.body.typeface(), field.typeface)
+                    eye.performClick()
+                    assertEquals("$purpose masked", VaultFoundationTokens.body.typeface(), field.typeface)
+                }
+            } finally {
+                overlay.close(); shadowOf(Looper.getMainLooper()).idle()
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
     @Test fun passwordFieldsDisableLearningSuggestionsAutofillAndContentCapture() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()

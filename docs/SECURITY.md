@@ -200,7 +200,11 @@ inventory alone grants no setup authority. Empty storage retains ordinary
 Create/Restore. No setup token crosses Dart.
 
 Setup confirms and checks the new credential before word display or optional
-biometric enrollment. The OS prompt runs only from the explicit Use action. Any
+biometric enrollment. The method-page biometric switch is the explicit
+opt-in. After the confirmed credential passes its native check, invoke the OS
+prompt directly without a second opt-in page. During optional setup enrollment,
+cancellation or temporary failure continues without biometrics after exact pending-enrollment
+cleanup, with a Settings reminder; storage or uncertain cleanup fails closed. Any
 enrollment binds durably to the exact vault identity before publishing the
 wallet document. Android forces the temporary biometric binding file before
 atomic replacement and its parent directory afterward; removing that record

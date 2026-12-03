@@ -1257,15 +1257,14 @@ void main() {
           boundaryKey: boundary,
           scenario: 'startup-storage-restart',
           viewport: viewport,
-          primaryControls: const [],
+          primaryControls: const ['Review recovery steps'],
         );
         expect(find.text('Check again'), findsNothing);
         expect(vault.inspections, 1);
         expect(advice, findsOneWidget);
         expect(find.text('Scan request'), findsNothing);
-        await tester.scrollUntilVisible(
+        await tester.ensureVisible(
           vaultControl(VaultSemanticIds.reviewSupportDetails),
-          180,
         );
         await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
         await tester.pumpAndSettle();
@@ -1440,6 +1439,7 @@ void main() {
       Size size = const Size(390, 844),
       double textScale = 1,
       Brightness brightness = Brightness.light,
+      bool deferReceive = false,
     }) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -1456,7 +1456,10 @@ void main() {
       final signer = _controller(ProductNative());
       addTearDown(signer.dispose);
       final app = VaultApp(
-        accountService: RecordingAccountService(),
+        accountService: RecordingAccountService()
+          ..onReceiveAddressReveal = deferReceive
+              ? () async => throw const NativeFailure('vault_busy')
+              : null,
         connectionStateService: ConnectionFake(),
         passphraseService: PassphraseFake(),
         controller: signer,
@@ -1823,7 +1826,9 @@ void main() {
       (tester) async {
         final semantics = tester.ensureSemantics();
         try {
-          await pumpLockedHome(tester);
+          // A deferred receive stays on the existing empty page. Settled
+          // reveal failures instead have a single Close, covered separately.
+          await pumpLockedHome(tester, deferReceive: true);
           final app = tester
               .widget<ProductShell>(find.byType(ProductShell))
               .controller;
@@ -2667,6 +2672,7 @@ void _homeEntryRouteTests() {
       WidgetTester tester, {
       bool reduced = false,
       RequestCamera? camera,
+      bool deferReceive = false,
     }) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -2683,7 +2689,10 @@ void _homeEntryRouteTests() {
       await tester.pumpWidget(
         VaultApp(
           controller: signer,
-          accountService: RecordingAccountService(),
+          accountService: RecordingAccountService()
+            ..onReceiveAddressReveal = deferReceive
+                ? () async => throw const NativeFailure('vault_busy')
+                : null,
           connectionStateService: ConnectionFake(),
           passphraseService: PassphraseFake(),
           vaultService: MemoryVaultService(
@@ -2721,7 +2730,10 @@ void _homeEntryRouteTests() {
       testWidgets(
         '$action delays camera only until the scan card entry finishes',
         (tester) async {
-          final fixture = await mount(tester);
+          final fixture = await mount(
+            tester,
+            deferReceive: action == VaultSemanticIds.homeShowMyAddress,
+          );
           final control = vaultControl(action);
           await tester.ensureVisible(control);
           await tester.pumpAndSettle();

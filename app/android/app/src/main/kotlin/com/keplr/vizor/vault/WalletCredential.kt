@@ -176,6 +176,32 @@ internal object AndroidVaultBiometrics {
         if (displayName(context) == "Fingerprint") VaultFailureCode.BIOMETRIC_POLICY_CHANGED_FINGERPRINT
         else VaultFailureCode.BIOMETRIC_POLICY_CHANGED_BIOMETRICS
 
+    enum class Availability { AVAILABLE, NO_HARDWARE, NOT_ENROLLED, LOCKED_OUT, UNAVAILABLE }
+
+    /** Presentation only. Authorization continues to use isAvailable and the OS prompt. */
+    fun setupAvailability(context: Context): Availability {
+        if (isAvailable(context)) return Availability.AVAILABLE
+        if (android.os.Build.VERSION.SDK_INT < 31) return Availability.UNAVAILABLE
+        return classifySetupAvailability(
+            context.getSystemService(BiometricManager::class.java)
+                .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG),
+        )
+    }
+
+    internal fun classifySetupAvailability(status: Int): Availability = when (status) {
+        BiometricManager.BIOMETRIC_SUCCESS -> Availability.AVAILABLE
+        BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> Availability.NO_HARDWARE
+        BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> Availability.NOT_ENROLLED
+        else -> Availability.UNAVAILABLE
+    }
+
+    /** Lockout is reported by the prompt, never by canAuthenticate. */
+    internal fun classifySetupPromptError(errorCode: Int): Availability = when (errorCode) {
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Availability.LOCKED_OUT
+        else -> Availability.UNAVAILABLE
+    }
+
     fun isAvailable(context: Context): Boolean {
         val visualOverride = context.packageName.endsWith(".e2e") &&
             (context as? Activity)?.intent?.getBooleanExtra("vaultBiometricVisualAvailable", false) == true
@@ -350,6 +376,7 @@ internal object AndroidVaultBiometrics {
     fun beginEnrollment(
         activity: Activity,
         method: WalletCredentialMethod,
+        setupPromptError: ((Int) -> Unit)? = null,
         completed: (Outcome, PendingEnrollment?) -> Unit,
     ): EnrollmentOperation? {
         if (!isAvailable(activity) || activity.packageName.endsWith(".e2e") &&
@@ -385,7 +412,7 @@ internal object AndroidVaultBiometrics {
             }
         }
         return try {
-            val signal = prompt(activity, cipher, "Confirm biometrics for this vault") { outcome, authenticated ->
+            val signal = prompt(activity, cipher, "Confirm biometrics for this vault", onError = setupPromptError) { outcome, authenticated ->
             if (outcome != Outcome.SUCCESS || authenticated == null) {
                 val cleanup = runCatching { operation.close() }
                 deliver(if (cleanup.isFailure) Outcome.STORAGE else outcome, null)
@@ -577,12 +604,16 @@ internal object AndroidVaultBiometrics {
         activity: Activity,
         cipher: Cipher,
         reason: String,
+        onError: ((Int) -> Unit)? = null,
         completed: (Outcome, Cipher?) -> Unit,
     ): CancellationSignal {
         val cancellation = CancellationSignal()
         val settled = AtomicBoolean(false)
-        fun finish(outcome: Outcome, authenticated: Cipher?) {
+        fun finish(outcome: Outcome, authenticated: Cipher?, errorCode: Int? = null) {
             if (!settled.compareAndSet(false, true)) return
+            // The main-executor callback reports presentation context once. An
+            // observer cannot prevent settlement or alter authentication.
+            if (errorCode != null) runCatching { onError?.invoke(errorCode) }
             if (cancellation.isCanceled) completed(Outcome.CANCELLED, null)
             else completed(authenticationResult(outcome, authenticated != null), authenticated)
         }
@@ -599,7 +630,7 @@ internal object AndroidVaultBiometrics {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    finish(promptFailure(errorCode), null)
+                    finish(promptFailure(errorCode), null, errorCode)
                 }
             })
         return cancellation

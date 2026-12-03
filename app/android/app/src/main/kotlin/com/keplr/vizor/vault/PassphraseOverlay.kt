@@ -68,7 +68,7 @@ internal class AndroidPassphraseOverlay(
         visibility = View.GONE
     }
     private val statusSlot = FrameLayout(context).apply {
-        minimumHeight = dp(34)
+        minimumHeight = 0
         isSaveEnabled = false
         addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
     }
@@ -150,7 +150,7 @@ internal class AndroidPassphraseOverlay(
                 if (ime.bottom > bars.bottom) dp(16) else maxOf(dp(16) - bars.bottom, 0))
             insets
         }
-        column.setPadding(dp(24), dp(16), dp(24), dp(40))
+        column.setPadding(dp(24), dp(16), dp(24), dp(16))
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -175,11 +175,11 @@ internal class AndroidPassphraseOverlay(
             },
             rowParams(0),
         )
-        column.addView(inputCard(resources.getString(R.string.native_passphrase_field), first), rowParams(28))
-        column.addView(inputCard(resources.getString(R.string.native_passphrase_confirmation_field), confirmation), rowParams(12))
+        column.addView(inputCard(resources.getString(R.string.native_passphrase_field), first), rowParams(12))
+        column.addView(inputCard(resources.getString(R.string.native_passphrase_confirmation_field), confirmation), rowParams(10))
         column.addView(statusSlot, rowParams(0))
         column.addView(spaceWarning, rowParams(18))
-        column.addView(warningNotice(), rowParams(0))
+        column.addView(warningNotice(), rowParams(8))
         val fieldWatcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -427,11 +427,13 @@ internal class AndroidPassphraseOverlay(
 
     private fun inputCard(label: String, field: EditText) = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
+        minimumHeight = dp(72)
         setPadding(dp(16), dp(10), dp(8), dp(8))
         background = inputSurface()
         setAddStatesFromChildren(true)
         elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
         isSaveEnabled = false
+        field.hint = null
         addView(fieldLabel(label, field), rowParams(0))
         addView(field, rowParams(0))
         addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {

@@ -79,6 +79,39 @@ class RecoveryInputPresentationTest {
         }
     }
 
+    @Test fun readOnlyWordGridStepsDownToOneColumnAtFontScale2WithoutSqueezingWords() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = controller.get()
+        try {
+            for (setup in listOf(false, true)) for (scale in listOf(1f, 2f)) {
+                activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+                    fontScale = scale
+                }, activity.resources.displayMetrics)
+                val cells = List(24) { position ->
+                    object : NativeSecretWordCell(activity, position, android.graphics.Typeface.DEFAULT, 0, 0, 0,
+                        inPhraseCard = true, readOnlyPhrase = true, setupBackup = setup) {
+                        override fun word() = "squirrel"
+                    }
+                }
+                val card = NativeSeedPhraseCard(activity, null, cells, readOnlyPhrase = true, setupBackup = setup)
+                measureAndLayout(card, 327, 3000)
+                val grid = descendants(card).filterIsInstance<NativeSecretWordGrid>().single()
+                assertEquals(if (scale == 1f) 8 else 24, grid.childCount)
+                assertEquals(if (scale == 1f) 3 else 1, (grid.getChildAt(0) as ViewGroup).childCount)
+                assertEquals((1..24).map { "Word $it" }, cells.map { it.createAccessibilityNodeInfo().contentDescription })
+                if (scale == 2f) {
+                    val cell = cells.first()
+                    val paint = NativeSecretWordCell::class.java.getDeclaredField("wordPaint")
+                        .apply { isAccessible = true }.get(cell) as android.graphics.Paint
+                    val wordX = NativeSecretWordCell::class.java.getDeclaredMethod("getWordX")
+                        .apply { isAccessible = true }.invoke(cell) as Float
+                    assertTrue("Complete word must fit at full horizontal scale",
+                        paint.measureText("squirrel") <= cell.width - wordX)
+                }
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
     @Test fun nativeWindowStyleRestoresFlutterChromeWithoutChangingWindowFlags() {
         for (theme in listOf(AppAppearance.Theme.LIGHT, AppAppearance.Theme.DARK)) {
             val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
@@ -185,14 +218,14 @@ class RecoveryInputPresentationTest {
         check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
             .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
         try {
-            val introduction = NativeSeedPhraseIntroduction(activity)
+            val introduction = NativeSeedPhraseIntroduction(activity, setup = true)
             measureAndLayout(introduction, 288, 240)
             val title = descendants(introduction).filterIsInstance<NativeVizorText>()
-                .single { it.text.toString() == "Your Secret Passphrase" }
-            assertEquals("Your Secret Passphrase", title.text.toString())
-            assertEquals(VaultFoundationTokens.title.typeface(), title.typeface)
-            assertEquals(30f, title.textSize)
-            assertEquals(2, title.lineCount)
+                .single { it.text.toString() == "Your secret passphrase" }
+            assertEquals("Your secret passphrase", title.text.toString())
+            assertEquals(VaultFoundationTokens.title2.typeface(), title.typeface)
+            assertEquals(22f, title.textSize)
+            assertEquals(1, title.lineCount)
             val layout = title.layout
             for (line in 0 until layout.lineCount) {
                 assertEquals(0, layout.getEllipsisCount(line))
@@ -416,8 +449,11 @@ class RecoveryInputPresentationTest {
             assertEquals(2, announcements.size)
             fields.forEach { it.editableText.clear() }
             assertEquals(View.GONE, warning.visibility)
-            assertEquals(listOf("Extra word", "Enter it again"), fields.map { it.hint.toString() })
+            assertEquals(listOf("Extra word", "Enter it again"), fields.map {
+                ((it.parent as ViewGroup).getChildAt(0) as TextView).text.toString()
+            })
             fields.forEach { field ->
+                assertNull(field.hint)
                 assertTrue(field.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD != 0)
                 assertTrue(field.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
                 assertTrue(field.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
@@ -768,7 +804,7 @@ class RecoveryInputPresentationTest {
         }
     }
 
-    @Test fun everyPINPurposeKeepsWholeWordsAndPinnedKeysAtBothSizes() {
+    @Test fun everyPINPurposeKeepsWholeWordsAndFullSizeKeysAtBothSizes() {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
@@ -818,7 +854,7 @@ class RecoveryInputPresentationTest {
                     }
                     val keys = descendants(overlay).filterIsInstance<Button>()
                     assertEquals(11, keys.size)
-                    val keyDp = if (width < 360 && scale >= 1.5f) 48 else 76
+                    val keyDp = 76
                     val size = kotlin.math.round(keyDp * activity.resources.displayMetrics.density).toInt()
                     assertTrue(keys.all { it.width == size && it.height == size })
                     keys.filter { it.text.toString().toIntOrNull() != null }.forEach { key ->
@@ -1133,37 +1169,151 @@ class RecoveryInputPresentationTest {
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun biometricSetupOffersOnlyExplicitUseOrNotNowActions() {
+    @Config(qualifiers = "w320dp-h740dp")
+    @Test fun compactPasswordTitlesStayInTheViewportWithTheKeyboardAcrossPurposes() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
+        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+            screenWidthDp = 320; fontScale = 1.3f
+        }, activity.resources.displayMetrics)
         val fonts = repositoryFontAssets()
         check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
             .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
         val root = FrameLayout(activity)
         activity.setContentView(root)
-        var selected: Boolean? = null
-        val overlay = WalletBiometricSetupOverlay(activity, WalletCredentialMethod.PIN) { selected = it }
+        try {
+            for (purpose in WalletPasscodePurpose.entries) {
+                val overlay = WalletPasswordOverlay(activity, purpose,
+                    { _, _ -> error("No credential attempt") }, { it(Result.success(Unit)) }, {},
+                    walletName = "Public Fixture",
+                    switchCredential = if (purpose == WalletPasscodePurpose.UNLOCK) ({}) else null)
+                try {
+                    overlay.present(root)
+                    settle(root, 320, 740)
+                    overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
+                        .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 24))
+                        .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 285))
+                        .setVisible(WindowInsets.Type.ime(), true).build())
+                    settle(root, 320, 740)
+                    fun checkVisible() {
+                        val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
+                        val bounds = android.graphics.Rect(0, 0, scroll.width, scroll.height)
+                        overlay.offsetDescendantRectToMyCoords(scroll, bounds)
+                        val title = descendants(overlay).filterIsInstance<NativeVizorText>().single {
+                            it.isAccessibilityHeading && it.lineBoxSp == VaultFoundationTokens.title.lineHeightSp
+                        }
+                        val visible = android.graphics.Rect(0, 0, title.width, title.height)
+                        overlay.offsetDescendantRectToMyCoords(title, visible)
+                        assertTrue("$purpose title clipped: $visible / $bounds", bounds.contains(visible))
+                        assertEquals(title.text.length, title.layout.getLineEnd(title.layout.lineCount - 1))
+                        val field = descendants(overlay).filterIsInstance<EditText>().first()
+                        val fieldBounds = android.graphics.Rect(0, 0, field.width, field.height)
+                        overlay.offsetDescendantRectToMyCoords(field, fieldBounds)
+                        assertTrue("$purpose input clipped: $fieldBounds / $bounds", bounds.contains(fieldBounds))
+                    }
+                    checkVisible()
+                    if (purpose == WalletPasscodePurpose.SET) {
+                        descendants(overlay).filterIsInstance<EditText>().single().setText("PublicFixture1!")
+                        descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "Continue" }.performClick()
+                        settle(root, 320, 740)
+                        checkVisible()
+                    }
+                } finally { overlay.close(); shadowOf(Looper.getMainLooper()).idle() }
+            }
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
+    @Config(qualifiers = "w320dp-h740dp")
+    @Test fun compactPinShowsAllTenKeysAndDeleteWithoutScrollingAtFontScale13() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+            screenWidthDp = 320; fontScale = 1.3f
+        }, activity.resources.displayMetrics)
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        try {
+            for (purpose in listOf(WalletPasscodePurpose.UNLOCK, WalletPasscodePurpose.OLD_PASSCODE)) {
+                val overlay = WalletPasscodeOverlay(activity, purpose,
+                    { _, _ -> error("No credential attempt") }, { it(Result.success(Unit)) }, {},
+                    switchCredential = if (purpose == WalletPasscodePurpose.UNLOCK) ({}) else null)
+                try {
+                    overlay.present(root)
+                    overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
+                        .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 24)).build())
+                    settle(root, 320, 740)
+                    val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
+                    assertEquals(0, scroll.scrollY)
+                    val bounds = android.graphics.Rect(0, 0, scroll.width, scroll.height)
+                    overlay.offsetDescendantRectToMyCoords(scroll, bounds)
+                    val keys = descendants(overlay).filterIsInstance<Button>().filter { it.text.toString().toIntOrNull() != null }
+                    assertEquals(10, keys.size)
+                    fun visible(key: View) {
+                        val rect = android.graphics.Rect(0, 0, key.width, key.height)
+                        overlay.offsetDescendantRectToMyCoords(key, rect)
+                        assertTrue("$purpose key clipped: $rect / $bounds", bounds.contains(rect))
+                        assertEquals(76, key.height)
+                    }
+                    keys.forEach(::visible)
+                    keys.single { it.text.toString() == "0" }.performClick()
+                    settle(root, 320, 740)
+                    val erase = descendants(overlay).filterIsInstance<Button>().single { it.contentDescription == "Delete" }
+                    assertEquals(View.VISIBLE, erase.visibility)
+                    visible(erase)
+                } finally { overlay.close(); shadowOf(Looper.getMainLooper()).idle() }
+            }
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
+    @Config(qualifiers = "w320dp-h640dp")
+    @Test fun currentPinKeepsItsDetailAndSixDotsAt320WithEnlargedTextAndReachableKeys() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+            screenWidthDp = 320; screenHeightDp = 640; fontScale = 1.3f
+        }, activity.resources.displayMetrics)
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.OLD_PASSCODE,
+            { _, _ -> error("No credential submitted") }, { it(Result.success(Unit)) }, {})
         try {
             overlay.present(root)
-            settle(root)
-            val progress = descendants(overlay).filterIsInstance<NativeSetupProgress>().single()
-            assertEquals("Step 2 of 3: Lock", progress.contentDescription)
-            assertEquals(1f, progress.fraction, 0.001f)
-            assertFalse(descendants(overlay).any { it.contentDescription == "Back" })
-            val actions = descendants(overlay).filterIsInstance<Button>().map { it.text.toString() }
-            assertEquals(listOf("Use ${AndroidVaultBiometrics.displayName(activity)}", "Not now"), actions)
-            descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "Not now" }
-                .performClick()
-            assertEquals(false, selected)
-            assertNull(overlay.parent)
+            settle(activity.window.decorView, 320, 640)
+            val detail = descendants(overlay).filterIsInstance<TextView>().single {
+                it.text.toString() == activity.getString(R.string.native_wallet_current_detail)
+            }
+            assertTrue(detail.height >= detail.layout.height)
+            assertEquals(detail.text.length, detail.layout.getLineEnd(detail.layout.lineCount - 1))
+            val dots = descendants(overlay).single {
+                it.contentDescription == activity.getString(R.string.native_wallet_digits_entered, 0)
+            }
+            assertTrue(dots.height >= 30)
+            val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
+            val rect = android.graphics.Rect()
+            assertTrue("Six dots must be visible before scrolling", dots.getGlobalVisibleRect(rect))
+            assertEquals(dots.height, rect.height())
+            val keys = descendants(overlay).filterIsInstance<Button>().filter { it.text.length == 1 }
+            assertEquals(10, keys.size)
+            keys.forEach { key ->
+                assertEquals(76, key.height)
+                key.requestRectangleOnScreen(android.graphics.Rect(0, 0, key.width, key.height), true)
+                assertTrue("Key must be reachable by scrolling", key.getGlobalVisibleRect(rect))
+                assertEquals("digit=${key.text} scroll=${scroll.scrollY} viewport=${scroll.height} root=${root.height} rect=$rect", key.height, rect.height())
+            }
         } finally {
-            overlay.close()
-            controller.pause().stop().destroy()
-            check(fonts.delete())
+            overlay.close(); shadowOf(Looper.getMainLooper()).idle()
+            controller.pause().stop().destroy(); check(fonts.delete())
         }
     }
 
-    @Test fun biometricSetupConsumesBackUntilTheWholeSetupIsCancelled() {
+    @Config(sdk = [35])
+    @Test fun unavailableSetupOffersCredentialContinuationWithoutExternalEnrollment() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
         val fonts = repositoryFontAssets()
@@ -1171,13 +1321,45 @@ class RecoveryInputPresentationTest {
             .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
         val root = FrameLayout(activity)
         activity.setContentView(root)
+        val manager = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(
+            activity.getSystemService(android.hardware.biometrics.BiometricManager::class.java))
+        try {
+            for (status in listOf(android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED,
+                    android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE)) {
+                manager.setCanAuthenticate(false)
+                manager.setAuthenticatorType(status)
+                var selected: Pair<WalletCredentialMethod, Boolean>? = null
+                val overlay = WalletCredentialChoiceOverlay(activity, true,
+                    { method, biometric -> selected = method to biometric }, {})
+                overlay.present(root)
+                settle(root, 375, 812)
+                val labels = descendants(overlay).filterIsInstance<TextView>().map { it.text.toString() }
+                assertTrue(labels.contains(activity.getString(R.string.native_biometric_setup_settings_later)))
+                assertTrue(labels.contains(activity.getString(if (status ==
+                    android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED)
+                    R.string.native_biometric_not_enrolled else R.string.native_biometric_unavailable)))
+                assertFalse(descendants(overlay).filterIsInstance<android.widget.Switch>().single().isEnabled)
+                val buttons = descendants(overlay).filterIsInstance<Button>().filter { it !is android.widget.Switch }
+                assertEquals(listOf("Continue"), buttons.map { it.text.toString() })
+                assertTrue(buttons.single().performClick())
+                assertEquals(WalletCredentialMethod.PIN to false, selected)
+                assertNull(shadowOf(activity).nextStartedActivity)
+                overlay.close()
+            }
+        } finally { controller.pause().stop().destroy(); check(fonts.delete()) }
+    }
+
+    @Test fun unavailableOptionalSetupEnrollmentContinuesOnceWithoutAnotherOptIn() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val fonts = repositoryFontAssets()
+        check((activity.assets.javaClass.getMethod("addAssetPath", String::class.java)
+            .invoke(activity.assets, fonts.absolutePath) as Int) != 0)
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
             RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
                 arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No native session") } as VaultNativeSessions,
             { error("No custody owner") }, {})
         var sessions = 0
-        var choices = 0
-        var terminal: Result<Unit>? = null
         val recovery = AndroidRecoveryOverlay(
             activity,
             {
@@ -1185,31 +1367,23 @@ class RecoveryInputPresentationTest {
                 AndroidRecoverySession(SyntheticRecoveryNative(), SystemClock::elapsedRealtime,
                     AndroidRecoverySession.Mode.CREATE)
             },
-            AndroidVaultProfile.entries.first(),
-            coordinator,
-            null,
-            true,
-            AndroidRecoverySession.Mode.CREATE,
-        ) { terminal = it }
-        val choice = WalletBiometricSetupOverlay(activity, WalletCredentialMethod.PIN) { choices++ }
+            AndroidVaultProfile.entries.first(), coordinator, null, true, AndroidRecoverySession.Mode.CREATE,
+        ) {}
         try {
-            choice.present(root)
-            org.robolectric.util.ReflectionHelpers.setField(recovery, "biometricChoice", choice)
-
-            assertTrue(recovery.handleBack())
-            assertSame(root, choice.parent)
-            assertEquals(0, choices)
-            assertEquals(0, sessions)
-
-            recovery.close()
-            assertNull(choice.parent)
-            assertEquals(0, choices)
-            assertEquals(0, sessions)
-            assertEquals(VaultFailureCode.CANCELLED,
-                (terminal?.exceptionOrNull() as? VaultFailure)?.code)
+            org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(
+                activity.getSystemService(android.hardware.biometrics.BiometricManager::class.java))
+                .setCanAuthenticate(false)
+            org.robolectric.util.ReflectionHelpers.setField(recovery, "wantsBiometrics", true)
+            AndroidRecoveryOverlay::class.java.getDeclaredMethod("presentSetupBiometric")
+                .apply { isAccessible = true }.invoke(recovery)
+            assertEquals(1, sessions)
+            assertFalse(org.robolectric.util.ReflectionHelpers.getField<Boolean>(recovery, "wantsBiometrics"))
+            assertNull(org.robolectric.util.ReflectionHelpers.getField<Any?>(recovery, "biometricEnrollment"))
+            val labels = descendants(recovery).filterIsInstance<TextView>().map { it.text.toString() }
+            assertTrue(labels.contains(activity.getString(R.string.native_biometric_setup_later)))
+            assertFalse(labels.any { it == "Not now" || it.startsWith("Use biometrics") })
         } finally {
             recovery.close()
-            choice.close()
             controller.pause().stop().destroy()
             check(fonts.delete())
         }
@@ -1413,8 +1587,9 @@ class RecoveryInputPresentationTest {
             val grid = descendants(overlay).filterIsInstance<NativeSecretWordGrid>().single()
             val card = grid.parent as NativeSeedPhraseCard
             assertEquals(28f, (card.background as android.graphics.drawable.GradientDrawable).cornerRadius, 0.01f)
-            assertEquals(18, card.paddingLeft)
-            assertEquals(24, card.paddingTop)
+            assertEquals(12, card.paddingLeft)
+            assertEquals(12, card.paddingTop)
+            assertFalse("of 24" in labels)
             val parent = card.parent as ViewGroup
             val warningBlock = warning.parent as ViewGroup
             assertSame(parent, warningBlock.parent)
