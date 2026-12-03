@@ -2584,6 +2584,69 @@ final class RecoveryTests: XCTestCase {
     XCTAssertEqual(session.phase, .closed)
   }
 
+  func testAcceptedPublicationWinsCancellationOnlyAfterWorkerAndExactCleanup() throws {
+    try checkAcceptedPublicationCancellationRace(cleanupFails: false)
+  }
+
+  func testAcceptedPublicationCleanupFailureStillFaultsCancellation() throws {
+    try checkAcceptedPublicationCancellationRace(cleanupFails: true)
+  }
+
+  private func checkAcceptedPublicationCancellationRace(cleanupFails: Bool) throws {
+    let scene = try waitForForegroundScene()
+    let gate = IOSVaultStorageGate()
+    let root = try gate.reserveOwner(), use = try root.acquireUse()
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let committer = ManualRecoveryCommitter()
+    let shown = expectation(description: "Native restore form attached")
+    let done = expectation(description: "Actual accepted result published after exact cleanup")
+    let entered = expectation(description: "Accepted native worker held")
+    let release = DispatchSemaphore(value: 0)
+    let worker = DispatchQueue(label: "recovery-publication-cancel-race")
+    var ui: NativeRecoveryTestUI?
+    var callbacks = 0
+    var result: Result<Void, IOSVaultFailure>?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .restore, native: native,
+        committer: committer, capture: { .safe }) { value in
+          result = value; callbacks += 1
+          if case .failure(.storage) = value { root.block() }
+          use.close(); root.close()
+          done.fulfill()
+        }
+      ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
+    }
+    defer { release.signal(); use.close(); root.close(); onMain { ui?.hide() } }
+    wait(for: [shown], timeout: 8)
+    try onMain { try ui!.restoreAndConfirm() }
+    XCTAssertEqual(committer.submissions, 1)
+    worker.async {
+      entered.fulfill()
+      XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+      DispatchQueue.main.async {
+        // The real committer delivers its accepted terminal before its cleanup
+        // waiters. Model publication already past its cancellation point.
+        committer.submitted?(.success(()))
+        XCTAssertEqual(callbacks, 0, "Publication alone cannot release the root before exact cleanup")
+        committer.cleanup?(cleanupFails ? .failure(.storage) : .success(()))
+      }
+    }
+    wait(for: [entered], timeout: 8)
+    onMain { ui!.controller.close() }
+    XCTAssertEqual(committer.cancels, 1)
+    XCTAssertEqual(callbacks, 0)
+    XCTAssertThrowsError(try gate.reserveOwner()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
+    release.signal()
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(callbacks, 1)
+    if cleanupFails { assertFailure(try XCTUnwrap(result), .storage) }
+    else { assertSuccess(try XCTUnwrap(result)) }
+    if cleanupFails {
+      XCTAssertThrowsError(try gate.reserveOwner()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    } else { let successor = try gate.reserveOwner(); successor.close() }
+    onMain { XCTAssertNil(ui!.presenter.presentedViewController) }
+  }
+
   func testCompactNoticeBadgeDoesNotCoverTheWarningText() throws {
     try onMain {
       try IOSRecoveryStyle.registerFonts()
