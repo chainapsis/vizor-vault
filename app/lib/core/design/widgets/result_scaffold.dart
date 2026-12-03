@@ -11,6 +11,10 @@ import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'step_scaffold.dart';
+import '../../copy/screen_copy.dart';
+import '../accessibility/vault_semantic_ids.dart';
+import 'vault_button.dart';
+import 'task_components.dart' show showVaultDetailsSheet;
 
 /// A screen that reports an outcome that stops the person (a request
 /// refused, an address that is not theirs, a check failed) and offers what
@@ -37,11 +41,9 @@ class ResultScaffold extends StatelessWidget {
     this.navigationTitle,
     this.assurance,
     this.progress,
-    this.showBack = true,
-    this.close = false,
+    this.showBack = false,
     this.onClose,
     this.onBack,
-    this.closeIdentifier,
     this.handlesSystemBack = true,
     this.supplement,
   });
@@ -65,10 +67,10 @@ class ResultScaffold extends StatelessWidget {
 
   final StepPosition? progress;
   final bool showBack;
-  final bool close;
+
+  /// The existing terminal exit, also used for system Back without a top X.
   final VoidCallback? onClose;
   final VoidCallback? onBack;
-  final String? closeIdentifier;
   final bool handlesSystemBack;
 
   /// Product-only inline diagnostics stay in the scroll body.
@@ -116,6 +118,7 @@ class ResultScaffold extends StatelessWidget {
           index: 2,
           child: Semantics(
             header: true,
+            liveRegion: true,
             child: BalancedText(
               title,
               textAlign: TextAlign.center,
@@ -148,10 +151,7 @@ class ResultScaffold extends StatelessWidget {
       progress: progress,
       navigationTitle: navigationTitle,
       showBack: showBack,
-      close: close,
-      onClose: onClose,
-      onBack: onBack,
-      closeIdentifier: closeIdentifier,
+      onBack: onClose ?? onBack,
       handlesSystemBack: handlesSystemBack,
       actions: actions,
       body: LayoutBuilder(
@@ -278,4 +278,85 @@ class _Assurance extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A quiet next step in a result's measured action area.
+class ResultAction extends StatelessWidget {
+  const ResultAction({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.identifier,
+    this.chevron = false,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final String? identifier;
+  final bool chevron;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    identifier: identifier,
+    child: TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, 44),
+        foregroundColor: context.colors.ink,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: context.type.callout.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          if (chevron) ...[
+            const SizedBox(width: 4),
+            const Icon(VaultIcons.chevronRight, size: 18),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+/// Retains caller-owned support routes or shows the existing floating sheet.
+class ResultSupportAction extends StatelessWidget {
+  const ResultSupportAction({super.key, this.support, this.onOpen})
+    : assert(support != null || onOpen != null);
+
+  final Widget? support;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) => ResultAction(
+    label: ScreenCopy.detailsForSupport,
+    identifier: VaultSemanticIds.reviewSupportDetails,
+    chevron: true,
+    onPressed:
+        onOpen ??
+        () => showVaultDetailsSheet<void>(
+          context,
+          title: ScreenCopy.detailsForSupport,
+          child: Builder(
+            builder: (sheetContext) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                support!,
+                const SizedBox(height: 24),
+                VaultButton.secondary(
+                  label: ScreenCopy.close,
+                  onPressed: () => Navigator.of(sheetContext).pop(),
+                ),
+              ],
+            ),
+          ),
+        ),
+  );
 }

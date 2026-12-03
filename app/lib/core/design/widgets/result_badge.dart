@@ -11,10 +11,11 @@ enum ResultTone { ok, warn, danger, neutral }
 
 /// Large round mark heading a result screen. Settles in on a soft spring.
 class ResultBadge extends StatefulWidget {
-  const ResultBadge({super.key, required this.tone, this.size = 72});
+  const ResultBadge({super.key, required this.tone, this.size = 72, this.icon});
 
   final ResultTone tone;
   final double size;
+  final IconData? icon;
 
   @override
   State<ResultBadge> createState() => _ResultBadgeState();
@@ -91,7 +92,7 @@ class _ResultBadgeState extends State<ResultBadge>
         width: widget.size,
         height: widget.size,
         decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-        child: Icon(icon, size: widget.size * 0.5, color: fg),
+        child: Icon(widget.icon ?? icon, size: widget.size * 0.5, color: fg),
       ),
     );
   }

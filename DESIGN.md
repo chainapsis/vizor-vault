@@ -253,6 +253,15 @@ radius and a 3-point stroke.
   spoken label.
 - **Result and review.** Result badges distinguish positive, caution, danger
   and neutral outcomes. Pair the icon ink and fill from the same status role.
+  A caller may supply an outcome glyph while retaining that role's palette;
+  existing neutral ownership marks keep their own glyph. Full-screen results
+  share ResultScaffold, announce their outcome heading, and have no top X.
+  Their measured Dock ends in a single
+  secondary Close action; system Back keeps the same exit owner. Show Back only
+  for a real previous step. Quiet result actions use 16/22 semibold text and
+  at least 44-point targets, growing when words wrap. Optional sanitized support
+  uses the existing floating sheet and its unchanged header, with Close at the
+  end of the body. Keep typed causes, retry admission and exit/cleanup guards.
   Review leads with the amount, its unit on a separate line and 44 points of
   vertical room. Use a separate recipient card, then a 20-point gap before
   message, fee and total facts. Put caveated types among those facts; ordinary
@@ -465,7 +474,7 @@ design and keep their recovery presentation.
   observations while applying the same observed/manual separation. Route-local
   checkboxes never dismiss a Home connection warning or grant native authority.
   A missing protection profile keeps the existing immediate unconfirmed
-  result, checks and disabled continuation, without the staged readiness
+  result, checks and unavailable recovery admission, without the staged readiness
   animation used for the designed results.
 - Confirm the PIN or password and make the biometric choice before creating
   or entering words. After verified backup or validated restore entry, commit
@@ -781,8 +790,7 @@ scale cap of 1.5; their body copy retains the system scaler.
 
 ### Blocking results and recovery guidance
 
-The four designed refusals (other vault, verified network mismatch, unsupported
-version and disabled one-time address verification) use ResultScaffold: the hero
+Blocking request outcomes and refusals use ResultScaffold: the hero
 stands 28 pt above a centered title30/36 and lead20/26 medium detail with20pt
 between, and the hero and words are centered together in the room above the foot,
 at least 24 pt below the bar; then plain green 18/24 semibold assurance with26pt
@@ -792,11 +800,12 @@ logo176. Optional navigation context
 stays in the bar. Only a confirmed pre-approval refusal receives Nothing was signed.
 A signed/uncertain response, storage fault or phrase failure never inherits it.
 
-Optional support rows belong to the measured Dock before the
-corrective actions. Other refusals and inline diagnostic variants retain the
-existing StepScaffold, padded hero and unsigned-note pill. An unverified network
-does not establish the designed network-mismatch state. Preserve typed causes,
-support sanitization, corrective actions and route/lifecycle ownership.
+Optional support actions belong to the measured Dock before the corrective
+actions and final Close. Show support only when the reason is unclear and
+sanitized diagnostics are available. Inline diagnostic contexts keep their
+existing presentation. An unverified network does not establish a verified
+network mismatch. Preserve typed causes, support sanitization, corrective
+actions and route/lifecycle ownership.
 
 Native-only storage, recovery guidance, phrase consent, capacity and confirmed
 removal keep their existing presentation, 16-point page gutter and 68-point

@@ -1135,9 +1135,6 @@ class _HomeScreenState extends State<HomeScreen> {
           reverseTransitionDuration: Duration.zero,
           pageBuilder: (pageContext, _, _) => RequestRefusalPage(
             presentation: refusal,
-            designedLayout: hasDesignedRequestRefusal(
-              attention.controllerMessage,
-            ),
             detail: refusal.detail ?? message,
             close: close,
             closeIdentifier: VaultSemanticIds.actionClose,

@@ -1481,7 +1481,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")
     authenticate("Deny")
-    wait("Signing stopped. Scan a new request when you are ready.")
+    wait("Scan a new request when you are ready.")
     tap(identifier: "vault.action.retry")
 
     // Second owner: background cancellation wins while a delayed synthetic
@@ -4889,7 +4889,7 @@ final class AppFlowUITests: XCTestCase {
     slideToApprove(identifier: "vault.review.approve")
     prepareSelectedWalletPIN(expectedPrompt: 1)
     tap(identifier: "native.wallet.pin.back")
-    wait("Signing stopped. Scan a new request when you are ready.")
+    wait("Scan a new request when you are ready.")
     XCTAssertFalse(element("Step 2 of 2").exists)
     capturePassphraseEvidence("signingDenied")
 

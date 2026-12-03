@@ -387,22 +387,10 @@ void main() {
           await tester.pumpAndSettle();
           final heading = find.text(title);
           expect(heading, findsOneWidget);
-          final designed = const {
-            'binding_mismatch',
-            'network_mismatch',
-            'unsupported_version',
-            'one_time_address_verification_disabled',
-          }.contains(code);
-          expect(
-            find.byType(ResultScaffold),
-            designed ? findsOneWidget : findsNothing,
-          );
+          expect(find.byType(ResultScaffold), findsOneWidget);
           expect(tester.widget<Text>(heading).style!.fontFamily, 'Roboto');
           expect(find.byType(BottomSheet), findsNothing);
-          expect(
-            find.text(ScreenCopy.backToHome).hitTestable(),
-            findsOneWidget,
-          );
+          expect(find.text(ScreenCopy.close).hitTestable(), findsOneWidget);
           expect(
             find.bySemanticsIdentifier(VaultSemanticIds.actionScanRequest),
             findsNothing,
@@ -424,8 +412,7 @@ void main() {
             scenario: '$scenario-home$suffix',
             viewport: viewport,
             primaryControls: [
-              ScreenCopy.backToHome,
-              if (!designed) ScreenCopy.detailsForSupport,
+              ScreenCopy.close,
               if (code == 'invalid_input' || code == 'network_mismatch')
                 ScreenCopy.scanAgain,
               if (code == 'binding_mismatch') ScreenCopy.lockVault,
@@ -444,32 +431,8 @@ void main() {
             VaultSemanticIds.reviewSupportDetails,
           );
           expect(find.text(ShellCopy.supportCode(code)), findsNothing);
-          if (designed) {
-            expect(support, findsNothing);
-            expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
-          } else {
-            if (viewport.textScale > 1) {
-              final support = find.bySemanticsIdentifier(
-                VaultSemanticIds.reviewSupportDetails,
-              );
-              await tester.ensureVisible(support);
-              await tester.pumpAndSettle();
-              expect(support.hitTestable(), findsOneWidget);
-              await capture('-end');
-            }
-            await tester.ensureVisible(support);
-            await tester.pumpAndSettle();
-            await tester.tap(support);
-            await tester.pumpAndSettle();
-            await tester.ensureVisible(find.text(ShellCopy.supportCode(code)));
-            expect(
-              find.text(ShellCopy.supportCode(code)).hitTestable(),
-              findsOneWidget,
-            );
-            await tester.tap(find.byTooltip('Close').last);
-            await tester.pumpAndSettle();
-            expect(find.text(ShellCopy.supportCode(code)), findsNothing);
-          }
+          expect(support, findsNothing);
+          expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
           final action = find.bySemanticsIdentifier(
             VaultSemanticIds.actionRetry,
           );
@@ -486,7 +449,7 @@ void main() {
             await tester.pumpAndSettle();
           } else {
             expect(find.text(ScreenCopy.scanAgain), findsNothing);
-            await tester.tap(find.text(ScreenCopy.backToHome));
+            await tester.tap(find.text(ScreenCopy.close));
             await tester.pumpAndSettle();
           }
           expect(app.pendingHomeAttention, isNull);

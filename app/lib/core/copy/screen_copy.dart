@@ -881,6 +881,12 @@ abstract final class ScreenCopy {
   static String transactionOf(int index, int count) =>
       'Transaction $index of $count';
 
+  // Request result next steps.
+  static const requestClosedNextStep = 'Start a new scan when you are ready.';
+  static const requestVerificationRetryNextStep = 'Try scanning again.';
+  static const signingStoppedNextStep =
+      'Scan a new request when you are ready.';
+
   // Support details.
   static const walletAccessCheckLimit =
       'Checking wallet access does not show your secret passphrase or sign a transaction.';

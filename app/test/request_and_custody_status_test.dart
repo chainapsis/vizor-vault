@@ -410,10 +410,10 @@ void main() {
       find.text(
         'This request was stopped. Start a new scan when you are ready.',
       ),
-      findsNothing,
+      findsOneWidget,
     );
     expect(find.text('Try again'), findsOneWidget);
-    expect(find.text('Close request'), findsOneWidget);
+    expect(find.text('Close'), findsOneWidget);
     expect(find.text('Restart Vizor Vault'), findsNothing);
     expect(tester.takeException(), isNull);
   });

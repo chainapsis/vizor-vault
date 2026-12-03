@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/controller_messages.dart';
+import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/vault_logo.dart';
@@ -29,7 +30,7 @@ RequestRefusalPresentation _refusal(
   ResultTone tone, {
   String? detail,
   RefusalAction? action,
-  bool showSupport = true,
+  bool showSupport = false,
 }) => (
   title: title,
   tone: tone,
@@ -52,8 +53,10 @@ RequestRefusalPresentation? requestRefusalPresentation(
     showSupport: false,
   ),
   ControllerMessageCode.signingNetworkUnverified => _refusal(
-    ScreenCopy.wrongNetwork,
+    ScreenCopy.requestVerificationFailed,
     ResultTone.danger,
+    detail: controllerMessageText(message!),
+    showSupport: true,
   ),
   ControllerMessageCode.unifiedScanNetworkMismatch => _refusal(
     ScreenCopy.wrongNetwork,
@@ -124,21 +127,10 @@ RequestRefusalPresentation? requestRefusalPresentation(
   _ => null,
 };
 
-bool hasDesignedRequestRefusal(ControllerMessage? message) =>
-    switch (message?.code) {
-      ControllerMessageCode.requestAccountMismatch ||
-      ControllerMessageCode.unifiedScanNetworkMismatch ||
-      ControllerMessageCode.unsupportedRequestVersion ||
-      ControllerMessageCode.externalSaplingRecipient ||
-      ControllerMessageCode.oneTimeAddressVerificationDisabled => true,
-      _ => false,
-    };
-
 class RequestRefusalPage extends StatelessWidget {
   const RequestRefusalPage({
     super.key,
     required this.presentation,
-    this.designedLayout = false,
     required this.detail,
     required this.close,
     required this.closeIdentifier,
@@ -151,7 +143,6 @@ class RequestRefusalPage extends StatelessWidget {
   });
 
   final RequestRefusalPresentation presentation;
-  final bool designedLayout;
   final String? detail;
   final VoidCallback close;
   final String closeIdentifier;
@@ -164,33 +155,19 @@ class RequestRefusalPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!designedLayout ||
-        context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() !=
-            null) {
+    if (context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() !=
+        null) {
       return _currentBuild(context);
     }
     final action = presentation.action;
     final primary = action == RefusalAction.update
         ? onUpdate ?? () => _showUpdateGuide(context)
         : onPrimary;
-    final supportRow = !presentation.showSupport
+    final supportRow =
+        !presentation.showSupport || (onOpenSupport == null && support == null)
         ? null
-        : onOpenSupport != null
-        ? VaultListRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            onTap: onOpenSupport,
-          )
-        : support == null
-        ? null
-        : VaultDetailsRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            child: support!,
-          );
+        : ResultSupportAction(support: support, onOpen: onOpenSupport);
     return ResultScaffold(
-      close: true,
-      closeIdentifier: closeIdentifier,
       onClose: close,
       handlesSystemBack: !shellHandlesBack,
       hero: action == RefusalAction.update
@@ -202,7 +179,7 @@ class RequestRefusalPage extends StatelessWidget {
       actions: [
         ?supportRow,
         if (action != null && primary != null)
-          VaultButton(
+          ResultAction(
             label: switch (action) {
               RefusalAction.lock => ScreenCopy.lockVault,
               RefusalAction.settings => ScreenCopy.refusalOpenSettings,
@@ -217,18 +194,11 @@ class RequestRefusalPage extends StatelessWidget {
             },
             onPressed: primary,
           ),
-        if (action == null || primary == null)
-          VaultButton(
-            label: ScreenCopy.backToHome,
-            identifier: homeIdentifier,
-            onPressed: close,
-          )
-        else
-          VaultButton.plain(
-            label: ScreenCopy.backToHome,
-            identifier: homeIdentifier,
-            onPressed: close,
-          ),
+        VaultButton.secondary(
+          label: ScreenCopy.close,
+          identifier: homeIdentifier,
+          onPressed: close,
+        ),
       ],
     );
   }
