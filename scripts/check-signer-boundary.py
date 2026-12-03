@@ -41,7 +41,16 @@ def main():
     output = subprocess.check_output(command, cwd=ROOT, text=True)
     metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=ROOT, text=True))
     package = next(package for package in metadata["packages"] if package["name"] == "vault-core")
-    manifest = {"dependencies": {dependency.get("rename") or dependency["name"]: dependency for dependency in package["dependencies"]}, "features": package["features"]}
+    # Cargo reports the package identity separately from its local import alias.
+    manifest = {
+        "dependencies": {
+            name: dependency
+            for dependency in package["dependencies"]
+            for name in (dependency["name"], dependency.get("rename"))
+            if name is not None
+        },
+        "features": package["features"],
+    }
     violations = validate_core_manifest(manifest)
     packages = set()
     for line in output.splitlines():
