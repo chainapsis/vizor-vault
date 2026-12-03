@@ -43,6 +43,7 @@ class _VaultSigningSettingsScreenState
   bool _reading = false;
   bool _saving = false;
   bool _saveBecameInactive = false;
+  bool _readBecameInactive = false;
   bool _refreshAfterResume = false;
   int _readGeneration = 0;
 
@@ -64,18 +65,22 @@ class _VaultSigningSettingsScreenState
 
   void _controllerChanged() {
     if (_saving && !widget.controller.isActive) _saveBecameInactive = true;
+    if (_reading && !widget.controller.isActive) _readBecameInactive = true;
     if (!_refreshAfterResume ||
+        _reading ||
+        _saving ||
         !_current ||
         !widget.controller.canManageWalletSecurity) {
       return;
     }
-    _refreshAfterResume = false;
     unawaited(_refresh(preserveDraft: false));
   }
 
   Future<void> _refresh({bool preserveDraft = true}) async {
     if (!_current || _reading || _saving) return;
     final generation = ++_readGeneration;
+    final recoveringSave = _refreshAfterResume && !preserveDraft;
+    _readBecameInactive = false;
     setState(() {
       _reading = true;
       _failed = false;
@@ -83,6 +88,13 @@ class _VaultSigningSettingsScreenState
     final settings = await widget.controller.readVaultSigningSettings();
     if (!_current || generation != _readGeneration) return;
     setState(() => _reading = false);
+    if (recoveringSave) {
+      if (settings == null && _readBecameInactive) {
+        _controllerChanged();
+        return;
+      }
+      _refreshAfterResume = false;
+    }
     _accept(settings, preserveDraft: preserveDraft);
   }
 
@@ -112,6 +124,7 @@ class _VaultSigningSettingsScreenState
     }
     ++_readGeneration;
     _saveBecameInactive = false;
+    _refreshAfterResume = false;
     setState(() {
       _saving = true;
       _reading = false;

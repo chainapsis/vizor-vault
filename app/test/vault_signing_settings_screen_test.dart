@@ -561,6 +561,91 @@ void main() {
     );
   }
 
+  for (final interrupted in [true, false]) {
+    testWidgets(
+      'deferred Save recovery read ${interrupted ? 'retries after second inactive return' : 'active failure stays retryable without a loop'}',
+      (tester) async {
+        final (rig, _) = await mount(tester);
+        final pendingSave = Completer<VaultSigningConfigurationOutcome>();
+        rig.vault.onConfigureSigningSettings = (_) => pendingSave.future;
+        await open(tester);
+        await chooseBoth(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
+        await tester.pump();
+        rig.app.onLifecycle(AppLifecycleState.inactive);
+        await tester.pump();
+        rig.vault.signingSettings = _both;
+        pendingSave.complete(VaultSigningConfigurationOutcome.configured);
+        await tester.pumpAndSettle();
+        final epoch = rig.app.walletPresentationEpoch;
+        final heldReads = <Completer<VaultSigningSettings>>[];
+        // Hold every public read; parent/child listener ordering is not assumed.
+        rig.vault.onReadSigningSettings = () {
+          final read = Completer<VaultSigningSettings>();
+          heldReads.add(read);
+          return read.future;
+        };
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(heldReads, isNotEmpty);
+        if (interrupted) {
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          await tester.pump();
+          for (final read in heldReads) {
+            read.complete(_both);
+          }
+          await tester.pumpAndSettle();
+          // Only the next genuine resume may trigger another strict public read.
+          rig.vault.onReadSigningSettings = () async => _both;
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          await tester.pumpAndSettle();
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningBiometrics),
+            findsOneWidget,
+            reason:
+                'The same child must recover after its deferred read was interrupted twice; retry forms: ${vaultControl(VaultSemanticIds.settingsSigningRetry).evaluate().length}.',
+          );
+          expect(
+            checked(tester, VaultSemanticIds.settingsSigningBiometrics),
+            isTrue,
+          );
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningRetry),
+            findsNothing,
+          );
+        } else {
+          for (final read in heldReads) {
+            read.completeError(
+              const NativeFailure('invalid_vault_signing_settings'),
+            );
+          }
+          await tester.pumpAndSettle();
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningRetry),
+            findsOneWidget,
+          );
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningBiometrics),
+            findsNothing,
+          );
+          final reads = rig.vault.signingSettingsReads;
+          await tester.pump(const Duration(seconds: 1));
+          expect(rig.vault.signingSettingsReads, reads);
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningRetry),
+            findsOneWidget,
+          );
+        }
+        expect(rig.app.walletPresentationEpoch, epoch);
+        expect(rig.app.busy, isFalse);
+        expect(rig.vault.signingSettingsChanges, [
+          VaultSigningPolicy.credentialThenBiometrics,
+        ]);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('denied Save preserves the authoritative selection', (
     tester,
   ) async {
