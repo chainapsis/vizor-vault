@@ -382,6 +382,11 @@ to the OS prompt. If optional setup enrollment is cancelled or temporarily
 unavailable, continue without enrollment and explain that it can be enabled
 later in Settings. Keep storage and cleanup failures blocked. Put
 an **Unlock method** row with the selected credential in Settings. Its page offers a change of that credential and biometric control.
+Settings biometric changes have no additional confirmation page: enabling
+proceeds from the selected-vault credential directly to the OS enrollment
+prompt; disabling completes immediately after the existing credential and
+any enrolled-biometric authorization. Keep the same freshness, enrollment,
+cancellation and cleanup owner.
 Keep interactive content centered at a readable width on iPad and scroll it
 when the keyboard or a narrow window reduces space.
 Show Delete when there is a digit to remove, keep all six dots while a
@@ -431,9 +436,14 @@ replace Continue with **Start over**, which clears the native word buffer and
 returns to word 1. Restoring does not collect a wallet start.
 
 Use **secret passphrase** for the 24 words. A **hidden vault** opens with an
-**extra word**. Its native entry has two obscured fields, a dashed warning
-and a leading cancel action. Open becomes available after both fields
-contain input. Keep the exact-match and extra-space feedback.
+**extra word**. Its native entry has two obscured fields and a leading cancel
+action. Fold the typo warning into the introduction instead of a separate
+dashed notice. Open becomes available after both fields contain input. Keep
+the exact-match, composition, required-input, invalid-input, resource-limit
+and extra-space feedback. After accepted input, retain the entry page with
+an indeterminate spinner inside the disabled Open button and disabled fields.
+The native Cancel action keeps its existing cancellation and drain owner;
+there is no separate finishing page or completed-open claim.
 Reveal native content over an opaque cover with a 200 ms, 24-point rise.
 Use 140 ms for changes within the PIN pad and 220 ms for the return cover.
 Reduce Motion removes travel. Locking, backgrounding, concealment and
@@ -809,8 +819,8 @@ Keep native validation, focus, clearing and concealment authority. Do not add
 a Show/Hide interaction or a second plaintext representation. Native shadow
 roles are platform adaptations rather than a proven four-layer shadow match.
 The actual hidden-vault mismatch retains its 16/22 medium message and 34-point
-reserve. Other native input, composition, limit and finishing statuses retain
-their existing row metrics. The exact-space warning keeps its existing native
+reserve. Native input, composition and limit feedback wraps at 16/22. Finishing
+uses the initiating Open button as described above. The exact-space warning keeps its existing native
 label treatment; exact comparison alone does not supply a designed warning.
 ResultScaffold titles keep title30/36 at normal size and scale up to 1.5x,
 matching the existing native-only VaultStatusTitle ceiling. These headings

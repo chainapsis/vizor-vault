@@ -524,8 +524,7 @@ internal class WalletPasscodeOverlay(
         purposeDetail.visibility = if (detail == null) View.GONE else View.VISIBLE
         detail?.let(purposeDetail::setText)
         purposeDetail.setTextColor(style.secondary)
-        message.text = if (purpose == WalletPasscodePurpose.UNLOCK)
-            resources.getString(R.string.native_wallet_unlock_note) else ""
+        message.text = ""
         message.setTextColor(if (purpose == WalletPasscodePurpose.UNLOCK) style.secondary else danger)
         val back = purpose == WalletPasscodePurpose.SET || purpose == WalletPasscodePurpose.DELETE
         val leading = back || purpose == WalletPasscodePurpose.REAUTHORIZE
