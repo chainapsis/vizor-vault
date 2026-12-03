@@ -4310,7 +4310,22 @@ final class AppFlowUITests: XCTestCase {
     waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your Secret Passphrase")
     XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 3 of 3: Back up")
     XCTAssertTrue(element("Never type these words into another phone or app.").isHittable)
-    XCTAssertFalse(element(identifier: "vault.native.recovery.word.1").exists)
+    for position in 1...24 {
+      let cell = element(identifier: "vault.native.recovery.word.\(position)")
+      XCTAssertTrue(cell.exists, "The covered recovery grid must retain all 24 cells")
+      XCTAssertTrue(cell.label == "Word \(position)", "A covered cell must expose only its ordinal")
+      let value = cell.value
+      XCTAssertTrue(value == nil || (value as? String)?.isEmpty == true,
+                    "A covered recovery cell must not publish a word value")
+    }
+    let maskInspection = "com.keplr.vizor.vault.masked-recovery-e2e.inspect"
+    let fullyCovered = DarwinSignal(test: self, name: maskInspection + ".passed")
+    DarwinSignal.post(maskInspection)
+    wait(for: [fullyCovered.expectation], timeout: 10)
+    let maskedHierarchy = app.debugDescription
+    XCTAssertNil(maskedHierarchy.range(of: "\\b(?:abandon|art)\\b",
+                                        options: [.regularExpression, .caseInsensitive]),
+                   "The covered recovery hierarchy must not publish a public fixture word")
     XCTAssertFalse(element(identifier: "vault.native.recovery.backup_written").exists)
     recordDesignScreen("pilot-create-words-hidden")
     tap(identifier: "vault.native.recovery.show_words")

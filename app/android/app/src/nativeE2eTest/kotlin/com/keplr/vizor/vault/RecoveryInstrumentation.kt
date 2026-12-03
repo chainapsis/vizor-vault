@@ -6792,7 +6792,7 @@ class RecoveryInstrumentation : Instrumentation() {
         await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
         mainNow {
             check(activity.nativeProductionCreates.get() == 0 && activity.nativePublicDraftRestores.get() == 1)
-            check(descendants(recovery()).none { it is NativeSecretWordCell })
+            assertMaskedRecoveryGrid(recovery())
             check(recoveryButton(R.id.vault_native_recovery_show_words, "Show words").performClick())
             val cells = descendants(recovery()).filterIsInstance<NativeSecretWordCell>().toList()
             assertPublicNativeWordGrid(cells)
@@ -6900,6 +6900,56 @@ class RecoveryInstrumentation : Instrumentation() {
         evidence.put("passphraseInputsAndRecordsProtected", true).put("passphraseCancelledAndCleared", true)
     }
 
+    private fun assertMaskedRecoveryGrid(root: View) {
+        val cells = descendants(root).filterIsInstance<NativeSecretWordCell>().toList()
+        check(cells.size == 24) { "The covered recovery grid must retain all 24 cells" }
+        val fraction = NativeSecretWordCell::class.java.getDeclaredField("revealFraction")
+            .apply { isAccessible = true }
+        val animator = NativeSecretWordCell::class.java.getDeclaredField("revealAnimator")
+            .apply { isAccessible = true }
+        check(cells.all { fraction.getFloat(it) == 0f && animator.get(it) == null }) {
+            "Recovery cells must have no visible word prefix or pending reveal animation"
+        }
+        val publicWords = Regex("\\b(?:abandon|art)\\b", RegexOption.IGNORE_CASE)
+        descendants(root).forEach { view ->
+            check(view !is TextView || !publicWords.containsMatchIn(view.text.toString())) {
+                "A masked recovery view published word text"
+            }
+            check(!publicWords.containsMatchIn(view.contentDescription?.toString().orEmpty())) {
+                "A masked recovery view published a word description"
+            }
+        }
+        cells.forEachIndexed { position, cell ->
+            val node = cell.createAccessibilityNodeInfo()
+            check(node.text.isNullOrEmpty() && node.contentDescription == "Word ${position + 1}") {
+                "A masked recovery cell must expose only its ordinal"
+            }
+            check(node.hintText == null && node.stateDescription == null &&
+                node.tooltipText == null && node.error == null && node.paneTitle == null &&
+                node.extras.isEmpty && node.availableExtraData.isEmpty())
+            check(cell.accessibilityNodeProvider == null)
+        }
+    }
+
+    private fun assertMaskedRecoveryAccessibilityTree() {
+        waitForIdleSync()
+        var root: AccessibilityNodeInfo? = null
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        while (root == null && SystemClock.uptimeMillis() < deadline) {
+            val candidate = uiAutomation.rootInActiveWindow
+            if (candidate?.packageName?.toString() == targetContext.packageName) root = candidate
+            else Thread.sleep(50)
+        }
+        val current = checkNotNull(root) { "The masked recovery app window was not published" }
+        val hierarchy = accessibilityDescendants(current).joinToString("\n") { node ->
+            listOf(node.text, node.contentDescription, node.hintText, node.stateDescription)
+                .joinToString("|") { it?.toString().orEmpty() }
+        }
+        check(!Regex("\\b(?:abandon|art)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hierarchy)) {
+            "The masked recovery accessibility hierarchy published a public fixture word"
+        }
+    }
+
     private fun verifyPhraseGrid(activity: E2EMainActivity, report: Bundle) {
         stage = "public fixture 24-word grid"
         await { activity.hasWindowFocus() && activity.lastInventoryState == VaultInventoryState.EMPTY }
@@ -6993,11 +7043,14 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "public fixture masked creation words"
         await { descendants(activity.window.decorView).any { it.id == R.id.vault_native_recovery_show_words && it.isShown } }
         mainNow {
-            check(descendants(overlay()).none { it is NativeSecretWordCell })
+            assertMaskedRecoveryGrid(overlay())
             check(overlay().findViewById<View>(R.id.vault_native_setup_progress)
                 .contentDescription == "Step 3 of 3: Back up")
             check(overlay().findViewById<View>(R.id.vault_native_setup_phrase_notice).isShown)
         }
+        assertMaskedRecoveryAccessibilityTree()
+        mainNow { assertMaskedRecoveryGrid(overlay()) }
+        report.putBoolean("maskedRecoveryHierarchyContainsNoWords", true)
         capturePage("native-create-masked")
         click(activity, R.id.vault_native_recovery_show_words)
         await { descendants(overlay()).filterIsInstance<NativeSecretWordCell>().count() == 24 }
