@@ -2073,6 +2073,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 revealFlutter("2 notes · Sapling")
                 revealFlutter("Ironwood")
                 clickFlutter(FlutterControlId.ACTION_BACK)
+                awaitReviewAfterDetails(reviewTitle)
                 revealFlutter("Tx fee")
                 awaitFlutter("0.0002 TAZ")
             }
@@ -2082,6 +2083,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 revealFlutter("2 notes · Sapling")
                 revealFlutter("Ironwood")
                 clickFlutter(FlutterControlId.ACTION_BACK)
+                awaitReviewAfterDetails(reviewTitle)
                 revealFlutter("Total leaving")
                 awaitFlutter("0.02 TAZ")
             }
@@ -2223,6 +2225,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter(reviewBlockHeight(expected.getLong("snapshotHeight")))
         revealFlutter("Delegation recipient, ${fullAddressLabel(expected.getString("hotkeyAddress")).removePrefix("Full address, ")}")
         clickFlutterLabel("Back to review")
+        awaitReviewAfterDetails("Sign vote")
     }
 
     private fun openSigningRoundHiddenContext(activity: E2EMainActivity): JSONObject {
@@ -4538,6 +4541,7 @@ class RecoveryInstrumentation : Instrumentation() {
         revealFlutter("Snapshot and round name are from your wallet app.")
         revealFlutter("Delegation recipient, ${fullAddressLabel(facts.hotkeyAddress).removePrefix("Full address, ")}")
         clickFlutterLabel("Back to review")
+        awaitReviewAfterDetails("Sign vote")
         return facts
     }
 
@@ -6361,6 +6365,13 @@ class RecoveryInstrumentation : Instrumentation() {
             Thread.sleep(50)
         }
         error("Flutter screen deadline exceeded: ${id.value}")
+    }
+
+    private fun awaitReviewAfterDetails(expectedTitle: String) {
+        stage = "Flutter details return: ${FlutterScreenId.REVIEW.value} / $expectedTitle / ${FlutterControlId.REVIEW_APPROVE.value}"
+        awaitFlutterScreenText(
+            FlutterScreenId.REVIEW, expectedTitle, readyAction = FlutterControlId.REVIEW_APPROVE,
+        )
     }
 
     private fun awaitFlutterScreenText(
