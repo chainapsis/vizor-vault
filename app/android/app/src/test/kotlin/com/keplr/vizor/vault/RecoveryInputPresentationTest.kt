@@ -154,6 +154,64 @@ class RecoveryInputPresentationTest {
     }
 
     @Suppress("DEPRECATION")
+    @Test fun mountedPrivacyCoversAndLockFailureGuidanceFollowSystemAppearanceInPlace() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        fun night(value: Int) {
+            activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or value
+            }, activity.resources.displayMetrics)
+        }
+        night(Configuration.UI_MODE_NIGHT_NO)
+        val cover = nativeVizorPrivacyCover(activity)
+        root.addView(cover, ViewGroup.LayoutParams(-1, -1))
+        addNativeVizorCoverMark(cover)
+        val mark = cover.getChildAt(0)
+        val flags = activity.window.attributes.flags
+        val coverIdentity = System.identityHashCode(cover)
+        try {
+            for (showGuidance in listOf(false, true)) {
+                val guidance = if (showGuidance) NativeVizorText(activity, 16f, 24f).apply {
+                    setText(R.string.native_wallet_lock_unconfirmed)
+                    setTextColor(NativeVizorStyle(activity).heading)
+                }.also {
+                    cover.removeAllViews()
+                    cover.addView(it, FrameLayout.LayoutParams(-1, -2))
+                } else null
+                for ((mode, colors) in listOf(
+                    Configuration.UI_MODE_NIGHT_YES to ("#1B1F1F" to "#FFFFFF"),
+                    Configuration.UI_MODE_NIGHT_NO to ("#F7F7F7" to "#141818"),
+                )) {
+                    night(mode)
+                    refreshNativeAppearanceTree(root)
+                    val background = (cover.background as android.graphics.drawable.ColorDrawable).color
+                    assertEquals(Color.parseColor(colors.first), background)
+                    assertEquals(255, Color.alpha(background))
+                    assertEquals(1f, cover.alpha)
+                    assertTrue(cover.isClickable)
+                    assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+                        cover.importantForAccessibility)
+                    assertEquals(flags, activity.window.attributes.flags)
+                    assertEquals(coverIdentity, System.identityHashCode(cover))
+                    assertSame(root, cover.parent)
+                    if (guidance != null) {
+                        assertSame(guidance, cover.getChildAt(0))
+                        assertEquals(Color.parseColor(colors.second), guidance.currentTextColor)
+                        assertEquals(activity.getString(R.string.native_wallet_lock_unconfirmed),
+                            guidance.text.toString())
+                    } else assertSame(mark, cover.getChildAt(0))
+                }
+            }
+        } finally {
+            root.removeView(cover)
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Suppress("DEPRECATION")
     @Test fun openPasswordSurfaceFollowsSystemAppearanceWithoutReplacingPrivateInput() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()

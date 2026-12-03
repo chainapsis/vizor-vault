@@ -578,11 +578,26 @@ internal object NativeEntryMotion {
     }
 }
 
-internal fun nativeVizorPrivacyCover(context: Context) = FrameLayout(context).apply {
-    setBackgroundColor(NativeVizorStyle(context).ground)
-    isClickable = true
-    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-}
+/** Covers contain only the public mark or fixed lock-failure guidance. */
+internal fun nativeVizorPrivacyCover(context: Context): FrameLayout =
+    object : FrameLayout(context), NativeAppearanceSurface {
+        private val style = NativeVizorStyle(context)
+
+        init {
+            refreshNativeAppearance()
+            isClickable = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+
+        override fun refreshNativeAppearance() {
+            setBackgroundColor(style.ground)
+            // The sole text role on this opaque surface is public failure guidance.
+            // Leave the bundled mark and all cover/retirement authority untouched.
+            for (index in 0 until childCount) {
+                (getChildAt(index) as? NativeVizorText)?.setTextColor(style.heading)
+            }
+        }
+    }
 
 /** Attach only after the opaque cover is installed; the mark is public and never captures content. */
 internal fun addNativeVizorCoverMark(cover: FrameLayout) {
