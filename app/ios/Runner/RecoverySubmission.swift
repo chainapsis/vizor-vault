@@ -83,6 +83,13 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var stagedBiometricIdentity: IOSWalletCredentialIdentity?
   private var setupWantsBiometrics = false
 
+  #if DEBUG
+  var testPrepareBiometricEnrollment: ((
+    @escaping () -> Bool,
+    @escaping (Result<IOSVaultBiometrics.PendingEnrollment, IOSVaultFailure>) -> Void
+  ) -> Void)?
+  #endif
+
   init(
     store: IOSMultiWalletStore,
     storageOwner: IOSVaultStorageGate.Owner,
@@ -389,9 +396,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     pinController.presentSetupBiometricChoice(
       use: { [weak self] in
       guard let self else { return }
-      IOSVaultBiometrics.shared.prepareEnrollment(
-        current: { self.lifetime.isCurrent && !self.closed }
-      ) { result in
+      let current = { self.lifetime.isCurrent && !self.closed }
+      let completion: (Result<IOSVaultBiometrics.PendingEnrollment, IOSVaultFailure>) -> Void = { result in
         DispatchQueue.main.async {
           switch result {
           case .success(let enrollment):
@@ -402,6 +408,14 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           }
         }
       }
+      #if DEBUG
+      if let prepare = self.testPrepareBiometricEnrollment {
+        prepare(current, completion)
+        return
+      }
+      #endif
+      IOSVaultBiometrics.shared.prepareEnrollment(
+        current: current, completion: completion)
       },
       notNow: { [weak self] in self?.finishBiometricChoice(ready: ready) })
   }
