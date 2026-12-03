@@ -1780,7 +1780,7 @@ final class RecoveryTests: XCTestCase {
       committer.cleanup?(.failure(.storage))
     }
     wait(for: [done], timeout: 8)
-    onMain { ui.window.isHidden = true; ui.previousKeyWindow?.makeKey() }
+    onMain { ui.hide() }
   }
 
   func testFG13PublicSeedPhraseAndBackupCatalog() throws {
