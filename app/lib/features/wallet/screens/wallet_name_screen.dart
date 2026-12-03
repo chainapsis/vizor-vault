@@ -1,0 +1,331 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/app_controller.dart';
+import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/accessibility/vault_identified_semantics.dart';
+import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/haptics.dart';
+import '../../../core/design/motion/swap.dart';
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart';
+import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
+import '../../../core/design/widgets/balanced_text.dart';
+import '../../../core/design/widgets/grouped.dart';
+import '../../../core/design/widgets/note.dart';
+import '../../../core/design/widgets/pressable.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_button.dart';
+import '../native/account_avatar_client.dart';
+import 'account_avatar_picker.dart';
+
+/// Names the already committed wallet in the current native selection.
+class WalletNamePage extends StatefulWidget {
+  const WalletNamePage({super.key, required this.controller});
+  final AppController controller;
+
+  @override
+  State<WalletNamePage> createState() => _WalletNamePageState();
+}
+
+class _WalletNamePageState extends State<WalletNamePage> {
+  late final _name = TextEditingController(
+    text:
+        widget.controller.accountDisplayName.customLabel ??
+        widget.controller.homeWalletName,
+  );
+  final _focus = FocusNode();
+  late final _initialName = _name.text;
+  late AccountAvatar _avatar =
+      widget.controller.accountAvatar ?? AccountAvatar.profile01;
+  late final _initialAvatar = _avatar;
+  late final _epoch = widget.controller.walletPresentationEpoch;
+  late final _nameEdit = widget.controller.accountNames.canBeginEdit
+      ? widget.controller.accountNames.beginEdit()
+      : null;
+  late final _avatarEdit = widget.controller.canEditAccountAvatar
+      ? widget.controller.accountAvatars.beginEdit()
+      : null;
+  bool _saving = false;
+  String? _error;
+  bool _pictureChosen = false;
+  bool get _valid => _name.text.trim().isNotEmpty;
+  bool get _nameChanged => _name.text.trim() != _initialName;
+  bool get _pictureChanged =>
+      _pictureChosen &&
+      (_avatar != _initialAvatar ||
+          widget.controller.accountAvatars.replacementRequired);
+
+  bool get _current =>
+      mounted &&
+      widget.controller.hasLockedVault &&
+      _epoch == widget.controller.walletPresentationEpoch;
+
+  @override
+  void initState() {
+    super.initState();
+    // Bind at route creation, before any asynchronous write or selection switch.
+    _initialName;
+    _initialAvatar;
+    _epoch;
+    _nameEdit;
+    _avatarEdit;
+    widget.controller.accountAvatars.addListener(_avatarChanged);
+  }
+
+  void _avatarChanged() {
+    if (!mounted) return;
+    if (!_pictureChosen) {
+      _avatar = widget.controller.accountAvatar ?? AccountAvatar.profile01;
+    }
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.controller.accountAvatars.removeListener(_avatarChanged);
+    _name.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final controller = widget.controller;
+    if (!_current || _saving || !_valid || controller.busy) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    var writingPicture = false;
+    try {
+      final input = _name.text.trim();
+      if (_nameChanged) {
+        final edit = _nameEdit;
+        if (edit == null) {
+          throw StateError('The wallet name edit was not bound');
+        }
+        await controller.accountNames.saveLocalInput(input, edit: edit);
+        if (_current && !controller.accountNameAvailable) {
+          await controller.refreshAccountName();
+        }
+      }
+      if (!_current) return;
+      if (_pictureChanged) {
+        writingPicture = true;
+        final edit = _avatarEdit;
+        if (edit == null) throw StateError('The picture edit was not bound');
+        await edit(_avatar);
+      }
+      if (!mounted || !_current) return;
+      _focus.unfocus();
+      Navigator.of(context).pop();
+    } catch (_) {
+      if (_current) {
+        setState(
+          () => _error = writingPicture
+              ? ScreenCopy.profileImageSaveFailed
+              : 'Name or picture could not be saved.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    final avatars = widget.controller.accountAvatars;
+    final canPickPicture =
+        _avatarEdit != null &&
+        !avatars.loading &&
+        (avatars.available || avatars.replacementRequired);
+    final nameStyle = t.title.copyWith(
+      color: c.onDarkCard,
+      fontSize: 24,
+      height: 30 / 24,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -.4,
+    );
+    return StepScaffold(
+      onBack: () {
+        if (!_saving) Navigator.of(context).pop();
+      },
+      title: 'Name and picture',
+      content: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _focus.requestFocus,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: c.darkCard,
+              shape: RoundedSuperellipseBorder(
+                borderRadius: BorderRadius.circular(28),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+              child: Column(
+                children: [
+                  SizedBox.square(
+                    dimension: 72,
+                    child: Swap(
+                      scale: .9,
+                      child: AccountAvatarImage(
+                        key: ValueKey(_avatar),
+                        avatar: _avatar,
+                        size: 72,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  VaultIdentifiedSemantics(
+                    identifier: VaultSemanticIds.settingsNameInput,
+                    child: TextField(
+                      controller: _name,
+                      focusNode: _focus,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      enableIMEPersonalizedLearning: false,
+                      smartQuotesType: SmartQuotesType.disabled,
+                      smartDashesType: SmartDashesType.disabled,
+                      spellCheckConfiguration:
+                          const SpellCheckConfiguration.disabled(),
+                      autofillHints: null,
+                      enableInteractiveSelection: false,
+                      contextMenuBuilder: null,
+                      textAlign: TextAlign.center,
+                      textInputAction: TextInputAction.done,
+                      textCapitalization: TextCapitalization.words,
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: (_) => unawaited(_save()),
+                      style: nameStyle,
+                      cursorColor: c.onDarkCard,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        contentPadding: EdgeInsets.zero,
+                        hintText: 'Vault name',
+                        hintStyle: nameStyle.copyWith(
+                          color: c.onDarkCard.withValues(alpha: .6),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Center(
+          child: BalancedText(
+            'Shown only on this phone.',
+            textAlign: TextAlign.center,
+            style: t.callout.copyWith(color: c.inkSecondary),
+          ),
+        ),
+        const SizedBox(height: 32),
+        const SectionLabel('Picture'),
+        if (avatars.replacementRequired)
+          const Note(ScreenCopy.replaceUnavailableProfileMetadata)
+        else if (!avatars.available && !avatars.loading) ...[
+          const Note(ScreenCopy.profileImageReadFailed),
+          VaultButton.plain(
+            label: 'Try again',
+            onPressed: _saving ? null : widget.controller.refreshAccountAvatar,
+          ),
+        ],
+        DecoratedBox(
+          decoration: ShapeDecoration(
+            color: c.surface,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(VaultRadius.card),
+            ),
+            shadows: VaultShadows.raised(c),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final cell = ((box.maxWidth - 32) / 5).floorToDouble();
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (i, picture) in AccountAvatar.values.indexed)
+                      Pressable(
+                        identifier: VaultSemanticIds.settingsProfileImageOption(
+                          picture.id,
+                        ),
+                        selected:
+                            picture == _avatar &&
+                            (avatars.available || _pictureChosen),
+                        semanticLabel: 'Picture ${i + 1}',
+                        scale: .92,
+                        onPressed: _saving || !canPickPicture
+                            ? null
+                            : () {
+                                if (picture == _avatar &&
+                                    (avatars.available || _pictureChosen)) {
+                                  return;
+                                }
+                                Haptics.pick();
+                                setState(() {
+                                  _avatar = picture;
+                                  _pictureChosen = true;
+                                  _error = null;
+                                });
+                              },
+                        child: AnimatedContainer(
+                          duration: VaultMotion.reduced(context)
+                              ? Duration.zero
+                              : VaultMotion.quick,
+                          curve: VaultMotion.easeOut,
+                          width: cell,
+                          height: cell,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color:
+                                  picture == _avatar &&
+                                      (avatars.available || _pictureChosen)
+                                  ? c.ink
+                                  : c.surface,
+                              width: 3,
+                            ),
+                          ),
+                          child: AccountAvatarImage(
+                            avatar: picture,
+                            size: cell - 12,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+        if (_error case final message?)
+          Semantics(
+            liveRegion: true,
+            child: Note(message, tone: NoteTone.warn),
+          ),
+      ],
+      actions: [
+        VaultButton(
+          label: 'Save',
+          identifier: VaultSemanticIds.settingsNameSave,
+          onPressed: _saving || !_valid ? null : _save,
+        ),
+      ],
+    );
+  }
+}

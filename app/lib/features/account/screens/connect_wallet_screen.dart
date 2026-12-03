@@ -1,0 +1,166 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../app/app_controller.dart';
+import '../../../core/copy/app_copy.dart';
+import '../../../core/copy/app_messages.dart';
+import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/widgets/badge_note.dart';
+import '../../../core/design/widgets/balanced_text.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_toast_notice.dart';
+import '../../../core/design/widgets/vault_logo.dart';
+
+class ConnectWalletPage extends StatelessWidget {
+  const ConnectWalletPage({super.key, required this.controller});
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final disclosureInScroll =
+        MediaQuery.textScalerOf(context).scale(16) > 20 ||
+        MediaQuery.sizeOf(context).height < 700;
+    final disclosure = Padding(
+      padding: const EdgeInsets.only(bottom: VaultSpace.sm),
+      child: BadgeNote(
+        icon: VaultIcons.shield,
+        balanceText: controller.accountMessage == null,
+        text: "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
+      ),
+    );
+    return Semantics(
+      identifier: VaultSemanticIds.screenAccountExport,
+      container: true,
+      child: StepScaffold(
+        title: 'Connect Vizor Wallet',
+        titleStyle: context.type.displaySmall,
+        headingGap: 48,
+        onBack: controller.closeAccountReveal,
+        handlesSystemBack: false,
+        content: [
+          const _ConnectStep(
+            1,
+            'Vizor Wallet · 2nd phone',
+            'Go to Import account › Connect Vizor Vault.',
+          ),
+          const _ConnectStep(
+            2,
+            'Vizor Vault · This phone',
+            'Tap Show account QR below.',
+          ),
+          const _ConnectStep(
+            3,
+            'Vizor Wallet · 2nd phone',
+            'Scan the QR, then pick when the wallet started.',
+          ),
+          if (disclosureInScroll) ...[
+            const SizedBox(height: VaultSpace.lg),
+            disclosure,
+          ],
+        ],
+        actions: [
+          if (!disclosureInScroll) disclosure,
+          if (controller.accountMessage case final AppMessage message
+              when !isVaultToastCode(message))
+            Semantics(
+              liveRegion: true,
+              child: BadgeNote(
+                icon: VaultIcons.warnLine,
+                color: context.colors.warnInk,
+                balanceText: false,
+                text: AppCopy.message(message),
+              ),
+            ),
+          VaultButton(
+            label: 'Show account QR',
+            identifier: VaultSemanticIds.accountExportApprove,
+            onPressed:
+                controller.busy ||
+                    !controller.hasLockedVault ||
+                    !controller.hasViewingContext
+                ? null
+                : () async {
+                    controller.acknowledgeAccount(true);
+                    await controller.revealAccount();
+                  },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ConnectStep extends StatelessWidget {
+  const _ConnectStep(this.number, this.where, this.what);
+  final int number;
+  final String where, what;
+
+  static const marker = LogoSize.lm;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    final last = number == 3;
+    return CustomPaint(
+      painter: last
+          ? null
+          : _ConnectRail(c.hairline, Directionality.of(context)),
+      child: Padding(
+        padding: EdgeInsets.only(bottom: last ? 0 : 38),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              label: 'Step $number of 3.',
+              excludeSemantics: true,
+              child: number == 2
+                  ? const VaultAppIcon(size: marker)
+                  : const WalletAppIcon(size: marker),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(where, style: t.headline.copyWith(color: c.ink)),
+                  const SizedBox(height: 2),
+                  BalancedText(what, style: t.body.copyWith(color: c.ink)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ConnectRail extends CustomPainter {
+  const _ConnectRail(this.color, this.direction);
+  final Color color;
+  final TextDirection direction;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final marker = _ConnectStep.marker.points;
+    final x = direction == TextDirection.rtl
+        ? size.width - marker / 2
+        : marker / 2;
+    canvas.drawLine(
+      Offset(x, marker + 6),
+      Offset(x, size.height - 6),
+      Paint()
+        ..color = color
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ConnectRail oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.direction != direction;
+}
