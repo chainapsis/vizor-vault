@@ -26,6 +26,13 @@ import 'support/custody_fakes.dart';
 import 'support/phrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
+import 'retirement_controller_test.dart' show RetirementRig;
+
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show DetailsLink;
+import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -40,6 +47,66 @@ void main() {
     await geist.load();
     await icons.load();
   });
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'phrase consent scales fully and Details retains its native approval $brightness',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 740);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        rig.app.openPhraseView();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final heading = find.text(ScreenCopy.recoveryWords);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: heading, matching: find.byType(RichText)),
+        );
+        final size = tester.element(heading).type.title2.fontSize!;
+        expect(paragraph.textScaler.scale(size), size * 2);
+        expect(find.text(ScreenCopy.recoveryWordsConsent), findsOneWidget);
+        final details = find.byType(DetailsLink);
+        expect(details, findsOneWidget);
+        expect(tester.getSize(details).height, greaterThanOrEqualTo(44));
+        final slide = tester.widget<SlideToApprove>(
+          find.byType(SlideToApprove),
+        );
+        final state = tester.state(find.byType(SlideToApprove));
+        await tester.ensureVisible(details);
+        await tester.tap(details);
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultFloatingSheet), findsOneWidget);
+        expect(find.text(ScreenCopy.phraseViewingDetails), findsOneWidget);
+        expect(rig.phrase.launches, isEmpty);
+        await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+        await tester.pumpAndSettle();
+        expect(find.byType(VaultFloatingSheet), findsNothing);
+        expect(tester.state(find.byType(SlideToApprove)), same(state));
+        expect(
+          tester.widget<SlideToApprove>(find.byType(SlideToApprove)).binding,
+          slide.binding,
+        );
+        expect(rig.app.stage, AppStage.phraseView);
+        expect(rig.phrase.launches, isEmpty);
+        await tester.tap(vaultControl(VaultSemanticIds.phraseClose));
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.phrase.launches, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
   for (final width in [390.0, 320.0]) {
     testWidgets(
       'phrase warning holds consent and has no secret widgets at $width',

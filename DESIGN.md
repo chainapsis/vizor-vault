@@ -737,6 +737,9 @@ name as the hint; keep its existing .6 on-dark alpha for readable contrast.
 Existing native-bound editing, saving, replacement and error states remain
 authoritative.
 
+The shared device-check groups label observed facts **Vizor Vault checks**
+and keep personal confirmations separate.
+
 The connection panel uses source 164 pt height, 64 pt symbol, 4800 ms amber ripples
 and green ASCII texture. Manual/unknown is a separate neutral state. Stop its
 decorative clocks when inactive, concealed or reduced. Ignore until Vizor Vault
@@ -791,6 +794,8 @@ Native-only storage, recovery guidance, phrase consent, capacity and confirmed
 removal keep their existing presentation, 16-point page gutter and 68-point
 navigation slots. Capacity keeps its title/body and Done callback without an
 invented result badge. Removal keeps its no-action close/reopen terminal.
+Phrase consent uses full-scaling title2 and the quiet DetailsLink with its
+44-point hit target; preserve the full warning, native-view slider and binding.
 VaultStatusBlock retains its status title, 10-point body gap and 16/24 secondary
 body; VaultStatusPanel limits the status block to 310 points and uses VaultSurface
 for support. Active loading keeps its original delay and owner.

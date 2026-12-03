@@ -87,7 +87,7 @@ void main() {
           hero: const ResultBadge(tone: ResultTone.ok),
           progress: const StepPosition(index: 1, count: 3),
           content: [
-            const SectionLabel('Vault checks'),
+            const SectionLabel('Vizor Vault checks'),
             const GroupCard(
               children: [
                 StatusRow(label: 'Key protection', state: CheckState.ok),
