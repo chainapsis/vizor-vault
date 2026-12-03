@@ -5223,6 +5223,9 @@ final class AppFlowUITests: XCTestCase {
     }
     flowMotionEvent("native-create-action-start")
     tap(identifier: "vault.setup.create")
+    waitForScreen(identifier: "vault.screen.setup_lock", expectedText: "How do you want to unlock Vizor Vault?")
+    tap(identifier: "vault.setup.lock.method.pin")
+    tap(identifier: "vault.setup.lock.continue")
     wait("Set a PIN")
     flowMotionEvent("set-pin-ready")
     flowMotionEvent("set-pin-action-start")
