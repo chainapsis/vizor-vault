@@ -585,8 +585,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private func revealCurrentFeedback() {
     guard started, !closed, !authenticating, shield.isHidden, viewIfLoaded?.window != nil else { return }
     let target: UIView
-    if !errorGroup.isHidden && !currentErrorLabel.isHidden { target = currentErrorLabel }
-    else if !spaceWarningGroup.isHidden { target = spaceWarningGroup }
+    if !spaceWarningGroup.isHidden { target = spaceWarningGroup }
+    else if !errorGroup.isHidden && !currentErrorLabel.isHidden { target = currentErrorLabel }
     else { return }
     view.layoutIfNeeded()
     // Leave the current feedback clear of the scroll view's bottom fade.

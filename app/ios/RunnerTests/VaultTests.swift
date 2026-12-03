@@ -1204,7 +1204,8 @@ final class VaultTests: XCTestCase {
     let large = NativePolishCapture.Profile(
       name: "320-large", width: 320, height: 740, style: .light, category: .accessibilityLarge)
     let states = ["composition", "invalid", "required", "resource-limit", "spaces", "unreadable"]
-    let cases = states.map { ($0, light) } + [("spaces", dark), ("composition", large), ("spaces", large)]
+    let cases = states.map { ($0, light) } + [
+      ("spaces-after-required", light), ("spaces", dark), ("composition", large), ("spaces", large)]
     for (state, profile) in cases {
       let sessions = FaultVaultSessions(), keychain = SyntheticVaultKeychain()
       let coordinator = IOSVaultCoordinator(testKeychain: keychain,
@@ -1236,8 +1237,9 @@ final class VaultTests: XCTestCase {
       var expected = ""
       onMain {
         let first = controller.testFirstField, confirmation = controller.testConfirmationField
+        if state == "spaces-after-required" { controller.testSubmit() }
         if state != "required" {
-          first.text = state == "spaces" ? " public fixture " : "public fixture"
+          first.text = state.hasPrefix("spaces") ? " public fixture " : "public fixture"
           confirmation.text = first.text
           first.sendActions(for: .editingChanged)
         }
@@ -1253,7 +1255,7 @@ final class VaultTests: XCTestCase {
         case "resource-limit":
           first.text = String(repeating: "a", count: 1025); confirmation.text = first.text
           controller.testSubmit(); expected = IOSNativeCopy.passphraseTooLongRetry
-        case "spaces": expected = IOSNativeCopy.passphraseSpaceWarning
+        case "spaces", "spaces-after-required": expected = IOSNativeCopy.passphraseSpaceWarning
         default:
           controller.testPresentUnreadableInput(); expected = IOSNativeCopy.passphraseUnreadable
         }
@@ -1261,7 +1263,7 @@ final class VaultTests: XCTestCase {
       let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
         var matches = false
         self.onMain {
-          matches = state == "spaces" ? controller.testSpaceWarningVisible : controller.testError == expected
+          matches = state.hasPrefix("spaces") ? controller.testSpaceWarningVisible : controller.testError == expected
         }
         return matches
       }, object: nil)
@@ -1272,7 +1274,7 @@ final class VaultTests: XCTestCase {
         let labels = NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UILabel }
         XCTAssertEqual(labels.filter { $0.text == IOSNativeCopy.passphraseExplanation }.count, 1)
         XCTAssertFalse(labels.contains { $0.text == IOSNativeCopy.passphraseTypoNote })
-        let filled = state == "composition" || state == "spaces"
+        let filled = state == "composition" || state.hasPrefix("spaces")
         XCTAssertEqual(controller.testSubmitButton.isEnabled, filled, "\(state) / \(profile.name)")
         for field in [controller.testFirstField, controller.testConfirmationField] {
           XCTAssertTrue(field.isSecureTextEntry)
@@ -1282,11 +1284,14 @@ final class VaultTests: XCTestCase {
           XCTAssertEqual(field.text?.isEmpty ?? true, !filled, "\(state) / \(profile.name)")
         }
         if filled {
-          XCTAssertEqual(controller.testFirstField.text, state == "spaces" ? " public fixture " : "public fixture")
+          XCTAssertEqual(controller.testFirstField.text, state.hasPrefix("spaces") ? " public fixture " : "public fixture")
         }
         XCTAssertEqual(sessions.passphraseSubmits, state == "invalid" ? 1 : 0)
         XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-        let target = state == "spaces" ? controller.testSpaceWarningView : controller.testErrorLabel
+        if state == "spaces-after-required" {
+          XCTAssertEqual(controller.testError, IOSNativeCopy.passphraseRequired)
+        }
+        let target = state.hasPrefix("spaces") ? controller.testSpaceWarningView : controller.testErrorLabel
         XCTAssertGreaterThan(target.bounds.height, 0)
         let scroll = controller.testScrollView
         let rect = target.convert(target.bounds, to: scroll)
