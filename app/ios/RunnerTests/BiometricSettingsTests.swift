@@ -197,6 +197,39 @@ final class BiometricSettingsTests: XCTestCase {
     XCTAssertTrue(harness.retiredIdentities.isEmpty)
   }
 
+  func testSigningPolicyResumesWhenApplicationActivatesAfterSceneReturn() throws {
+    let prepared = expectation(description: "policy preparation drained before activation")
+    let completed = expectation(description: "application activation completes policy save")
+    var writes = 0
+    let harness = try onMain { try BiometricSettingsHarness(signingPolicyUpdate: { current in
+      XCTAssertTrue(current())
+      writes += 1
+    }) }
+    defer { onMain { harness.operation.revoke(); harness.closeWindow() } }
+    harness.foreground = false
+    var result: Result<Void, IOSVaultFailure>?
+    onMain {
+      harness.operation.start { result = $0; completed.fulfill() }
+      harness.worker.async { DispatchQueue.main.async { prepared.fulfill() } }
+    }
+    wait(for: [prepared], timeout: 8)
+    onMain {
+      // A scene callback can arrive while UIApplication is still inactive.
+      harness.operation.resume()
+      XCTAssertEqual(writes, 0)
+      XCTAssertTrue(harness.operation.isCurrent)
+      harness.foreground = true
+      NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification,
+                                      object: UIApplication.shared)
+    }
+    wait(for: [completed], timeout: 2)
+    guard case .success? = result else { return XCTFail("Expected policy save after application activation") }
+    XCTAssertEqual(writes, 1)
+    XCTAssertTrue(harness.retiredIdentities.isEmpty)
+    let successor = try harness.gate.reserveOwner()
+    successor.close()
+  }
+
   func testWaitingSigningPolicyRevocationCannotWriteOrRetireEnrollment() throws {
     for interruption in Interruption.allCases {
       let prepared = expectation(description: "policy preparation drained \(interruption)")

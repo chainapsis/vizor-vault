@@ -198,6 +198,7 @@ final class IOSBiometricSettingsOperation {
   private let signingPolicyUpdate: ((@escaping () -> Bool) throws -> Void)?
   private let releaseAuthorization: (Data) throws -> Void
   private var expiration: DispatchWorkItem?
+  private var activationObservers: [NSObjectProtocol] = []
   private weak var departingCredential: IOSWalletPINViewController?
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
   private weak var presenter: UIViewController?
@@ -236,6 +237,7 @@ final class IOSBiometricSettingsOperation {
 
   deinit {
     expiration?.cancel()
+    activationObservers.forEach(NotificationCenter.default.removeObserver)
     switch phase {
     case .closed: break
     default: lifetime.close(); use.block(); owner.abandon(); use.close()
@@ -259,6 +261,13 @@ final class IOSBiometricSettingsOperation {
     }
     self.completion = completion
     phase = .preparing
+    // A scene callback may precede UIApplication's active state after an OS
+    // prompt. Resume only when the original owner passes both foreground gates.
+    for name in [UIApplication.didBecomeActiveNotification, UIScene.didActivateNotification] {
+      activationObservers.append(NotificationCenter.default.addObserver(
+        forName: name, object: nil, queue: .main
+      ) { [weak self] _ in self?.resume() })
+    }
     departingCredential?.afterCredentialDismissal { [weak self] in self?.resume() }
     let expiration = DispatchWorkItem { [weak self] in self?.revoke() }
     self.expiration = expiration
@@ -446,6 +455,8 @@ final class IOSBiometricSettingsOperation {
     phase = .closed
     lifetime.close()
     expiration?.cancel(); expiration = nil
+    activationObservers.forEach(NotificationCenter.default.removeObserver)
+    activationObservers.removeAll()
     authorization.erase()
     if case .failure(.storage) = result { use.block() }
     confirmation?.dismiss(animated: false)
