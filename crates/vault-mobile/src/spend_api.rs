@@ -1988,6 +1988,104 @@ mod tests {
     }
 
     #[test]
+    fn round_projection_strict_validator_binds_each_opaque_count_pool_and_presence() {
+        let (mut review, hash) = schema3_review();
+        // A controlled projection source isolates JSON equality from transaction
+        // admission. These constructed facts are not evidence that a PCZT meets
+        // the private, same-Action counterpart predicate.
+        let input = review
+            .inputs
+            .iter()
+            .find(|input| {
+                input.authorization == InputAuthorization::Required && input.value_zat > 0
+            })
+            .unwrap()
+            .clone();
+        for index in 0..2 {
+            let mut orchard_input = input.clone();
+            orchard_input.pool = ReviewPool::Orchard;
+            orchard_input.action_index = index;
+            orchard_input.nullifier = [0x71 + index as u8; 32];
+            review.inputs.push(orchard_input);
+        }
+        review.opaque_zero_outputs = vec![OpaqueZeroOutputCount {
+            pool: ReviewPool::Orchard,
+            count: 2,
+        }];
+        let positive_required_orchard_inputs = review
+            .inputs
+            .iter()
+            .filter(|input| {
+                input.pool == ReviewPool::Orchard
+                    && input.authorization == InputAuthorization::Required
+                    && input.value_zat > 0
+            })
+            .count();
+        assert_eq!(positive_required_orchard_inputs, 2);
+
+        let aggregate = [0x71; 32];
+        let prefix = [0x72; 32];
+        let bytes = encode_round_review_json(
+            projection_facts(&aggregate, &prefix),
+            std::iter::once((
+                0,
+                vault_core::signing_round_verification::SigningMemberReview::Payment(&review),
+                hash,
+            )),
+        )
+        .unwrap();
+        let facts = projection_facts(&aggregate, &prefix);
+        let expected = [RoundMemberEnvelope {
+            global_ordinal: 0,
+            change_index_unusual: false,
+            review: RoundMemberJson::new(&review, *hash.as_bytes()),
+        }];
+        assert_eq!(strict_round_review_json(&bytes, &expected, &facts), Ok(()));
+
+        // Both 2 and 1 fit the positive-input consistency ceiling. The native
+        // generation boundary must compare the exact count, including an
+        // undercount, rather than treating that ceiling as authority.
+        assert!(1 < positive_required_orchard_inputs);
+        for (case, mutate) in [
+            (
+                "in-bound undercount",
+                (|value: &mut Value| {
+                    value["opaque_zero_outputs"][0]["count"] = json!(1);
+                }) as fn(&mut Value),
+            ),
+            ("overcount", |value: &mut Value| {
+                value["opaque_zero_outputs"][0]["count"] = json!(3);
+            }),
+            ("wrong pool", |value: &mut Value| {
+                value["opaque_zero_outputs"][0]["pool"] = json!("ironwood");
+            }),
+            ("missing field", |value: &mut Value| {
+                value.as_object_mut().unwrap().remove("opaque_zero_outputs");
+            }),
+            ("missing entry", |value: &mut Value| {
+                value["opaque_zero_outputs"] = json!([]);
+            }),
+            ("extra entry", |value: &mut Value| {
+                value["opaque_zero_outputs"] = json!([
+                    {"pool": "orchard", "count": 2},
+                    {"pool": "ironwood", "count": 1}
+                ]);
+            }),
+        ] {
+            let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+            mutate(&mut value["content"]["members"][0]["review"]);
+            let mutated = serde_json::to_vec(&value).unwrap();
+            // Exercise generation-time comparison directly. approve() accepts
+            // no caller-edited review JSON and is not invoked by this test.
+            assert_eq!(
+                strict_round_review_json(&mutated, &expected, &facts),
+                Err(VaultNativeStatus::BindingMismatch),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
     fn round_projection_capped_writer_rejects_plus_one_without_partial_write() {
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(4).unwrap();

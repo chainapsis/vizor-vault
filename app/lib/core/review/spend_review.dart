@@ -1103,6 +1103,16 @@ void _validateTopology({
   }
 
   if (hasSapling) {
+    // This count bounds the projection only. Native verification establishes
+    // each opaque counterpart's same-Action ownership and memo predicates.
+    final positiveRequiredOrchardInputs = inputs
+        .where(
+          (input) =>
+              input.pool == SpendPool.orchard &&
+              input.valueZat > 0 &&
+              input.authorization == SpendInputAuthorization.required,
+        )
+        .length;
     final saplingCount = countByPool[SpendPool.sapling]!;
     final saplingOutputs = outputCounts[SpendPool.sapling]!;
     final maxSapling = saplingInputs > saplingOutputs
@@ -1125,7 +1135,11 @@ void _validateTopology({
     if (maxSapling != saplingCount ||
         inputTotals[SpendPool.sapling]! == 0 ||
         outputTotals[SpendPool.sapling]! > inputTotals[SpendPool.sapling]! ||
-        opaqueZeroOutputs.isNotEmpty ||
+        opaqueZeroOutputs.any(
+          (opaque) =>
+              opaque.pool != SpendPool.orchard ||
+              opaque.count > positiveRequiredOrchardInputs,
+        ) ||
         outputs.any(
           (output) =>
               output.addressKind == SpendAddressKind.tex ||

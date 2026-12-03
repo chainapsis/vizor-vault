@@ -486,12 +486,37 @@ net inflow. A positive Sapling output to another recipient is refused as
 
 **Owned zero padding.** With positive Sapling input, every Sapling output,
 every Orchard output and every zero-valued Ironwood output must be proven owned
-by the selected account's viewing keys, and every zero-valued Orchard or
-Ironwood output needs a recipient and memo that Vault reviews completely.
-Foreign or opaque padding has no exception and is refused as `BindingMismatch`
-(`3`). With positive Sapling input, a foreign Orchard output is refused the
-same way, even when other Orchard inputs keep the Orchard balance nonnegative,
-and a zero-valued transparent output is refused as `InvalidInput` (`1`).
+by the selected account's viewing keys. Zero-valued Orchard and
+Ironwood outputs require complete recipient and memo review, except for the
+narrowly verified Orchard counterpart below. Foreign padding, other opaque
+padding and any opaque Ironwood padding are refused as `BindingMismatch`
+(`3`). A foreign Orchard output is refused the same way even when other
+Orchard inputs keep its pool balance nonnegative. A zero-valued transparent
+output is refused as `InvalidInput` (`1`).
+
+**Unrecoverable Orchard counterpart.** With positive Sapling input, a zero
+Orchard output may remain opaque only when its own Action has a positive,
+unsigned Required input proven owned by the selected base account FVK at
+External scope; canonical flags disable cross-address transfers; the existing
+same-expanded-receiver, ownership, note, nullifier, randomized-key, cv_net and
+cmx checks succeed; explicit output recipient, value and randomness are
+present; and no user address is supplied. Vault attempts bounded, read-only
+memo recovery from that Action's explicit fields and original ciphertext.
+Recovery success never qualifies: a recovered empty memo takes the ordinary
+complete-review path, while a recovered nonempty encrypted candidate is
+refused. Supplied memo plaintext retains ordinary complete review and cannot
+disappear into an opaque count when display facts are incomplete. Every
+opaque counterpart must independently satisfy these conditions; an aggregate
+count cannot establish qualification.
+
+An admitted unrecoverable counterpart remains an opaque zero-output count;
+Vault invents no memo, recipient display row or dependency-edge authority.
+Verification proves zero value and the selected account's same expanded
+receiver, not that the ciphertext is random, empty or benign. Deliberately
+unrecoverable ciphertext can still carry arbitrary bytes within the existing
+bounds. The immutable original request and transaction/signature checks bind
+those exact bytes. All existing limits and the external Sapling, new Sapling
+funds, Orchard net inflow and direct shielded-to-TEX refusals remain.
 
 The pinned Sapling builder pads every nonempty bundle to at least two outputs,
 and its automatic padding outputs cannot be proven owned. A producer therefore
