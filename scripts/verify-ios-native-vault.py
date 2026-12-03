@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # signatures are independently verified by the six signing-UI cases, which
 # run eight exact UI invocations.
 # Require all current MultiWalletTests and all non-catalog RecoveryTests.
-MINIMUM_SUITE_PASSES = {'SetupFlowTests': 6, 'CaptureAuthorityTests': 13, 'MultiWalletTests': 112, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 8, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 75, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 36, 'UnifiedScanTests': 39, 'VaultStorageGateTests': 13, 'VaultTests': 243}
+MINIMUM_SUITE_PASSES = {'SetupFlowTests': 12, 'CaptureAuthorityTests': 13, 'MultiWalletTests': 112, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 8, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 79, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 36, 'UnifiedScanTests': 39, 'VaultStorageGateTests': 13, 'VaultTests': 243}
 
 SELECTED_PIN_TESTS = [
     "MultiWalletTests/testCurrentAttributesWithShortRootPreserveEmptyDocumentDuringObservation()",
@@ -319,8 +319,15 @@ SETUP_FLOW_TESTS = [
     "SetupFlowTests/testCancelWaitersAndContinueConvergeOnActualCommittedResult()",
     "SetupFlowTests/testPublicFrameTimeoutRetiresExactOwnerAndCleanupFailureWins()",
     "SetupFlowTests/testUnavailableBiometricsAndWrongOwnerNeverEnterNativeWork()",
+    "SetupFlowTests/testCreateBackupPhasesRequireFreshAckAndTheirExactAction()",
+    "SetupFlowTests/testNativeReturnStageRejectsImpossiblePublicCallbacksWithoutMutation()",
+    "SetupFlowTests/testRestoreCannotPublishOrActOnPublicBackupPhases()",
+    "SetupFlowTests/testAcceptedCreateSavePublishesOneSavingFrameAndOneCompletionWaiter()",
+    "SetupFlowTests/testAcceptedSaveCanCompleteBeforeSavingIsPresented()",
+    "SetupFlowTests/testSavingFrameExpiryDoesNotCancelAndAcceptedCompletionWinsCancel()",
     "VaultTests/testSetupFlowSetBackRetainsAdmissionUntilExactCancellation()",
     "VaultTests/testSetupFlowActualBackgroundRetiresPublicOwner()",
+    "VaultTests/testSetupCreateCredentialsReturnDetachedPublicIntroductionBeforeWordReveal()",
     "VaultTests/testSetupInitialFrameCoverExistsBeforeAdmissionResetAndExactAckReleasesIt()",
     "VaultTests/testSetupInitialFrameAckRefusesMissingAndWrongWindowCover()",
     "VaultTests/testSetupInitialFrameCancellationRestoresPriorAccessibilityWithoutSecretUI()",
@@ -347,6 +354,10 @@ RECOVERY_TESTS = [
     "RecoveryTests/testAcceptedSubmissionAcknowledgesCancellationOnlyAfterOwnedCleanup()",
     "RecoveryTests/testAcceptedPublicationWinsCancellationOnlyAfterWorkerAndExactCleanup()",
     "RecoveryTests/testAcceptedPublicationCleanupFailureStillFaultsCancellation()",
+    "RecoveryTests/testCreatePublicBackupDetachesSecretsAcrossExhaustionAndFreshConfirmation()",
+    "RecoveryTests/testAcceptedCreateSaveSurvivesRealPublicFrameDeadlineUntilExactCleanup()",
+    "RecoveryTests/testAcceptedCreateSaveSourceLossWaitsForActualTerminalWithoutCancellation()",
+    "RecoveryTests/testRestoreKeepsNativeFinalWordAndBusyContinueWithPublicSetupBinding()",
     "RecoveryTests/testQuizOptionsPacketUsesTheExactPublishedNativeLayout()",
     "RecoveryTests/testBackupFailureUIReissuesChoicesAndReshowsTheSameDraft()",
     "RecoveryTests/testBackupMismatchRetainsDraftAndOnlyAllNativeChoicesEnableOneSave()",

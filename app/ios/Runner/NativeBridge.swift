@@ -1211,10 +1211,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               let window = presenter.viewIfLoaded?.window, let scene = window.windowScene else {
           result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
         }
-        guard let initialCover = IOSSetupInitialFrameCover.install(over: presenter) else {
+        guard let initialCover = IOSSetupFrameCover.install(over: presenter) else {
           result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
         }
         weak var accepted: IOSSetupFlowOwner?
+        weak var acceptedController: IOSRecoveryViewController?
         var preparationFailure: IOSVaultFailure?
         guard let (controller, committer) = self.prepareRecovery(
           mode: mode, from: presenter, storageOwner: root, completion: { [weak self] outcome in
@@ -1224,6 +1225,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               return
             }
             guard !owner.isTerminal else { return }
+            acceptedController?.finishSetupFrameCover()
             initialCover.finish()
             if case .success = outcome { self?.securityLogObserver.recordCompletedSetup(mode: mode) }
             owner.settle(outcome)
@@ -1237,8 +1239,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             return
           }
         controller.retainInitialSetupCover(initialCover)
+        acceptedController = controller
         let generation = Self.setupFlowGeneration + 1
-        let owner = IOSSetupFlowOwner(id: request.id, generation: generation,
+        let owner = IOSSetupFlowOwner(id: request.id, generation: generation, mode: mode,
           capability: self.setupCapability(),
           start: { [weak self, weak presenter, weak window, weak scene] method, useBiometrics, returned in
             guard let self, let presenter, let window, let scene, self.setupFlow?.generation == generation,
@@ -1255,6 +1258,18 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             }
             presenter.present(controller, animated: false)
           },
+          continueBackup: { [weak self, weak presenter, weak window, weak scene] action in
+            guard let self, let presenter, let window, let scene, root.isCurrent,
+                  self.setupFlow?.id == request.id, self.setupFlow?.generation == generation,
+                  presenter.viewIfLoaded?.window === window, window.windowScene === scene,
+                  presenter.presentedViewController == nil,
+                  !presenter.isBeingPresented, !presenter.isBeingDismissed,
+                  self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe else {
+              throw IOSVaultFailure.inactive
+            }
+            try controller.continuePublicBackup(action)
+            if action != .save { presenter.present(controller, animated: false) }
+          },
           cancel: { controller.close() },
           releaseFrameCover: { [weak self, weak presenter, weak window, weak scene] in
             guard let self, let presenter, let window, let scene, root.isCurrent,
@@ -1266,6 +1281,26 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             return controller.acknowledgeSetupChoiceFrame()
           })
         accepted = owner
+        controller.configurePublicBackup(from: presenter,
+          accepted: { [weak owner] in owner?.acceptCreateSave() },
+          transition: { [weak self, weak owner, weak presenter, weak window, weak scene] phase, later in
+            guard let self, let owner else { return }
+            guard let presenter, let window, let scene, self.setupFlow === owner, root.isCurrent,
+                  presenter.viewIfLoaded?.window === window, window.windowScene === scene,
+                  presenter.presentedViewController == nil,
+                  !presenter.isBeingPresented, !presenter.isBeingDismissed else {
+              // Losing only saving's presentation cannot cancel accepted work.
+              if phase != .saving { owner.interrupt(.inactive) }
+              return
+            }
+            guard self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe else {
+              // Capture/lifecycle can change while UIKit detaches the child.
+              // Recheck the original source before publishing a public frame.
+              owner.interrupt(.inactive)
+              return
+            }
+            owner.presentBackup(phase, biometricNoticeLater: later)
+          })
         Self.setupFlowGeneration = generation
         self.setupFlow = owner
         transferred = true
@@ -3111,19 +3146,23 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         case .failure: result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed."))
         }
       }
-    case "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame":
+    case "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame", "awaitSetupCompletion":
       guard let request = IOSSetupFlowRequest.parse(call.method, call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid setup request.")); return
       }
       if call.method == "beginSetupFlow" { beginSetupFlow(request, result: result); return }
       guard let flow = setupFlow, flow.matches(request) else {
-        if call.method == "readSetupFlow" || call.method == "cancelSetupFlow" { result(request.absent) }
+        if ["readSetupFlow", "cancelSetupFlow", "awaitSetupCompletion"].contains(call.method) { result(request.absent) }
         else { result(Self.flutterError(code: "invalid_argument", message: "Setup owner does not match.")) }
         return
       }
       switch call.method {
       case "readSetupFlow": result(flow.snapshot)
       case "cancelSetupFlow": flow.cancel { result($0) }
+      case "awaitSetupCompletion":
+        do { try flow.awaitCompletion(request) { result($0) } }
+        catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .native).channelCode,
+          message: "Setup completion wait was not admitted.")) }
       case "acknowledgeSetupFrame":
         guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe else {
           result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
