@@ -182,7 +182,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun runRelaunch(owned: E2EMainActivity) {
         stage = "relaunch cold entry"
-        await { descendants(owned.window.decorView).any { it is WalletCredentialChoiceOverlay && it.isShown } }
+        await { descendants(owned.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
         check(NativeBridge.viewingStatus() != 0)
         enterPIN(owned)
         stage = "relaunch locked home"

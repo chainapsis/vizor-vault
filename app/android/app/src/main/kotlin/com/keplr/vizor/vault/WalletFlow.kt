@@ -90,7 +90,6 @@ internal class AndroidWalletFlow(
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private var overlay: WalletCredentialOverlay? = null
-    private var choice: WalletCredentialChoiceOverlay? = null
     private var authorization = ByteArray(0)
     private var authorizationDeadline: Long? = null
     private var terminal = false
@@ -105,11 +104,7 @@ internal class AndroidWalletFlow(
     private fun show(kind: Int) {
         if (terminal || closing) return
         if (kind == 1) {
-            val chooser = WalletCredentialChoiceOverlay(activity, setup = false,
-                selected = { method, _ -> choice = null; showCredential(kind, method) },
-                cancelled = { choice = null; cancelWork { finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED))) } })
-            choice = chooser
-            chooser.present(activity.findViewById<ViewGroup>(android.R.id.content))
+            showCredential(kind, WalletCredentialMethod.PIN)
             return
         }
         val method = try { selectedCredentialMethod() }
@@ -201,7 +196,8 @@ internal class AndroidWalletFlow(
             if (!terminal) {
                 if (switchingCredential && !closing &&
                     (result.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED) {
-                    show(kind)
+                    showCredential(kind, if (method == WalletCredentialMethod.PIN)
+                        WalletCredentialMethod.PASSWORD else WalletCredentialMethod.PIN)
                 } else finish(result.map { Unit })
             }
         }
@@ -251,11 +247,6 @@ internal class AndroidWalletFlow(
         waiters += done
         if (closing) return
         closing = true
-        choice?.let { currentChoice ->
-            choice = null
-            currentChoice.close()
-            return
-        }
         val current = overlay
         if (current != null) current.close()
         else cancelWork { cleanup ->

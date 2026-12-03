@@ -45,6 +45,16 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 .putExtra("vaultPublicRecoveryFixture", true)
                 .putExtra("vaultE2ERootNamespace", "credential-design-${java.util.UUID.randomUUID()}")) as E2EMainActivity
             actor.waitForIdleSync()
+            if (arguments.getString("states") == "standalone-unlock") {
+                captureStandaloneUnlock()
+                File(directory, "receipt.json").writeText(JSONObject()
+                    .put("publicFixtureOnly", true).put("credentialsSubmitted", false)
+                    .put("pinFirst", true).put("directCredentialSwitches", true)
+                    .put("osAuthenticationEstablished", false).put("frames", frames).toString(2))
+                result.putString("nativeCredentialDirectory", directory.absolutePath)
+                actor.finish(Activity.RESULT_OK, result)
+                return
+            }
             if (!compactOnly && !backupOnly) {
             for (setup in if (availabilityOnly) listOf(false) else listOf(true, false)) {
                 main {
@@ -165,6 +175,44 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             result.putString("nativeCredentialFailure", "$stage: ${error.javaClass.simpleName}: ${error.stackTrace.firstOrNull()}")
             actor.finish(Activity.RESULT_CANCELED, result)
         } finally { if (cleanup != null) close() }
+    }
+
+    private fun captureStandaloneUnlock() {
+        val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val closed = java.util.concurrent.CountDownLatch(1)
+        val flow = AndroidWalletFlow(activity, activity.nativeVault, worker, 1) { closed.countDown() }
+        fun awaitScreen(password: Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 10_000
+            while (SystemClock.elapsedRealtime() < deadline) {
+                main {
+                    check(descendants(root()).none { it is WalletCredentialChoiceOverlay && it.isShown })
+                    surface = descendants(root()).singleOrNull {
+                        it.isShown && if (password) it is WalletPasswordOverlay else it is WalletPasscodeOverlay
+                    }
+                }
+                if (surface != null) return
+                SystemClock.sleep(25)
+            }
+            error("Standalone credential screen was not presented")
+        }
+        fun switch(label: String) = main {
+            check(descendants(checkNotNull(surface)).filterIsInstance<Button>().single {
+                it.text.toString() == label && it.isEnabled
+            }.performClick())
+        }
+        try {
+            main { flow.present() }
+            awaitScreen(false); capture("cold-pin")
+            switch("Use a password")
+            awaitScreen(true); capture("cold-password", keyboard = true)
+            switch("Use a 6-digit PIN")
+            awaitScreen(false); capture("cold-pin-return")
+        } finally {
+            main { flow.close() }
+            check(closed.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            surface = null
+            worker.shutdown()
+        }
     }
 
     private fun root(): ViewGroup = activity.findViewById(android.R.id.content)

@@ -373,8 +373,11 @@ a round keypad. Show a back arrow on setup screens. The password setup screen
 has two tall native inputs with persistent labels, a show or hide control on
 each, and live password rules. Use the system sans face and a strong ink
 outline on the focused field. Keep only the rules below the fields.
-An unequal confirmation shows the mismatch on its field. Show how to switch
-input methods while locked. Approval, credential change, and removal
+An unequal confirmation shows the mismatch on its field. Standalone unlock
+opens directly on the PIN keypad. **Use a password** opens password entry;
+**Use a 6-digit PIN** returns to the keypad. Never remember or infer the method
+for a new unlock entry: public vault slots contain occupancy, not a credential
+method. Approval, credential change, and removal
 ask for the selected vault's PIN or password. On removal with a PIN, use
 **Enter this vault’s PIN** as the only heading, with the vault in the detail.
 Unlock, credential change and removal retain the enrolled biometric check.
