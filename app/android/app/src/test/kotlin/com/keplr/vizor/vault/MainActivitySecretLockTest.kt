@@ -130,7 +130,8 @@ class MainActivitySecretLockTest {
             io.flutter.plugin.common.MethodChannel.Result::class.java,
             WalletCredentialBinding::class.java,
             Boolean::class.javaPrimitiveType,
-        ).apply { isAccessible = true }.newInstance(result, binding, true)
+            WalletSigningPolicy::class.java,
+        ).apply { isAccessible = true }.newInstance(result, binding, true, null)
         set(f.activity, "isForeground", true)
         set(f.activity, "biometricConfiguration", owner)
 
