@@ -1893,6 +1893,7 @@ open class MainActivity : FlutterActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         AppAppearance.applyWindowBackground(this)
+        findViewById<ViewGroup>(android.R.id.content)?.let(::refreshNativeAppearanceTree)
     }
 
     @Suppress("DEPRECATION")
