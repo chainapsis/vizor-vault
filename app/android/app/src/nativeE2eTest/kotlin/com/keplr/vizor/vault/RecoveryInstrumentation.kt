@@ -3189,7 +3189,7 @@ class RecoveryInstrumentation : Instrumentation() {
         val labels = mapOf(
             "protection" to "Readiness check result", "locked" to "Wallet locked",
             "trouble" to "Trouble unlocking?", "cleanupUncertain" to "This step could not be closed safely",
-            "standby" to "Scan Request", "opening" to "Opening your wallet…",
+            "standby" to "Scan request", "opening" to "Opening your wallet…",
             "storageUnavailable" to "Storage could not be checked",
         )
         val catalog = JSONObject()

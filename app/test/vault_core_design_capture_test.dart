@@ -319,7 +319,7 @@ void main() {
           scenario: 'core-$scene',
           viewport: viewport,
           primaryControls: [
-            if (scene.endsWith('home') || scene == 'home') 'Scan Request',
+            if (scene.endsWith('home') || scene == 'home') 'Scan request',
             if (scene == 'removal') 'Slide to remove',
           ],
           evidence: const {

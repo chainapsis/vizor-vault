@@ -13,7 +13,7 @@ String deviceCheckLabel(DeviceCheckId id, {bool preparing = false}) =>
       DeviceCheckId.networkPath =>
         preparing ? 'Check network connection' : 'Network connection',
       DeviceCheckId.airplaneMode =>
-        preparing ? 'Turn on Airplane mode' : 'Airplane mode',
+        preparing ? 'Turn on Airplane Mode' : 'Airplane Mode',
       DeviceCheckId.wifi => preparing ? 'Turn off Wi-Fi' : 'Wi-Fi',
       DeviceCheckId.bluetooth => preparing ? 'Turn off Bluetooth' : 'Bluetooth',
       DeviceCheckId.locationServices =>

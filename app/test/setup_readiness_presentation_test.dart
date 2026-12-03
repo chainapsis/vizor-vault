@@ -99,7 +99,7 @@ void main() {
     };
     expect(states(), {
       'Phone passcode': CheckState.pending,
-      'Airplane mode': CheckState.pending,
+      'Airplane Mode': CheckState.pending,
       'Wi-Fi': CheckState.pending,
       'Bluetooth': CheckState.pending,
       'Location Services': CheckState.pending,
@@ -111,21 +111,21 @@ void main() {
     const stages = [
       {
         'Phone passcode': CheckState.ok,
-        'Airplane mode': CheckState.pending,
+        'Airplane Mode': CheckState.pending,
         'Wi-Fi': CheckState.pending,
         'Bluetooth': CheckState.pending,
         'Location Services': CheckState.pending,
       },
       {
         'Phone passcode': CheckState.ok,
-        'Airplane mode': CheckState.ok,
+        'Airplane Mode': CheckState.ok,
         'Wi-Fi': CheckState.ok,
         'Bluetooth': CheckState.ok,
         'Location Services': CheckState.pending,
       },
       {
         'Phone passcode': CheckState.ok,
-        'Airplane mode': CheckState.ok,
+        'Airplane Mode': CheckState.ok,
         'Wi-Fi': CheckState.ok,
         'Bluetooth': CheckState.ok,
         'Location Services': CheckState.ok,
@@ -208,7 +208,7 @@ void main() {
         final first = states();
         expect(first, {
           'Phone passcode': CheckState.ok,
-          'Airplane mode': CheckState.pending,
+          'Airplane Mode': CheckState.pending,
           'Wi-Fi': CheckState.pending,
           'Bluetooth': CheckState.pending,
           'Location Services': CheckState.pending,
@@ -230,7 +230,7 @@ void main() {
         await t.pump(const Duration(milliseconds: 420));
         expect(states(), {
           'Phone passcode': CheckState.ok,
-          'Airplane mode': CheckState.ok,
+          'Airplane Mode': CheckState.ok,
           'Wi-Fi': CheckState.ok,
           'Bluetooth': CheckState.ok,
           'Location Services': CheckState.pending,
@@ -238,7 +238,7 @@ void main() {
         await t.pump(const Duration(milliseconds: 420));
         expect(states(), {
           'Phone passcode': CheckState.ok,
-          'Airplane mode': CheckState.ok,
+          'Airplane Mode': CheckState.ok,
           'Wi-Fi': CheckState.ok,
           'Bluetooth': CheckState.ok,
           'Location Services': CheckState.ok,
