@@ -1510,6 +1510,7 @@ class RecoveryInputPresentationTest {
                 assertEquals(actionBounds, android.graphics.Rect(action.left, action.top, action.right, action.bottom))
                 assertFalse(action.isEnabled)
                 assertEquals("Protecting your vault", action.stateDescription)
+                assertTrue(descendants(overlay).filterIsInstance<NativeSecretWordCell>().all { it.isCovered })
                 assertEquals(listOf("busy"), busyAnnouncements)
                 val spinner = descendants(overlay).filterIsInstance<android.widget.ProgressBar>().single()
                 assertTrue(spinner.isIndeterminate)

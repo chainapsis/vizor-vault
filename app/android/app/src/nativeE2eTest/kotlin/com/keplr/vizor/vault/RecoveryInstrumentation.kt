@@ -55,7 +55,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var walkthroughResponseObservation: JSONObject? = null
     private val walkthroughCases = setOf(
         "backup-retry-save", "backup-exhaust-restart", "backup-exhaust-close", "backup-exhaust-back",
-        "backup-show-again", "words-home", "words-screen-off", "save-auth-retry",
+        "backup-show-again", "words-home", "words-screen-off", "save-reuses-setup-authorization",
         "rounds-background", "response-back", "permission-settings",
         "kill-words", "kill-review", "kill-response", "cold-observe",
     )
@@ -3081,7 +3081,7 @@ class RecoveryInstrumentation : Instrumentation() {
             else {
                 check(!Files.exists(activity.testRoot.resolve("vault/vault.bin")))
                 if (scenario.startsWith("backup-") || scenario in setOf("words-home", "words-screen-off",
-                        "save-auth-retry", "kill-words")) walkthroughRecovery(activity, scenario)
+                        "save-reuses-setup-authorization", "kill-words")) walkthroughRecovery(activity, scenario)
                 else {
                     walkthroughRestorePublic(activity)
                     when (scenario) {
@@ -3274,11 +3274,6 @@ class RecoveryInstrumentation : Instrumentation() {
             entry.put("activityLifecycleState", mainValue { activity.lifecycle.currentState.name })
                 .put("activityWindowFocus", mainValue { activity.hasWindowFocus() })
         }
-        if (phase == "synthetic_save_auth_retry") {
-            runCatching { mainValue { activity.walkthroughRecoveryDiagnostic() } }
-                .onSuccess { entry.put("nativeRecoveryStateBeforeRetry", it) }
-                .onFailure { entry.put("nativeRecoveryStateUnavailable", true) }
-        }
         walkthroughCheckpoints.put(entry)
         java.io.File(walkthroughDirectory, "checkpoint.json").writeText(entry.toString(2))
         sendStatus(2, Bundle().apply { putString("walkthroughCheckpoint", entry.toString()) })
@@ -3359,7 +3354,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 })
             if (scenario == "kill-words") { walkthroughKillCheckpoint(activity, "words"); return }
             walkthroughCheckpoint(scenario, waitForHost = true) // Host records dumpsys and actual Home/Power.
-            await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+            await { !recoveryOwnerActive(activity) }
             check(!activity.hasGeneratedWords())
             walkthroughSensitive = false
             awaitFlutterScreen(FlutterScreenId.WELCOME)
@@ -3383,7 +3378,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
                 } else click(activity, R.id.vault_native_recovery_close)
             }
-            await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+            await { !recoveryOwnerActive(activity) }
             check(!activity.hasGeneratedWords())
             walkthroughSensitive = false
             if (scenario != "backup-exhaust-restart") {
@@ -3424,19 +3419,12 @@ class RecoveryInstrumentation : Instrumentation() {
         walkthroughAnswer(activity, wrong = false)
         val expected = misses + List(23) { 1 to remaining } + (0 to remaining)
         walkthroughChecks(activity, expected)
-        click(activity, R.id.vault_native_recovery_primary)
-        if (scenario == "save-auth-retry") {
-            await { activity.testAuth.overlay?.isShown == true }
-            mainNow { activity.testAuth.overlay!!.close() }
-            await { descendants(activity.window.decorView).filterIsInstance<TextView>().any {
-                it.text.toString() == activity.getString(R.string.native_passphrase_try_passcode_again)
-            } }
-            check(activity.walkthroughGeneratedCreates() == 1)
-            walkthroughCheckpoint("synthetic_save_auth_retry")
-            click(activity, R.id.vault_native_recovery_primary)
-        }
-        allow(activity)
-        await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+        val promptsBeforeSave = activity.testAuth.snapshot().length()
+        SetupBackupUi(this).save()
+        await { !recoveryOwnerActive(activity) }
+        check(activity.testAuth.snapshot().length() == promptsBeforeSave)
+        if (scenario == "save-reuses-setup-authorization")
+            walkthroughCheckpoint("save_reused_checked_setup_authorization")
         check(!activity.hasGeneratedWords())
         walkthroughSensitive = false
         walkthroughAwaitHome(activity)
@@ -3838,7 +3826,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(cancelledInput.text.toString() == "aban")
         }
         click(activity, R.id.vault_native_recovery_close)
-        await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+        await { !recoveryOwnerActive(activity) }
         mainNow { check(cancelledInput.text.isEmpty()) }
         awaitFlutter("Vault setup cancelled.")
         awaitFlutterActions(FlutterControlId.SETUP_RESTORE)
@@ -3865,7 +3853,7 @@ class RecoveryInstrumentation : Instrumentation() {
         check(uiAutomation.performGlobalAction(
             android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME,
         ))
-        await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+        await { !recoveryOwnerActive(activity) }
         mainNow { check(backgroundInput.text.isEmpty()) }
         targetContext.startActivity(fixtureIntent().addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
@@ -4084,15 +4072,13 @@ class RecoveryInstrumentation : Instrumentation() {
         await { descendants(window).filterIsInstance<TextView>().any {
             it.isShown && it.text.toString() == activity.getString(R.string.native_biometric_setup_later)
         } }
-        progress(backup, 0.08f)
         if (creating) {
-            await { descendants(window).filterIsInstance<TextView>().any {
-                it.isShown && it.text.toString() == "Your secret passphrase"
-            } }
+            await { SetupBackupUi(this).introductionVisible() }
             capture("backup")
             report.putString("stream", "Public synthetic credential setup passed through Back up.\n")
             return
         }
+        progress(backup, 0.08f)
         capture("restore-words")
         repeat(23) { enterWord(activity, "abandon") }
         enterWord(activity, "art")
@@ -5896,9 +5882,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private fun verifyAppNavigation(activity: E2EMainActivity) {
         launchFlutterCreation(activity)
         click(activity, R.id.vault_native_recovery_close)
-        await {
-            descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay }
-        }
+        await { !recoveryOwnerActive(activity) }
         scrollFlutterToTop()
         revealFlutter("Vault setup cancelled.")
         // Cancellation copy can precede the post-modal storage barrier. Wait
@@ -6951,7 +6935,6 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow {
             check(recoveryButton(R.id.vault_native_recovery_primary, "Continue").performClick())
         }
-        allow(activity)
         await { activity.recoveryResult != null && !activity.nativeVault.isBusy }
         mainNow { check(activity.recoveryResult!!.isSuccess) }
         evidence.put("publicFixtureRecordCreated", true)
@@ -7162,7 +7145,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         capturePage("native-backup-quiz")
         click(activity, R.id.vault_native_recovery_close)
-        await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+        await { !recoveryOwnerActive(activity) }
         mainNow {
             check(cells.all { !it.isAttachedToWindow })
             activity.recoveryNativeOverride = null
@@ -7184,7 +7167,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         capturePage("native-restore-word-entry")
         click(activity, R.id.vault_native_recovery_close)
-        await { descendants(activity.window.decorView).none { it is AndroidRecoveryOverlay } }
+        await { !recoveryOwnerActive(activity) }
 
         report.putString(
             "stream",
@@ -9790,8 +9773,14 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
+    private fun recoveryOwnerActive(activity: E2EMainActivity): Boolean =
+        MainActivity::class.java.getDeclaredField("setupFlow").apply { isAccessible = true }.get(activity) != null ||
+            MainActivity::class.java.getDeclaredField("recoveryOverlay").apply { isAccessible = true }.get(activity) != null
+
     private fun click(activity: E2EMainActivity, id: Int) {
         val backup = SetupBackupUi(this)
+        if (id == R.id.vault_native_recovery_close &&
+            (backup.introductionVisible() || backup.exhaustedVisible() || backup.confirmedVisible())) { backup.exit(); return }
         if (id == R.id.vault_native_recovery_primary && backup.confirmedVisible()) { backup.save(); return }
         if (id == R.id.vault_native_recovery_primary && backup.exhaustedVisible()) { backup.showWordsAgain(); return }
         mainNow {

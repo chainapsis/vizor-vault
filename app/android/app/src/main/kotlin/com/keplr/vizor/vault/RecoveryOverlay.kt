@@ -1550,6 +1550,7 @@ internal class AndroidRecoveryOverlay(
         val fill = action.background.current.mutate()
         val ink = action.currentTextColor
         fun disable(view: View) {
+            if (view is NativeSecretWordCell) view.cover()
             view.isEnabled = false
             if (view is ViewGroup) repeat(view.childCount) { disable(view.getChildAt(it)) }
         }

@@ -3,7 +3,7 @@ package com.keplr.vizor.vault
 import android.view.View
 import android.view.ViewGroup
 
-/** An opaque, non-snapshot cover owned only by the initial public Lock handoff. */
+/** An opaque, non-snapshot cover owned by one exact public setup frame. */
 internal class SetupFrameCover(
     private val root: ViewGroup,
     concealSecretChild: () -> Boolean = { true },
