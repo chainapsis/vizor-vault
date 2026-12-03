@@ -1196,7 +1196,7 @@ final class VaultTests: XCTestCase {
       let warning = try XCTUnwrap(labels.first { $0.text == IOSNativeCopy.passphraseTypoNote })
       let warningRect = warning.convert(warning.bounds, to: controller.view)
       let submitRect = controller.testSubmitButton.convert(controller.testSubmitButton.bounds, to: controller.view)
-      XCTAssertLessThanOrEqual(warningRect.maxY, scroll.frame.maxY)
+      XCTAssertLessThanOrEqual(warningRect.maxY, scroll.frame.maxY - 32)
       XCTAssertLessThan(warningRect.maxY, submitRect.minY)
       XCTAssertLessThanOrEqual(submitRect.maxY, controller.view.keyboardLayoutGuide.layoutFrame.minY - 16)
       XCTAssertTrue(controller.testFirstField.isSecureTextEntry)
@@ -8676,7 +8676,13 @@ final class VaultTests: XCTestCase {
     try checkSetupBiometricInactive(enrollmentFailure: .cancelled)
   }
 
-  private func checkSetupBiometricInactive(enrollmentFailure: IOSVaultFailure?) throws {
+  func testSetupBiometricSuccessBeforeForegroundWaitsForTheSameScene() throws {
+    try checkSetupBiometricInactive(enrollmentFailure: nil, completeBeforeForeground: true)
+  }
+
+  private func checkSetupBiometricInactive(
+    enrollmentFailure: IOSVaultFailure?, completeBeforeForeground: Bool = false
+  ) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     let gate = IOSVaultStorageGate()
     let admission = IOSRustAdmission()
@@ -8743,27 +8749,14 @@ final class VaultTests: XCTestCase {
     }, evaluatedWith: presenter)
     wait(for: [confirming], timeout: 8)
     onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
-    let biometricChoice = expectation(for: NSPredicate { _, _ in
-      self.onMainValue {
-        guard let current = self.presentedWalletPIN(in: presenter) else { return false }
-        return NativeRecoveryTestUI.descendants(current.view).contains {
-          $0.accessibilityIdentifier == "native.wallet.setup.biometrics.use" &&
-            ($0 as? UIButton)?.isEnabled == true
-        }
-      }
-    }, evaluatedWith: presenter)
-    wait(for: [biometricChoice], timeout: 8)
-
+    wait(for: [evaluationStarted], timeout: 8)
     pin = try XCTUnwrap(onMainValue { self.presentedWalletPIN(in: presenter) })
     var simulatesInactive = false
+    let recovery = try XCTUnwrap(onMainValue { presenter.presentedViewController as? IOSRecoveryViewController })
     onMain {
       pin.testDisplayRefusal = { simulatesInactive ? .inactive : nil }
-      let use = NativeRecoveryTestUI.descendants(pin.view).compactMap { $0 as? UIButton }
-        .first { $0.accessibilityIdentifier == "native.wallet.setup.biometrics.use" }
-      XCTAssertNotNil(use)
-      use?.sendActions(for: .touchUpInside)
+      recovery.testForeground = { !simulatesInactive }
     }
-    wait(for: [evaluationStarted], timeout: 2)
     onMain {
       simulatesInactive = true
       bridge.willResignActive()
@@ -8774,15 +8767,6 @@ final class VaultTests: XCTestCase {
     wait(for: [inactiveSettled], timeout: 1)
     if let enrollmentFailure {
       onMain { enrollmentReply?(.failure(enrollmentFailure)) }
-      let failureShown = expectation(for: NSPredicate { _, _ in
-        self.onMainValue {
-          NativeRecoveryTestUI.descendants(pin.view).compactMap { $0 as? UIButton }.contains {
-            $0.accessibilityIdentifier == "native.wallet.setup.biometrics.use" && $0.isEnabled
-          }
-        }
-      }, evaluatedWith: presenter)
-      wait(for: [failureShown], timeout: 3)
-      onMain { pin.testCaptureTraitChanged() }
       let failureSettled = expectation(description: "inactive failure callback settled")
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { failureSettled.fulfill() }
       wait(for: [failureSettled], timeout: 1)
@@ -8796,6 +8780,30 @@ final class VaultTests: XCTestCase {
       XCTFail("Transient inactivity must not release the setup storage owner")
     } catch {}
     unexpectedlyReleasedOwner?.close()
+
+    if completeBeforeForeground {
+      onMain { enrollmentReply?(.success(.init(domainState: Data([0x41])))) }
+      let dismissed = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { self.presentedWalletPIN(in: presenter) == nil }
+      }, evaluatedWith: presenter)
+      wait(for: [dismissed], timeout: 3)
+      onMain {
+        XCTAssertTrue(recovery.testShieldVisible)
+        XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains {
+          $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryShowWords
+        })
+        simulatesInactive = false
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+      }
+      let wordsReady = expectation(for: NSPredicate { _, _ in
+        self.onMainValue {
+          !recovery.testShieldVisible && NativeRecoveryTestUI.descendants(recovery.view).contains {
+            $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryShowWords
+          }
+        }
+      }, evaluatedWith: presenter)
+      wait(for: [wordsReady], timeout: 3)
+    }
 
     onMain { bridge.resetSensitiveState() }
     wait(for: [finished], timeout: 8)

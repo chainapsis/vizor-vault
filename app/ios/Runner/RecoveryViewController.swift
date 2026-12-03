@@ -437,6 +437,7 @@ final class IOSRecoveryViewController: UIViewController {
     switch session.phase {
     case .revealing:
       _ = addBackupProgressBar(fraction: 0.08)
+      if let notice = committer.setupBiometricNotice { addText(notice) }
       focusTarget = addSeedPhraseReveal(session)
       let revealed = setupWordsRevealed
       let action = addPinnedPrimary(revealed ? IOSNativeCopy.wroteAllRecoveryWords : IOSNativeCopy.showSetupWords) {
@@ -453,7 +454,9 @@ final class IOSRecoveryViewController: UIViewController {
       }
       action.accessibilityIdentifier = revealed ? IOSNativeAccessibilityID.recoveryBackupWritten
         : IOSNativeAccessibilityID.recoveryShowWords
-    case .entering: focusTarget = try renderInput(session)
+    case .entering:
+      focusTarget = try renderInput(session)
+      if let notice = committer.setupBiometricNotice { addText(notice) }
     case .confirming:
       guard let index = session.quizIndex else { throw IOSVaultFailure.native }
       focusTarget = try renderQuiz(session, index: index)
@@ -509,7 +512,7 @@ final class IOSRecoveryViewController: UIViewController {
           : IOSNativeAccessibilityID.recoverySave
       } else {
         focusTarget = addCenteredStatus(
-          IOSNativeCopy.protectingVault, body: IOSNativeCopy.protectingVaultDetail)
+          IOSNativeCopy.protectingVault, body: IOSNativeCopy.protectingVaultDetail, waitingPresentation: true)
       }
     case .closed: focusTarget = nil
     }
@@ -1084,7 +1087,7 @@ final class IOSRecoveryViewController: UIViewController {
     }
     let card = IOSSeedPhraseCard(title: nil, cells: cells, readOnlyPhrase: true)
     column.addArrangedSubview(card)
-    column.setCustomSpacing(16, after: card)
+    column.setCustomSpacing(8, after: card)
     column.addArrangedSubview(IOSNativeDashedNotice())
     return intro.titleLabel
   }
@@ -1356,14 +1359,16 @@ final class IOSRecoveryViewController: UIViewController {
     return label
   }
   private func addCenteredStatus(_ title: String, body: String, icon: IOSVaultIcon = IOSVaultIcon.lock,
-                                 backupPresentation: Bool = false, backupProgress: CGFloat? = nil) -> UILabel {
+                                 backupPresentation: Bool = false, backupProgress: CGFloat? = nil,
+                                 waitingPresentation: Bool = false) -> UILabel {
     if let backupProgress { _ = addBackupProgressBar(fraction: backupProgress) }
     else { _ = addTaskHeading("") }
     let separatesBadgeFromText = backupPresentation && !usesNativeResultLayout
     backupStatusPresentation = separatesBadgeFromText
     if separatesBadgeFromText { columnTop.constant = 0; columnBottom.constant = 0 }
     let status = IOSNativeStatusContent(title: title, body: body, icon: icon,
-      backupPresentation: backupPresentation, separatesBadgeFromText: separatesBadgeFromText)
+      backupPresentation: backupPresentation, separatesBadgeFromText: separatesBadgeFromText,
+      waitingPresentation: waitingPresentation)
     centeredStatus = status
     column.addArrangedSubview(status)
     let height = status.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor, constant: separatesBadgeFromText ? 0 : -48)
@@ -1441,7 +1446,8 @@ final class IOSRecoveryViewController: UIViewController {
     view.insertSubview(value, belowSubview: shield)
     primary = value
     scrollBottom.isActive = false
-    scrollBottom = scroll.bottomAnchor.constraint(equalTo: value.topAnchor, constant: backupStatusPresentation ? -4 : -16)
+    let contentGap: CGFloat = session?.phase == .revealing ? 0 : backupStatusPresentation ? -4 : -16
+    scrollBottom = scroll.bottomAnchor.constraint(equalTo: value.topAnchor, constant: contentGap)
     let bottomInset: CGFloat = usesNativeResultLayout ? 16 : max(16 - view.safeAreaInsets.bottom, 0)
     let bottom = value.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -bottomInset)
     primaryBottom = bottom
@@ -1676,7 +1682,8 @@ final class IOSNativeDashedNotice: UIView {
     light: IOSVaultFoundation.Light.surfacePressed, dark: IOSVaultFoundation.Dark.surfacePressed)
 
   init(text: String = IOSNativeCopy.setupPhraseNotice, icon: IOSVaultIcon = IOSVaultIcon.shield,
-       tint: UIColor? = nil, identifier: String? = "vault.native.setup.phrase_notice") {
+       tint: UIColor? = nil, identifier: String? = "vault.native.setup.phrase_notice",
+       compact: Bool = false) {
     super.init(frame: .zero)
     backgroundColor = .clear
     contentMode = .redraw
@@ -1700,10 +1707,10 @@ final class IOSNativeDashedNotice: UIView {
     addSubview(badge)
     [label, badge, shield].forEach { $0.translatesAutoresizingMaskIntoConstraints = false }
     NSLayoutConstraint.activate([
-      label.topAnchor.constraint(equalTo: topAnchor, constant: 36),
+      label.topAnchor.constraint(equalTo: topAnchor, constant: compact ? 20 : 36),
       label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22),
       label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -22),
-      label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+      label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: compact ? -8 : -16),
       badge.centerXAnchor.constraint(equalTo: centerXAnchor),
       badge.topAnchor.constraint(equalTo: topAnchor),
       badge.widthAnchor.constraint(equalToConstant: 44),
@@ -1730,16 +1737,15 @@ final class IOSNativeDashedNotice: UIView {
 }
 
 final class IOSSeedPhraseCard: UIStackView {
-  private var adaptiveHeader: (row: UIStackView, heading: UILabel, total: UILabel)?
 
   init(title: String?, cells: [UIView], readOnlyPhrase: Bool = false) {
     super.init(frame: .zero)
     let usesFoundation = readOnlyPhrase
-    axis = .vertical; spacing = usesFoundation ? 12 : 24
+    axis = .vertical; spacing = usesFoundation ? 8 : 24
     isLayoutMarginsRelativeArrangement = true
     directionalLayoutMargins = NSDirectionalEdgeInsets(
-      top: usesFoundation ? 24 : 32, leading: usesFoundation ? 18 : 24,
-      bottom: usesFoundation ? 24 : 32, trailing: 24)
+      top: usesFoundation ? 12 : 32, leading: usesFoundation ? 12 : 24,
+      bottom: usesFoundation ? 8 : 32, trailing: usesFoundation ? 12 : 24)
     backgroundColor = usesFoundation ? IOSVaultFoundation.color(
       light: IOSVaultFoundation.Light.darkCard, dark: IOSVaultFoundation.Dark.darkCard) : IOSRecoveryStyle.phraseCard
     layer.cornerRadius = usesFoundation ? 28 : 32
@@ -1757,16 +1763,6 @@ final class IOSSeedPhraseCard: UIStackView {
       row.alignment = .center
       row.isLayoutMarginsRelativeArrangement = true
       row.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: usesFoundation ? 5 : 0, bottom: 0, trailing: 0)
-      if readOnlyPhrase {
-        let total = IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(size: 16, lineHeight: 21, weight: .semibold, tracking: -0.31, tabular: true))
-        total.text = IOSNativeCopy.recoveryCardTotal; total.textColor = onCard.withAlphaComponent(0.6)
-        total.numberOfLines = 0; total.lineBreakMode = .byWordWrapping
-        total.textAlignment = .right
-        total.setContentHuggingPriority(.required, for: .horizontal)
-        total.setContentCompressionResistancePriority(.required, for: .horizontal)
-        row.addArrangedSubview(total)
-        adaptiveHeader = (row, heading, total)
-      }
       addArrangedSubview(row)
       if !readOnlyPhrase { heightAnchor.constraint(greaterThanOrEqualToConstant: 488).isActive = true }
     }
@@ -1775,34 +1771,16 @@ final class IOSSeedPhraseCard: UIStackView {
 
   required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
 
-  override func layoutSubviews() {
-    if let header = adaptiveHeader, bounds.width > 0 {
-      let available = bounds.width - directionalLayoutMargins.leading - directionalLayoutMargins.trailing
-        - header.row.directionalLayoutMargins.leading - header.row.directionalLayoutMargins.trailing
-      let rangeWidth = header.heading.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude,
-        height: CGFloat.greatestFiniteMagnitude)).width
-      let totalWidth = header.total.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude,
-        height: CGFloat.greatestFiniteMagnitude)).width
-      let axis: NSLayoutConstraint.Axis = ceil(rangeWidth + totalWidth + header.row.spacing) > available ? .vertical : .horizontal
-      if header.row.axis != axis {
-        header.row.axis = axis
-        header.row.alignment = axis == .vertical ? .fill : .center
-        header.total.setContentHuggingPriority(axis == .vertical ? .defaultLow : .required, for: .horizontal)
-        header.total.setContentCompressionResistancePriority(axis == .vertical ? .defaultLow : .required, for: .horizontal)
-      }
-    }
-    super.layoutSubviews()
-  }
 }
 
 final class IOSSeedPhraseIntro: UIStackView {
-  let titleLabel = IOSNativeTitleLabel(role: IOSVaultFoundation.title)
+  let titleLabel = IOSNativeTitleLabel(role: IOSVaultFoundation.title2)
 
   init(title heading: String = IOSNativeCopy.phraseTitle, body: String?) {
     super.init(frame: .zero)
     axis = .vertical
     alignment = .fill
-    spacing = 12
+    spacing = 8
     titleLabel.text = heading
     titleLabel.textAlignment = .center
     addArrangedSubview(titleLabel)
@@ -2385,9 +2363,10 @@ final class IOSNativeStatusContent: UIView {
   private let badge = UIView()
   let titleLabel: IOSNativeTitleLabel
   init(title: String, body: String, icon: IOSVaultIcon = IOSVaultIcon.lock,
-       backupPresentation: Bool = false, separatesBadgeFromText: Bool = true) {
+       backupPresentation: Bool = false, separatesBadgeFromText: Bool = true,
+       waitingPresentation: Bool = false) {
     let separatedBadge = backupPresentation && separatesBadgeFromText
-    titleLabel = backupPresentation ? IOSNativeTitleLabel(role: IOSVaultFoundation.title)
+    titleLabel = backupPresentation || waitingPresentation ? IOSNativeTitleLabel(role: IOSVaultFoundation.title)
       : IOSNativeTitleLabel.statusTitle()
     super.init(frame: .zero)
     backgroundColor = IOSRecoveryStyle.ground; isOpaque = true
@@ -2424,7 +2403,12 @@ final class IOSNativeStatusContent: UIView {
     detail.text = body; detail.textAlignment = .center
     if separatedBadge { detail.balancePublicCopy(body) }
     detail.textColor = IOSRecoveryStyle.secondary
-    if !separatedBadge { content.addArrangedSubview(badge) }
+    if waitingPresentation {
+      let spinner = UIActivityIndicatorView(style: .large)
+      spinner.color = IOSRecoveryStyle.heading
+      spinner.startAnimating()
+      content.addArrangedSubview(spinner)
+    } else if !separatedBadge { content.addArrangedSubview(badge) }
     content.addArrangedSubview(titleLabel)
     if backupPresentation {
       // Fitting must use the viewport instead of a width derived from the previous font.
@@ -2947,6 +2931,7 @@ class IOSSecretWordCell: UIControl {
   }
   private var sideInset: CGFloat { restoreCard ? 20 : inPhraseCard || enteredReview ? 0 : 8 }
   private var wordX: CGFloat {
+    if readOnlyPhrase { return 0 }
     let font = numberFont
     if enteredReview { return sideInset + max(30, ceil(("24" as NSString).size(withAttributes: [.font: font, .kern: numberTracking]).width)) + (restoreCard ? 8 : 6) }
     let gap: CGFloat = inPhraseCard ? 10 : 6
@@ -2965,9 +2950,13 @@ class IOSSecretWordCell: UIControl {
     return attributes
   }
   override var intrinsicContentSize: CGSize {
-    let minimum: CGFloat = enteredReview ? 48 : inPhraseCard ? (readOnlyPhrase ? 40 : 46.75) : 40
+    let minimum: CGFloat = enteredReview ? 48 : inPhraseCard ? (readOnlyPhrase ? 44 : 46.75) : 40
     guard bounds.width > 0 else { return CGSize(width: UIView.noIntrinsicMetric, height: inPhraseCard ? minimum : 44) }
-    if readOnlyPhrase || enteredReview {
+    if readOnlyPhrase {
+      return CGSize(width: UIView.noIntrinsicMetric,
+        height: max(minimum, ceil(numberFont.pointSize * 21 / 16 + wordFont.pointSize * 22 / 17 + 1)))
+    }
+    if enteredReview {
       return CGSize(width: UIView.noIntrinsicMetric, height: max(minimum, ceil(wordFont.lineHeight) + 16))
     }
     let measured = ((readWord() ?? "") as NSString).boundingRect(
@@ -2994,17 +2983,18 @@ class IOSSecretWordCell: UIControl {
     let height = readOnlyPhrase || enteredReview ? wordFont.lineHeight : (word as NSString).boundingRect(
       with: CGSize(width: width, height: .greatestFiniteMagnitude),
       options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: wordAttributes, context: nil).height
-    let top = max(8, (bounds.height - max(wordFont.lineHeight, height)) / 2)
+    let top = readOnlyPhrase ? ceil(numberFont.pointSize * 21 / 16) + 1
+      : max(8, (bounds.height - max(wordFont.lineHeight, height)) / 2)
     let ordinal = String(position + 1)
     let ordinalWidth = (ordinal as NSString).size(withAttributes: [.font: numberFont, .kern: numberTracking]).width
-    let ordinalX = inPhraseCard ? wordX - 10 - ordinalWidth : sideInset
+    let ordinalX = readOnlyPhrase ? 0 : inPhraseCard ? wordX - 10 - ordinalWidth : sideInset
     let onCard = IOSVaultFoundation.color(light: IOSVaultFoundation.Light.onDarkCard, dark: IOSVaultFoundation.Dark.onDarkCard)
     if alignsNumberToWord {
       String(format: "%02d", position + 1).draw(
         at: CGPoint(x: sideInset, y: top + wordFont.ascender - numberFont.ascender),
         withAttributes: [.font: numberFont, .foregroundColor: IOSRecoveryStyle.secondary])
     } else {
-      ordinal.draw(at: CGPoint(x: ordinalX, y: max(8, (bounds.height - numberFont.lineHeight) / 2)),
+      ordinal.draw(at: CGPoint(x: ordinalX, y: readOnlyPhrase ? 0 : max(8, (bounds.height - numberFont.lineHeight) / 2)),
         withAttributes: [.font: numberFont, .kern: numberTracking, .foregroundColor: enteredReview && currentInput ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.accent, dark: IOSVaultFoundation.Dark.accentInk) : inPhraseCard ? onCard.withAlphaComponent(0.6) : enteredReview ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.inkTertiary, dark: IOSVaultFoundation.Dark.inkTertiary) : IOSRecoveryStyle.secondary])
     }
     if readOnlyPhrase || enteredReview, let graphics = UIGraphicsGetCurrentContext() {
@@ -3083,7 +3073,7 @@ final class IOSSecretWordGrid: UIStackView {
     arrangedSubviews.forEach { removeArrangedSubview($0); $0.removeFromSuperview() }
     let rows = Int(ceil(Double(cells.count) / Double(columns)))
     for rowIndex in 0..<rows {
-      let row = UIStackView(); row.axis = .horizontal; row.spacing = inPhraseCard ? 16 : 8; row.distribution = .fillEqually
+      let row = UIStackView(); row.axis = .horizontal; row.spacing = readOnlyPhrase ? 8 : inPhraseCard ? 16 : 8; row.distribution = .fillEqually
       for columnIndex in 0..<columns {
         let position = rowIndex * columns + columnIndex
         row.addArrangedSubview(position < cells.count ? cells[position] : UIView())

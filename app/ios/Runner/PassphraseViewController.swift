@@ -167,7 +167,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       restingBottom,
       column.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
       column.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
-      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
+      column.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),
       column.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -40),
       column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
     ])
@@ -176,7 +176,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     explanation.textColor = IOSRecoveryStyle.body
     explanation.textAlignment = .center
     column.addArrangedSubview(explanation)
-    column.setCustomSpacing(12, after: explanation)
+    column.setCustomSpacing(8, after: explanation)
     configure(first, label: IOSNativeCopy.passphrase, placeholder: IOSNativeCopy.enterPassphrase)
     configure(confirmation, label: IOSNativeCopy.confirmPassphrase, placeholder: IOSNativeCopy.enterPassphraseAgain)
     first.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseInput
@@ -387,7 +387,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private func warningNotice() -> UIView {
     let container = UIView()
     let notice = IOSNativeDashedNotice(text: IOSNativeCopy.passphraseTypoNote,
-      icon: .warningCircle, tint: .clear, identifier: nil)
+      icon: .warningCircle, tint: .clear, identifier: nil, compact: true)
     let backing = UIView()
     backing.backgroundColor = IOSVaultFoundation.color(light: IOSVaultFoundation.Light.onWarn,
       dark: IOSVaultFoundation.Dark.onWarn)
@@ -408,13 +408,13 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       notice.topAnchor.constraint(equalTo: container.topAnchor),
       notice.bottomAnchor.constraint(equalTo: container.bottomAnchor),
       backing.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-      backing.centerYAnchor.constraint(equalTo: container.topAnchor, constant: 14),
+      backing.centerYAnchor.constraint(equalTo: container.topAnchor, constant: 10),
       backing.widthAnchor.constraint(equalToConstant: 24 * 0.62),
       backing.heightAnchor.constraint(equalToConstant: 24 * 0.62),
       glyph.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-      glyph.centerYAnchor.constraint(equalTo: container.topAnchor, constant: 14),
-      glyph.widthAnchor.constraint(equalToConstant: 24 * 1.2),
-      glyph.heightAnchor.constraint(equalToConstant: 24 * 1.2),
+      glyph.centerYAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+      glyph.widthAnchor.constraint(equalToConstant: 24),
+      glyph.heightAnchor.constraint(equalToConstant: 24),
     ])
     return container
   }

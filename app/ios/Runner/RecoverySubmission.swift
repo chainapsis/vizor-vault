@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 
 protocol IOSRecoveryCommitter {
+  var setupBiometricNotice: String? { get }
   func beginSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
   func cancelSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
   func protectRecovery(token: VaultNativeToken, answers: UnsafeRawBufferPointer, deadline: TimeInterval,
@@ -15,6 +16,7 @@ protocol IOSRecoveryCommitter {
 }
 
 extension IOSRecoveryCommitter {
+  var setupBiometricNotice: String? { nil }
   func beginSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     completion(.success(()))
   }
@@ -82,6 +84,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var pendingBiometricEnrollment: IOSVaultBiometrics.PendingEnrollment?
   private var stagedBiometricIdentity: IOSWalletCredentialIdentity?
   private var setupWantsBiometrics = false
+  private(set) var setupBiometricNotice: String?
 
   #if DEBUG
   var testPrepareBiometricEnrollment: ((
@@ -380,53 +383,45 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         finish(.failure(.storage)); return
       }
       authorization = result.continuation
-      if setupWantsBiometrics { presentBiometricChoice(ready: ready) }
+      if setupWantsBiometrics { prepareSetupBiometrics(ready: ready) }
       else { finishBiometricChoice(ready: ready) }
     default:
       finish(.failure(IOSMultiWalletStore.failure(for: result.outcome)))
     }
   }
 
-  private func presentBiometricChoice(
+  private func prepareSetupBiometrics(
     ready: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
     guard let pinController, lifetime.isCurrent, !closed else {
       finish(.failure(.cancelled)); return
     }
-    pinController.presentSetupBiometricChoice(
-      use: { [weak self] in
-      guard let self else { return }
-      let current = { self.lifetime.isCurrent && !self.closed }
-      let completion: (Result<IOSVaultBiometrics.PendingEnrollment, IOSVaultFailure>) -> Void = { result in
-        DispatchQueue.main.async {
-          switch result {
-          case .success(let enrollment):
-            self.pendingBiometricEnrollment = enrollment
-            self.finishBiometricChoice(ready: ready)
-          case .failure:
-            self.presentBiometricFailure(ready: ready)
-          }
+    pinController.beginSetupBiometricPrompt()
+    let current = { self.lifetime.isCurrent && !self.closed }
+    let completion: (Result<IOSVaultBiometrics.PendingEnrollment, IOSVaultFailure>) -> Void = { result in
+      DispatchQueue.main.async {
+        guard self.lifetime.isCurrent, self.use?.isCurrent == true, !self.closed else {
+          self.finish(.failure(.cancelled)); return
+        }
+        switch result {
+        case .success(let enrollment):
+          self.pendingBiometricEnrollment = enrollment
+          self.finishBiometricChoice(ready: ready)
+        case .failure:
+          self.setupWantsBiometrics = false
+          self.setupBiometricNotice = IOSNativeCopy.biometricSetupSkipped(pinController.setupBiometricDisplayName)
+          self.finishBiometricChoice(ready: ready)
         }
       }
-      #if DEBUG
-      if let prepare = self.testPrepareBiometricEnrollment {
-        prepare(current, completion)
-        return
-      }
-      #endif
-      IOSVaultBiometrics.shared.prepareEnrollment(
-        current: current, completion: completion)
-      },
-      notNow: { [weak self] in self?.finishBiometricChoice(ready: ready) })
-  }
-
-  private func presentBiometricFailure(
-    ready: @escaping (Result<Void, IOSVaultFailure>) -> Void
-  ) {
-    guard let pinController, lifetime.isCurrent, !closed else {
-      finish(.failure(.cancelled)); return
     }
-    pinController.showSetupBiometricFailure()
+    #if DEBUG
+    if let prepare = self.testPrepareBiometricEnrollment {
+      prepare(current, completion)
+      return
+    }
+    #endif
+    IOSVaultBiometrics.shared.prepareEnrollment(
+      current: current, completion: completion)
   }
 
   private func finishBiometricChoice(

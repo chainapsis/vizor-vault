@@ -4392,11 +4392,12 @@ final class AppFlowUITests: XCTestCase {
     enterFlowMotionPIN("123456")
     wait("Confirm PIN")
     enterFlowMotionPIN("123456")
-    wait(identifier: "native.wallet.setup.biometrics.use")
-    XCTAssertEqual(element(identifier: "native.wallet.setup.biometrics.use").label, "Use Face ID")
-    assertSetupLockProgress()
-    recordDesignScreen("vault-biometric-opt-in")
-    tap(identifier: "native.wallet.setup.biometrics.not_now")
+    let faceID = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    if faceID.waitForExistence(timeout: 3) {
+      let cancel = faceID.buttons["Cancel"]
+      if cancel.exists { cancel.tap() }
+    }
+    XCTAssertFalse(element(identifier: "native.wallet.setup.biometrics.use").exists)
     waitForScreen(identifier: "vault.native.recovery.screen", expectedText: "Your secret passphrase")
     tap(identifier: "vault.native.recovery.cancel")
   }
