@@ -1211,19 +1211,32 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               let window = presenter.viewIfLoaded?.window, let scene = window.windowScene else {
           result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
         }
+        guard let initialCover = IOSSetupInitialFrameCover.install(over: presenter) else {
+          result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
+        }
         weak var accepted: IOSSetupFlowOwner?
+        var preparationFailure: IOSVaultFailure?
         guard let (controller, committer) = self.prepareRecovery(
           mode: mode, from: presenter, storageOwner: root, completion: { [weak self] outcome in
             guard let owner = accepted else {
-              let failure: IOSVaultFailure
-              if case .failure(let value) = outcome { failure = value } else { failure = .native }
-              result(Self.flutterError(code: Self.multiWalletChannelCode(failure == .cancelled ? .unavailable : failure),
-                message: "Setup did not begin.")); return
+              if case .failure(let value) = outcome { preparationFailure = value }
+              else { preparationFailure = .native }
+              return
             }
             guard !owner.isTerminal else { return }
+            initialCover.finish()
             if case .success = outcome { self?.securityLogObserver.recordCompletedSetup(mode: mode) }
             owner.settle(outcome)
-          }) else { return }
+          }) else {
+            // prepareRecovery has relinquished its root; release the preflight
+            // use before restoring the covered presentation or replying.
+            preflight.close(); root.close(); initialCover.finish()
+            let failure = preparationFailure ?? .native
+            result(Self.flutterError(code: Self.multiWalletChannelCode(failure == .cancelled ? .unavailable : failure),
+              message: "Setup did not begin."))
+            return
+          }
+        controller.retainInitialSetupCover(initialCover)
         let generation = Self.setupFlowGeneration + 1
         let owner = IOSSetupFlowOwner(id: request.id, generation: generation,
           capability: self.setupCapability(),

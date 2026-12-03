@@ -2570,6 +2570,128 @@ final class VaultTests: XCTestCase {
     try checkSetupFlowPublicOwner(background: true)
   }
 
+  func testSetupInitialFrameCoverExistsBeforeAdmissionResetAndExactAckReleasesIt() throws {
+    try checkSetupInitialFrameCover(.release)
+  }
+
+  func testSetupInitialFrameAckRefusesMissingAndWrongWindowCover() throws {
+    try checkSetupInitialFrameCover(.displaced)
+  }
+
+  func testSetupInitialFrameCancellationRestoresPriorAccessibilityWithoutSecretUI() throws {
+    try checkSetupInitialFrameCover(.cancel)
+  }
+
+  func testSetupInitialFrameExpiryDrainsOwnerBeforeRestoringAccessibility() throws {
+    try checkSetupInitialFrameCover(.expiry)
+  }
+
+  func testSetupInitialFramePreAdmissionRefusalRemovesOnlyItsCover() throws {
+    try checkSetupInitialFrameCover(.refused)
+  }
+
+  private enum InitialSetupCoverCheck { case release, displaced, cancel, expiry, refused }
+
+  private func checkSetupInitialFrameCover(_ check: InitialSetupCoverCheck) throws {
+    let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
+    defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
+    let admission = IOSRustAdmission()
+    let coordinator = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+      testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+    let bridge = NativeBridge(testVault: coordinator, admission: admission,
+      testPresentationSafe: { true }, testInventory: check == .refused ? { .locked } : nil,
+      testMultiWallet: store)
+    let messenger = NativeBridgeTestMessenger()
+    var window: UIWindow!, other: UIWindow!, previous: UIWindow?, presenter: UIViewController!
+    var admissionObservedCover = false
+    var observer: NSObjectProtocol?
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      window = UIWindow(windowScene: scene); other = UIWindow(windowScene: scene)
+      presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
+      presenter.view.accessibilityElementsHidden = false
+      observer = NotificationCenter.default.addObserver(forName: NativeBridge.custodyAdmission,
+        object: nil, queue: .main) { _ in
+          admissionObservedCover = window.subviews.last?.accessibilityIdentifier == "vault.native.setup_frame_cover"
+            && presenter.view.accessibilityElementsHidden
+        }
+      bridge.configure(messenger: messenger, presenter: { presenter }); bridge.didBecomeActive()
+    }
+    defer {
+      onMain {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        window.isHidden = true; window.rootViewController = nil
+        other.isHidden = true; previous?.makeKey()
+      }
+    }
+    let id = String(repeating: "c", count: 64)
+    let beginResult = bridgeCall(messenger, "beginSetupFlow", ["version": 1, "id": id,
+      "mode": "create", "profile": "ios-keychain-device-passcode"])
+    if check == .refused {
+      XCTAssertNotNil(beginResult as? FlutterError)
+      onMain {
+        XCTAssertNil(presenter.presentedViewController)
+        XCTAssertFalse(presenter.view.accessibilityElementsHidden)
+        XCTAssertFalse(window.subviews.contains { $0.accessibilityIdentifier == "vault.native.setup_frame_cover" })
+        XCTAssertFalse(bridge.hasPrivatePresentation)
+      }
+      let released = try coordinator.storageGate.reserveOwner(); released.close()
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      return
+    }
+    let begun = try XCTUnwrap(beginResult as? [String: Any])
+    let owner: [String: Any] = ["version": 1, "id": id, "generation": try XCTUnwrap(begun["generation"])]
+    let ack = owner.merging(["revision": 1]) { _, new in new }
+    // Check no-cover refusal even on the unfixed bridge, independently of the
+    // assertion that initial admission has an actual cover.
+    var cover: UIView?
+    onMain {
+      cover = window.subviews.first { $0.accessibilityIdentifier == "vault.native.setup_frame_cover" }
+      XCTAssertNil(presenter.presentedViewController)
+      XCTAssertTrue(admissionObservedCover, "Opaque ground and accessibility exclusion must precede native reset")
+    }
+    switch check {
+    case .release:
+      try onMain {
+        let cover = try XCTUnwrap(cover)
+        XCTAssertTrue(cover.isOpaque); XCTAssertEqual(cover.alpha, 1)
+        XCTAssertFalse(cover.isHidden); XCTAssertTrue(cover.superview === window)
+        XCTAssertEqual(cover.bounds.size, window.bounds.size)
+      }
+      XCTAssertNotNil(bridgeCall(messenger, "acknowledgeSetupFrame", owner.merging(["revision": 2]) { _, new in new }) as? FlutterError)
+      onMain { XCTAssertTrue(presenter.view.accessibilityElementsHidden); XCTAssertEqual(cover?.alpha, 1) }
+      XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", ack) as? [String: Any])?["acknowledged"] as? Bool, true)
+      XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", ack) as? [String: Any])?["acknowledged"] as? Bool, true)
+      onMain { XCTAssertFalse(presenter.view.accessibilityElementsHidden) }
+    case .displaced:
+      onMain { cover?.removeFromSuperview() }
+      XCTAssertNotNil(bridgeCall(messenger, "acknowledgeSetupFrame", ack) as? FlutterError)
+      onMain { if let cover { other.addSubview(cover) }; other.isHidden = false }
+      XCTAssertNotNil(bridgeCall(messenger, "acknowledgeSetupFrame", ack) as? FlutterError)
+      onMain { XCTAssertTrue(presenter.view.accessibilityElementsHidden) }
+    case .cancel:
+      onMain { XCTAssertTrue(presenter.view.accessibilityElementsHidden) }
+    case .expiry:
+      let expired = expectation(description: "Initial public frame deadline")
+      DispatchQueue.main.asyncAfter(deadline: .now() + IOSSetupFlowOwner.frameBudget + 0.3) { expired.fulfill() }
+      wait(for: [expired], timeout: IOSSetupFlowOwner.frameBudget + 3)
+      XCTAssertNotNil(bridgeCall(messenger, "acknowledgeSetupFrame", ack) as? FlutterError)
+    case .refused: XCTFail("Refused admission cannot publish an owner")
+    }
+    let terminal = try XCTUnwrap(bridgeCall(messenger, "cancelSetupFlow", owner) as? [String: Any])
+    XCTAssertEqual(terminal["phase"] as? String, check == .expiry ? "failed" : "cancelled")
+    if check == .expiry { XCTAssertEqual(terminal["code"] as? String, "vault_expired") }
+    onMain {
+      XCTAssertNil(presenter.presentedViewController)
+      XCTAssertFalse(presenter.view.accessibilityElementsHidden)
+      XCTAssertNil(cover?.superview, "Exact cleanup must remove only the setup-owned cover")
+      XCTAssertFalse(bridge.hasPrivatePresentation)
+    }
+    XCTAssertFalse(coordinator.hasCleanupFault)
+  }
+
   private func checkSetupFlowPublicOwner(background: Bool) throws {
     let (store, keychain, directory) = try actualMultiWalletStore(installWallet: false)
     defer {
