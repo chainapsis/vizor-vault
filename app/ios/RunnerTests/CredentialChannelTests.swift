@@ -232,6 +232,56 @@ final class CredentialChannelTests: XCTestCase {
     }
   }
 
+  func testInactivePresentationAndActivationACKsCannotRearmAnOldRevision() throws {
+    for activating in [false, true] {
+      for accepted in [false, true] {
+        for replyWhileInactive in [false, true] {
+          let harness = CredentialPresentationHarness()
+          _ = harness.call("attach", ["version": 1])
+          let entry = try harness.admit()
+          let oldPresent = try XCTUnwrap(harness.calls.last)
+          if activating { harness.render(oldPresent, "pin") }
+          let old = try XCTUnwrap(harness.calls.last)
+          let lateReply = {
+            if activating { harness.activate(old, accepted: accepted) }
+            else { harness.render(old, "pin", rendered: accepted) }
+          }
+          let oldCount = harness.calls.count
+          harness.coordinator.willResignActive()
+          if replyWhileInactive { lateReply() }
+          harness.coordinator.didBecomeActive()
+          XCTAssertEqual(harness.calls.count, oldCount)
+          XCTAssertTrue(harness.coordinator.requiresCover)
+          _ = harness.call("attach", ["version": 1])
+          harness.drainAcknowledgementQueue()
+          let hidden = try XCTUnwrap(harness.calls.last)
+          XCTAssertEqual(hidden.method, "concealCredential")
+          harness.render(hidden, "hidden")
+          let fresh = try XCTUnwrap(harness.calls.last)
+          XCTAssertEqual(fresh.method, "presentCredential")
+          if !activating && !replyWhileInactive { lateReply() }
+          XCTAssertEqual(harness.calls.last?.method, "presentCredential")
+          harness.render(fresh, "pin")
+          let activation = try XCTUnwrap(harness.calls.last)
+          XCTAssertEqual(activation.method, "activateCredential")
+          if activating && !replyWhileInactive { lateReply() }
+          XCTAssertTrue(harness.coordinator.requiresCover,
+            "An old ACK cannot enable the fresh revision, including an equal phase")
+          XCTAssertEqual(harness.submissions, 0)
+          XCTAssertEqual(harness.faults, 0)
+          harness.activate(activation)
+          XCTAssertEqual(harness.call("submitCredential", harness.input(for: oldPresent)), .staleRoute)
+          XCTAssertEqual(harness.call("submitCredential", harness.input(for: fresh)), .accepted)
+          XCTAssertEqual(harness.submissions, 1)
+          harness.coordinator.finish(entry, handoff: { $0(true) }, completion: { XCTAssertTrue($0) })
+          harness.render(try XCTUnwrap(harness.calls.last), "hidden")
+          harness.render(try XCTUnwrap(harness.calls.last), "released")
+          XCTAssertFalse(harness.coordinator.hasPresentation)
+        }
+      }
+    }
+  }
+
   func testHiddenAndSuccessorACKPrecedeReleaseAndWrongReleaseKeepsCover() throws {
     let harness = CredentialPresentationHarness()
     _ = harness.call("attach", ["version": 1])
@@ -712,8 +762,8 @@ private final class CredentialPresentationHarness {
     drainAcknowledgementQueue()
   }
 
-  func activate(_ call: Call) {
-    var fields = identity(for: call); fields["accepted"] = true
+  func activate(_ call: Call, accepted: Bool = true) {
+    var fields = identity(for: call); fields["accepted"] = accepted
     call.reply(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(fields))
     drainAcknowledgementQueue()
   }

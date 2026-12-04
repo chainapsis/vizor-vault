@@ -261,6 +261,15 @@ final class IOSCredentialPresentationCoordinator {
     precondition(Thread.isMainThread)
     cover()
     readyForVisual = false
+    guard let entry, !entry.revoked, !entry.nativeSettled else { return }
+    switch entry.phase {
+    case .queued, .arming, .activating, .visible, .delayed:
+      // Dart retires every unsubmitted form when it loses foreground. Fence
+      // pending frame/activation ACKs and their timers before any late reply;
+      // readiness must conceal and present a fresh empty revision afterward.
+      deferPresentation(entry)
+    default: break // Accepted work and terminal hidden/release proofs still drain.
+    }
   }
 
   func revoke(_ failure: IOSVaultFailure, reason: String) {
