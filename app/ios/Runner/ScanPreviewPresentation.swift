@@ -166,6 +166,26 @@ final class IOSPrivacyCoverAppearance {
     animator.startAnimation()
   }
 
+  /// An exact native opaque successor already covers this same window. Retire
+  /// only our directly adjacent cover, including its pending fade generation.
+  /// Unknown intervening/top layers and unsafe callers cannot remove anything.
+  func retireUnderOpaqueSuccessor(in window: UIWindow, tag: Int, successor: UIView,
+    foregroundActive: Bool, captureSafe: Bool, cleanupRequiresCover: Bool) -> Bool {
+    precondition(Thread.isMainThread)
+    guard foregroundActive, captureSafe, !cleanupRequiresCover,
+          successor.superview === window, !successor.isHidden, successor.isOpaque,
+          successor.alpha == 1, !window.bounds.isEmpty,
+          successor.convert(successor.bounds, to: window).contains(window.bounds) else { return false }
+    guard let cover = window.viewWithTag(tag) else { return window.subviews.last === successor }
+    guard cover !== successor, cover.superview === window, window.subviews.last === cover,
+          let index = window.subviews.firstIndex(where: { $0 === successor }),
+          index + 1 < window.subviews.count, window.subviews[index + 1] === cover else { return false }
+    cancelRemoval(in: window)
+    guard window.viewWithTag(tag) === cover, cover.superview === window else { return false }
+    cover.removeFromSuperview()
+    return window.subviews.last === successor
+  }
+
 
 
   private func cancelRemoval(in window: UIWindow) {
@@ -222,6 +242,13 @@ final class IOSScanPreviewHost: UIView {
                                        cleanupRequiresCover: Bool) {
     privacyCoverAppearance.removeIfSafe(in: window, tag: privacyCoverTag,
       foregroundActive: window.windowScene?.activationState == .foregroundActive,
+      captureSafe: captureSafe, cleanupRequiresCover: cleanupRequiresCover)
+  }
+
+  static func retirePrivacyCover(in window: UIWindow, under successor: UIView,
+                                captureSafe: Bool, cleanupRequiresCover: Bool) -> Bool {
+    privacyCoverAppearance.retireUnderOpaqueSuccessor(in: window, tag: privacyCoverTag,
+      successor: successor, foregroundActive: window.windowScene?.activationState == .foregroundActive,
       captureSafe: captureSafe, cleanupRequiresCover: cleanupRequiresCover)
   }
 }

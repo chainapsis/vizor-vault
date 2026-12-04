@@ -656,6 +656,12 @@ private final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger 
   private(set) weak var bridge: NativeBridge?
   private var credentialIdentity: [String: Any] = [:]
   private(set) var credentialFrame: [String: Any]?
+  var holdCredentialRelease = false
+  private(set) var credentialReleaseReply: (() -> Void)?
+  func acknowledgeCredentialRelease() {
+    let reply = credentialReleaseReply; credentialReleaseReply = nil
+    holdCredentialRelease = false; reply?()
+  }
   func configure(_ bridge: NativeBridge, presenter: UIViewController?) {
     self.bridge = bridge
     if let presenter { Self.roots.setObject(self, forKey: presenter) }
@@ -729,7 +735,11 @@ private final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger 
         reply["rendered"] = true
       }
       if call.method == "presentCredential" { credentialFrame = fields }
-      callback?(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(reply)); return
+      let encoded = FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(reply)
+      if call.method == "releaseCredential", holdCredentialRelease {
+        credentialReleaseReply = { callback?(encoded) }
+      } else { callback?(encoded) }
+      return
     }
     outbound?(call)
     if call.method == "walletEntryPresentation", let fields = call.arguments as? [String: Any] {
@@ -2731,6 +2741,7 @@ final class VaultTests: XCTestCase {
     let introduction = expectation(description: "Native credentials return a detached word-free introduction")
     var snapshot: [String: Any]?
     onMain {
+      messenger.holdCredentialRelease = true
       messenger.call("continueSetupFlow", arguments: first.merging([
         "method": "pin", "useBiometrics": false
       ]) { _, new in new }) { snapshot = $0 as? [String: Any]; introduction.fulfill() }
@@ -2754,10 +2765,21 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(recovery.view.accessibilityElementsHidden)
       XCTAssertTrue(presenter.view.accessibilityElementsHidden)
       XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell })
-      XCTAssertEqual(window.subviews.last?.accessibilityIdentifier, "vault.native.setup_frame_cover")
+      XCTAssertTrue(window.subviews.contains { $0.accessibilityIdentifier == "vault.native.setup_frame_cover" && $0.isOpaque && $0.alpha == 1 })
     }
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
     let publicFrame = owner.merging(["revision": 3]) { _, new in new }
+    let releasePending = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { messenger.credentialReleaseReply != nil }
+    }, evaluatedWith: nil)
+    wait(for: [releasePending], timeout: 2)
+    XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", publicFrame) as? FlutterError)?.code, "vault_inactive",
+      "A final public frame cannot retire native protection before exact secret release")
+    onMain { messenger.acknowledgeCredentialRelease() }
+    let released = expectation(for: NSPredicate { _, _ in
+      self.onMainValue { bridge.testCredentialPrompt == nil }
+    }, evaluatedWith: nil)
+    wait(for: [released], timeout: 2)
     XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", publicFrame) as? [String: Any])?["acknowledged"] as? Bool, true)
     onMain { XCTAssertFalse(presenter.view.accessibilityElementsHidden) }
     if interruptBackup {
@@ -6367,6 +6389,12 @@ final class VaultTests: XCTestCase {
         // initial activation, and has no credential route to acknowledge.
         IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
           cleanupRequiresCover: bridge.requiresPrivacyCover)
+      }
+      let activated = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) == nil }
+      }, evaluatedWith: nil)
+      wait(for: [activated], timeout: 1)
+      onMain {
         messenger.call("launchPhraseView", arguments: ["version": 1, "id": id]) { response in
           completions += 1
           let failure = response as? FlutterError
@@ -8579,6 +8607,12 @@ final class VaultTests: XCTestCase {
           var ack = fields; ack["rendered"] = true
           oldWaitingReply = { reply(ack) }; waiting?.fulfill()
         }
+        messenger.outboundReply = { call, reply in
+          guard call.method == "walletSelectionRetired", let fields = call.arguments as? [String: Any] else {
+            reply(nil); return
+          }
+          reply(["version": 1, "epoch": fields["epoch"]!, "rendered": true])
+        }
         messenger.configure(bridge, presenter: root)
         bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
         bridge.testMultiWalletBackgroundLockDidFinish = { locked.fulfill() }
@@ -9296,6 +9330,12 @@ final class VaultTests: XCTestCase {
     func enterFixturePIN(_ controller: IOSCredentialPrompt) {
       onMain { enterProtocolPIN([1, 2, 3, 4, 5, 6], in: controller) }
     }
+
+    wait(for: [firstPIN], timeout: 2)
+    enterFixturePIN(try XCTUnwrap(recoveryPINs.first))
+    wait(for: [confirmedPIN], timeout: 2)
+    enterFixturePIN(try XCTUnwrap(recoveryPINs.first))
+    wait(for: [setupCompleted], timeout: 8)
 
     let protectedReadsAfterSetup = rootKeychain.readPolicies.count
 
@@ -10027,11 +10067,9 @@ final class VaultTests: XCTestCase {
 
     if completeBeforeForeground {
       onMain { enrollmentReply?(.success(.init(domainState: Data([0x41])))) }
-      let dismissed = expectation(for: NSPredicate { _, _ in
-        self.onMainValue { self.presentedWalletPIN(in: presenter) == nil }
-      }, evaluatedWith: presenter)
-      wait(for: [dismissed], timeout: 3)
       onMain {
+        XCTAssertFalse(bridge.testCredentialInputIsActive,
+          "Inactive OS completion must not rearm input or require premature visual release")
         XCTAssertTrue(recovery.testShieldVisible)
         XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains {
           $0 is IOSSecretWordCell
@@ -10042,7 +10080,7 @@ final class VaultTests: XCTestCase {
       }
       let introductionReady = expectation(for: NSPredicate { _, _ in
         self.onMainValue {
-          introductionSnapshot != nil && recovery.testPublicBackupDetached &&
+          introductionSnapshot != nil && bridge.testCredentialPrompt == nil && recovery.testPublicBackupDetached &&
             recovery.testShieldVisible &&
             !NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell }
         }
@@ -10052,7 +10090,7 @@ final class VaultTests: XCTestCase {
         XCTAssertTrue(recovery.testHasRecoverySession)
         XCTAssertNil(presenter.presentedViewController)
         XCTAssertTrue(presenter.view.accessibilityElementsHidden)
-        XCTAssertEqual(window.subviews.last?.accessibilityIdentifier, "vault.native.setup_frame_cover")
+        XCTAssertTrue(window.subviews.contains { $0.accessibilityIdentifier == "vault.native.setup_frame_cover" && $0.isOpaque && $0.alpha == 1 })
       }
     }
 

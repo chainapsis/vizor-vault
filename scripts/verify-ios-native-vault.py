@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Credential rendering is shared; the six remaining native cover tests retain
 # opacity/ordering checks, while native credential suites retain protocol and
 # operation authority rather than the deleted UIKit renderer's geometry.
-MINIMUM_SUITE_PASSES = {'SetupFlowTests': 12, 'CaptureAuthorityTests': 13, 'MultiWalletTests': 119, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 6, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 79, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 36, 'UnifiedScanTests': 39, 'VaultStorageGateTests': 13, 'VaultTests': 246, 'CredentialChannelTests': 30, 'WalletEntryPresentationTests': 9, 'CredentialBiometricLifecycleTests': 7, 'BiometricSettingsTests': 20}
+MINIMUM_SUITE_PASSES = {'SetupFlowTests': 12, 'CaptureAuthorityTests': 13, 'MultiWalletTests': 119, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 8, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 79, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 36, 'UnifiedScanTests': 39, 'VaultStorageGateTests': 13, 'VaultTests': 246, 'CredentialChannelTests': 30, 'WalletEntryPresentationTests': 9, 'CredentialBiometricLifecycleTests': 7, 'BiometricSettingsTests': 20}
 
 SELECTED_PIN_TESTS = [
     "MultiWalletTests/testCurrentAttributesWithShortRootPreserveEmptyDocumentDuringObservation()",
@@ -25,6 +25,8 @@ SELECTED_PIN_TESTS = [
     "MultiWalletTests/testRestoredCredentialBackResumesAdmissionWithoutAWalletStart()",
     "CredentialChannelTests/testInputNeedsBothExactFrameAndActivationAndCannotSubmitTwice()",
     "CredentialChannelTests/testNativeWordParentAdmissionUsesTheCompletedExactUIKitPresentation()",
+    "PrivacyCoverAppearanceTests/testOpaqueSuccessorRetiresTheAdjacentCoverAndCancelsItsExactFadeGeneration()",
+    "PrivacyCoverAppearanceTests/testOpaqueSuccessorRefusesUnsafeIncompleteAndUnknownOverlayProofs()",
     "VaultTests/testNonEntryBackgroundRetiresOnlyAfterHiddenDrainAndRejectsOldWaitingACK()",
     "CredentialChannelTests/testResumedReadinessRearmsVisibleAndDelayedFramesWithoutReplayingNativeWork()",
     "CredentialChannelTests/testUnlockHasOnlyTheNativeMethodSwitchAndNoInventoryOrSetupAction()",

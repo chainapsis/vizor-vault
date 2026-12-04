@@ -521,18 +521,23 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     }
   }
 
-  func acknowledgeSetupChoiceFrame() -> Bool {
+  func acknowledgeSetupChoiceFrame(retireCredentialCover: ((UIView) -> Bool)? = nil) -> Bool {
     precondition(Thread.isMainThread)
     guard !closed, !setupChoiceHandoff, presentingViewController == nil,
           viewIfLoaded?.window == nil, !started || setupChoiceSuspended || publicBackupSuspended else { return false }
     if let initialSetupCover {
-      guard initialSetupCover.acknowledge() else { return false }
+      guard initialSetupCover.acknowledge(retireCredentialCover: retireCredentialCover) else { return false }
       self.initialSetupCover = nil
       return true
     }
     guard started else { return false }
-    guard let cover = returnCover, cover.window === attachedWindow,
-          cover.superview === attachedWindow, !cover.isHidden, cover.alpha == 1 else { return false }
+    guard let window = attachedWindow, let cover = returnCover, cover.window === window,
+          cover.superview === window, !cover.isHidden, cover.isOpaque, cover.alpha == 1,
+          !window.bounds.isEmpty,
+          cover.convert(cover.bounds, to: window).contains(window.bounds) else { return false }
+    if window.subviews.last !== cover {
+      guard retireCredentialCover?(cover) == true, window.subviews.last === cover else { return false }
+    }
     returnCover = nil
     IOSNativeReturnMotion.revealFlutter(behind: cover)
     return true
@@ -2779,14 +2784,18 @@ final class IOSSetupFrameCover {
     self.cover = cover; previouslyHidden = view.accessibilityElementsHidden
   }
 
-  func acknowledge() -> Bool {
+  func acknowledge(retireCredentialCover: ((UIView) -> Bool)? = nil) -> Bool {
     precondition(Thread.isMainThread)
     guard !released, let presenter, let sourceView, let window, let scene,
           presenter.viewIfLoaded === sourceView, sourceView.window === window,
           window.windowScene === scene, presenter.presentedViewController == nil,
           !presenter.isBeingPresented, !presenter.isBeingDismissed,
-          cover.superview === window, cover.window === window, window.subviews.last === cover,
-          !cover.isHidden, cover.isOpaque, cover.alpha == 1 else { return false }
+          cover.superview === window, cover.window === window,
+          !cover.isHidden, cover.isOpaque, cover.alpha == 1,
+          !window.bounds.isEmpty, cover.convert(cover.bounds, to: window).contains(window.bounds) else { return false }
+    if window.subviews.last !== cover {
+      guard retireCredentialCover?(cover) == true, window.subviews.last === cover else { return false }
+    }
     released = true
     sourceView.accessibilityElementsHidden = previouslyHidden
     IOSNativeReturnMotion.revealFlutter(behind: cover)
@@ -2815,6 +2824,7 @@ enum IOSNativeReturnMotion {
     let cover = UIView(frame: .zero)
     cover.translatesAutoresizingMaskIntoConstraints = false
     cover.backgroundColor = IOSRecoveryStyle.ground
+    cover.isOpaque = true
     cover.isUserInteractionEnabled = true
     cover.accessibilityElementsHidden = true
     window.addSubview(cover)

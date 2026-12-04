@@ -1320,8 +1320,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
                   presenter.viewIfLoaded?.window === window,
                   window.windowScene === scene, presenter.presentedViewController == nil,
                   !presenter.isBeingPresented, !presenter.isBeingDismissed,
-                  self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe else { return false }
-            return controller.acknowledgeSetupChoiceFrame()
+                  self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe,
+                  self.credentialPrompt == nil, self.credentialPresentations?.hasPresentation != true,
+                  !self.requiresPrivacyCover else { return false }
+            return controller.acknowledgeSetupChoiceFrame { successor in
+              IOSScanPreviewHost.retirePrivacyCover(in: window, under: successor,
+                captureSafe: self.accountDisplayIsSafe, cleanupRequiresCover: self.requiresPrivacyCover)
+            }
           })
         accepted = owner
         controller.configurePublicBackup(from: presenter,
