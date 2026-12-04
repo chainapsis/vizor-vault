@@ -9572,15 +9572,21 @@ final class VaultTests: XCTestCase {
                     RunLoop.main.run(until: Date().addingTimeInterval(0.02))
                   }
                   XCTAssertFalse(choice.isDescendant(of: recovery.view))
-                  let labels = NativeRecoveryTestUI.descendants(recovery.view)
-                    .compactMap { ($0 as? UILabel)?.text }
                   if index == 23 {
+                    // Clearing the old choice precedes UIKit's detach callback.
+                    // Keep the same budget while waiting for the actual frame.
+                    while (ui.publicBackupPhase != .backupConfirmed || !recovery.testPublicBackupDetached),
+                          !recovery.testIsClosed, Date() < deadline {
+                      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                    }
                     XCTAssertEqual(ui.publicBackupPhase, .backupConfirmed)
                     XCTAssertTrue(recovery.testPublicBackupDetached)
                     XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains {
                       $0 is IOSSecretWordCell || $0 is UITextField
                     })
                   } else {
+                    let labels = NativeRecoveryTestUI.descendants(recovery.view)
+                      .compactMap { ($0 as? UILabel)?.text }
                     XCTAssertTrue(labels.contains(IOSNativeCopy.backupQuizSelectWord(index + 2)))
                   }
                 }
