@@ -38,6 +38,46 @@ struct IOSVaultLiquidMetalClock {
   }
 }
 
+/// Measures callback delivery independently of the number of frames encoded.
+struct IOSVaultLiquidMetalMotionPolicy {
+  private(set) var tier = 0
+  private(set) var isRunning = false
+  private var probeStart: TimeInterval = 0
+  private var previousFrame: TimeInterval = 0
+  private var probeFrames = 0
+  private var encodeNext = true
+
+  mutating func setRunning(_ running: Bool) {
+    guard running != isRunning else { return }
+    isRunning = running
+    if running {
+      probeFrames = 0
+      encodeNext = true
+    }
+  }
+
+  mutating func observeFrame(at now: TimeInterval) {
+    guard isRunning, tier < 2 else { return }
+    defer { previousFrame = now }
+    if probeFrames == 0 || now - previousFrame > 0.25 {
+      probeStart = now; probeFrames = 1; return
+    }
+    probeFrames += 1
+    let duration = now - probeStart
+    guard duration >= 1.5 else { return }
+    let fps = Double(probeFrames - 1) / duration
+    probeFrames = 0
+    if fps < 45 { tier += 1 }
+  }
+
+  mutating func shouldEncodeFrame() -> Bool {
+    guard isRunning, tier < 2 else { return false }
+    guard tier == 1 else { return true }
+    defer { encodeNext.toggle() }
+    return encodeNext
+  }
+}
+
 /// The same image material as Flutter LiquidMetal, independent of UIKit and Home.
 final class IOSVaultLiquidMetalRenderer {
   enum Failure: Error { case unavailable, missingResource, invalidGeometry }
@@ -156,10 +196,7 @@ final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
   private var isReplica = false
   private var applicationActive = UIApplication.shared.applicationState == .active
   private var observers: [NSObjectProtocol] = []
-  private var motionTier = 0
-  private var probeStart: CFTimeInterval = 0
-  private var previousFrame: CFTimeInterval = 0
-  private var probeFrames = 0
+  private var motion = IOSVaultLiquidMetalMotionPolicy()
   private var reducedMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
   private enum Resources {
@@ -295,31 +332,12 @@ final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
 
   private func refreshDrawing() {
     let visible = canPresent && renderer != nil
-    let animate = visible && !reducedMotion && motionTier < 2
+    let animate = visible && !reducedMotion && motion.tier < 2
     clock.setRunning(animate, at: CACurrentMediaTime())
+    motion.setRunning(animate)
     metalView.isPaused = !animate
     metalView.enableSetNeedsDisplay = !animate
     if visible && !animate { metalView.setNeedsDisplay() }
-  }
-
-  private func observeFrame(at now: CFTimeInterval) {
-    #if !DEBUG
-    // Match Flutter's adaptive material: a slow 1.5-second window moves to
-    // half rate, then a still frame. A pause never counts as a slow frame.
-    defer { previousFrame = now }
-    if probeFrames == 0 || now - previousFrame > 0.25 {
-      probeStart = now; probeFrames = 1; return
-    }
-    probeFrames += 1
-    let duration = now - probeStart
-    guard duration >= 1.5 else { return }
-    let fps = Double(probeFrames - 1) / duration
-    probeFrames = 0
-    guard fps < 45 else { return }
-    motionTier += 1
-    metalView.preferredFramesPerSecond = 30
-    refreshDrawing()
-    #endif
   }
 
   func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -328,19 +346,30 @@ final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
 
   func draw(in view: MTKView) {
     guard canPresent else { refreshDrawing(); return }
-    guard let renderer, let pass = view.currentRenderPassDescriptor,
+    guard let renderer else { return }
+    let now = CACurrentMediaTime()
+    #if !DEBUG
+    // Keep callbacks at 60 Hz even at half encode rate: measuring the encoded
+    // 30 fps would incorrectly degrade a healthy device to a still frame.
+    if motion.isRunning {
+      motion.observeFrame(at: now)
+      if motion.tier >= 2 { refreshDrawing(); return }
+      guard motion.shouldEncodeFrame() else { return }
+    }
+    #endif
+    guard let pass = view.currentRenderPassDescriptor,
           let drawable = view.currentDrawable, let command = renderer.queue.makeCommandBuffer() else { return }
     do {
       try renderer.encode(command: command, pass: pass, size: bounds.size,
         drawableSize: view.drawableSize, symbol: symbol,
-        time: Float(clock.time(at: CACurrentMediaTime(), reducedMotion: reducedMotion)),
+        time: Float(clock.time(at: now, reducedMotion: reducedMotion)),
         dark: traitCollection.userInterfaceStyle == .dark)
       command.present(drawable)
       command.commit()
-      observeFrame(at: CACurrentMediaTime())
     } catch {
       // Rendering is decorative: failure must never own an entry/readiness gate.
       metalView.isPaused = true
+      motion.setRunning(false)
       clock.setRunning(false, at: CACurrentMediaTime())
     }
   }
