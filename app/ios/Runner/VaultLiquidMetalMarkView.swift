@@ -3,6 +3,7 @@ import MetalKit
 import QuartzCore
 import simd
 #if canImport(UIKit)
+import ImageIO
 import UIKit
 #endif
 
@@ -75,6 +76,24 @@ struct IOSVaultLiquidMetalMotionPolicy {
     guard tier == 1 else { return true }
     defer { encodeNext.toggle() }
     return encodeNext
+  }
+}
+
+/// Only a presented frame for the current material may retire its poster.
+struct IOSVaultLiquidMetalPresentation {
+  private(set) var generation: UInt64 = 0
+  private(set) var awaitingFirstFrame = true
+
+  mutating func invalidate() {
+    generation &+= 1
+    awaitingFirstFrame = true
+  }
+
+  @discardableResult
+  mutating func didPresent(generation: UInt64) -> Bool {
+    guard generation == self.generation else { return false }
+    awaitingFirstFrame = false
+    return true
   }
 }
 
@@ -186,20 +205,40 @@ final class IOSVaultLiquidMetalRenderer {
 final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
   typealias Symbol = IOSVaultLiquidMetalSymbol
 
-  var symbol: Symbol { didSet { if symbol != oldValue { refreshDrawing() } } }
+  var symbol: Symbol {
+    didSet {
+      if symbol != oldValue {
+        presentation.invalidate()
+        refreshDrawing()
+      }
+    }
+  }
   /// An opaque privacy overlay does not detach this view from its window.
   var isPrivacyCovered = false { didSet { refreshDrawing() } }
 
   private let metalView = MTKView(frame: .zero, device: nil)
+  private let posterView = UIImageView()
+  private var presentation = IOSVaultLiquidMetalPresentation()
+  private var posterDark: Bool?
   private var renderer: IOSVaultLiquidMetalRenderer?
   private var clock: IOSVaultLiquidMetalClock
-  private var isReplica = false
   private var applicationActive = UIApplication.shared.applicationState == .active
   private var observers: [NSObjectProtocol] = []
   private var motion = IOSVaultLiquidMetalMotionPolicy()
   private var reducedMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
   private enum Resources {
+    static let lightPoster = poster(named: "vault_mark_frame0_light")
+    static let darkPoster = poster(named: "vault_mark_frame0_dark")
+
+    private static func poster(named name: String) -> UIImage? {
+      guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "LiquidMetal"),
+            let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0,
+              [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+      return UIImage(cgImage: image, scale: 3, orientation: .up)
+    }
+
     // Swift initializes this once across requests. No UI or credential owner
     // enters the background resource job, and callers never await it for Home.
     static let shared: Result<IOSVaultLiquidMetalRenderer, Error> = Result {
@@ -232,7 +271,6 @@ final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
   private init(symbol: Symbol, elapsed: TimeInterval) {
     self.symbol = symbol
     clock = IOSVaultLiquidMetalClock(elapsed: elapsed)
-    isReplica = true
     super.init(frame: .zero)
     configure()
   }
@@ -260,6 +298,13 @@ final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
     metalView.preferredFramesPerSecond = 60
     metalView.delegate = self
     addSubview(metalView)
+    posterView.contentMode = .scaleAspectFit
+    posterView.isUserInteractionEnabled = false
+    posterView.isAccessibilityElement = false
+    posterView.backgroundColor = .clear
+    addSubview(posterView)
+    // Decode the exact original frame synchronously, before async Metal work.
+    refreshPoster()
     let center = NotificationCenter.default
     observers.append(center.addObserver(forName: UIApplication.willResignActiveNotification,
       object: nil, queue: .main) { [weak self] _ in
@@ -283,13 +328,7 @@ final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
         guard let self, case .success(let renderer) = resources else { return }
         self.renderer = renderer
         self.metalView.device = renderer.device
-        let fade = !self.isReplica && self.canPresent && !self.reducedMotion
-        self.metalView.alpha = fade ? 0 : 1
         self.refreshDrawing()
-        if fade {
-          UIView.animate(withDuration: 0.26, delay: 0,
-            options: [.beginFromCurrentState, .allowUserInteraction]) { self.metalView.alpha = 1 }
-        }
       }
     }
   }
@@ -310,6 +349,7 @@ final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
   override func layoutSubviews() {
     super.layoutSubviews()
     metalView.frame = bounds
+    posterView.frame = bounds
     refreshDrawing()
   }
 
@@ -331,6 +371,7 @@ final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
   }
 
   private func refreshDrawing() {
+    refreshPoster()
     let visible = canPresent && renderer != nil
     let animate = visible && !reducedMotion && motion.tier < 2
     clock.setRunning(animate, at: CACurrentMediaTime())
@@ -338,6 +379,16 @@ final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
     metalView.isPaused = !animate
     metalView.enableSetNeedsDisplay = !animate
     if visible && !animate { metalView.setNeedsDisplay() }
+  }
+
+  private func refreshPoster() {
+    let dark = traitCollection.userInterfaceStyle == .dark
+    if posterDark != dark {
+      presentation.invalidate()
+      posterDark = dark
+      posterView.image = dark ? Resources.darkPoster : Resources.lightPoster
+    }
+    posterView.isHidden = symbol != .vault || !presentation.awaitingFirstFrame
   }
 
   func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -364,6 +415,20 @@ final class IOSVaultLiquidMetalMarkView: UIView, MTKViewDelegate {
         drawableSize: view.drawableSize, symbol: symbol,
         time: Float(clock.time(at: now, reducedMotion: reducedMotion)),
         dark: traitCollection.userInterfaceStyle == .dark)
+      #if !targetEnvironment(simulator)
+      if presentation.awaitingFirstFrame {
+        let generation = presentation.generation
+        drawable.addPresentedHandler { [weak self] _ in
+          DispatchQueue.main.async { [weak self] in
+            guard let self, self.presentation.didPresent(generation: generation) else { return }
+            self.refreshPoster()
+          }
+        }
+      }
+      #else
+      // Simulator Metal has no presentation callback. Keep the exact poster;
+      // command completion alone does not certify an onscreen drawable.
+      #endif
       command.present(drawable)
       command.commit()
     } catch {

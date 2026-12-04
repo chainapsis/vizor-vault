@@ -2,9 +2,59 @@ import CoreGraphics
 import Foundation
 import MetalKit
 import XCTest
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import Runner
 
 final class VaultLiquidMetalMarkTests: XCTestCase {
+  func testPosterWaitsForAnActualPresentation() {
+    var state = IOSVaultLiquidMetalPresentation()
+    XCTAssertTrue(state.awaitingFirstFrame)
+    XCTAssertTrue(state.didPresent(generation: state.generation))
+    XCTAssertFalse(state.awaitingFirstFrame)
+  }
+
+  func testMaterialChangeRestoresPosterUntilItsOwnFrameIsPresented() {
+    var state = IOSVaultLiquidMetalPresentation()
+    let oldGeneration = state.generation
+    state.didPresent(generation: oldGeneration)
+    state.invalidate()
+    XCTAssertTrue(state.awaitingFirstFrame)
+    XCTAssertFalse(state.didPresent(generation: oldGeneration))
+    XCTAssertTrue(state.awaitingFirstFrame)
+    XCTAssertTrue(state.didPresent(generation: state.generation))
+    XCTAssertFalse(state.awaitingFirstFrame)
+  }
+
+  func testStalePresentationCannotRetireAnotherPendingMaterial() {
+    var state = IOSVaultLiquidMetalPresentation()
+    state.invalidate()
+    let firstPending = state.generation
+    state.invalidate()
+    XCTAssertFalse(state.didPresent(generation: firstPending))
+    XCTAssertTrue(state.awaitingFirstFrame)
+  }
+
+  #if canImport(UIKit)
+  @MainActor
+  func testVaultPosterExistsBeforeWindowOrMetalReadiness() throws {
+    let mark = IOSVaultLiquidMetalMarkView()
+    let poster = try XCTUnwrap(mark.subviews.compactMap { $0 as? UIImageView }.first)
+    XCTAssertNil(mark.window)
+    XCTAssertFalse(poster.isHidden)
+    XCTAssertEqual(poster.image?.size, CGSize(width: 56, height: 56))
+    XCTAssertEqual(poster.image?.cgImage?.width, 168)
+    mark.overrideUserInterfaceStyle = .light
+    mark.layoutIfNeeded()
+    let light = try XCTUnwrap(poster.image)
+    mark.overrideUserInterfaceStyle = .dark
+    mark.layoutIfNeeded()
+    XCTAssertFalse(poster.isHidden)
+    XCTAssertFalse(try XCTUnwrap(poster.image) === light)
+  }
+  #endif
+
   func testMotionPolicyKeepsHealthyCallbacksAtFullRate() {
     var policy = IOSVaultLiquidMetalMotionPolicy()
     policy.setRunning(true)
