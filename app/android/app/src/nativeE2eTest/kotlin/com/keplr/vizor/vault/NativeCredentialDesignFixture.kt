@@ -43,6 +43,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             activity = actor.startActivitySync(Intent(actor.targetContext, E2EMainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("vaultPublicRecoveryFixture", true)
+                .putExtra("vaultMultiWalletStoreMode", true)
                 .putExtra("vaultE2ERootNamespace", "credential-design-${java.util.UUID.randomUUID()}")) as E2EMainActivity
             actor.waitForIdleSync()
             if (arguments.getString("states") == "hidden-entry") {
@@ -130,19 +131,9 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             }
             capture("10-hidden-entry", keyboard = true); close()
             }
-            main {
-                val session = AndroidRecoverySession(activity.createRecoveryNative { false },
-                    SystemClock::elapsedRealtime, AndroidRecoverySession.Mode.CREATE)
-                lateinit var view: AndroidRecoveryOverlay
-                var cover: SetupFrameCover? = null
-                view = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, activity.nativeVault,
-                    publicPhase = { _, _ -> cover = SetupFrameCover(root()) { view.detachForPublic() } }) {}
-                view.present(root())
-                check(checkNotNull(cover).acknowledge())
-                // Render only the real native secret component, never a synthetic public page.
-                view.continuePublicBackup("revealWords")
-                surface = view; cleanup = { view.close(); cover?.close() }
-            }
+            val backup = (actor as RecoveryInstrumentation)
+                .startCheckedRecoveryComponent(activity, AndroidRecoverySession.Mode.CREATE)
+            main { surface = backup; cleanup = backup::close }
             capture("11-backup-revealed")
             if (backupOnly) {
                 main {
@@ -253,6 +244,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
         failure?.let { throw it }
     }
     private fun close() {
+        val recovery = surface is AndroidRecoveryOverlay
         main {
             cleanup?.invoke(); cleanup = null
             surface = null
@@ -260,6 +252,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 .hideSoftInputFromWindow(root().windowToken, 0)
         }
         actor.waitForIdleSync()
+        if (recovery) (actor as RecoveryInstrumentation).awaitRecoveryComponentClosed(activity)
     }
     private fun capture(name: String, keyboard: Boolean = false) {
         stage = name

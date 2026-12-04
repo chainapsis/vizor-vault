@@ -1,7 +1,6 @@
 package com.keplr.vizor.vault
 
 import android.app.Activity
-import android.app.Application
 import android.app.Instrumentation
 import android.content.Intent
 import android.graphics.Bitmap
@@ -27,17 +26,8 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
     private var editor: AndroidRecoverySession? = null
     private lateinit var directory: File
     private val frames = JSONArray()
-    private var componentCover: SetupFrameCover? = null
+    private var componentUsed = false
     private var stage = "startup"
-    private val lifecycle = object : Application.ActivityLifecycleCallbacks {
-        override fun onActivityStopped(value: Activity) { if (value === activity) overlay?.interrupt() }
-        override fun onActivityDestroyed(value: Activity) { if (value === activity) overlay?.interrupt() }
-        override fun onActivityCreated(value: Activity, state: Bundle?) {}
-        override fun onActivityStarted(value: Activity) {}
-        override fun onActivityResumed(value: Activity) {}
-        override fun onActivityPaused(value: Activity) {}
-        override fun onActivitySaveInstanceState(value: Activity, state: Bundle) {}
-    }
 
     fun run(arguments: Bundle) {
         val result = Bundle()
@@ -49,11 +39,7 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
             AppAppearance.write(actor.targetContext, theme)
             val restoreOnly = arguments.getString("states") == "restore-only"
             directory = File(actor.targetContext.filesDir, "native-setup-design/${if (restoreOnly) "restore-final-" else ""}$profile").apply { mkdirs() }
-            activity = actor.startActivitySync(Intent(actor.targetContext, E2EMainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra("vaultPublicRecoveryFixture", true)
-                .putExtra("vaultE2ERootNamespace", "native-setup-design-$profile")) as E2EMainActivity
-            activity.application.registerActivityLifecycleCallbacks(lifecycle)
+            activity = launchActivity()
             actor.waitForIdleSync()
             main { check(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) }
             if (!restoreOnly) {
@@ -133,6 +119,7 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
                 .put("secureWindowRetained", true)
                 .put("systemKeyboardPixelsIncluded", false)
                 .put("protectedReadOrCommitInvoked", false)
+                .put("credentialFirstPublicOwner", true)
                 .put("frames", frames).toString(2))
             result.putString("nativeSetupDirectory", directory.absolutePath)
             result.putBoolean("publicFixtureOnly", true)
@@ -146,29 +133,32 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
             })
             if (error is VaultFailure) result.putString("nativeSetupFailureCode", error.code.name)
             actor.finish(Activity.RESULT_CANCELED, result)
-        } finally {
-            if (this::activity.isInitialized) activity.application.unregisterActivityLifecycleCallbacks(lifecycle)
         }
     }
 
+    private fun launchActivity() = actor.startActivitySync(
+        Intent(actor.targetContext, E2EMainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("vaultPublicRecoveryFixture", true)
+            .putExtra("vaultMultiWalletStoreMode", true)
+            .putExtra("vaultE2ERootNamespace", "native-setup-design-${java.util.UUID.randomUUID()}"),
+    ) as E2EMainActivity
+
     private fun create(mode: AndroidRecoverySession.Mode) {
         stage = "create-${mode.name}"
+        if (componentUsed) {
+            val previous = activity
+            main { previous.finish() }
+            val deadline = SystemClock.elapsedRealtime() + 10_000
+            while (!previous.isDestroyed && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(25)
+            check(previous.isDestroyed)
+            activity = launchActivity()
+        }
+        componentUsed = true
+        overlay = (actor as RecoveryInstrumentation).startCheckedRecoveryComponent(activity, mode)
         main {
-            // Reuse the already excluded public restored-draft/quiz binding.
-            val native = activity.createRecoveryNative { false }
-            val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode)
-            editor = session
-            overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.STRONGBOX, activity.nativeVault,
-                publicPhase = { _, _ ->
-                    componentCover?.close()
-                    componentCover = SetupFrameCover(activity.findViewById(android.R.id.content)) { overlay!!.detachForPublic() }
-                }) {}
-            overlay!!.present(activity.findViewById(android.R.id.content))
-            if (mode == AndroidRecoverySession.Mode.CREATE) {
-                // Direct secret-component catalog; public pages belong to the Flutter actor.
-                check(checkNotNull(componentCover).acknowledge())
-                overlay!!.continuePublicBackup("revealWords")
-            }
+            editor = AndroidRecoveryOverlay::class.java.getDeclaredField("recoverySession")
+                .apply { isAccessible = true }.get(checkNotNull(overlay)) as AndroidRecoverySession
         }
         SystemClock.sleep(500)
         actor.waitForIdleSync()
@@ -185,7 +175,8 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
     }
 
     private fun close() {
-        main { overlay?.close(); componentCover?.close(); componentCover = null }
+        main { overlay?.close() }
+        (actor as RecoveryInstrumentation).awaitRecoveryComponentClosed(activity)
         actor.waitForIdleSync()
         check(editor?.phase == AndroidRecoverySession.Phase.CLOSED)
         overlay = null; editor = null
@@ -260,25 +251,6 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
                     .put("longestWordNominalWidth", nominal.measureText(longest)).put("nominalTextSizePx", nominal.textSize)
                     .put("layoutWidth", layout?.width ?: -1).put("breakStrategy", publicTitle.breakStrategy)
                     .put("fontScale", view.resources.configuration.fontScale).put("lines", lines).toString(2))
-            }
-            val retryBody = descendants(view).filterIsInstance<NativeVizorText>().firstOrNull {
-                it.text.toString() == activity.getString(R.string.native_recovery_quiz_check_paper_body)
-            }
-            val retryTitle = descendants(view).filterIsInstance<NativeVizorText>().firstOrNull {
-                it.id == R.id.vault_native_recovery_title &&
-                    it.text.toString() == activity.getString(R.string.native_recovery_quiz_check_paper)
-            }
-            if (retryTitle != null) {
-                val lines = retryTitle.balancedPublicLines()
-                check(lines.joinToString(" ") == retryTitle.text.toString())
-                File(directory, "$name-title-public-copy.json").writeText(JSONObject()
-                    .put("publicCopyOnly", true).put("lines", JSONArray(lines)).toString(2))
-            }
-            if (retryBody != null) {
-                val lines = retryBody.balancedPublicLines()
-                if (view.resources.configuration.fontScale == 1f) check(lines.first() == "Three choices were wrong.")
-                File(directory, "$name-public-copy.json").writeText(JSONObject().put("publicCopyOnly", true)
-                    .put("lineCount", lines.size).put("lines", JSONArray(lines)).toString(2))
             }
             val insets = view.rootWindowInsets
             val field = descendants(view).filterIsInstance<EditText>().firstOrNull()

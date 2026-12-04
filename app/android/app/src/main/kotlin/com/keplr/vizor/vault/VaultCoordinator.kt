@@ -1351,22 +1351,10 @@ internal class AndroidVaultCoordinator(
         }
     }
 
-    private var creationDelayMs=0L
-    fun creationPasscodeDelayMs():Long=creationDelayMs
-    fun replaceCreationPasscode(passcode:ByteArray):Boolean {
-        scheduler.requireMain()
-        val current=operation?:return false
-        val intent=current.intent as? Intent.Create?:return false
-        if(current.phase!=Phase.AUTH_RETRY_READY || current.prepared.get()!=null ||
-            walletCredentialMethod(passcode)==null)return false
-        intent.passcode.fill(0);intent.passcode=passcode.copyOf();return true
-    }
-
     private fun creationPasscodeRetry(current:Operation, failure:VaultFailure) {
         val intent=current.intent as? Intent.Create?:return
         if(operation!==current || current.phase!=Phase.RUNNING)return
         current.phase=Phase.AUTH_RETRY_READY
-        creationDelayMs=failure.waitMs
         val prepared=current.prepared.getAndSet(null)
         scheduler.worker {
             val closed=runCatching{prepared?.close()}
