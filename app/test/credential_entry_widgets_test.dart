@@ -1,0 +1,720 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_heading.dart';
+import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
+
+import 'support/design_capture.dart';
+
+// Public, synthetic input markers only. No wallet credentials or recovery data.
+const _fixture = 'PublicFixture1!';
+
+String _semanticText(WidgetTester tester) {
+  final output = StringBuffer();
+  void visit(SemanticsNode node) {
+    final data = node.getSemanticsData();
+    output.write('${data.label}|${data.value}|${data.hint}\n');
+    node.visitChildren((child) {
+      visit(child);
+      return true;
+    });
+  }
+
+  visit(
+    tester
+        .renderObject(find.byType(Scaffold))
+        .owner!
+        .semanticsOwner!
+        .rootSemanticsNode!,
+  );
+  return output.toString();
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  final events = <dynamic>[];
+  final clipboardCalls = <String>[];
+  var nativeCalls = 0;
+  const native = MethodChannel('com.keplr.vizor.vault/native');
+  late GlobalKey boundary;
+  late CaptureViewport viewport;
+
+  setUpAll(() async {
+    await loadCaptureFonts();
+    await loadIosCaptureFonts(useSdkTestFont: true);
+  });
+  setUp(() {
+    events.clear();
+    clipboardCalls.clear();
+    nativeCalls = 0;
+    binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
+      SystemChannels.accessibility,
+      (message) async {
+        events.add(message);
+        return null;
+      },
+    );
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(native, (_) async {
+      nativeCalls++;
+      throw StateError('Unwired widget called native');
+    });
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method.startsWith('Clipboard.')) {
+          clipboardCalls.add(call.method);
+        }
+        return null;
+      },
+    );
+  });
+  tearDown(() {
+    binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
+      SystemChannels.accessibility,
+      null,
+    );
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      null,
+    );
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(native, null);
+    debugDefaultTargetPlatformOverride = null;
+    expect(nativeCalls, 0);
+  });
+
+  Future<void> mount(
+    WidgetTester tester,
+    TargetPlatform platform,
+    Widget child, {
+    double width = 375,
+    double scale = 1,
+    Brightness brightness = Brightness.light,
+  }) async {
+    debugDefaultTargetPlatformOverride = platform;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    viewport = (
+      name: '${platform.name}-${width.toInt()}-$scale-${brightness.name}',
+      size: Size(width, 812),
+      textScale: scale,
+      brightness: brightness,
+    );
+    configureCaptureViewport(tester, viewport);
+    await binding.setSurfaceSize(viewport.size);
+    addTearDown(() => binding.setSurfaceSize(null));
+    boundary = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(brightness, platform: platform),
+        home: RepaintBoundary(
+          key: boundary,
+          child: Scaffold(
+            body: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> type(WidgetTester tester, [String text = _fixture]) async {
+    await tester.tap(find.byType(VaultSecretTextField));
+    await tester.pump();
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    tester.testTextInput.enterText(text);
+    await tester.pump();
+  }
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '${platform.name} password config has no history, autofill or prediction',
+      (tester) async {
+        final input = VaultPasswordController();
+        addTearDown(input.dispose);
+        await mount(
+          tester,
+          platform,
+          VaultSecretTextField(
+            label: 'Password',
+            controller: input,
+            enabled: true,
+          ),
+        );
+        await type(tester);
+        final config = tester.testTextInput.setClientArgs!;
+        expect(config['obscureText'], isTrue);
+        expect(config['autocorrect'], isFalse);
+        expect(config['enableSuggestions'], isFalse);
+        expect(config['enableIMEPersonalizedLearning'], isFalse);
+        expect(config['enableInlinePrediction'], isFalse);
+        expect(config['enableInteractiveSelection'], isFalse);
+        expect(config['smartDashesType'], '0');
+        expect(config['smartQuotesType'], '0');
+        expect(config['autofill'], isNull);
+        expect(
+          config['inputType'],
+          containsPair('name', 'TextInputType.visiblePassword'),
+        );
+        expect(find.byType(EditableText), findsNothing);
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is UndoHistory<TextEditingValue>,
+          ),
+          findsNothing,
+        );
+        expect(find.text(_fixture), findsNothing);
+        expect(input.length, _fixture.length);
+      },
+    );
+
+    testWidgets(
+      '${platform.name} disabled password cannot attach or collect input',
+      (tester) async {
+        final input = VaultPasswordController();
+        addTearDown(input.dispose);
+        await mount(
+          tester,
+          platform,
+          VaultSecretTextField(
+            label: 'Password',
+            controller: input,
+            enabled: false,
+          ),
+        );
+        await tester.tap(find.byType(VaultSecretTextField));
+        await tester.pump();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(input.isEmpty, isTrue);
+      },
+    );
+
+    testWidgets(
+      '${platform.name} password semantics retain activation but exclude value',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final input = VaultPasswordController();
+        try {
+          await mount(
+            tester,
+            platform,
+            VaultSecretTextField(
+              label: 'Password',
+              controller: input,
+              enabled: true,
+            ),
+          );
+          final node = tester.getSemantics(find.bySemanticsLabel('Password'));
+          final data = node.getSemanticsData();
+          expect(data.flagsCollection.isObscured, isTrue);
+          expect(data.value, isEmpty);
+          tester
+              .renderObject(find.byType(Scaffold))
+              .owner!
+              .semanticsOwner!
+              .performAction(node.id, SemanticsAction.tap);
+          await tester.pump();
+          expect(tester.testTextInput.hasAnyClients, isTrue);
+          tester.testTextInput.enterText(_fixture);
+          await tester.pump();
+          expect(_semanticText(tester), isNot(contains(_fixture)));
+          expect(
+            tester
+                .getSemantics(find.bySemanticsLabel('Password'))
+                .getSemanticsData()
+                .value,
+            isEmpty,
+          );
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          input.dispose();
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      '${platform.name} rejects oversized/non-ASCII input without repair',
+      (tester) async {
+        final input = VaultPasswordController();
+        addTearDown(input.dispose);
+        await mount(
+          tester,
+          platform,
+          VaultSecretTextField(
+            label: 'Password',
+            controller: input,
+            enabled: true,
+          ),
+        );
+        await type(tester);
+        for (final invalid in [
+          'A' * 65,
+          ' public1! ',
+          'Public1!é',
+          'Public1!\n',
+        ]) {
+          tester.testTextInput.enterText(invalid);
+          await tester.pump();
+          expect(input.length, _fixture.length);
+          expect(tester.testTextInput.editingState!['text'], _fixture);
+        }
+        final bytes = input.takeBytes();
+        expect(bytes, _fixture.codeUnits);
+        bytes.fillRange(0, bytes.length, 0);
+      },
+    );
+
+    testWidgets(
+      '${platform.name} submission transfers once and rejects late editor input',
+      (tester) async {
+        final input = VaultPasswordController();
+        addTearDown(input.dispose);
+        Uint8List? submitted;
+        await mount(
+          tester,
+          platform,
+          VaultSecretTextField(
+            label: 'Password',
+            controller: input,
+            enabled: true,
+            onSubmitted: () => submitted = input.takeBytes(),
+          ),
+        );
+        await type(tester);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump();
+        expect(submitted, _fixture.codeUnits);
+        submitted!.fillRange(0, submitted!.length, 0);
+        expect(input.isEmpty, isTrue);
+        expect(input.takeBytes(), isEmpty);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        await tester.tap(find.byType(VaultSecretTextField));
+        await tester.pump();
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+      },
+    );
+
+    testWidgets(
+      '${platform.name} clear then undo/redo cannot restore old input',
+      (tester) async {
+        final input = VaultPasswordController();
+        addTearDown(input.dispose);
+        await mount(
+          tester,
+          platform,
+          VaultSecretTextField(
+            label: 'Password',
+            controller: input,
+            enabled: true,
+          ),
+        );
+        await type(tester);
+        await tester.pump(const Duration(milliseconds: 700));
+        input.clear();
+        await tester.pump();
+        final modifier = platform == TargetPlatform.iOS
+            ? LogicalKeyboardKey.metaLeft
+            : LogicalKeyboardKey.controlLeft;
+        await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyUpEvent(modifier);
+        await tester.pump(const Duration(seconds: 1));
+        expect(input.isEmpty, isTrue);
+        expect(tester.testTextInput.editingState!['text'], isEmpty);
+        expect(tester.testTextInput.editingState!['composingBase'], -1);
+        expect(tester.testTextInput.editingState!['selectionBase'], -1);
+        expect(
+          find.byWidgetPredicate(
+            (widget) => widget is UndoHistory<TextEditingValue>,
+          ),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets('${platform.name} copy cut paste never access clipboard', (
+      tester,
+    ) async {
+      final input = VaultPasswordController();
+      addTearDown(input.dispose);
+      await mount(
+        tester,
+        platform,
+        VaultSecretTextField(
+          label: 'Password',
+          controller: input,
+          enabled: true,
+        ),
+      );
+      await type(tester);
+      final modifier = platform == TargetPlatform.iOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.sendKeyDownEvent(modifier);
+      for (final key in [
+        LogicalKeyboardKey.keyA,
+        LogicalKeyboardKey.keyC,
+        LogicalKeyboardKey.keyX,
+        LogicalKeyboardKey.keyV,
+      ]) {
+        await tester.sendKeyEvent(key);
+      }
+      await tester.sendKeyUpEvent(modifier);
+      expect(clipboardCalls, isEmpty);
+      expect(input.length, _fixture.length);
+    });
+
+    testWidgets(
+      '${platform.name} long password scrolls the caret without restoring offsets',
+      (tester) async {
+        final input = VaultPasswordController();
+        addTearDown(input.dispose);
+        await mount(
+          tester,
+          platform,
+          VaultSecretTextField(
+            label: 'Password',
+            controller: input,
+            enabled: true,
+          ),
+          width: 320,
+        );
+        await type(tester, 'A' * 64);
+        await tester.pump();
+        final scroll = tester.widget<SingleChildScrollView>(
+          find.descendant(
+            of: find.byType(VaultSecretTextField),
+            matching: find.byType(SingleChildScrollView),
+          ),
+        );
+        expect(scroll.controller!.keepScrollOffset, isFalse);
+        expect(scroll.controller!.offset, greaterThan(0));
+        tester.testTextInput.updateEditingValue(
+          TextEditingValue(
+            text: 'A' * 64,
+            selection: const TextSelection.collapsed(offset: 0),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(scroll.controller!.offset, 0);
+        input.clear();
+        await tester.pump();
+        expect(input.isEmpty, isTrue);
+      },
+    );
+
+    for (final interruption in [
+      'disable',
+      'background',
+      'replace',
+      'remove',
+      'dispose-first',
+    ]) {
+      testWidgets(
+        '${platform.name} $interruption clears input and closes keyboard',
+        (tester) async {
+          final input = VaultPasswordController();
+          final replacement = VaultPasswordController();
+          addTearDown(() {
+            if (interruption != 'dispose-first') input.dispose();
+          });
+          addTearDown(replacement.dispose);
+          var enabled = true;
+          var current = input;
+          late StateSetter update;
+          await mount(
+            tester,
+            platform,
+            StatefulBuilder(
+              builder: (_, setState) {
+                update = setState;
+                return VaultSecretTextField(
+                  label: 'Password',
+                  controller: current,
+                  enabled: enabled,
+                );
+              },
+            ),
+          );
+          await type(tester);
+          switch (interruption) {
+            case 'disable':
+              update(() => enabled = false);
+            case 'background':
+              binding.handleAppLifecycleStateChanged(
+                AppLifecycleState.inactive,
+              );
+              binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+              binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+            case 'replace':
+              update(() => current = replacement);
+            case 'dispose-first':
+              input.dispose();
+              await tester.pumpWidget(const SizedBox());
+            case 'remove':
+              await tester.pumpWidget(const SizedBox());
+          }
+          await tester.pump();
+          expect(input.isEmpty, isTrue);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+          if (interruption == 'background') {
+            binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+            await tester.pump();
+            await tester.tap(find.byType(VaultSecretTextField));
+            await tester.pump();
+            expect(tester.testTextInput.hasAnyClients, isFalse);
+          }
+          if (interruption == 'replace') {
+            await type(tester, 'NewPublic2!');
+            expect(replacement.length, 11);
+            expect(input.isEmpty, isTrue);
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    testWidgets(
+      '${platform.name} PIN uses feedback-off keys and no text connection',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final digits = <int>[];
+        var deletes = 0;
+        try {
+          await mount(
+            tester,
+            platform,
+            VaultPinKeypad(
+              enabled: true,
+              autofocus: true,
+              canDelete: true,
+              onDigit: digits.add,
+              onDelete: () => deletes++,
+            ),
+          );
+          for (final key in tester.widgetList<InkResponse>(
+            find.byType(InkResponse),
+          )) {
+            expect(key.enableFeedback, isFalse);
+            expect(key.canRequestFocus, isFalse);
+          }
+          await tester.tap(find.text('1'));
+          final node = tester.getSemantics(find.bySemanticsLabel('2'));
+          tester
+              .renderObject(find.byType(Scaffold))
+              .owner!
+              .semanticsOwner!
+              .performAction(node.id, SemanticsAction.tap);
+          final focus = tester.widget<Focus>(
+            find
+                .ancestor(
+                  of: find.byType(LayoutBuilder).last,
+                  matching: find.byType(Focus),
+                )
+                .first,
+          );
+          // One value-free parent focus handles physical keys; keys never focus.
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
+          await tester.sendKeyEvent(LogicalKeyboardKey.numpad4);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit5);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+          expect(focus.includeSemantics, isFalse);
+          expect(digits, [1, 2, 3, 4]);
+          expect(deletes, 1);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+          expect(
+            events.where(
+              (dynamic event) =>
+                  event is Map &&
+                  ['tap', 'focus', 'selected'].contains(event['type']),
+            ),
+            isEmpty,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets('${platform.name} disabled PIN has no callbacks', (
+      tester,
+    ) async {
+      var calls = 0;
+      await mount(
+        tester,
+        platform,
+        VaultPinKeypad(
+          enabled: false,
+          canDelete: true,
+          onDigit: (_) => calls++,
+          onDelete: () => calls++,
+        ),
+      );
+      await tester.tap(find.text('1'));
+      await tester.tap(find.text('⌫'));
+      expect(calls, 0);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+    });
+
+    for (final brightness in Brightness.values) {
+      for (final widthScale in [(375.0, 1.0), (320.0, 2.0), (768.0, 1.0)]) {
+        testWidgets(
+          '${platform.name} ${brightness.name} password ${widthScale.$1}/${widthScale.$2} public fixture',
+          (tester) async {
+            final input = VaultPasswordController();
+            addTearDown(input.dispose);
+            await mount(
+              tester,
+              platform,
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const VaultCredentialHeading(
+                    instruction: 'Enter your password',
+                    headline: 'To sign 1.25 ZEC',
+                  ),
+                  const SizedBox(height: 36),
+                  VaultSecretTextField(
+                    label: 'Password',
+                    controller: input,
+                    enabled: true,
+                  ),
+                ],
+              ),
+              width: widthScale.$1,
+              scale: widthScale.$2,
+              brightness: brightness,
+            );
+            await type(tester);
+            expect(find.text(_fixture), findsNothing);
+            if (widthScale.$2 == 1) {
+              expect(
+                tester.getRect(find.text('•' * _fixture.length)).left,
+                closeTo(
+                  tester.getRect(find.byType(VaultSecretTextField)).left + 16,
+                  1,
+                ),
+              );
+            }
+            expect(tester.takeException(), isNull);
+            final masks = tester
+                .widgetList<Text>(
+                  find.descendant(
+                    of: find.byType(VaultSecretTextField),
+                    matching: find.byType(Text),
+                  ),
+                )
+                .where((text) => text.data!.contains('•'));
+            expect(
+              masks
+                  .map((text) => text.data!.length)
+                  .fold<int>(0, (a, b) => a + b),
+              _fixture.length,
+            );
+            if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY')
+                .isNotEmpty) {
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario: 'signing-password-widgets',
+                viewport: viewport,
+                primaryControls: const [],
+                evidence: const {
+                  'scope': 'Unwired widget; obscured synthetic PublicFixture marker only; not native/OS protection evidence',
+                },
+              );
+            }
+          },
+        );
+        testWidgets(
+          '${platform.name} ${brightness.name} signing ${widthScale.$1}/${widthScale.$2} public fixture',
+          (tester) async {
+            await mount(
+              tester,
+              platform,
+              const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  VaultCredentialHeading(
+                    instruction: 'Enter your PIN',
+                    headline: 'To sign 21,000,000.12345678 ZEC',
+                  ),
+                  SizedBox(height: 28),
+                  VaultPinDots(length: 0),
+                  SizedBox(height: 24),
+                  VaultPinKeypad(
+                    enabled: false,
+                    onDigit: _ignoreDigit,
+                    onDelete: _ignoreDelete,
+                  ),
+                ],
+              ),
+              width: widthScale.$1,
+              scale: widthScale.$2,
+              brightness: brightness,
+            );
+            expect(tester.takeException(), isNull);
+            expect(
+              tester.getRect(find.text('Enter your PIN')).bottom,
+              lessThan(
+                tester
+                    .getRect(find.text('To sign 21,000,000.12345678 ZEC'))
+                    .top,
+              ),
+            );
+            final headingContext = tester.element(
+              find.byType(VaultCredentialHeading),
+            );
+            expect(
+              tester.widget<Text>(find.text('Enter your PIN')).style!.fontSize,
+              headingContext.type.titleSmall.fontSize,
+            );
+            expect(
+              tester
+                  .widget<Text>(find.text('To sign 21,000,000.12345678 ZEC'))
+                  .style!
+                  .fontSize,
+              headingContext.type.title.fontSize,
+            );
+            if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY')
+                .isNotEmpty) {
+              await captureDesignSurface(
+                tester,
+                boundaryKey: boundary,
+                scenario: 'signing-pin-widgets',
+                viewport: viewport,
+                primaryControls: const [],
+                evidence: const {
+                  'scope': 'Unwired public widget specimen, not native admission or device protection evidence',
+                },
+              );
+            }
+          },
+        );
+      }
+    }
+  }
+}
+
+void _ignoreDigit(int _) {}
+void _ignoreDelete() {}

@@ -1,0 +1,388 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../theme/theme.dart';
+
+/// Current password input only: no restoration, editing history or comparison.
+/// The route owns this controller and disposes it when its native owner retires.
+class VaultPasswordController extends ChangeNotifier {
+  TextEditingValue _value = TextEditingValue.empty;
+  bool _disposed = false;
+  bool _sealed = false;
+
+  int get length => _value.text.length;
+  bool get isEmpty => length == 0;
+
+  /// Transfers one bounded submission. The receiver must wipe the byte buffer.
+  Uint8List takeBytes() {
+    final bytes = Uint8List(length);
+    for (var i = 0; i < bytes.length; i++) {
+      bytes[i] = _value.text.codeUnitAt(i);
+    }
+    _sealed = true;
+    clear();
+    return bytes;
+  }
+
+  void clear() {
+    if (_disposed) return;
+    _value = TextEditingValue.empty;
+    notifyListeners();
+  }
+
+  void _replace(TextEditingValue value) {
+    if (_disposed || _sealed) return;
+    _value = value;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _value = TextEditingValue.empty;
+    _sealed = true;
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+/// Password-only system input without EditableText's retained UndoHistory.
+/// Mount and enable only after native safe-frame admission. The route removes
+/// this widget on submit/revoke/exit; re-admission uses a fresh controller.
+class VaultSecretTextField extends StatefulWidget {
+  const VaultSecretTextField({
+    super.key,
+    required this.label,
+    required this.controller,
+    required this.enabled,
+    this.focusNode,
+    this.onChanged,
+    this.onSubmitted,
+    this.textInputAction = TextInputAction.done,
+  });
+
+  final String label;
+  final VaultPasswordController controller;
+  final bool enabled;
+  final FocusNode? focusNode;
+  final VoidCallback? onChanged, onSubmitted;
+  final TextInputAction textInputAction;
+
+  @override
+  State<VaultSecretTextField> createState() => _VaultSecretTextFieldState();
+}
+
+class _VaultSecretTextFieldState extends State<VaultSecretTextField>
+    with WidgetsBindingObserver, TextInputClient {
+  final _ownedFocusNode = FocusNode(debugLabel: 'VaultPassword');
+  final _editorKey = GlobalKey();
+  final _viewportKey = GlobalKey();
+  final _caretKey = GlobalKey();
+  final _scroll = ScrollController(keepScrollOffset: false);
+  TextInputConnection? _connection;
+  bool _retired = false;
+  FocusNode get _focusNode => widget.focusNode ?? _ownedFocusNode;
+  bool get _enabled =>
+      widget.enabled &&
+      !_retired &&
+      !widget.controller._disposed &&
+      !widget.controller._sealed;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.controller.clear();
+    widget.controller.addListener(_inputChanged);
+    _focusNode.addListener(_focusChanged);
+  }
+
+  @override
+  void didUpdateWidget(VaultSecretTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _closeInput();
+      oldWidget.controller.removeListener(_inputChanged);
+      oldWidget.controller.clear();
+      widget.controller.clear();
+      widget.controller.addListener(_inputChanged);
+      _retired = false;
+    }
+    if (oldWidget.focusNode != widget.focusNode) {
+      _closeInput();
+      (oldWidget.focusNode ?? _ownedFocusNode).removeListener(_focusChanged);
+      _focusNode.addListener(_focusChanged);
+    }
+    if (!widget.enabled || oldWidget.label != widget.label) {
+      _retire();
+    }
+    if (oldWidget.textInputAction != widget.textInputAction) {
+      _closeInput();
+    }
+  }
+
+  void _inputChanged() {
+    if (!mounted || widget.controller._disposed) return;
+    if (widget.controller._sealed) {
+      _retired = true;
+      _closeInput();
+      _focusNode.unfocus();
+    }
+    _connection?.setEditingState(widget.controller._value);
+    setState(() {});
+  }
+
+  void _focusChanged() {
+    if (_focusNode.hasFocus && _enabled) {
+      _openInput();
+    } else {
+      _closeInput();
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _requestInput() {
+    if (!_enabled) return;
+    _focusNode.requestFocus();
+    if (_focusNode.hasFocus) _openInput();
+  }
+
+  void _openInput() {
+    if (!_enabled) return;
+    if (!(_connection?.attached ?? false)) {
+      _connection = TextInput.attach(
+        this,
+        TextInputConfiguration(
+          viewId: View.of(context).viewId,
+          inputType: TextInputType.visiblePassword,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          enableInlinePrediction: false,
+          enableInteractiveSelection: false,
+          smartDashesType: SmartDashesType.disabled,
+          smartQuotesType: SmartQuotesType.disabled,
+          autofillConfiguration: AutofillConfiguration.disabled,
+          inputAction: widget.textInputAction,
+          keyboardAppearance: Theme.of(context).brightness,
+        ),
+      );
+      _connection!.setEditingState(widget.controller._value);
+    }
+    _connection!.show();
+  }
+
+  void _closeInput() {
+    _connection?.setEditingState(TextEditingValue.empty);
+    _connection?.close();
+    _connection = null;
+  }
+
+  void _retire() {
+    _retired = true;
+    widget.controller._sealed = true;
+    widget.controller.clear();
+    _closeInput();
+    _focusNode.unfocus();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _retire();
+  }
+
+  @override
+  TextEditingValue? get currentTextEditingValue =>
+      _enabled ? widget.controller._value : TextEditingValue.empty;
+
+  @override
+  AutofillScope? get currentAutofillScope => null;
+
+  @override
+  void updateEditingValue(TextEditingValue value) {
+    if (!_enabled || !(_connection?.attached ?? false)) return;
+    // Bound entry before retaining it. Native validates the complete credential,
+    // including minimum length and character classes, without normalization.
+    if (value.text.length > 64 ||
+        value.text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
+      _connection?.setEditingState(widget.controller._value);
+      return;
+    }
+    final changed = value.text != widget.controller._value.text;
+    widget.controller._replace(
+      value.copyWith(
+        selection: TextSelection.collapsed(
+          offset: value.selection.extentOffset.clamp(0, value.text.length),
+        ),
+        composing: TextRange.empty,
+      ),
+    );
+    if (changed) widget.onChanged?.call();
+  }
+
+  @override
+  void performAction(TextInputAction action) {
+    if (!_enabled || !(_connection?.attached ?? false)) return;
+    if (action == TextInputAction.done || action == TextInputAction.next) {
+      try {
+        // The route takes bytes synchronously before beginning async work.
+        widget.onSubmitted?.call();
+      } finally {
+        _retire();
+      }
+    }
+  }
+
+  @override
+  void connectionClosed() {
+    _connection = null;
+    _retire();
+  }
+
+  @override
+  void performPrivateCommand(String action, Map<String, dynamic> data) {}
+
+  @override
+  void updateFloatingCursor(RawFloatingCursorPoint point) {}
+
+  @override
+  void showAutocorrectionPromptRect(int start, int end) {}
+
+  void _updateGeometry() {
+    final editor = _editorKey.currentContext?.findRenderObject();
+    final viewport = _viewportKey.currentContext?.findRenderObject();
+    final caret = _caretKey.currentContext?.findRenderObject();
+    if (!mounted ||
+        !_enabled ||
+        !(_connection?.attached ?? false) ||
+        editor is! RenderBox ||
+        viewport is! RenderBox ||
+        caret is! RenderBox) {
+      return;
+    }
+    if (_scroll.hasClients) {
+      final x = caret.localToGlobal(Offset.zero, ancestor: viewport).dx;
+      final delta = x < 0
+          ? x
+          : (x + caret.size.width - viewport.size.width).clamp(
+              0.0,
+              double.infinity,
+            );
+      final target = (_scroll.offset + delta).clamp(
+        0.0,
+        _scroll.position.maxScrollExtent,
+      );
+      if (target != _scroll.offset) {
+        _scroll.jumpTo(target);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _updateGeometry());
+        return;
+      }
+    }
+    _connection!.setEditableSizeAndTransform(
+      editor.size,
+      editor.getTransformTo(null),
+    );
+    _connection!.setCaretRect(
+      caret.localToGlobal(Offset.zero, ancestor: editor) & caret.size,
+    );
+    _connection!.setComposingRect(Rect.zero);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _closeInput();
+    widget.controller.removeListener(_inputChanged);
+    widget.controller.clear();
+    _focusNode.removeListener(_focusChanged);
+    _ownedFocusNode.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final length = widget.controller.length;
+    final caret = widget.controller._value.selection.extentOffset.clamp(
+      0,
+      length,
+    );
+    final focused = _enabled && _focusNode.hasFocus;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateGeometry());
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ExcludeSemantics(
+          child: Text(widget.label, style: context.type.callout),
+        ),
+        const SizedBox(height: 8),
+        Semantics(
+          label: widget.label,
+          textField: true,
+          obscured: true,
+          enabled: _enabled,
+          focusable: _enabled,
+          focused: focused,
+          onTap: _enabled ? _requestInput : null,
+          excludeSemantics: true,
+          child: Focus(
+            focusNode: _focusNode,
+            canRequestFocus: _enabled,
+            includeSemantics: false,
+            child: GestureDetector(
+              onTap: _enabled ? _requestInput : null,
+              excludeFromSemantics: true,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                key: _editorKey,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: focused ? c.ink : c.inkTertiary,
+                    width: focused ? 3 : 1,
+                  ),
+                ),
+                child: ClipRect(
+                  key: _viewportKey,
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      textDirection: TextDirection.ltr,
+                      children: [
+                        Text(
+                          '•' * caret,
+                          style: context.type.body.copyWith(color: c.ink),
+                        ),
+                        SizedBox(
+                          key: _caretKey,
+                          width: 2,
+                          height: MediaQuery.textScalerOf(context).scale(24),
+                          child: ColoredBox(
+                            color: focused ? c.ink : Colors.transparent,
+                          ),
+                        ),
+                        Text(
+                          '•' * (length - caret),
+                          style: context.type.body.copyWith(color: c.ink),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
