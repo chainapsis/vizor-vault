@@ -253,7 +253,8 @@ class MainActivityLaunchTest {
         }
     }
 
-    @Test fun persistentLifecycleLockFailureNeedsOpaquePublicGuidanceAndItsAckCannotClearTheFault() {
+    @Test @Config(shadows = [LockTestDictionaryBridge::class])
+    fun persistentLifecycleLockFailureNeedsOpaquePublicGuidanceAndItsAckCannotClearTheFault() {
         assertFalse(AndroidWalletLockAdmission.process.isDraining())
         AndroidViewingBootstrapState.ready()
         val activity = Robolectric.buildActivity(MainActivity::class.java).get()
