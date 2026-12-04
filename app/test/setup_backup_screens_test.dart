@@ -4,6 +4,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
+import 'package:vizor_vault/core/design/widgets/badge_note.dart';
 import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
@@ -130,6 +132,61 @@ void main() {
       expect(find.byType(BackChevron), findsNothing);
     },
   );
+
+  testWidgets('backup protection stays with the reveal action', (tester) async {
+    var reveals = 0;
+    await mount(
+      tester,
+      SetupBackupIntroductionScreen(
+        onShowWords: () => reveals++,
+        onBack: () {},
+      ),
+      size: const Size(375, 812),
+    );
+    final note = find.byType(BadgeNote);
+    expect(tester.widget<BadgeNote>(note).icon, VaultIcons.shield);
+    expect(
+      find.ancestor(of: note, matching: find.byType(Dock)),
+      findsOneWidget,
+    );
+    expect(
+      tester.getRect(note).bottom,
+      lessThan(tester.getRect(button('Show words')).top),
+    );
+    final before = tester.getRect(note);
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await paint(tester);
+    expect(tester.getRect(note), before);
+    await tester.tap(button('Show words'));
+    expect(reveals, 1);
+  });
+
+  testWidgets('large-text backup protection follows the complete grid', (
+    tester,
+  ) async {
+    await mount(
+      tester,
+      SetupBackupIntroductionScreen(onShowWords: () {}, onBack: () {}),
+      scale: 2,
+    );
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await paint(tester);
+    final note = find.byType(BadgeNote);
+    expect(
+      tester.getRect(note).top,
+      greaterThan(tester.getRect(find.text('24')).bottom),
+    );
+    expect(
+      find
+          .text('Never type these words into another phone or app.')
+          .hitTestable(),
+      findsOneWidget,
+    );
+    expect(button('Show words').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('exhausted guidance only requests the native re-reveal', (
     tester,
