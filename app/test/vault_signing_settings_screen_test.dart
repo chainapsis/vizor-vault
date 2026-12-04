@@ -388,6 +388,264 @@ void main() {
     );
   }
 
+  for (final failed in [false, true]) {
+    for (final config in [
+      (returnToRow: false, brightness: Brightness.light),
+      (returnToRow: false, brightness: Brightness.dark),
+      (returnToRow: true, brightness: Brightness.dark),
+    ]) {
+      final returnToRow = config.returnToRow;
+      final viewport = (
+        name: '393-${config.brightness.name}',
+        size: const Size(393, 852),
+        textScale: 1.0,
+        brightness: config.brightness,
+      );
+      testWidgets(
+        'inactive terminal Save ${failed ? 'failure' : 'success'} restores ${returnToRow ? 'Settings row' : 'child page'} on resume ${config.brightness.name}',
+        (tester) async {
+          final (rig, boundary) = await mount(tester, viewport: viewport);
+          final pending = Completer<VaultSigningConfigurationOutcome>();
+          rig.vault.onConfigureSigningSettings = (_) => pending.future;
+          await open(tester);
+          await chooseBoth(tester);
+          final epoch = rig.app.walletPresentationEpoch;
+          await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
+          await tester.pump();
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          await tester.pump();
+          expect(rig.app.nativePresentationCovered, isTrue);
+          // Native has settled before the Dart foreground callback. No test
+          // refresh/read/reopen is supplied to repair the result afterward.
+          if (failed) {
+            pending.completeError(const NativeFailure('vault_denied'));
+          } else {
+            rig.vault.signingSettings = _both;
+            pending.complete(VaultSigningConfigurationOutcome.configured);
+          }
+          await tester.pumpAndSettle();
+          expect(rig.app.nativePresentationCovered, isFalse);
+          expect(rig.app.walletPresentationEpoch, epoch);
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          await tester.pumpAndSettle();
+          expect(rig.app.busy, isFalse);
+          expect(rig.app.canManageWalletSecurity, isTrue);
+          expect(rig.vault.signingSettingsChanges, hasLength(1));
+          expect(rig.app.walletPresentationEpoch, epoch);
+          if (returnToRow) {
+            await tester.tap(find.byType(BackChevron));
+            await tester.pumpAndSettle();
+            final row = vaultControl(VaultSemanticIds.settingsSigning);
+            expect(
+              find.descendant(
+                of: row,
+                matching: find.text(failed ? 'PIN' : 'PIN, then Face ID'),
+              ),
+              findsOneWidget,
+              reason: 'Returning from a terminal Save must show the authoritative native policy without a user retry.',
+            );
+          } else {
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario:
+                  'signing-inactive-terminal-${failed ? 'failure' : 'success'}',
+              viewport: viewport,
+              primaryControls: const ['Ask before signing', 'Save'],
+            );
+            if (failed) {
+              expect(
+                find.byKey(const ValueKey('vault-toast-card')),
+                findsOneWidget,
+                reason:
+                    'The existing terminal failure notice must survive transient inactivity; retry forms: ${vaultControl(VaultSemanticIds.settingsSigningRetry).evaluate().length}.',
+              );
+            }
+            expect(
+              vaultControl(VaultSemanticIds.settingsSigningBiometrics),
+              findsOneWidget,
+              reason:
+                  'A settled native setting must be read after resume instead of leaving only the retry form; retry forms: ${vaultControl(VaultSemanticIds.settingsSigningRetry).evaluate().length}.',
+            );
+            expect(
+              checked(tester, VaultSemanticIds.settingsSigningBiometrics),
+              !failed,
+            );
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  for (final wireCancelled in [false, true]) {
+    testWidgets(
+      'inactive terminal Save ${wireCancelled ? 'vault_cancelled' : 'enum cancelled'} restores quiet authoritative choices',
+      (tester) async {
+        final (rig, _) = await mount(tester);
+        final pending = Completer<VaultSigningConfigurationOutcome>();
+        rig.vault.onConfigureSigningSettings = (_) => pending.future;
+        await open(tester);
+        await chooseBoth(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
+        await tester.pump();
+        rig.app.onLifecycle(AppLifecycleState.inactive);
+        await tester.pump();
+        if (wireCancelled) {
+          pending.completeError(const NativeFailure('vault_cancelled'));
+        } else {
+          pending.complete(VaultSigningConfigurationOutcome.cancelled);
+        }
+        await tester.pumpAndSettle();
+        expect(rig.app.walletSecurityMessage, isNull);
+        expect(rig.app.nativePresentationCovered, isFalse);
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(rig.app.busy, isFalse);
+        expect(
+          checked(tester, VaultSemanticIds.settingsSigningCredential),
+          isTrue,
+        );
+        expect(
+          checked(tester, VaultSemanticIds.settingsSigningBiometrics),
+          isFalse,
+        );
+        expect(
+          vaultControl(VaultSemanticIds.settingsSigningRetry),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('vault-toast-card')), findsNothing);
+        expect(rig.vault.signingSettingsChanges, [
+          VaultSigningPolicy.credentialThenBiometrics,
+        ]);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final retireWallet in [false, true]) {
+    testWidgets(
+      'inactive terminal Save deferred read is retired by ${retireWallet ? 'wallet replacement' : 'page disposal'}',
+      (tester) async {
+        final (rig, _) = await mount(tester);
+        final pending = Completer<VaultSigningConfigurationOutcome>();
+        rig.vault.onConfigureSigningSettings = (_) => pending.future;
+        await open(tester);
+        await chooseBoth(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
+        await tester.pump();
+        rig.app.onLifecycle(AppLifecycleState.inactive);
+        await tester.pump();
+        rig.vault.signingSettings = _both;
+        pending.complete(VaultSigningConfigurationOutcome.configured);
+        await tester.pumpAndSettle();
+        final reads = rig.vault.signingSettingsReads;
+        final epoch = rig.app.walletPresentationEpoch;
+        if (retireWallet) {
+          rig.walletSelections.retire(99);
+          await tester.pumpAndSettle();
+          expect(rig.app.walletPresentationEpoch, isNot(epoch));
+        } else {
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(rig.vault.signingSettingsReads, reads);
+        expect(rig.vault.signingSettingsChanges, hasLength(1));
+        expect(
+          vaultControl(VaultSemanticIds.settingsSigningBiometrics),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final interrupted in [true, false]) {
+    testWidgets(
+      'deferred Save recovery read ${interrupted ? 'retries after second inactive return' : 'active failure stays retryable without a loop'}',
+      (tester) async {
+        final (rig, _) = await mount(tester);
+        final pendingSave = Completer<VaultSigningConfigurationOutcome>();
+        rig.vault.onConfigureSigningSettings = (_) => pendingSave.future;
+        await open(tester);
+        await chooseBoth(tester);
+        await tester.tap(vaultControl(VaultSemanticIds.settingsSigningSave));
+        await tester.pump();
+        rig.app.onLifecycle(AppLifecycleState.inactive);
+        await tester.pump();
+        rig.vault.signingSettings = _both;
+        pendingSave.complete(VaultSigningConfigurationOutcome.configured);
+        await tester.pumpAndSettle();
+        final epoch = rig.app.walletPresentationEpoch;
+        final heldReads = <Completer<VaultSigningSettings>>[];
+        // Hold every public read; parent/child listener ordering is not assumed.
+        rig.vault.onReadSigningSettings = () {
+          final read = Completer<VaultSigningSettings>();
+          heldReads.add(read);
+          return read.future;
+        };
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(heldReads, isNotEmpty);
+        if (interrupted) {
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          await tester.pump();
+          for (final read in heldReads) {
+            read.complete(_both);
+          }
+          await tester.pumpAndSettle();
+          // Only the next genuine resume may trigger another strict public read.
+          rig.vault.onReadSigningSettings = () async => _both;
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          await tester.pumpAndSettle();
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningBiometrics),
+            findsOneWidget,
+            reason:
+                'The same child must recover after its deferred read was interrupted twice; retry forms: ${vaultControl(VaultSemanticIds.settingsSigningRetry).evaluate().length}.',
+          );
+          expect(
+            checked(tester, VaultSemanticIds.settingsSigningBiometrics),
+            isTrue,
+          );
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningRetry),
+            findsNothing,
+          );
+        } else {
+          for (final read in heldReads) {
+            read.completeError(
+              const NativeFailure('invalid_vault_signing_settings'),
+            );
+          }
+          await tester.pumpAndSettle();
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningRetry),
+            findsOneWidget,
+          );
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningBiometrics),
+            findsNothing,
+          );
+          final reads = rig.vault.signingSettingsReads;
+          await tester.pump(const Duration(seconds: 1));
+          expect(rig.vault.signingSettingsReads, reads);
+          expect(
+            vaultControl(VaultSemanticIds.settingsSigningRetry),
+            findsOneWidget,
+          );
+        }
+        expect(rig.app.walletPresentationEpoch, epoch);
+        expect(rig.app.busy, isFalse);
+        expect(rig.vault.signingSettingsChanges, [
+          VaultSigningPolicy.credentialThenBiometrics,
+        ]);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('denied Save preserves the authoritative selection', (
     tester,
   ) async {

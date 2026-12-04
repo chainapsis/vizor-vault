@@ -42,6 +42,9 @@ class _VaultSigningSettingsScreenState
   late bool _failed = widget.initialReadFailed;
   bool _reading = false;
   bool _saving = false;
+  bool _saveBecameInactive = false;
+  bool _readBecameInactive = false;
+  bool _refreshAfterResume = false;
   int _readGeneration = 0;
 
   bool get _current =>
@@ -54,14 +57,30 @@ class _VaultSigningSettingsScreenState
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_controllerChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_current) unawaited(_refresh());
     });
   }
 
-  Future<void> _refresh() async {
+  void _controllerChanged() {
+    if (_saving && !widget.controller.isActive) _saveBecameInactive = true;
+    if (_reading && !widget.controller.isActive) _readBecameInactive = true;
+    if (!_refreshAfterResume ||
+        _reading ||
+        _saving ||
+        !_current ||
+        !widget.controller.canManageWalletSecurity) {
+      return;
+    }
+    unawaited(_refresh(preserveDraft: false));
+  }
+
+  Future<void> _refresh({bool preserveDraft = true}) async {
     if (!_current || _reading || _saving) return;
     final generation = ++_readGeneration;
+    final recoveringSave = _refreshAfterResume && !preserveDraft;
+    _readBecameInactive = false;
     setState(() {
       _reading = true;
       _failed = false;
@@ -69,7 +88,14 @@ class _VaultSigningSettingsScreenState
     final settings = await widget.controller.readVaultSigningSettings();
     if (!_current || generation != _readGeneration) return;
     setState(() => _reading = false);
-    _accept(settings, preserveDraft: true);
+    if (recoveringSave) {
+      if (settings == null && _readBecameInactive) {
+        _controllerChanged();
+        return;
+      }
+      _refreshAfterResume = false;
+    }
+    _accept(settings, preserveDraft: preserveDraft);
   }
 
   void _accept(VaultSigningSettings? settings, {bool preserveDraft = false}) {
@@ -97,6 +123,8 @@ class _VaultSigningSettingsScreenState
       return;
     }
     ++_readGeneration;
+    _saveBecameInactive = false;
+    _refreshAfterResume = false;
     setState(() {
       _saving = true;
       _reading = false;
@@ -111,9 +139,20 @@ class _VaultSigningSettingsScreenState
     } finally {
       if (_current) {
         setState(() => _saving = false);
-        _accept(settings);
+        if (settings == null && _saveBecameInactive) {
+          _refreshAfterResume = true;
+          _controllerChanged();
+        } else {
+          _accept(settings);
+        }
       }
     }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_controllerChanged);
+    super.dispose();
   }
 
   @override

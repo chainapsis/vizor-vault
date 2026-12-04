@@ -485,6 +485,74 @@ void main() {
     },
   );
 
+  for (final interruption in ['active', 'inactive', 'background']) {
+    test(
+      'accepted next-round scan handles $interruption during concealment',
+      () async {
+        await rig.dispose();
+        rig = _LifecycleRig(canonicalRound: true, remainingRounds: true);
+        await rig.app.refreshInventory();
+        await rig.openAt(RequestPhase.responded);
+        final id = rig.app.requests.operationId!;
+        expect(rig.app.requests.responseHasNextRound, isTrue);
+
+        final concealEntered = Completer<void>();
+        final frameDrained = Completer<void>();
+        rig.request.transformReply = (method, reply) {
+          if (method != 'concealSharedSpendResponse') return reply;
+          concealEntered.complete();
+          return frameDrained.future.then((_) => reply);
+        };
+        if (interruption == 'background') {
+          // Actual native termination must join the same in-flight frame.
+          rig.request.onTerminate = (_) => frameDrained.future;
+          rig.vault.onEntry = () async => VaultEntryOpened(_lockedInventory());
+        }
+
+        final continuing = rig.app.completeRequestResponse();
+        await concealEntered.future;
+        expect(rig.request.starts, [id]);
+        expect(rig.request.concealedResponses, [
+          (id: id, displayId: sharedSpendFixtureDisplayId),
+        ]);
+        if (interruption == 'inactive') {
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+        } else if (interruption == 'background') {
+          rig.walletSelections.retire(1);
+          rig.app.onLifecycle(AppLifecycleState.hidden);
+          rig.app.onLifecycle(AppLifecycleState.paused);
+        }
+
+        frameDrained.complete();
+        await _settle();
+        if (interruption != 'active') {
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+        }
+        await continuing;
+        await _settle();
+
+        if (interruption == 'background') {
+          await _settleUntil(() => rig.app.stage == AppStage.shell);
+          expect(rig.request.starts, [id]);
+          expect(rig.app.requests.hasOwner, isFalse);
+          expect(rig.request.terminated, [id]);
+        } else {
+          expect(
+            rig.request.starts,
+            [id, id],
+            reason:
+                'An accepted Scan next request must resume without another tap',
+          );
+          expect(rig.app.stage, AppStage.requestReview);
+          expect(rig.app.requests.phase, RequestPhase.scanning);
+          expect(rig.app.requests.operationId, id);
+          expect(rig.app.requests.hasOwner, isTrue);
+          expect(rig.request.terminated, isEmpty);
+        }
+      },
+    );
+  }
+
   test('Back preserves a canonical response until explicit Done', () async {
     await rig.dispose();
     rig = _LifecycleRig(canonicalRound: true);
