@@ -165,7 +165,8 @@ void main() {
       await shot('readiness');
       await tap(VaultSemanticIds.setupCreate);
       await continueSetupLockThroughUi(tester);
-      expect(find.text('Vault setup cancelled.'), findsOneWidget);
+      expect(find.text('Vault setup cancelled.'), findsNothing);
+      expect(controller.recoveryMessage, isNull);
       expect(controller.stage, AppStage.protection);
       expect(vault.state, VaultState.empty);
       recovery.onLaunch = () async {

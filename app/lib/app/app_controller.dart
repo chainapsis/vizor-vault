@@ -2630,13 +2630,10 @@ class AppController extends ChangeNotifier {
       }
       _walletContext = selected;
       _passphraseMessageContext = selected;
-      passphraseMessage = close
-          ? AppMessage.passphraseClosed
-          : opened
-          ? selected == WalletContextKind.passphrase
-                ? AppMessage.passphraseOpened
-                : AppMessage.passphraseClosed
-          : AppMessage.passphraseCancelled;
+      passphraseMessage =
+          !close && opened && selected == WalletContextKind.passphrase
+          ? AppMessage.passphraseOpened
+          : null;
     } on NativeFailure catch (failure) {
       if (_disposed || epoch != _passphraseEpoch) return;
       if (failure is CustodyFault) _ownCustodyFault ??= failure;
@@ -2661,7 +2658,8 @@ class AppController extends ChangeNotifier {
         return;
       }
       passphraseMessage = switch (failure.code) {
-        'vault_cancelled' || 'vault_denied' => AppMessage.passphraseCancelled,
+        'vault_cancelled' || 'vault_denied' =>
+          failure.diagnostic == null ? null : AppMessage.walletChangeFailed,
         'vault_expired' => AppMessage.passphraseExpired,
         'passphrase_not_supported' ||
         'vault_unavailable' => AppMessage.passphraseUnavailable,
@@ -2743,7 +2741,7 @@ class AppController extends ChangeNotifier {
       } else if (outcome == RecoveryOutcome.cancelledAfterBackupExhaustion) {
         recoveryMessage = null;
       } else {
-        recoveryMessage = AppMessage.setupCancelled;
+        recoveryMessage = null;
       }
     } on NativeFailure catch (failure) {
       if (_recoveryPresentationFailureCodes.contains(failure.code)) {
@@ -2927,7 +2925,9 @@ class AppController extends ChangeNotifier {
       phraseMessage = _setupCleanupFault
           ? AppMessage.custodyCleanupUncertain
           : switch (NativeFailureInfo(failure).kind) {
-              NativeFailureKind.cancelled => AppMessage.phraseCancelled,
+              // Deliberate native Cancel returns PhraseOutcome.cancelled.
+              // An error with this code still retains its failure diagnostic.
+              NativeFailureKind.cancelled => AppMessage.phraseIncompleteActive,
               NativeFailureKind.denied => AppMessage.phraseIncompleteActive,
               NativeFailureKind.expired => AppMessage.phraseExpired,
               _ => switch (failure.code) {
@@ -3702,8 +3702,10 @@ class AppController extends ChangeNotifier {
             ? biometricPolicyChangeAppMessage(policyChange)
             : switch (failure.code) {
                 'vault_expired' => _accountExpiredMessage,
-                'vault_denied' ||
-                'vault_cancelled' => AppMessage.accountQrCancelled,
+                'vault_denied' || 'vault_cancelled' =>
+                  failure.diagnostic == null
+                      ? null
+                      : AppMessage.accountRevealStorage,
                 'vault_storage' => AppMessage.custodyCleanupUncertain,
                 _ => AppMessage.accountRevealStorage,
               };

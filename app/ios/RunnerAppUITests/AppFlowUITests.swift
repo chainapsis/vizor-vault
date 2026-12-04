@@ -224,14 +224,13 @@ final class AppFlowUITests: XCTestCase {
     if selected == "mismatch-save" {
       waitForLockedHome()
     } else if selected == "exhaust-restart" || selected == "show-again" {
-      // Cancelling a fresh, unexhausted draft is ordinary setup cancellation.
-      // Only closing the exhausted draft itself returns silently to Welcome.
-      wait("Readiness check result")
-      wait("This phone is ready to be a Vault")
-      wait("Vault setup cancelled.")
+      // Cancelling the fresh draft returns to its usable readiness page.
+      wait("This phone is ready for Vizor Vault")
+      XCTAssertTrue(waitForStableAction(identifier: "vault.setup.create"))
       let create = uniqueAction(identifier: "vault.setup.create")
-      XCTAssertEqual(create?.label, "Create Wallet")
+      XCTAssertEqual(create?.label, "Continue")
       XCTAssertTrue(create?.isEnabled == true && create?.isHittable == true)
+      XCTAssertFalse(element("Vault setup cancelled.").exists)
     } else {
       waitForScreen(identifier: "vault.screen.welcome", expectedText: "Vizor Vault")
       if selected == "exhaust-close" {
@@ -3939,12 +3938,27 @@ final class AppFlowUITests: XCTestCase {
       expectedLabel: "Slide to view secret passphrase"
     )
     authenticate("Deny")
-    wait("Phrase viewing cancelled.")
+    assertPhraseViewingStopped("Secret passphrase viewing did not complete. Try again while this app is active.")
     XCTAssertFalse(element("Secret passphrase").exists)
     tap(identifier: "vault.phrase.close")
     waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     tap(identifier: "vault.action.back")
     waitForLockedHome()
+  }
+
+  private func assertPhraseViewingStopped(_ guidance: String) {
+    waitForScreen(identifier: "vault.screen.phrase", expectedText: "Viewing stopped")
+    wait(guidance)
+    XCTAssertFalse(element("Phrase viewing cancelled.").exists)
+    XCTAssertFalse(element(identifier: "vault.native.phrase.screen").exists)
+    XCTAssertEqual(app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "vault.native.phrase.word.")).count, 0)
+    reveal(identifier: "vault.phrase.close")
+    XCTAssertTrue(waitForStableAction(identifier: "vault.phrase.close"))
+    let close = resolvedAction(identifier: "vault.phrase.close",
+                               ownerScreen: "vault.screen.phrase", requireButton: true)
+    XCTAssertNotNil(close)
+    XCTAssertEqual(close?.label, "Close")
   }
 
   private func dragRevealSlidePastTrack(identifier: String, expectedLabel: String) {
@@ -4477,9 +4491,16 @@ final class AppFlowUITests: XCTestCase {
       app.state == .runningBackgroundSuspended
     if backgrounded {
       app.activate()
-      let cancelled = element("Phrase viewing cancelled.").waitForExistence(timeout: 10)
-      if cancelled && !element("Secret passphrase").exists {
-        XCTFail("Public fixture validation failed; native viewing was concealed and cancelled")
+      let interrupted = element("Your secret passphrase was hidden because the screen locked or you left Vizor Vault. View it again in a private place.")
+        .waitForExistence(timeout: 10)
+      let concealed = !element("Secret passphrase").exists &&
+        !element(identifier: "vault.native.phrase.screen").exists &&
+        app.descendants(matching: .any).matching(
+          NSPredicate(format: "identifier BEGINSWITH %@", "vault.native.phrase.word.")).count == 0
+      if interrupted && concealed,
+         resolvedAction(identifier: "vault.phrase.close",
+                        ownerScreen: "vault.screen.phrase", requireButton: true) != nil {
+        XCTFail("Public fixture validation failed; native viewing was concealed and interruption guidance is actionable")
         return
       }
     }
@@ -4519,8 +4540,9 @@ final class AppFlowUITests: XCTestCase {
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your Secret Passphrase")
     tap(identifier: "vault.native.phrase.close")
     wait("Secret passphrase hidden.")
-    tap(identifier: "vault.phrase.close")
-    wait(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    XCTAssertFalse(element(identifier: "vault.native.phrase.screen").exists)
+    wait(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "Show secret passphrase")
     XCTAssertTrue(element(identifier: "vault.phrase.entry").isHittable)
     tap(identifier: "vault.action.back")
     waitForLockedHome()
@@ -4905,8 +4927,13 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     wait("Close hidden vault")
     tap(identifier: "vault.passphrase.entry")
-    wait("Hidden vault closed.")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     wait("Open hidden vault")
+    XCTAssertTrue(waitForStableAction(identifier: "vault.passphrase.entry"))
+    let openHidden = element(identifier: "vault.passphrase.entry")
+    XCTAssertTrue(openHidden.isEnabled && openHidden.isHittable)
+    XCTAssertTrue(element(identifier: "vault.screen.settings").frame.contains(openHidden.frame))
+    XCTAssertFalse(element("Hidden vault closed.").exists)
     capturePassphraseEvidence("closed")
     tap(identifier: "vault.action.back")
     waitForLockedHome()
@@ -5089,7 +5116,7 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     tap(identifier: "vault.phrase.entry")
     slideToApprove(identifier: "vault.phrase.approve"); authenticate("Deny")
-    wait("Phrase viewing cancelled.")
+    assertPhraseViewingStopped("Secret passphrase viewing did not complete. Try again while this app is active.")
     var pageCounts: [Int] = []
     slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your Secret Passphrase")
@@ -5103,16 +5130,22 @@ final class AppFlowUITests: XCTestCase {
     screenshot.name = "app-phrase-view.png"; screenshot.lifetime = .keepAlways; add(screenshot)
     tap(identifier: "vault.native.phrase.done")
     wait("Secret passphrase hidden.")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
     XCTAssertFalse(element("Secret passphrase").exists)
+    XCTAssertFalse(element(identifier: "vault.native.phrase.screen").exists)
+    tap(identifier: "vault.phrase.entry")
     slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your Secret Passphrase"); tap(identifier: "vault.native.phrase.close")
     wait("Secret passphrase hidden.")
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    XCTAssertFalse(element(identifier: "vault.native.phrase.screen").exists)
+    tap(identifier: "vault.phrase.entry")
     slideToApprove(identifier: "vault.phrase.approve"); authenticate("Allow")
     waitForScreen(identifier: "vault.native.phrase.screen", expectedText: "Your Secret Passphrase")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
     app.activate()
-    wait("Phrase viewing cancelled.")
+    assertPhraseViewingStopped("Your secret passphrase was hidden because the screen locked or you left Vizor Vault. View it again in a private place.")
     XCTAssertFalse(element("Secret passphrase").exists)
     let phraseCases = try JSONSerialization.data(withJSONObject: ["syntheticOnly": true,
       "cases": ["denied", "allWords", "hide", "background"], "wordCounts": pageCounts], options: [.sortedKeys])
@@ -5131,15 +5164,29 @@ final class AppFlowUITests: XCTestCase {
     wait(identifier: "native.wallet.pin.back")
     XCTAssertFalse(element(identifier: "vault.screen.retirement").isHittable)
     tap(identifier: "native.wallet.pin.back")
-    wait("Removal cancelled. This vault is still on this phone.")
+    wait(identifier: "vault.screen.retirement")
     wait(identifier: "vault.retirement.approve")
+    XCTAssertTrue(waitForStableAction(identifier: "vault.retirement.approve"))
+    XCTAssertTrue(element(identifier: "vault.retirement.approve").isEnabled &&
+                  element(identifier: "vault.retirement.approve").isHittable)
+    XCTAssertTrue(element(identifier: "vault.screen.retirement").frame.contains(
+      element(identifier: "vault.retirement.approve").frame))
+    XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
+    XCTAssertFalse(element("Removal cancelled. This vault is still on this phone.").exists)
     // Retrying consent creates a fresh credential operation; Back must settle
     // its own cancelled receipt without a protected read or removal.
     slideToApprove(identifier: "vault.retirement.approve")
     wait(identifier: "native.wallet.pin.back")
     tap(identifier: "native.wallet.pin.back")
-    wait("Removal cancelled. This vault is still on this phone.")
+    wait(identifier: "vault.screen.retirement")
     wait(identifier: "vault.retirement.approve")
+    XCTAssertTrue(waitForStableAction(identifier: "vault.retirement.approve"))
+    XCTAssertTrue(element(identifier: "vault.retirement.approve").isEnabled &&
+                  element(identifier: "vault.retirement.approve").isHittable)
+    XCTAssertTrue(element(identifier: "vault.screen.retirement").frame.contains(
+      element(identifier: "vault.retirement.approve").frame))
+    XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
+    XCTAssertFalse(element("Removal cancelled. This vault is still on this phone.").exists)
     tap(identifier: "vault.retirement.keep")
     reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
     tap(identifier: "vault.phrase.entry"); slideToApprove(identifier: "vault.phrase.approve")

@@ -79,7 +79,9 @@ class _RetirementScreenState extends State<RetirementScreen> {
       _presentation = (
         outcome:
             controller.canCheckRetirement ||
-            (message != null && !isVaultToastCode(message)) ||
+            (message != null &&
+                message != AppMessage.removalCancelled &&
+                !isVaultToastCode(message)) ||
             (diagnostic != null && message != AppMessage.removalCancelled),
         canCheck: controller.canCheckRetirement,
         message: message,
@@ -254,8 +256,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   ),
                   const SizedBox(height: 28),
                   _accountCard(context, walletName, confirmation: true),
-                  // A typed cancellation failure has more context than the
-                  // ordinary cancellation toast; retain its support disclosure.
+                  // Confirmed cancellation returns quietly; any retained
+                  // native diagnostic still has its support disclosure.
                   if (support != null) ResultSupportAction(support: support),
                 ],
               ),

@@ -10,12 +10,8 @@ enum _OtherCode { passphraseOpened }
 void main() {
   const neutral = <Enum>{
     AppMessage.passphraseOpened,
-    AppMessage.passphraseClosed,
-    AppMessage.passphraseCancelled,
     AppMessage.vaultCredentialChanged,
     AppMessage.phraseHidden,
-    AppMessage.accountQrCancelled,
-    AppMessage.removalCancelled,
     ControllerMessageCode.addressCheckClosed,
     ControllerMessageCode.requestClosed,
     ControllerMessageCode.scanStopped,
@@ -65,27 +61,20 @@ void main() {
     },
   );
 
-  test(
-    'every catalog code outside the approved set remains on its surface',
-    () {
-      for (final code in <Enum>[
-        ...AppMessage.values,
-        ...ControllerMessageCode.values,
-      ]) {
-        if (neutral.contains(code) || errors.contains(code)) continue;
-        expect(
-          VaultToastNotice.fromCode(code),
-          isNull,
-          reason: code.toString(),
-        );
-        expect(isVaultToastCode(code), isFalse, reason: code.toString());
-      }
-    },
-  );
+  test('catalog codes outside the approved set do not become toasts', () {
+    for (final code in <Enum>[
+      ...AppMessage.values,
+      ...ControllerMessageCode.values,
+    ]) {
+      if (neutral.contains(code) || errors.contains(code)) continue;
+      expect(VaultToastNotice.fromCode(code), isNull, reason: code.toString());
+      expect(isVaultToastCode(code), isFalse, reason: code.toString());
+    }
+  });
 
   test('safety, retry, expiry and capability messages never become toasts', () {
     for (final code in <Enum>[
-      AppMessage.phraseCancelled,
+      AppMessage.removalCancelled,
       AppMessage.setupCompleted,
       AppMessage.walletRemoved,
       AppMessage.passphraseExpired,

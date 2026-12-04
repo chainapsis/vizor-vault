@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -63,6 +64,36 @@ void main() {
     await app.refreshInventory();
     app.openAccountReveal();
     app.acknowledgeAccount(true);
+  }
+
+  for (final code in ['vault_cancelled', 'vault_denied']) {
+    for (final diagnosed in [false, true]) {
+      test(
+        'account approval $code diagnosed=$diagnosed preserves its outcome',
+        () async {
+          final diagnostic = diagnosed
+              ? NativeSupportDiagnostic.tryParse({
+                  'version': 1,
+                  'phase': 'protected-postcheck',
+                  'reason': 'viewing-internal',
+                })
+              : null;
+          if (diagnosed) expect(diagnostic, isNotNull);
+          account.onReveal = () =>
+              Future.error(NativeFailure(code, diagnostic: diagnostic));
+          await open();
+          await app.revealAccount();
+          expect(app.accountDisplay, isNull);
+          expect(app.accountAcknowledged, isFalse);
+          expect(app.accountBusy, isFalse);
+          expect(
+            app.accountMessage,
+            diagnosed ? AppMessage.accountRevealStorage : null,
+          );
+          expect(app.hasViewingContext, isTrue);
+        },
+      );
+    }
   }
 
   test(
