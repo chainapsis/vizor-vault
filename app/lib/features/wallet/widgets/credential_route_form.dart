@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/motion/shaker.dart';
+import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/secret_text_field.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
@@ -42,6 +44,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   late final VoidCallback _unregister;
   bool _retired = false;
   bool _focused = false;
+  bool _feedbackAnimated = false;
+  final _shake = GlobalKey<ShakerState>();
   Timer? _clock;
   final _elapsed = Stopwatch();
 
@@ -269,21 +273,54 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     for (final action in frame.actions)
       if (action == CredentialAction.switchToPassword ||
           action == CredentialAction.switchToPin)
-        TextButton(
+        Pressable(
+          semanticLabel: action == CredentialAction.switchToPassword
+              ? 'Use a password'
+              : 'Use a 6-digit PIN',
           onPressed: _enabled
               ? () => unawaited(widget.controller.perform(action))
               : null,
-          style: TextButton.styleFrom(
-            minimumSize: const Size(96, 44),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            foregroundColor: context.colors.ink,
-          ),
-          child: Text(
-            action == CredentialAction.switchToPassword
-                ? 'Use a password'
-                : 'Use a 6-digit PIN',
-            textAlign: TextAlign.center,
-            style: context.type.footnote.copyWith(fontWeight: FontWeight.w500),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 96, minHeight: 44),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      action == CredentialAction.switchToPassword
+                          ? VaultIcons.password
+                          : VaultIcons.pin,
+                      size: 16,
+                      color: _enabled
+                          ? context.colors.ink
+                          : context.colors.inkTertiary,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        action == CredentialAction.switchToPassword
+                            ? 'Use a password'
+                            : 'Use a 6-digit PIN',
+                        textAlign: TextAlign.center,
+                        style: context.type.caption.copyWith(
+                          fontSize: 14,
+                          height: 16 / 14,
+                          fontWeight: FontWeight.w500,
+                          color: _enabled
+                              ? context.colors.ink
+                              : context.colors.inkTertiary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
   ];
@@ -295,9 +332,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       children: [
         for (final rule in [
           (label: '8–64 characters', satisfied: rules.length),
-          (label: 'A letter', satisfied: rules.letter),
-          (label: 'A number', satisfied: rules.digit),
-          (label: 'A symbol', satisfied: rules.symbol),
+          (
+            label: 'English letters, numbers and symbols',
+            satisfied: rules.letter && rules.digit && rules.symbol,
+          ),
         ])
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
@@ -373,10 +411,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              VaultPinDots(
-                                length: _count,
-                                error:
-                                    frame.feedback != CredentialFeedback.none,
+                              Shaker(
+                                key: _shake,
+                                child: VaultPinDots(
+                                  length: _count,
+                                  error:
+                                      frame.feedback != CredentialFeedback.none,
+                                ),
                               ),
                               const SizedBox(height: 12),
                               _status(context),
@@ -410,6 +451,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_feedbackAnimated &&
+        frame.feedback != CredentialFeedback.none &&
+        frame.feedback != CredentialFeedback.delayed) {
+      _feedbackAnimated = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !MediaQuery.disableAnimationsOf(context)) {
+          _shake.currentState?.shake();
+        }
+      });
+    }
     if (_enabled && !_focused) {
       _focused = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -480,15 +531,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                           ],
                           if (frame.combinedPassword) ...[
                             const SizedBox(height: 16),
-                            if (!_retired)
-                              _rules(context)
-                            else
-                              Text(
-                                'Use 8–64 characters with a letter, number and symbol.',
-                                style: context.type.footnote.copyWith(
-                                  color: context.colors.inkSecondary,
-                                ),
-                              ),
+                            _rules(context),
                           ],
                           const SizedBox(height: 16),
                           _status(context),
@@ -566,13 +609,31 @@ class _RetiredPasswordField extends StatelessWidget {
     children: [
       Text(label, style: context.type.callout),
       const SizedBox(height: 8),
-      Container(
-        height: 56,
-        decoration: BoxDecoration(
-          color: context.colors.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: context.colors.inkTertiary),
-        ),
+      Row(
+        children: [
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: context.colors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: context.colors.inkTertiary),
+              ),
+              child: Text('\u200b', style: context.type.body),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Semantics(
+            button: true,
+            enabled: false,
+            label: 'Show ${label.toLowerCase()}',
+            excludeSemantics: true,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              child: Center(child: Text('Show', style: context.type.callout)),
+            ),
+          ),
+        ],
       ),
     ],
   );

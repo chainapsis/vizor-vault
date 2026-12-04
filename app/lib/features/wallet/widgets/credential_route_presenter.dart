@@ -48,7 +48,8 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter> {
       final phase = credentials.phase;
       final privateForm = credentials.paintsCredential;
       final settingsSuccessor =
-          phase == CredentialRoutePhase.absent && app.canRetireSettingsWaiting;
+          phase == CredentialRoutePhase.absent &&
+          app.canRetireCredentialWaiting;
       final publicSurface = settingsSuccessor
           ? null
           : app.publicWalletEntrySurface;
@@ -103,7 +104,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter> {
           if (identical(_queuedSettings, publicFrame)) _queuedSettings = null;
           if (identical(widget.app, app) &&
               widget.credentials.phase == CredentialRoutePhase.absent) {
-            app.acknowledgeSettingsSuccessor(publicFrame);
+            app.acknowledgeCredentialSuccessor(publicFrame);
           }
         });
       }
