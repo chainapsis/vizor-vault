@@ -207,6 +207,8 @@ internal class AndroidRecoveryOverlay(
     fun present(parent: ViewGroup) {
         check(Looper.myLooper() == Looper.getMainLooper())
         check(!closed && this.parent == null)
+        val continuingPublicBackup = publicDetached && mode == AndroidRecoverySession.Mode.CREATE &&
+            recoverySession?.phase == AndroidRecoverySession.Phase.REVEALING
         presentationParent = parent
         publicDetached = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
@@ -219,6 +221,12 @@ internal class AndroidRecoveryOverlay(
         parent.addView(this, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         updateKeepAwake()
         NativeEntryMotion.showContent(this)
+        if (continuingPublicBackup) {
+            // Public chrome already occupied these bounds; only words unmask.
+            NativeEntryMotion.cancel(this)
+            alpha = 1f
+            translationY = 0f
+        }
         requestApplyInsets()
         requestFocus()
         if (pinFirst && recoverySession == null) {
@@ -377,7 +385,7 @@ internal class AndroidRecoveryOverlay(
             }
             AndroidRecoverySession.Phase.CLOSED -> Unit
         }
-        setupBiometricNotice?.let { notice ->
+        setupBiometricNotice?.takeUnless { session.phase == AndroidRecoverySession.Phase.REVEALING }?.let { notice ->
             column.addView(NativeVizorText(context, VaultFoundationTokens.callout).apply {
                 text = notice; setTextColor(secondary); gravity = Gravity.CENTER
                 accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
@@ -386,12 +394,17 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun renderReveal() {
-        column.setPadding(dp(24), dp(20), dp(24), dp(16))
+        column.setPadding(dp(24), dp(16), dp(24), dp(16))
         mountBackupProgressBar(0.08f)
         val intro = NativeSeedPhraseIntroduction(context, setup = true)
         revealHeading = intro.title
         intro.title.id = R.id.vault_native_recovery_title
-        column.addView(intro, rowParams(24))
+        column.addView(intro, rowParams(0))
+        if (setupBiometricNotice != null) {
+            column.addView(NativeDashedNotice(context,
+                text = R.string.native_biometric_setup_settings_later,
+                icon = NativeVizorGlyph.WARNING), rowParams(20))
+        }
         check(setupWordsRevealed)
         val cells = List(24) { position ->
             WordView(position, inPhraseCard = true, readOnlyPhrase = true).apply {
@@ -400,7 +413,7 @@ internal class AndroidRecoveryOverlay(
             }
         }
         column.addView(NativeSeedPhraseCard(activity, null, cells,
-            readOnlyPhrase = true, setupBackup = true), rowParams(20))
+            readOnlyPhrase = true, setupBackup = true), rowParams(if (setupBiometricNotice != null) 16 else 20))
         column.addView(NativeDashedNotice(context, trackingScalesWithText = false), rowParams(16))
         pinPrimary(button(resources.getString(R.string.native_recovery_write_done), true) {
             if (!setupWordsRevealed || session.phase != AndroidRecoverySession.Phase.REVEALING) return@button
@@ -979,6 +992,28 @@ internal class AndroidRecoveryOverlay(
     }
 
     private fun updateEntryLayout() {
+        val backupReveal = mode == AndroidRecoverySession.Mode.CREATE &&
+            recoverySession?.phase == AndroidRecoverySession.Phase.REVEALING
+        val available = (width - paddingLeft - paddingRight).coerceAtLeast(0)
+        val columnParams = column.layoutParams as LayoutParams
+        val columnWidth = if (backupReveal && available > 0) minOf(available, dp(568)) else LayoutParams.MATCH_PARENT
+        if (columnParams.width != columnWidth || columnParams.gravity != Gravity.CENTER_HORIZONTAL) {
+            columnParams.width = columnWidth
+            columnParams.gravity = Gravity.CENTER_HORIZONTAL
+            column.layoutParams = columnParams
+        }
+        primary?.let { action ->
+            val actionParams = action.layoutParams as? LayoutParams
+            if (backupReveal && available > 0 && actionParams != null) {
+                val actionWidth = minOf((available - dp(48)).coerceAtLeast(0), dp(520))
+                if (actionParams.width != actionWidth) {
+                    actionParams.width = actionWidth
+                    actionParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    actionParams.setMargins(0, dp(16), 0, dockBottomMargin())
+                    action.layoutParams = actionParams
+                }
+            }
+        }
         val params = scroll.layoutParams as LayoutParams
         val top = entryHeader?.height ?: 0
         val pinned = (0 until childCount).map { getChildAt(it) }.filterIsInstance<Button>().firstOrNull()
@@ -989,6 +1024,11 @@ internal class AndroidRecoveryOverlay(
             params.bottomMargin = bottom
             scroll.layoutParams = params
         }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        updateEntryLayout()
     }
 
     private fun acceptTypedWord(word: String) {
