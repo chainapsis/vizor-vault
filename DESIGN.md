@@ -204,6 +204,11 @@ radius and a 3-point stroke.
 
 ## Components
 
+- **Public entry surface.** Waiting and lock-failure guidance use a full opaque
+  themed canvas, public status semantics and blocked input/Back. The waiting
+  mark is56pt with28pt to the brand heading. Guidance uses16/24 body with32pt
+  side clearance; both keep a520pt readable width and scroll at full text scale.
+  This component owns no secret, native operation, cover release or Home proof.
 - **Toast (C25).** Use the single wallet-owned `VaultToastHost` and
   `showVaultToast` entry point for the approved fixed catalog of completed
   changes, unexpected interruptions and actionable failures. A deliberate
