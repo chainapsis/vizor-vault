@@ -33,6 +33,7 @@ void main() {
     Size size = const Size(320, 740),
     double scale = 1,
     Brightness brightness = Brightness.light,
+    TargetPlatform platform = TargetPlatform.iOS,
   }) async {
     tester.view
       ..physicalSize = size
@@ -40,7 +41,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAppTheme(brightness, platform: TargetPlatform.iOS),
+        theme: buildAppTheme(brightness, platform: platform),
         builder: (context, child) => MediaQuery(
           data: MediaQueryData(
             size: size,
@@ -61,6 +62,65 @@ void main() {
   Finder button(String label) => find.byWidgetPredicate(
     (widget) => widget is VaultButton && widget.label == label,
   );
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final (size, scale, columns) in [
+      (const Size(393, 852), 1.0, 3),
+      (const Size(320, 740), 2.0, 1),
+      (const Size(1024, 768), 1.0, 3),
+    ]) {
+      testWidgets('covered native grid order ${platform.name} $size $scale', (
+        tester,
+      ) async {
+        await mount(
+          tester,
+          SetupBackupIntroductionScreen(onShowWords: () {}, onBack: () {}),
+          size: size,
+          scale: scale,
+          platform: platform,
+        );
+        Rect cell(int number) =>
+            tester.getRect(find.byKey(ValueKey('setup-backup-cell-$number')));
+        final card = tester.getRect(
+          find.byKey(const ValueKey('setup-backup-card')),
+        );
+        expect(card.width, lessThanOrEqualTo(520));
+        expect(card.center.dx, closeTo(size.width / 2, .01));
+        expect(find.text('Words 1–24'), findsOneWidget);
+        expect(find.text('******'), findsNWidgets(24));
+        expect(find.byType(EditableText), findsNothing);
+        for (var position = 1; position <= 24; position++) {
+          final ordinal = tester.getRect(find.text('$position'));
+          expect(ordinal.top, closeTo(cell(position).top, .01));
+          expect(cell(position).height, greaterThanOrEqualTo(44));
+          if (position > 1) {
+            if ((position - 1) % columns == 0) {
+              expect(cell(position).top, greaterThan(cell(position - 1).top));
+            } else {
+              expect(cell(position).top, closeTo(cell(position - 1).top, .01));
+              expect(cell(position).left, greaterThan(cell(position - 1).left));
+            }
+          }
+        }
+        for (final scroll in tester.stateList<ScrollableState>(
+          find.byType(Scrollable),
+        )) {
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+        }
+        await paint(tester);
+        expect(
+          tester
+              .getRect(
+                find.text('Never type these words into another phone or app.'),
+              )
+              .top,
+          greaterThan(cell(24).bottom),
+        );
+        expect(button('Show words').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 
   void expectBackupProgress(WidgetTester tester, double fraction) {
     final page = tester.widget<StepScaffold>(find.byType(StepScaffold));

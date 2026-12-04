@@ -1271,7 +1271,8 @@ final class RecoveryTests: XCTestCase {
       try ui.click(IOSNativeCopy.showSetupWords)
       RunLoop.main.run(until: Date().addingTimeInterval(0.43))
       for (width, category, columns) in [(393.0, UIContentSizeCategory.large, 3),
-                                          (320.0, .accessibilityExtraExtraLarge, 1)] {
+                                          (320.0, .accessibilityExtraExtraLarge, 1),
+                                          (1024.0, .large, 3)] {
         let controller = ui.controller
         if #available(iOS 17.0, *) { controller.traitOverrides.preferredContentSizeCategory = category }
         controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 740)
@@ -1293,6 +1294,9 @@ final class RecoveryTests: XCTestCase {
         XCTAssertEqual(card.layer.cornerRadius, 28)
         XCTAssertEqual(card.directionalLayoutMargins.leading, 12)
         XCTAssertEqual(card.directionalLayoutMargins.top, 12)
+        XCTAssertLessThanOrEqual(card.bounds.width, 520.5)
+        XCTAssertEqual(card.convert(card.bounds, to: controller.view).midX,
+          controller.view.bounds.midX, accuracy: 1)
         XCTAssertEqual((grid.accessibilityElements as? [UIView])?.compactMap(\.accessibilityIdentifier), ids)
         let scroll = try XCTUnwrap(descendants.compactMap { $0 as? UIScrollView }.first)
         grid.layoutIfNeeded()
