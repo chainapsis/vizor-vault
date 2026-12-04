@@ -296,7 +296,7 @@ internal class NativeSeedPhraseCard(
             }.apply {
                 orientation = HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
-                if (usesFoundation && !setupBackup) setPadding(dp(5), 0, 0, 0)
+                if (usesFoundation) setPadding(dp(5), 0, 0, 0)
             }
             val heading = if (usesFoundation) NativeVizorText(context, 16f, 21f).apply {
                 typeface = VaultFoundationTokens.headline.typeface()
@@ -337,7 +337,7 @@ internal class NativeSeedPhraseCard(
 }
 
 internal class NativeSeedPhraseIntroduction(context: Context, setup: Boolean = false) : LinearLayout(context) {
-    val title = NativeVizorText(context, if (setup) VaultFoundationTokens.title2 else VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = false)
+    val title = NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = false)
 
     init {
         fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -361,7 +361,7 @@ internal class NativeSeedPhraseIntroduction(context: Context, setup: Boolean = f
             setTextColor(style.body)
             isSaveEnabled = false
         }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(12)
+            topMargin = dp(if (setup) 10 else 12)
         })
     }
 }

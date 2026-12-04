@@ -223,9 +223,9 @@ class RecoveryInputPresentationTest {
             val title = descendants(introduction).filterIsInstance<NativeVizorText>()
                 .single { it.text.toString() == "Your secret passphrase" }
             assertEquals("Your secret passphrase", title.text.toString())
-            assertEquals(VaultFoundationTokens.title2.typeface(), title.typeface)
-            assertEquals(22f, title.textSize)
-            assertEquals(1, title.lineCount)
+            assertEquals(VaultFoundationTokens.title.typeface(), title.typeface)
+            assertEquals(30f, title.textSize)
+            assertEquals(2, title.lineCount)
             val layout = title.layout
             for (line in 0 until layout.lineCount) {
                 assertEquals(0, layout.getEllipsisCount(line))

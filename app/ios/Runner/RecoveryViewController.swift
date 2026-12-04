@@ -135,6 +135,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var columnLeading: NSLayoutConstraint!
   private var columnTrailing: NSLayoutConstraint!
   private var columnWidth: NSLayoutConstraint!
+  private var backupColumnWidth: [NSLayoutConstraint] = []
   private var backupStatusPresentation = false
   private var scrollBottom: NSLayoutConstraint!
   private var restoreError: String?
@@ -297,7 +298,7 @@ final class IOSRecoveryViewController: UIViewController {
             publicBackupResume != nil else { finish(.failure(.inactive)); return }
       publicBackupSuspended = false; publicBackupResume = nil
       disappearanceStarted = false; disappeared = false
-      revealRecoveryContent()
+      revealRecoveryContent(continuingPublicBackup: true)
       return
     }
     if setupChoiceSuspended {
@@ -373,21 +374,27 @@ final class IOSRecoveryViewController: UIViewController {
     } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
 
-  private func revealRecoveryContent() {
+  private func revealRecoveryContent(continuingPublicBackup: Bool = false) {
     do {
       view.accessibilityElementsHidden = false
       idle.beginSecret(owner: secretWakeOwner)
       try render()
       guard !closed, !setupChoiceHandoff, !publicBackupSuspended else { return }
       let entryContent = [scroll, entryHeader, primary].compactMap { $0 }
-      entryAppearance.prepare(entryContent, over: view)
+      if !continuingPublicBackup { entryAppearance.prepare(entryContent, over: view) }
       guard displayIsSafe() else { finish(.failure(captureFailure)); return }
       column.accessibilityElementsHidden = false
       entryHeader?.accessibilityElementsHidden = false
       closeControl?.accessibilityElementsHidden = false
       primary?.accessibilityElementsHidden = false
       shield.isHidden = true
-      entryAppearance.reveal(entryContent)
+      if continuingPublicBackup {
+        // The matching public card was already visible. Only native words
+        // unmask here; do not make the page enter for a second time.
+        entryContent.forEach { $0.alpha = 1; $0.transform = .identity }
+      } else {
+        entryAppearance.reveal(entryContent)
+      }
     } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
 
@@ -620,11 +627,11 @@ final class IOSRecoveryViewController: UIViewController {
     columnLeading.constant = side
     columnTrailing.constant = -side
     columnWidth.constant = -2 * side
+    configureBackupColumnWidth(mode == .create && session.phase == .revealing)
     let focusTarget: UIView?
     switch session.phase {
     case .revealing:
       _ = addBackupProgressBar(fraction: 0.08)
-      if let notice = committer.setupBiometricNotice { addText(notice) }
       focusTarget = addSeedPhraseReveal(session)
       let revealed = setupWordsRevealed
       let action = addPinnedPrimary(revealed ? IOSNativeCopy.wroteAllRecoveryWords : IOSNativeCopy.showSetupWords) {
@@ -1285,10 +1292,16 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func addSeedPhraseReveal(_ session: IOSRecoverySession) -> UILabel {
     columnBottom.constant = -16
-    let intro = IOSSeedPhraseIntro(title: IOSNativeCopy.setupPhraseTitle, body: IOSNativeCopy.setupPhrasePaper)
+    let intro = IOSSeedPhraseIntro(title: IOSNativeCopy.setupPhraseTitle,
+      body: IOSNativeCopy.setupPhrasePaper, setupBackup: true)
     intro.titleLabel.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
     column.addArrangedSubview(intro)
     column.setCustomSpacing(20, after: intro)
+    if committer.setupBiometricNotice != nil {
+      let reminder = IOSNativeDashedNotice(text: IOSNativeCopy.backupBiometricReminder, icon: .warning)
+      column.addArrangedSubview(reminder)
+      column.setCustomSpacing(16, after: reminder)
+    }
     if setupWordsRevealed && displayIsSafe() { voiceOverNotice.announceIfNeeded() }
     let cells: [UIView] = (0..<24).map { position in
       let cell = IOSRecoveryWordView(session, position, inPhraseCard: true, readOnlyPhrase: true)
@@ -1298,9 +1311,30 @@ final class IOSRecoveryViewController: UIViewController {
     }
     let card = IOSSeedPhraseCard(title: nil, cells: cells, readOnlyPhrase: true)
     column.addArrangedSubview(card)
-    column.setCustomSpacing(8, after: card)
+    column.setCustomSpacing(16, after: card)
     column.addArrangedSubview(IOSNativeDashedNotice())
     return intro.titleLabel
+  }
+
+  private func configureBackupColumnWidth(_ enabled: Bool) {
+    if enabled {
+      NSLayoutConstraint.deactivate([columnLeading, columnTrailing, columnWidth])
+      if backupColumnWidth.isEmpty {
+        let preferred = column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
+        preferred.priority = .defaultHigh
+        backupColumnWidth = [
+          scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+          column.centerXAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerXAnchor),
+          column.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
+          column.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+          preferred,
+        ]
+      }
+      NSLayoutConstraint.activate(backupColumnWidth)
+    } else {
+      NSLayoutConstraint.deactivate(backupColumnWidth)
+      NSLayoutConstraint.activate([columnLeading, columnTrailing, columnWidth])
+    }
   }
 
   private func wordGrid(_ cells: [UIView]) -> IOSSecretWordGrid {
@@ -1677,13 +1711,23 @@ final class IOSRecoveryViewController: UIViewController {
     let bottom = value.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -bottomInset)
     primaryBottom = bottom
     let side: CGFloat = usesNativeResultLayout ? 16 : 24
-    let leading = value.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: side)
+    let cappedBackup = mode == .create && session?.phase == .revealing
+    let leading = cappedBackup
+      ? value.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: side)
+      : value.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: side)
     primaryLeading = leading
-    NSLayoutConstraint.activate([
-      leading,
-      value.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -side),
-      bottom, scrollBottom,
-    ])
+    if cappedBackup {
+      let preferred = value.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -48)
+      preferred.priority = .defaultHigh
+      NSLayoutConstraint.activate([leading,
+        value.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -side),
+        value.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+        value.widthAnchor.constraint(lessThanOrEqualToConstant: 520), preferred, bottom, scrollBottom])
+    } else {
+      NSLayoutConstraint.activate([leading,
+        value.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -side),
+        bottom, scrollBottom])
+    }
     return value
   }
   private func button(_ title: String, filled: Bool, outlined: Bool = false, minimumHeight: CGFloat? = nil, quizChoice: Bool = false,
@@ -1999,13 +2043,14 @@ final class IOSSeedPhraseCard: UIStackView {
 }
 
 final class IOSSeedPhraseIntro: UIStackView {
-  let titleLabel = IOSNativeTitleLabel(role: IOSVaultFoundation.title2)
+  let titleLabel: IOSNativeTitleLabel
 
-  init(title heading: String = IOSNativeCopy.phraseTitle, body: String?) {
+  init(title heading: String = IOSNativeCopy.phraseTitle, body: String?, setupBackup: Bool = false) {
+    titleLabel = IOSNativeTitleLabel(role: setupBackup ? IOSVaultFoundation.title : IOSVaultFoundation.title2)
     super.init(frame: .zero)
     axis = .vertical
     alignment = .fill
-    spacing = 8
+    spacing = setupBackup ? 10 : 8
     titleLabel.text = heading
     titleLabel.textAlignment = .center
     addArrangedSubview(titleLabel)
