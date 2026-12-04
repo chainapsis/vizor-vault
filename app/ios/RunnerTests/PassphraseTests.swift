@@ -3,6 +3,16 @@ import XCTest
 @testable import Runner
 
 final class PassphraseTests: XCTestCase {
+  func testEdgeBackUsesTheSharedDistanceFlickAndReversalThresholds() {
+    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 63, velocity: 0))
+    XCTAssertTrue(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 64, velocity: 0))
+    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 15, velocity: 700))
+    XCTAssertTrue(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 16, velocity: 500))
+    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 80, velocity: -101))
+    XCTAssertTrue(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 80, velocity: -100))
+    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: -80, velocity: 0))
+  }
+
   func testConfirmationAvailabilityMatchesBIP39NFKDWithoutTrimmingOrCaseFolding() {
     XCTAssertFalse(IOSPassphraseConfirmation.matches("", ""))
     XCTAssertFalse(IOSPassphraseConfirmation.matches("public", ""))

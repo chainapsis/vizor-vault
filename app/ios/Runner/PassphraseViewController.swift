@@ -14,7 +14,7 @@ enum IOSPassphraseSpaceWarning {
 
 /// Native-only passphrase input. Flutter receives only the operation id and a
 /// terminal status; text never leaves this controller through a channel.
-final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
+final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate, UIGestureRecognizerDelegate {
   enum CaptureState { case safe, captured, unknown }
   let id: String
   private let coordinator: IOSVaultCoordinator
@@ -132,6 +132,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     scroll.alwaysBounceVertical = false
     scroll.bounces = false
     edgeBack.edges = .left
+    edgeBack.delegate = self
     view.addGestureRecognizer(edgeBack)
     dock.axis = .vertical
     dock.spacing = column.spacing
@@ -302,6 +303,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
+    edgeBack.edges = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
     let resting = max(16 - view.safeAreaInsets.bottom, 0)
     let keyboardHeight = max(0, view.bounds.maxY - view.keyboardLayoutGuide.layoutFrame.minY)
     dockRestingBottom?.constant = -resting
@@ -646,11 +648,24 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
 
   @objc private func edgeBackChanged(_ gesture: UIScreenEdgePanGestureRecognizer) {
     guard gesture.state == .ended else { return }
-    finishEdgeBack(translation: gesture.translation(in: view).x, velocity: gesture.velocity(in: view).x)
+    let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+    finishEdgeBack(translation: direction * gesture.translation(in: view).x,
+      velocity: direction * gesture.velocity(in: view).x)
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    guard gestureRecognizer === edgeBack else { return true }
+    let x = touch.location(in: view).x
+    let leading = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.width - x : x
+    return !closed && leading >= 0 && leading <= 20
+  }
+
+  static func shouldCommitEdgeBack(translation: CGFloat, velocity: CGFloat) -> Bool {
+    velocity >= -100 && (translation >= 64 || (translation >= 16 && velocity >= 500))
   }
 
   private func finishEdgeBack(translation: CGFloat, velocity: CGFloat) {
-    guard !closed, translation > max(24, view.bounds.width * 0.2) || velocity > 500 else { return }
+    guard !closed, Self.shouldCommitEdgeBack(translation: translation, velocity: velocity) else { return }
     // Keep the same conceal, cancellation and native drain as the Back button.
     // No interactive dismissal can expose Flutter before cleanup completes.
     cancel()
