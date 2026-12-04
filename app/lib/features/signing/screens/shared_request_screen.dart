@@ -923,8 +923,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                             inset,
                             showingResponse
                                 ? 16
-                                : showingReview && votingRound == null
-                                ? 0
+                                : showingReview
+                                ? 40
                                 : 20,
                           );
                           final qrFirst =
