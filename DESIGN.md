@@ -408,8 +408,12 @@ and Show/Hide row into the body viewport
 with at least 12 points above the action dock after focus or viewport changes.
 Use the reported keyboard inset; do not infer system-keyboard visibility from
 input focus or bypass the inset. Its
-platform keyboard configuration stays obscured during deliberate app reveal;
-fixed field semantics always exclude the value. Its optional `error` flag
+platform keyboard configuration stays obscured during deliberate
+app reveal.
+Its purpose-only activation button never advertises a text-field semantics
+role: a native text-input proxy can expose live input despite an empty Dart
+semantics value. Keep its label, focus and activation; exclude all input values
+in masked, Show and Hide states. Its optional `error` flag
 paints the existing danger outline without changing input validation, focus or
 ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
