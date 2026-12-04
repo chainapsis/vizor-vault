@@ -251,6 +251,68 @@ void main() {
     );
 
     testWidgets(
+      '${platform.name} focused action change updates only the current connection',
+      (tester) async {
+        final first = VaultPasswordController();
+        final second = VaultPasswordController();
+        addTearDown(first.dispose);
+        addTearDown(second.dispose);
+        var action = TextInputAction.next;
+        late StateSetter update;
+        await mount(
+          tester,
+          platform,
+          StatefulBuilder(
+            builder: (_, setState) {
+              update = setState;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  VaultSecretTextField(
+                    label: 'Password',
+                    controller: first,
+                    enabled: true,
+                    textInputAction: action,
+                  ),
+                  VaultSecretTextField(
+                    label: 'Confirm password',
+                    controller: second,
+                    enabled: true,
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+        await tester.tap(find.byType(VaultSecretTextField).first);
+        await tester.pump();
+        tester.testTextInput.enterText(_fixture);
+        update(() => action = TextInputAction.done);
+        await tester.pump();
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        expect(
+          tester.testTextInput.setClientArgs!['inputAction'],
+          'TextInputAction.done',
+        );
+        expect(first.length, _fixture.length);
+        tester.testTextInput.enterText('PublicAfterChange2!');
+        expect(first.length, 19);
+        await tester.tap(find.byType(VaultSecretTextField).last);
+        await tester.pump();
+        tester.testTextInput.enterText('PublicConfirm2!');
+        update(() => action = TextInputAction.go);
+        await tester.pump();
+        expect(
+          tester.testTextInput.setClientArgs!['inputAction'],
+          'TextInputAction.done',
+        );
+        expect(tester.testTextInput.editingState!['text'], 'PublicConfirm2!');
+        expect(second.length, 15);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       '${platform.name} Done without an admitted submission keeps editing',
       (tester) async {
         final input = VaultPasswordController();
