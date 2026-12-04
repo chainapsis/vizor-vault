@@ -78,6 +78,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
   ({int epoch, String session})? _securityBinding;
   bool _securityReading = false;
   bool _securityFailed = false;
+  SettingsPresentation? _appliedMetadata;
+  int _metadataGeneration = 0;
+
+  void _applyCachedMetadata() {
+    final metadata = controller.settingsPresentation;
+    if (metadata == null || metadata == _appliedMetadata) return;
+    _appliedMetadata = metadata;
+    ++_metadataGeneration;
+    final epoch = controller.walletPresentationEpoch;
+    final revision = controller.walletSecuritySettingsRevision;
+    _unlockRead = (epoch: epoch, revision: revision, token: Object());
+    _unlockSettings = (
+      epoch: epoch,
+      revision: revision,
+      value: metadata.unlock,
+      failed: metadata.unlock == null,
+    );
+    _signingRead = (epoch: epoch, revision: revision, token: Object());
+    _signingSettings = (
+      epoch: epoch,
+      revision: revision,
+      value: metadata.signing,
+      failed: metadata.signing == null,
+    );
+    final session = metadata.securityLogSession;
+    _securityBinding = session == null
+        ? null
+        : (epoch: epoch, session: session);
+    _securityEvents = metadata.securityEvents;
+    _securityFailed = session != null && metadata.securityEvents == null;
+  }
 
   Future<void> _loadSecurityLog() async {
     final session = controller.securityLogSession;
@@ -177,6 +208,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _applyCachedMetadata();
     controller.addListener(_loadUnlockSettingsWhenAvailable);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
   }
@@ -190,6 +222,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _unlockSettings = null;
       _signingRead = null;
       _signingSettings = null;
+      _appliedMetadata = null;
+      _applyCachedMetadata();
       controller.addListener(_loadUnlockSettingsWhenAvailable);
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
     }
@@ -239,6 +273,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _loadUnlockSettingsWhenAvailable() {
+    _applyCachedMetadata();
     unawaited(_loadSecurityLog());
     _loadSigningSettingsWhenAvailable();
     if (!controller.canManageWalletSecurity) {
@@ -514,6 +549,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: 'Security',
                 children: [
                   _Row(
+                    key: ValueKey((
+                      VaultSemanticIds.settingsUnlockMethod,
+                      _metadataGeneration,
+                    )),
                     icon: _currentUnlockSettings?.usesPassword == true
                         ? VaultIcons.password
                         : VaultIcons.pin,
@@ -528,6 +567,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _SettingsLayout(
                       current: false,
                       child: _Row(
+                        key: ValueKey((
+                          VaultSemanticIds.settingsSigning,
+                          _metadataGeneration,
+                        )),
                         icon: VaultIcons.sign,
                         title: 'Ask before signing',
                         value:
@@ -544,6 +587,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   if (!controller.hasPassphraseWallet)
                     _Row(
+                      key: ValueKey((
+                        VaultSemanticIds.settingsSecurityLog,
+                        _metadataGeneration,
+                      )),
                       icon: VaultIcons.history,
                       title: 'Security log',
                       value:
@@ -667,15 +714,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   FutureBuilder<AppVersionMetadata?>(
                     future: _version,
-                    builder: (context, data) => _Row(
-                      icon: VaultIcons.info,
-                      title: 'About & update guide',
-                      value: data.data == null ? null : 'v${data.data!.name}',
-                      identifier: VaultSemanticIds.settingsOfflineUpdate,
-                      onPressed: controller.canManageWallet
-                          ? controller.openOfflineUpdate
-                          : null,
-                    ),
+                    initialData: controller.settingsPresentation?.version,
+                    builder: (context, data) {
+                      final version =
+                          controller.settingsPresentation?.version ?? data.data;
+                      return _Row(
+                        key: ValueKey((
+                          VaultSemanticIds.settingsOfflineUpdate,
+                          _metadataGeneration,
+                        )),
+                        icon: VaultIcons.info,
+                        title: 'About & update guide',
+                        value: version == null ? null : 'v${version.name}',
+                        identifier: VaultSemanticIds.settingsOfflineUpdate,
+                        onPressed: controller.canManageWallet
+                            ? controller.openOfflineUpdate
+                            : null,
+                      );
+                    },
                   ),
                 ],
               ),
@@ -846,6 +902,7 @@ class _ProfileCard extends StatelessWidget {
 
 class _Row extends StatelessWidget {
   const _Row({
+    super.key,
     required this.title,
     this.identifier,
     this.icon,

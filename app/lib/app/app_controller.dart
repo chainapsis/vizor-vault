@@ -19,6 +19,7 @@ import '../features/scanning/native/camera_permission_client.dart';
 import '../features/connectivity/state/connection_state_controller.dart';
 import '../features/connectivity/presentation/device_check_projection.dart';
 import '../core/native/native_client.dart';
+import '../core/native/app_version_client.dart';
 import '../core/native/native_outcome.dart';
 import '../core/native/native_support_diagnostic.dart';
 import '../features/settings/native/one_time_address_verification_client.dart';
@@ -269,6 +270,21 @@ Duration Function() _newAccountClock() {
   final watch = Stopwatch()..start();
   return () => watch.elapsed;
 }
+
+typedef SettingsPresentation = ({
+  VaultUnlockSettings? unlock,
+  VaultSigningSettings? signing,
+  AppVersionMetadata? version,
+  String? securityLogSession,
+  List<SecurityLogEvent>? securityEvents,
+});
+
+typedef _SettingsPresentationKey = ({
+  int wallet,
+  int security,
+  int context,
+  String? selection,
+});
 
 class AppController extends ChangeNotifier {
   AppController(
@@ -1636,8 +1652,106 @@ class AppController extends ChangeNotifier {
   bool get canManageWalletSecurity =>
       canManageWallet && section == AppSection.settings && !hasPassphraseWallet;
 
+  ({_SettingsPresentationKey key, SettingsPresentation value})?
+  _settingsPresentation;
+  Object? _settingsNavigation;
+  static const _settingsPreparationBudget = Duration(milliseconds: 300);
+
+  _SettingsPresentationKey get _settingsPresentationKey => (
+    wallet: walletPresentationEpoch,
+    security: walletSecuritySettingsRevision,
+    context: _walletContextEpoch,
+    selection: WalletSelectionController.latest,
+  );
+
+  SettingsPresentation? get settingsPresentation =>
+      !_disposed &&
+          _active &&
+          hasViewingContext &&
+          _settingsPresentation?.key == _settingsPresentationKey
+      ? _settingsPresentation?.value
+      : null;
+
+  Future<bool> _prepareSettingsPresentation() async {
+    if (!canManageWallet) return false;
+    if (settingsPresentation != null) return true;
+    final key = _settingsPresentationKey;
+    final route = _state.stamp;
+    final navigation = _navigationEpoch;
+    final selectedSection = section;
+    final session = securityLogSession;
+    Future<T?> read<T>(Future<T> Function() load) async {
+      try {
+        return await load();
+      } catch (_) {
+        return null;
+      }
+    }
+
+    // Read-only local facts settle on the existing screen. They grant no
+    // native authorization and are published only for the same presentation.
+    final unlock = hasPassphraseWallet
+        ? Future<VaultUnlockSettings?>.value()
+        : read(_vault.readUnlockSettings);
+    final signing = hasPassphraseWallet
+        ? Future<VaultSigningSettings?>.value()
+        : read(_vault.readSigningSettings);
+    final version = AppVersionClient().read();
+    final events = session == null
+        ? Future<List<SecurityLogEvent>?>.value()
+        : read(() => securityLog.read(session));
+    final value = (
+      unlock: await unlock,
+      signing: await signing,
+      version: await version,
+      securityLogSession: session,
+      securityEvents: await events,
+    );
+    if (!canManageWallet ||
+        key != _settingsPresentationKey ||
+        route != _state.stamp ||
+        navigation != _navigationEpoch ||
+        selectedSection != section) {
+      return false;
+    }
+    _settingsPresentation = (key: key, value: value);
+    return true;
+  }
+
+  Future<void> openSettings() async {
+    if (!canManageWallet || _settingsNavigation != null) return;
+    final key = _settingsPresentationKey;
+    final route = _state.stamp;
+    final navigation = _navigationEpoch;
+    final selectedSection = section;
+    final token = Object();
+    _settingsNavigation = token;
+    try {
+      var expired = false;
+      final prepared = await _prepareSettingsPresentation().timeout(
+        _settingsPreparationBudget,
+        onTimeout: () {
+          expired = true;
+          return false;
+        },
+      );
+      if ((prepared || expired) &&
+          identical(_settingsNavigation, token) &&
+          canManageWallet &&
+          key == _settingsPresentationKey &&
+          route == _state.stamp &&
+          navigation == _navigationEpoch &&
+          selectedSection == section) {
+        selectSection(AppSection.settings);
+      }
+    } finally {
+      if (identical(_settingsNavigation, token)) _settingsNavigation = null;
+    }
+  }
+
   Future<VaultUnlockSettings?> readVaultUnlockSettings() async {
     if (!canManageWalletSecurity) return null;
+    _settingsPresentation = null;
     final epoch = walletPresentationEpoch;
     final revision = _walletSecuritySettingsRevision;
     final route = _state.stamp;
@@ -1656,6 +1770,7 @@ class AppController extends ChangeNotifier {
 
   Future<VaultSigningSettings?> readVaultSigningSettings() async {
     if (!canManageWalletSecurity) return null;
+    _settingsPresentation = null;
     final epoch = walletPresentationEpoch;
     final revision = _walletSecuritySettingsRevision;
     final route = _state.stamp;
@@ -1831,6 +1946,8 @@ class AppController extends ChangeNotifier {
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
     _retireWalletEntryPaint();
+    _settingsPresentation = null;
+    _settingsNavigation = null;
     _preparationSettingsVisit = null;
     _walletSummary = null;
     _additionWelcome = false;
@@ -4336,8 +4453,27 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void openOfflineUpdate() {
+  Future<void> openOfflineUpdate() async {
     if (!canManageWallet || section != AppSection.settings) return;
+    final key = _settingsPresentationKey;
+    final route = _state.stamp;
+    final navigation = _navigationEpoch;
+    var expired = false;
+    final prepared = await _prepareSettingsPresentation().timeout(
+      _settingsPreparationBudget,
+      onTimeout: () {
+        expired = true;
+        return false;
+      },
+    );
+    if (!prepared && !expired) return;
+    if (!canManageWallet ||
+        section != AppSection.settings ||
+        key != _settingsPresentationKey ||
+        route != _state.stamp ||
+        navigation != _navigationEpoch) {
+      return;
+    }
     _dispatch(AppEvent.openOfflineUpdate);
     notifyListeners();
   }
@@ -4350,6 +4486,7 @@ class AppController extends ChangeNotifier {
 
   void selectSection(AppSection value) {
     if (busy) return;
+    if (value == AppSection.home) _settingsNavigation = null;
     section = value;
     notifyListeners();
   }
@@ -4579,6 +4716,8 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _settingsPresentation = null;
+    _settingsNavigation = null;
     _retireWalletEntryPaint();
     setupFlow.removeListener(_forwardSetupFlowChange);
     setupFlow.dispose();

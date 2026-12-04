@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -14,6 +15,25 @@ import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 
 void main() {
+  const channel = MethodChannel('com.keplr.vizor.vault/native');
+  setUp(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'appVersion') {
+            return {
+              'version': 1,
+              'name': '0.1.0',
+              'build': '20261204',
+              'supportedNetworkUpgrade': 'NU6.3, NU7',
+            };
+          }
+          throw MissingPluginException();
+        }),
+  );
+  tearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null),
+  );
   setUpAll(() async {
     await loadCaptureFonts();
     await loadIosCaptureFonts();
