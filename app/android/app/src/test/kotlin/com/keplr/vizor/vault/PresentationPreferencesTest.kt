@@ -42,7 +42,7 @@ class PresentationPreferencesTest {
         assertTrue(PresentationRequest.slotRead(mapOf("version" to 2)))
         assertFalse(PresentationRequest.slotRead(mapOf("version" to 1)))
         assertEquals(
-            "Local" to "0807060504030201",
+            Triple("Local", "0807060504030201", null),
             PresentationRequest.slotWrite(
                 mapOf("version" to 2, "name" to "Local", "session" to "0807060504030201"),
             ),
@@ -71,6 +71,21 @@ class PresentationPreferencesTest {
                 mapOf("version" to 2, "avatar" to "03", "session" to "0807060504030201"),
             ),
         )
+    }
+
+    @Test fun profileWriteKeepsOneExactSelectionAndRejectsMalformedFields() {
+        val request = mapOf("version" to 2, "name" to "Local", "session" to "0807060504030201", "avatar" to "02")
+        val parsed = checkNotNull(PresentationRequest.slotWrite(request))
+        assertEquals("Local", parsed.first)
+        assertEquals("0807060504030201", parsed.second)
+        assertEquals(VaultAvatarId.parse("02"), parsed.third)
+        for (avatar in listOf(null, 2, "2", "00", "16")) {
+            assertNull(PresentationRequest.slotWrite(request + ("avatar" to avatar)))
+        }
+        assertNull(PresentationRequest.slotWrite(request + ("version" to true)))
+        assertNull(PresentationRequest.slotWrite(request + ("session" to "stale")))
+        assertNull(PresentationRequest.slotWrite(request + ("name" to " Local ")))
+        assertNull(PresentationRequest.slotWrite(request + ("extra" to 1)))
     }
 
 

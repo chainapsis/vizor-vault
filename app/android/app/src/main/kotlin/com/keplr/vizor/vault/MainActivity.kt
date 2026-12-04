@@ -2341,7 +2341,7 @@ open class MainActivity : FlutterActivity() {
                     "vaultPresentationWrite" -> {
                         val request = PresentationRequest.slotWrite(call.arguments)
                         if (request == null) result.error("invalid_argument", "Invalid account name.", null)
-                        else writePresentation(request.first, request.second, result)
+                        else writePresentation(request.first, request.second, result, request.third)
                     }
                     "beginQrPresentation" -> {
                         val request = PresentationRequest.beginQr(call.arguments)
@@ -3205,7 +3205,7 @@ open class MainActivity : FlutterActivity() {
             result.success(mapOf("version" to 2,"network" to presentationNetwork(),"accountName" to selected?.name,"session" to selected?.session))
         }catch(_:Exception){result.error("vault_storage","Account name could not be read.",null)}
     }
-    private fun writeSlotPresentation(name:String,avatar:Int,session:String,result:MethodChannel.Result,avatarResult:Boolean=false) {
+    private fun writeSlotPresentation(name:String,avatar:Int,session:String,result:MethodChannel.Result,avatarResult:Boolean=false,profileResult:Boolean=false) {
         if(!isForeground||custodyFault||custodyBusy||nativeVault.passphraseContextKind()!=AndroidPassphraseContextKind.BASE){result.error("vault_unavailable","Account name is unavailable now.",null);return}
         val expectedSession=PresentationRequest.sessionBytes(session)
         if(expectedSession==null){result.error("invalid_argument","Invalid account session.",null);return}
@@ -3218,13 +3218,21 @@ open class MainActivity : FlutterActivity() {
             outcome.getOrNull()?.fill(0)
             finishScope(scope,verifiedCustodyCleanup(outcome,nativeVault.hasCleanupFault)) {
                 if(outcome.isFailure)result.error(vaultChannelCode((outcome.exceptionOrNull() as? VaultFailure)?.code?:VaultFailureCode.STORAGE),"Account settings could not be saved.",null)
-                else try{val stored=WalletPresentation.read();result.success(mapOf("version" to 2,"network" to presentationNetwork(),"session" to stored.session,(if(avatarResult)"avatar" else "accountName") to (if(avatarResult)stored.avatarId else stored.name)))}
+                else try {
+                    val stored = WalletPresentation.read()
+                    val reply = mutableMapOf<String, Any?>(
+                        "version" to 2, "network" to presentationNetwork(), "session" to stored.session,
+                        (if (avatarResult) "avatar" else "accountName") to (if (avatarResult) stored.avatarId else stored.name),
+                    )
+                    if (profileResult) reply["avatar"] = stored.avatarId
+                    result.success(reply)
+                }
                 catch(_:Exception){result.error("vault_storage","Account settings could not be read.",null)}
             }
         }}finally{bytes.fill(0);expectedSession.fill(0)}
     }
-    private fun writePresentation(name:String,session:String,result:MethodChannel.Result) {
-        try{writeSlotPresentation(name,WalletPresentation.read().avatar,session,result)}
+    private fun writePresentation(name:String,session:String,result:MethodChannel.Result,avatar:VaultAvatarId?=null) {
+        try{writeSlotPresentation(name,avatar?.let { it.ordinal + 1 } ?: WalletPresentation.read().avatar,session,result,profileResult=avatar!=null)}
         catch(_:Exception){result.error("vault_storage","Account name could not be saved.",null)}
     }
     private fun handleWalletAvatar(call:MethodCall,result:MethodChannel.Result):Boolean {

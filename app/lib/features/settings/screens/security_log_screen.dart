@@ -91,6 +91,7 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
         identifier: VaultSemanticIds.screenSecurityLog,
         container: true,
         child: StepScaffold(
+          onBack: () => Navigator.of(context).pop(),
           navigationTitle: 'Security log',
           content: [
             const Note('Local events only. No amounts or addresses stored.'),

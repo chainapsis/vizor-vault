@@ -26,7 +26,8 @@ internal class AndroidWalletSecurityLogObserver(activity: MainActivity) {
         } else null
         val args = call.arguments as? Map<*, *>
         val metadataChanged = when (call.method) {
-            "vaultPresentationWrite" -> before != null && (before.name ?: "") != args?.get("name")
+            "vaultPresentationWrite" -> before != null && ((before.name ?: "") != args?.get("name") ||
+                (args?.containsKey("avatar") == true && before.avatarId != args["avatar"]))
             "vaultAvatarWrite" -> before != null && before.avatarId != args?.get("avatar")
             else -> true
         }

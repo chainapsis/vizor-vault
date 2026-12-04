@@ -1,4 +1,7 @@
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
+
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
@@ -112,6 +115,116 @@ void main() {
       fails('invalid_account_display_name'),
     );
     expect(calls, 1);
+  });
+
+  test(
+    'profile writes acknowledge both fields in one selection-bound call',
+    () async {
+      final calls = <MethodCall>[];
+      final bound = names.bindSelection() as AccountProfileClient;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        expect(call.arguments, {
+          'version': 2,
+          'session': '0100000000000000',
+          'name': 'Main',
+          'avatar': '02',
+        });
+        return {
+          'version': 2,
+          'network': 1,
+          'session': '0100000000000000',
+          'accountName': 'Main',
+          'avatar': '02',
+        };
+      });
+      await bound.saveProfile(
+        AccountDisplayName.fromLocalInput('Main'),
+        avatarId: '02',
+      );
+      expect(calls.map((call) => call.method), ['vaultPresentationWrite']);
+    },
+  );
+
+  test(
+    'profile writes require an exact name and avatar acknowledgement',
+    () async {
+      final valid = <String, Object?>{
+        'version': 2,
+        'network': 1,
+        'session': '0100000000000000',
+        'accountName': 'Main',
+        'avatar': '02',
+      };
+      for (final reply in [
+        {...valid}..remove('avatar'),
+        {...valid, 'avatar': '03'},
+        {...valid, 'avatar': null},
+        {...valid, 'accountName': 'Other'},
+        {...valid, 'extra': true},
+      ]) {
+        messenger.setMockMethodCallHandler(channel, (_) async => reply);
+        await expectLater(
+          names.saveProfile(
+            AccountDisplayName.fromLocalInput('Main'),
+            avatarId: '02',
+          ),
+          fails('invalid_presentation_response'),
+        );
+      }
+    },
+  );
+
+  test('profile rejects invalid picture IDs before a native write', () async {
+    var calls = 0;
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      calls++;
+      return null;
+    });
+    for (final id in ['', '2', '00', '16', '02 ']) {
+      await expectLater(
+        names.saveProfile(
+          AccountDisplayName.fromLocalInput('Main'),
+          avatarId: id,
+        ),
+        fails('invalid_account_display_name'),
+      );
+    }
+    expect(calls, 0);
+  });
+
+  test('retirement discards a late combined profile acknowledgement', () async {
+    final pending = Completer<Object?>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'vaultPresentationWrite') return pending.future;
+      return {
+        'version': 2,
+        'network': 1,
+        'session': '0100000000000000',
+        'accountName': 'Old',
+      };
+    });
+    final controller = AccountDisplayNameController(names);
+    addTearDown(controller.dispose);
+    await controller.load();
+    final edit = controller.beginEdit();
+    final save = controller.saveLocalProfile(
+      'Main',
+      avatarId: '02',
+      edit: edit,
+    );
+    await Future<void>.delayed(Duration.zero);
+    controller.invalidate();
+    pending.complete({
+      'version': 2,
+      'network': 1,
+      'session': '0100000000000000',
+      'accountName': 'Main',
+      'avatar': '02',
+    });
+    await save;
+    expect(controller.value, AccountDisplayName.defaultAccount0);
+    expect(controller.busy, isFalse);
   });
 
   test('strict presentation replies reject keys, types and networks', () async {
