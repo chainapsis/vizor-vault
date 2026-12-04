@@ -533,6 +533,7 @@ final class RecoveryFaultNative: IOSRecoveryNative {
   var publicDisplay = false
   var zeroRestoreToken = false
   var aborts = 0
+  private(set) var abortStatuses: [UInt32] = []
   var resets = 0
   var creates = 0
   var confirmationChecks = 0
@@ -614,7 +615,12 @@ final class RecoveryFaultNative: IOSRecoveryNative {
       + words.flatMap { [UInt8($0 >> 8), UInt8(truncatingIfNeeded: $0)] }
     try packet.withUnsafeBufferPointer(receive)
   }
-  func abort(_ token: VaultNativeToken) -> UInt32 { aborts += 1; return abortStatus ?? direct.abort(token) }
+  func abort(_ token: VaultNativeToken) -> UInt32 {
+    aborts += 1
+    let status = abortStatus ?? direct.abort(token)
+    abortStatuses.append(status)
+    return status
+  }
   func reset() -> Bool { resets += 1; return resetSucceeds && direct.reset() }
 }
 
@@ -3106,7 +3112,7 @@ final class RecoveryTests: XCTestCase {
             done.fulfill()
           }
         controller.testForeground = { foreground }
-        ui = try NativeRecoveryTestUI(controller) { shown.fulfill() }
+        ui = try NativeRecoveryTestUI(controller, publicBackup: true) { shown.fulfill() }
       }
       defer { onMain { ui.hide() } }
       wait(for: [shown], timeout: 8)
@@ -3138,8 +3144,15 @@ final class RecoveryTests: XCTestCase {
           XCTAssertEqual(native.creates, 0, "A late OS callback cannot revive background-retired setup")
         } else {
           XCTAssertEqual(native.creates, 1, "The exact foreground return continues setup once")
-          RunLoop.main.run(until: Date().addingTimeInterval(0.7))
-          XCTAssertFalse(ui.controller.testShieldVisible)
+          let deadline = Date().addingTimeInterval(1.5)
+          while (ui.publicBackupPhase != .backupIntroduction || !ui.controller.testPublicBackupDetached),
+                Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+          }
+          // Foreground returns to the public introduction. Revealing words
+          // requires its separate action and is not part of OS completion.
+          XCTAssertEqual(ui.publicBackupPhase, .backupIntroduction)
+          assertPublicBackupDetached(ui)
           ui.controller.close()
           committer.cleanup?(.success(()))
         }
@@ -3153,6 +3166,8 @@ final class RecoveryTests: XCTestCase {
       }
       if case .failure(let failure)? = outcome { XCTAssertEqual(failure, expected, "Setup exit: \(exit)") }
       else { XCTFail("Setup must publish its exact terminal failure after cleanup") }
+      XCTAssertEqual(native.abortStatuses, exit == .foreground ? [0] : [], "Setup exit: \(exit)")
+      XCTAssertEqual(native.resets, 0, "Setup cancellation must close only its exact draft")
     }
   }
 
