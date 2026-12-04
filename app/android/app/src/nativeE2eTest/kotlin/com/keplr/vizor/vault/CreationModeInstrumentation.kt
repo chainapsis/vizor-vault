@@ -160,15 +160,13 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitOverlay(owned)
         enterPIN(owned, setup = true)
 
-        stage = "unfunded generated word grid"
+        stage = "unfunded public backup introduction"
+        await { SetupBackupUi(this).introductionVisible() }
+        mainValue { check(descendants(owned.window.decorView).none { it is NativeSecretWordCell }) }
+        captureSetupSurface(owned, "create-backup-introduction")
+        SetupBackupUi(this).revealWords()
         awaitNativeText(owned, R.id.vault_native_recovery_title, "Your secret passphrase")
         assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Your secret passphrase")
-        mainValue {
-            assertMaskedRecoveryGrid(currentNativeOverlay(owned))
-        }
-        assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
-        captureSetupSurface(owned, "create-words-hidden")
-        click(owned, R.id.vault_native_recovery_show_words)
         mainValue {
             val cells = descendants(owned.window.decorView).filterIsInstance<NativeSecretWordCell>().toList()
             assertNativeWordGridLabels(cells)
@@ -316,15 +314,15 @@ class CreationModeInstrumentation : Instrumentation() {
             positions += position
             waitForIdleSync()
         }
-        awaitNativeText(owned, R.id.vault_native_recovery_title, "Backup confirmed")
+        await { SetupBackupUi(this).confirmedVisible() }
         return positions.toList()
     }
 
     private fun commit(owned: E2EMainActivity) {
         stage = "$phase protect vault"
-        assertNativeProgress(owned, "Step 3 of 3: Back up", 1f)
+        await { SetupBackupUi(this).confirmedVisible() }
         captureSetupSurface(owned, "create-backup-confirmed")
-        click(owned, R.id.vault_native_recovery_primary)
+        SetupBackupUi(this).save()
         mainNow { owned.clearGeneratedWords() }
         openCompletedVault(owned)
         awaitLockedHome(owned, captureSetupHome = true)
@@ -453,7 +451,7 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun awaitOverlay(owned: E2EMainActivity) =
-        await { descendants(owned.window.decorView).any { it is AndroidRecoveryOverlay } }
+        await { SetupLockUi(this).isVisible() || descendants(owned.window.decorView).any { it is AndroidRecoveryOverlay } }
 
     private fun awaitLockedHome(owned: E2EMainActivity, captureSetupHome: Boolean = false) {
         await {

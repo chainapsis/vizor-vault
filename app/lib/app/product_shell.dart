@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/setup/screens/how_it_works_screen.dart';
 import '../features/setup/screens/setup_lock_screen.dart';
+import '../features/setup/screens/setup_backup_screens.dart';
 import '../core/design/widgets/step_progress.dart';
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -477,7 +478,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Object get _pageIdentity {
     final frame = controller.setupFlow.publicFrame;
     if (frame != null) {
-      return ('setup-lock', frame);
+      return ('setup-flow', frame);
     }
     return switch (controller.stage) {
       AppStage.checklist => (
@@ -508,7 +509,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   }.contains(controller.stage);
 
   bool get _allowsIosEdgeBack => controller.setupFlow.publicFrame != null
-      ? controller.setupLockInteractive
+      ? controller.setupFlowCanGoBack &&
+            controller.setupFlow.publicFrame!.phase !=
+                SetupFlowPhase.backupExhausted
       : switch (controller.stage) {
           AppStage.retirement => !controller.retirementBusy,
           AppStage.welcome => controller.hasWalletAdditionRoute,
@@ -554,29 +557,66 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     );
   }
 
-  Widget _setupLock(SetupFlowSnapshot frame) {
+  Widget _setupPublicFrame(SetupFlowSnapshot frame) {
     final flow = controller.setupFlow;
+    final back = controller.setupFlowCanGoBack
+        ? () => unawaited(_goBack())
+        : null;
+    VoidCallback? action(SetupBackupAction value) =>
+        controller.setupBackupCanAct
+        ? () => unawaited(flow.continueBackup(value))
+        : null;
+    final (identifier, screen) = switch (frame.phase) {
+      SetupFlowPhase.lockChoice => (
+        VaultSemanticIds.screenSetupLock,
+        SetupLockScreen(
+          method: flow.method,
+          useBiometrics: flow.useBiometrics,
+          biometricName: frame.biometricName!,
+          biometricAvailability: frame.biometricAvailability!,
+          onMethodChanged: controller.setupLockInteractive
+              ? flow.selectMethod
+              : null,
+          onUseBiometricsChanged: controller.setupLockInteractive
+              ? flow.selectBiometrics
+              : null,
+          onContinue: controller.setupLockCanContinue
+              ? () => unawaited(flow.continueFlow())
+              : null,
+          onBack: back,
+        ),
+      ),
+      SetupFlowPhase.backupIntroduction => (
+        VaultSemanticIds.screenSetupBackupIntroduction,
+        SetupBackupIntroductionScreen(
+          showBiometricReminder:
+              frame.biometricNotice == SetupBiometricNotice.later,
+          onShowWords: action(SetupBackupAction.revealWords),
+          onBack: back,
+        ),
+      ),
+      SetupFlowPhase.backupExhausted => (
+        VaultSemanticIds.screenSetupBackupExhausted,
+        SetupBackupExhaustedScreen(
+          onShowWords: action(SetupBackupAction.showWordsAgain),
+        ),
+      ),
+      SetupFlowPhase.backupConfirmed || SetupFlowPhase.saving => (
+        VaultSemanticIds.screenSetupBackupConfirmed,
+        SetupBackupConfirmedScreen(
+          saving: frame.phase == SetupFlowPhase.saving,
+          onSave: action(SetupBackupAction.save),
+          onBack: back,
+        ),
+      ),
+      _ => throw StateError('Not a public setup frame'),
+    };
     return ScanPresentationCommit(
       binding: frame,
-      onRendered: () => controller.acknowledgeSetupLockFrame(frame),
-      child: SetupLockScreen(
-        method: flow.method,
-        useBiometrics: flow.useBiometrics,
-        biometricName: frame.biometricName!,
-        biometricAvailability: frame.biometricAvailability!,
-        onMethodChanged: controller.setupLockInteractive
-            ? flow.selectMethod
-            : null,
-        onUseBiometricsChanged: controller.setupLockInteractive
-            ? flow.selectBiometrics
-            : null,
-        onContinue: controller.setupLockCanContinue
-            ? () => unawaited(flow.continueFlow())
-            : null,
-        onBack: controller.setupLockInteractive
-            ? () => unawaited(_goBack())
-            : null,
-      ),
+      onRendered: () => controller.acknowledgeSetupFrame(frame),
+      child: frame.phase == SetupFlowPhase.lockChoice
+          ? screen
+          : Semantics(identifier: identifier, child: screen),
     );
   }
 
@@ -617,9 +657,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               !(controller.stage == AppStage.requestReview &&
                   controller.requests.phase == RequestPhase.responded),
           child: switch (controller.stage) {
-            _ when controller.setupFlow.publicFrame != null => _setupLock(
-              controller.setupFlow.publicFrame!,
-            ),
+            _ when controller.setupFlow.publicFrame != null =>
+              _setupPublicFrame(controller.setupFlow.publicFrame!),
             _ when controller.recoveryPresentationCovered => const Scaffold(),
             AppStage.loading ||
             AppStage.storageBlocked => StorageScreen(controller: controller),

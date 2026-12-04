@@ -1408,6 +1408,8 @@ open class MainActivity : FlutterActivity() {
 
     private var setupFlow: SetupFlowOwner? = null
     private var setupReceipt: Map<String, Any>? = null
+    private var setupReceiptSavingRevision: Long? = null
+    private var setupReceiptCanAwaitCompletion = false
     private var setupBeginPending = false
     private var setupFrameDeadline: Runnable? = null
     private val setupFrameHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -1456,7 +1458,11 @@ open class MainActivity : FlutterActivity() {
                     // Receipt is published before callbacks can begin a successor.
                     if (setupFlow === current) setupFlow = null
                     if (actual.isSuccess) runCatching { recordSetupCompletion(mode) }
-                    current.finish(actual) { setupReceipt = it }
+                    current.finish(actual) {
+                        setupReceipt = it
+                        setupReceiptSavingRevision = current.savingRevision
+                        setupReceiptCanAwaitCompletion = presented?.acceptedCreateSave == true
+                    }
                 } else setupCallFailure(result, actual.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE))
                 pendingSetupInterruption = RecoverySetupInterruption.confirmed(mode, actual, verified && nativeScope == null)
             }
@@ -1500,24 +1506,50 @@ open class MainActivity : FlutterActivity() {
                 rustAdmission.dispatch(ownerTicket) { resetNativeOwner() } ?: false
             }
             cover = SetupFrameCover(findViewById<ViewGroup>(android.R.id.content))
-            val frameDeadline = Math.addExact(SystemClock.elapsedRealtime(), SETUP_FRAME_ACK_WAIT_MS)
+            var frameDeadline = Math.addExact(SystemClock.elapsedRealtime(), SETUP_FRAME_ACK_WAIT_MS)
+            fun armFrame(current: SetupFlowOwner, expectedRevision: Long) {
+                cancelSetupFrameDeadline()
+                setupFrameDeadline = Runnable {
+                    if (setupFlow === current && current.awaitingFrame &&
+                        current.snapshot()["revision"] == expectedRevision) {
+                        if (current.isSaving) current.revokeSavingFrame()
+                        else current.cancel(VaultFailureCode.EXPIRED)
+                    }
+                }.also { setupFrameHandler.postDelayed(it, SETUP_FRAME_ACK_WAIT_MS) }
+            }
             val accepted = SetupFlowOwner(request.id, setupBiometricName(), setupBiometricAvailability(),
                 acknowledgeFrame = {
                     if (SystemClock.elapsedRealtime() >= frameDeadline) {
-                        owner?.cancel(VaultFailureCode.EXPIRED)
+                        owner?.let { if (it.isSaving) it.revokeSavingFrame() else it.cancel(VaultFailureCode.EXPIRED) }
                         throw VaultFailure(VaultFailureCode.EXPIRED)
                     }
-                    if (recoveryOverlay != null) false
+                    if (presented?.isPubliclyDetached == false) false
                     else (cover?.acknowledge() == true).also { if (it) cancelSetupFrameDeadline() }
                 },
                 startNative = { method, biometrics ->
                     try {
+                        if (!scope.owner.isCurrent || recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
                         lateinit var overlay: AndroidRecoveryOverlay
                         overlay = AndroidRecoveryOverlay(this, {
                             AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
                                 .also { session = it }
                         }, profile, nativeVault, idle = idlePreferences, pinFirst = true, mode = mode,
-                            setupMethod = method, setupUseBiometrics = biometrics) { outcome ->
+                            setupMethod = method, setupUseBiometrics = biometrics,
+                            publicPhase = { phase, later ->
+                                val current = checkNotNull(owner)
+                                if (setupFlow === current && !current.isTerminal) {
+                                    cover?.close()
+                                    cover = SetupFrameCover(findViewById<ViewGroup>(android.R.id.content)) {
+                                        overlay.detachForPublic()
+                                    }
+                                    if (cover?.secretChildDetached != true) throw VaultFailure(VaultFailureCode.STORAGE)
+                                    recoveryBack?.close()
+                                    recoveryBack = null
+                                    frameDeadline = Math.addExact(SystemClock.elapsedRealtime(), SETUP_FRAME_ACK_WAIT_MS)
+                                    armFrame(current, (current.snapshot()["revision"] as Long) + 1L)
+                                    current.publishPublic(phase, later)
+                                }
+                            }) { outcome ->
                             if (recoveryOverlay === overlay) recoveryOverlay = null
                             recoveryBack?.close()
                             recoveryBack = null
@@ -1536,20 +1568,35 @@ open class MainActivity : FlutterActivity() {
                         presented?.close() ?: report(checkNotNull(presentationFailure))
                     }
                 },
+                mode = mode,
+                backupAction = { action ->
+                    try {
+                        if (!isForeground) throw VaultFailure(VaultFailureCode.INACTIVE)
+                        if (!scope.owner.isCurrent || recoveryCustodyFault()) throw VaultFailure(VaultFailureCode.STORAGE)
+                        val overlay = checkNotNull(presented)
+                        overlay.continuePublicBackup(action)
+                        if (overlay.parent != null && Build.VERSION.SDK_INT >= 33) {
+                            recoveryBack?.close()
+                            recoveryBack = RecoveryBack.register(this) { overlay.handleBack() }
+                        }
+                    } catch (error: Exception) {
+                        presentationFailure = Result.failure(VaultFailure(AndroidVaultStore.failureCode(error)))
+                        presented?.close() ?: report(checkNotNull(presentationFailure))
+                    }
+                },
                 cancelNative = { reason ->
                     cancelSetupFrameDeadline()
                     if (presented != null) {
-                        if (reason == VaultFailureCode.CANCELLED) presented?.close() else presented?.interrupt()
+                        presented?.cancelSetup(reason)
                     } else report(Result.failure(VaultFailure(reason)))
                 },
             )
             owner = accepted
             setupFlow = accepted
             setupReceipt = null
-            // A lost Flutter frame acknowledgement cannot retain admission forever.
-            setupFrameDeadline = Runnable {
-                if (setupFlow === accepted && accepted.awaitingFrame) accepted.cancel(VaultFailureCode.EXPIRED)
-            }.also { setupFrameHandler.postDelayed(it, SETUP_FRAME_ACK_WAIT_MS) }
+            setupReceiptSavingRevision = null
+            setupReceiptCanAwaitCompletion = false
+            armFrame(accepted, 1L)
             result.success(accepted.snapshot())
         } catch (error: Exception) {
             report(Result.failure(VaultFailure(AndroidVaultStore.failureCode(error))))
@@ -1573,6 +1620,13 @@ open class MainActivity : FlutterActivity() {
             try {
                 when (command) {
                     "readSetupFlow" -> result.success(owner?.snapshot() ?: receipt ?: SetupFlowRequest.absent(request))
+                    "awaitSetupCompletion" -> when {
+                        owner != null -> owner.awaitCompletion(request, result::success)
+                        receipt == null -> result.success(SetupFlowRequest.absent(request))
+                        !setupReceiptCanAwaitCompletion -> throw VaultFailure(VaultFailureCode.CANCELLED)
+                        request.revision == receipt["revision"] || request.revision == setupReceiptSavingRevision -> result.success(receipt)
+                        else -> throw VaultFailure(VaultFailureCode.CANCELLED)
+                    }
                     "cancelSetupFlow" -> if (owner != null) owner.cancel(VaultFailureCode.CANCELLED, result::success)
                         else result.success(receipt ?: SetupFlowRequest.absent(request))
                     "acknowledgeSetupFrame" -> result.success(owner?.acknowledge(request)
@@ -2119,7 +2173,7 @@ open class MainActivity : FlutterActivity() {
                             } else closeSelected()
                         }
                     }
-                    "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame" -> {
+                    "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame", "awaitSetupCompletion" -> {
                         handleSetupFlow(call.method, call.arguments, result)
                     }
                     "networkState" -> {

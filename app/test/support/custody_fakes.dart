@@ -274,6 +274,17 @@ class RecordingRecoveryService implements RecoveryClient {
   }
 
   @override
+  Future<SetupFlowSnapshot> continueBackup(
+    SetupFlowSnapshot frame,
+    SetupBackupAction action,
+  ) async =>
+      throw StateError('Unexpected public backup action in this fixture');
+
+  @override
+  Future<SetupFlowSnapshot> awaitCompletion(SetupFlowSnapshot saving) async =>
+      throw StateError('Unexpected saving wait in this fixture');
+
+  @override
   Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner) async =>
       _receipts[owner.generation] ?? owner;
 }

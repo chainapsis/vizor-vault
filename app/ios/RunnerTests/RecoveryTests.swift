@@ -292,6 +292,7 @@ final class NativeRecoveryTestUI {
   let controller: IOSRecoveryViewController
   private weak var previousKeyWindow: UIWindow?
   init(_ controller: IOSRecoveryViewController, scene: UIWindowScene,
+       beforePresent: ((UIViewController) -> Void)? = nil,
        shown: @escaping () -> Void) throws {
     precondition(Thread.isMainThread)
     self.controller = controller
@@ -304,14 +305,16 @@ final class NativeRecoveryTestUI {
     window.rootViewController = presenter
     window.makeKeyAndVisible()
     presenter.view.layoutIfNeeded()
+    beforePresent?(presenter)
     presenter.present(controller, animated: false, completion: shown)
     controller.view.layoutIfNeeded()
   }
   convenience init(_ controller: IOSRecoveryViewController,
+                   beforePresent: ((UIViewController) -> Void)? = nil,
                    shown: @escaping () -> Void) throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
       .first { $0.activationState == .foregroundActive })
-    try self.init(controller, scene: scene, shown: shown)
+    try self.init(controller, scene: scene, beforePresent: beforePresent, shown: shown)
   }
   func hide() { controller.close(); window.isHidden = true; previousKeyWindow?.makeKey() }
   func click(_ label: String) throws {
@@ -552,6 +555,40 @@ final class RecoveryTests: XCTestCase {
 
   private func finishPublicQuiz(_ ui: NativeRecoveryTestUI) throws {
     for _ in 0..<24 { try choosePublicQuiz(ui, option: 0) }
+  }
+
+  private func assertPublicBackupDetached(_ ui: NativeRecoveryTestUI,
+                                          file: StaticString = #filePath,
+                                          line: UInt = #line) {
+    XCTAssertNil(ui.presenter.presentedViewController, file: file, line: line)
+    XCTAssertNil(ui.controller.presentingViewController, file: file, line: line)
+    XCTAssertNil(ui.controller.viewIfLoaded?.window, file: file, line: line)
+    XCTAssertTrue(ui.presenter.view.accessibilityElementsHidden, file: file, line: line)
+    XCTAssertTrue(ui.controller.view.accessibilityElementsHidden, file: file, line: line)
+    XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.presenter.view)
+      .contains { $0 is IOSSecretWordCell }, file: file, line: line)
+    XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.controller.view)
+      .contains { $0 is IOSSecretWordCell }, file: file, line: line)
+    let covers = NativeRecoveryTestUI.descendants(ui.window).filter {
+      $0.accessibilityIdentifier == "vault.native.setup_frame_cover" && !$0.isHidden && $0.alpha == 1
+    }
+    XCTAssertEqual(covers.count, 1, file: file, line: line)
+    XCTAssertTrue(ui.window.subviews.last === covers.first, file: file, line: line)
+    XCTAssertEqual(covers.first?.isOpaque, true, file: file, line: line)
+    XCTAssertEqual(covers.first?.isHidden, false, file: file, line: line)
+    XCTAssertEqual(covers.first?.alpha, 1, file: file, line: line)
+  }
+
+  private func setupFlowRequest(_ command: String, id: String,
+                                revision: Int64? = nil,
+                                action: IOSSetupBackupAction? = nil) -> IOSSetupFlowRequest {
+    var value: [String: Any] = ["version": 1, "id": id, "generation": 1]
+    if let revision { value["revision"] = revision }
+    if command == "continueSetupFlow" {
+      if let action { value["action"] = action.rawValue }
+      else { value["method"] = "pin"; value["useBiometrics"] = false }
+    }
+    return IOSSetupFlowRequest.parse(command, value)!
   }
 
   func testQuizOptionsPacketUsesTheExactPublishedNativeLayout() throws {
@@ -2326,9 +2363,9 @@ final class RecoveryTests: XCTestCase {
     onMain {
       for failure: IOSVaultFailure in [.inactive, .busy, .expired, .denied, .unavailable,
                                       .alreadyExists, .missing, .corrupt, .storage, .native] {
-        let owner = IOSSetupFlowOwner(id: String(repeating: "a", count: 64), generation: 1,
+        let owner = IOSSetupFlowOwner(id: String(repeating: "a", count: 64), generation: 1, mode: .restore,
           capability: IOSVaultBiometrics.setupCapability(), start: { _, _, _ in },
-          cancel: {}, releaseFrameCover: { true })
+          continueBackup: { _ in XCTFail() }, cancel: {}, releaseFrameCover: { true })
         owner.settle(.failure(failure))
         XCTAssertEqual(owner.snapshot["phase"] as? String, "failed")
         XCTAssertNotNil(owner.snapshot["code"])
@@ -2645,6 +2682,375 @@ final class RecoveryTests: XCTestCase {
       XCTAssertThrowsError(try gate.reserveOwner()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
     } else { let successor = try gate.reserveOwner(); successor.close() }
     onMain { XCTAssertNil(ui!.presenter.presentedViewController) }
+  }
+
+  func testCreatePublicBackupDetachesSecretsAcrossExhaustionAndFreshConfirmation() throws {
+    let scene = try waitForForegroundScene()
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let committer = ManualRecoveryCommitter()
+    let done = expectation(description: "Detached public backup cleanup completed")
+    var expectedTransition: (IOSSetupBackupPhase, XCTestExpectation)?
+    var transitions: [IOSSetupBackupPhase] = []
+    var ui: NativeRecoveryTestUI!
+    var controller: IOSRecoveryViewController!
+    controller = IOSRecoveryViewController(testMode: .create, native: native,
+      committer: committer, capture: { .safe }) { result in
+        self.assertFailure(result, .cancelled)
+        controller.finishSetupFrameCover()
+        done.fulfill()
+      }
+    let introduction = expectation(description: "Public backup introduction")
+    expectedTransition = (.backupIntroduction, introduction)
+    try onMain {
+      ui = try NativeRecoveryTestUI(controller, scene: scene, beforePresent: { presenter in
+        controller.configurePublicBackup(from: presenter, accepted: {
+          XCTFail("This test does not submit the confirmed draft")
+        }, transition: { phase, _ in
+          transitions.append(phase)
+          guard let expected = expectedTransition else {
+            XCTFail("Unexpected public backup transition: \(phase)"); return
+          }
+          XCTAssertEqual(phase, expected.0)
+          expected.1.fulfill()
+        })
+      }, shown: {})
+    }
+    defer {
+      onMain {
+        controller.finishSetupFrameCover()
+        controller.close()
+        ui.window.isHidden = true
+      }
+    }
+    wait(for: [introduction], timeout: 8)
+    try onMain {
+      assertPublicBackupDetached(ui)
+      XCTAssertEqual(native.creates, 1)
+      XCTAssertThrowsError(try controller.continuePublicBackup(.revealWords)) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
+      }
+    }
+
+    let revealed = expectation(description: "Native recovery words reattached")
+    try onMain {
+      XCTAssertTrue(controller.acknowledgeSetupChoiceFrame())
+      XCTAssertFalse(ui.presenter.view.accessibilityElementsHidden)
+      try controller.continuePublicBackup(.revealWords)
+      ui.presenter.present(controller, animated: false) { revealed.fulfill() }
+    }
+    wait(for: [revealed], timeout: 8)
+    onMain { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+    var retiredChoices: [UIButton] = []
+    let exhausted = expectation(description: "Public backup exhaustion")
+    expectedTransition = (.backupExhausted, exhausted)
+    try onMain {
+      let cells = NativeRecoveryTestUI.descendants(controller.view)
+        .compactMap { $0 as? IOSSecretWordCell }
+      XCTAssertEqual(cells.count, 24)
+      XCTAssertEqual(cells.map(\.accessibilityValue),
+        Array(repeating: "abandon", count: 23) + ["art"])
+      try ui.startBackupQuiz()
+      retiredChoices = NativeRecoveryTestUI.descendants(controller.view)
+        .compactMap { $0 as? UIButton }.filter {
+          $0.accessibilityIdentifier?.hasPrefix("vault.native.recovery.quiz_option_") == true
+        }
+      XCTAssertEqual(retiredChoices.count, 5)
+      for _ in 0..<3 { try choosePublicQuiz(ui, option: 1) }
+    }
+    wait(for: [exhausted], timeout: 8)
+    try onMain {
+      assertPublicBackupDetached(ui)
+      XCTAssertEqual(native.creates, 1)
+      XCTAssertEqual(native.confirmationChecks, 3)
+      XCTAssertThrowsError(try controller.continuePublicBackup(.showWordsAgain)) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
+      }
+    }
+
+    let shownAgain = expectation(description: "Same draft words reattached")
+    try onMain {
+      XCTAssertTrue(controller.acknowledgeSetupChoiceFrame())
+      try controller.continuePublicBackup(.showWordsAgain)
+      ui.presenter.present(controller, animated: false) { shownAgain.fulfill() }
+    }
+    wait(for: [shownAgain], timeout: 8)
+    let confirmed = expectation(description: "Public backup confirmation")
+    expectedTransition = (.backupConfirmed, confirmed)
+    try onMain {
+      XCTAssertEqual(native.creates, 1, "Showing the words again must retain the same draft")
+      try ui.startBackupQuiz()
+      let freshChoices = NativeRecoveryTestUI.descendants(controller.view)
+        .compactMap { $0 as? UIButton }.filter {
+          $0.accessibilityIdentifier?.hasPrefix("vault.native.recovery.quiz_option_") == true
+        }
+      XCTAssertEqual(freshChoices.count, 5)
+      XCTAssertTrue(freshChoices.allSatisfy { fresh in
+        retiredChoices.allSatisfy { retired in fresh !== retired }
+      })
+      XCTAssertTrue(NativeRecoveryTestUI.descendants(controller.view)
+        .compactMap { ($0 as? UILabel)?.text }
+        .contains(IOSNativeCopy.backupQuizTries(3)))
+      try finishPublicQuiz(ui)
+    }
+    wait(for: [confirmed], timeout: 8)
+    onMain {
+      assertPublicBackupDetached(ui)
+      XCTAssertEqual(native.creates, 1)
+      XCTAssertEqual(native.confirmationChecks, 27)
+      XCTAssertEqual(transitions,
+        [.backupIntroduction, .backupExhausted, .backupConfirmed])
+      controller.close()
+    }
+    wait(for: [done], timeout: 8)
+  }
+
+  func testAcceptedCreateSaveSurvivesRealPublicFrameDeadlineUntilExactCleanup() throws {
+    try checkAcceptedCreateSavePresentation(losesSource: false)
+  }
+
+  func testAcceptedCreateSaveSourceLossWaitsForActualTerminalWithoutCancellation() throws {
+    try checkAcceptedCreateSavePresentation(losesSource: true)
+  }
+
+  private func checkAcceptedCreateSavePresentation(losesSource: Bool) throws {
+    let scene = try waitForForegroundScene()
+    let id = String(repeating: "b", count: 64)
+    let gate = IOSVaultStorageGate()
+    let root = try gate.reserveOwner(), use = try root.acquireUse()
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let committer = ManualRecoveryCommitter()
+    let terminal = expectation(description: "Accepted save terminal cleanup")
+    let exactCompletion = expectation(description: "Exact setup completion published")
+    var completionCallbacks = 0
+    var phaseReady: XCTestExpectation?
+    var nativeShown: XCTestExpectation?
+    var releaseControllerCover = false
+    var ui: NativeRecoveryTestUI!
+    var owner: IOSSetupFlowOwner!
+    var controller: IOSRecoveryViewController!
+    controller = IOSRecoveryViewController(testMode: .create, native: native,
+      committer: committer, capture: { .safe }) { result in
+        if case .failure(.storage) = result { root.block() }
+        use.close(); root.close()
+        controller.finishSetupFrameCover()
+        owner.settle(result)
+        terminal.fulfill()
+      }
+    owner = IOSSetupFlowOwner(id: id, generation: 1, mode: .create,
+      capability: .init(
+        presentation: .init(displayName: "Biometrics", systemImageName: "faceid"),
+        availability: .noHardware),
+      start: { _, _, _ in },
+      continueBackup: { action in
+        try controller.continuePublicBackup(action)
+        if action != .save {
+          let shown = try XCTUnwrap(nativeShown)
+          ui.presenter.present(controller, animated: false) { shown.fulfill() }
+        }
+      }, cancel: { controller.close() }, releaseFrameCover: {
+        !releaseControllerCover || controller.acknowledgeSetupChoiceFrame()
+      })
+    _ = try onMain {
+      try owner.acknowledge(setupFlowRequest("acknowledgeSetupFrame", id: id, revision: 1))
+      try owner.proceed(setupFlowRequest("continueSetupFlow", id: id, revision: 1)) { _ in }
+      releaseControllerCover = true
+    }
+    let introduction = expectation(description: "Owner received backup introduction")
+    phaseReady = introduction
+    try onMain {
+      ui = try NativeRecoveryTestUI(controller, scene: scene, beforePresent: { presenter in
+        controller.configurePublicBackup(from: presenter,
+          accepted: {
+            owner.acceptCreateSave()
+            if losesSource { ui.window.rootViewController = UIViewController() }
+          },
+          transition: { phase, _ in
+            owner.presentBackup(phase)
+            phaseReady?.fulfill()
+          })
+      }, shown: {})
+    }
+    defer {
+      use.close(); root.close()
+      onMain {
+        controller.finishSetupFrameCover()
+        controller.close()
+        ui.window.isHidden = true
+      }
+    }
+    wait(for: [introduction], timeout: 8)
+    onMain {
+      XCTAssertEqual(owner.snapshot["phase"] as? String, "backupIntroduction")
+      XCTAssertEqual(owner.revision, 3)
+      assertPublicBackupDetached(ui)
+    }
+
+    let revealed = expectation(description: "Owner reattached native words")
+    nativeShown = revealed
+    try onMain {
+      _ = try owner.acknowledge(
+        setupFlowRequest("acknowledgeSetupFrame", id: id, revision: 3))
+      try owner.proceed(setupFlowRequest("continueSetupFlow", id: id,
+        revision: 3, action: .revealWords)) { snapshot in
+          XCTAssertEqual(snapshot["phase"] as? String, "backupConfirmed")
+        }
+    }
+    wait(for: [revealed], timeout: 8)
+    onMain { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+    let confirmed = expectation(description: "Owner received backup confirmation")
+    phaseReady = confirmed
+    try onMain {
+      try ui.startBackupQuiz()
+      try finishPublicQuiz(ui)
+    }
+    wait(for: [confirmed], timeout: 8)
+    onMain {
+      XCTAssertEqual(owner.snapshot["phase"] as? String, "backupConfirmed")
+      XCTAssertEqual(owner.revision, 5)
+      XCTAssertEqual(committer.cancels, 0)
+      assertPublicBackupDetached(ui)
+    }
+
+    let saving = losesSource ? nil : expectation(description: "Owner received accepted saving frame")
+    phaseReady = saving
+    try onMain {
+      _ = try owner.acknowledge(
+        setupFlowRequest("acknowledgeSetupFrame", id: id, revision: 5))
+      XCTAssertEqual(committer.cancels, 0,
+        "Acknowledging the public frame must not cancel native ownership")
+      try owner.proceed(setupFlowRequest("continueSetupFlow", id: id,
+        revision: 5, action: .save)) { snapshot in
+          XCTAssertEqual(snapshot["phase"] as? String, losesSource ? "completed" : "saving")
+          if losesSource { completionCallbacks += 1; exactCompletion.fulfill() }
+        }
+    }
+    if losesSource {
+      try onMain {
+        XCTAssertEqual(owner.snapshot["phase"] as? String, "backupConfirmed")
+        XCTAssertEqual(completionCallbacks, 0)
+        XCTAssertEqual(committer.submissions, 1)
+        XCTAssertEqual(committer.cancels, 0, "Presentation loss cannot cancel accepted work")
+        XCTAssertTrue(root.isCurrent)
+        XCTAssertThrowsError(try gate.reserveOwner()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
+        XCTAssertEqual(vault_custody_abort(try XCTUnwrap(committer.token)), 0)
+        committer.token = nil
+        committer.submitted?(.success(()))
+      }
+      wait(for: [terminal, exactCompletion], timeout: 8)
+      XCTAssertEqual(completionCallbacks, 1)
+      XCTAssertEqual(owner.snapshot["phase"] as? String, "completed")
+      XCTAssertEqual(committer.cancels, 0)
+      let successor = try gate.reserveOwner(); successor.close()
+      return
+    }
+    wait(for: [try XCTUnwrap(saving)], timeout: 8)
+    try onMain {
+      XCTAssertEqual(owner.snapshot["phase"] as? String, "saving")
+      XCTAssertEqual(owner.revision, 6)
+      XCTAssertEqual(committer.submissions, 1)
+      XCTAssertEqual(committer.cancels, 0)
+      XCTAssertTrue(root.isCurrent)
+      assertPublicBackupDetached(ui)
+      XCTAssertThrowsError(try gate.reserveOwner()) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .busy)
+      }
+      try owner.awaitCompletion(
+        setupFlowRequest("awaitSetupCompletion", id: id, revision: 6)) { snapshot in
+          XCTAssertEqual(snapshot["phase"] as? String, "completed")
+          XCTAssertFalse(root.isCurrent)
+          XCTAssertFalse(ui.presenter.view.accessibilityElementsHidden)
+          XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.window).contains {
+            $0.accessibilityIdentifier == "vault.native.setup_frame_cover"
+          })
+          completionCallbacks += 1
+          exactCompletion.fulfill()
+        }
+    }
+    let realDeadline = expectation(description: "Real ten second public frame budget elapsed")
+    DispatchQueue.main.asyncAfter(deadline: .now() + IOSSetupFlowOwner.frameBudget + 0.3) {
+      realDeadline.fulfill()
+    }
+    wait(for: [realDeadline], timeout: IOSSetupFlowOwner.frameBudget + 2)
+    try onMain {
+      XCTAssertEqual(owner.snapshot["phase"] as? String, "saving")
+      XCTAssertEqual(completionCallbacks, 0)
+      XCTAssertEqual(committer.cancels, 0,
+        "Losing the saving frame acknowledgement cannot cancel accepted work")
+      XCTAssertTrue(root.isCurrent)
+      assertPublicBackupDetached(ui)
+      XCTAssertThrowsError(try owner.acknowledge(
+        setupFlowRequest("acknowledgeSetupFrame", id: id, revision: 6))) {
+          XCTAssertEqual($0 as? IOSVaultFailure, .invalidInput)
+        }
+      XCTAssertThrowsError(try gate.reserveOwner()) {
+        XCTAssertEqual($0 as? IOSVaultFailure, .busy)
+      }
+      // The manual provider has no store. Consume its synthetic native draft
+      // before issuing the authoritative terminal receipt, as a real commit does.
+      XCTAssertEqual(vault_custody_abort(try XCTUnwrap(committer.token)), 0)
+      committer.token = nil
+      committer.submitted?(.success(()))
+      XCTAssertEqual(committer.cancels, 0,
+        "A successful accepted worker must not be converted to cancellation")
+      XCTAssertEqual(committer.setupCancels, 1)
+    }
+    wait(for: [terminal, exactCompletion], timeout: 8)
+    XCTAssertEqual(completionCallbacks, 1)
+    let successor = try gate.reserveOwner(); successor.close()
+  }
+
+  func testRestoreKeepsNativeFinalWordAndBusyContinueWithPublicSetupBinding() throws {
+    let scene = try waitForForegroundScene()
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let committer = ManualRecoveryCommitter()
+    let shown = expectation(description: "Native restore attached")
+    let done = expectation(description: "Native restore exact cleanup")
+    var completions = 0
+    var ui: NativeRecoveryTestUI!
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .restore, native: native,
+        committer: committer, capture: { .safe }) { result in
+          self.assertFailure(result, .storage); completions += 1; done.fulfill()
+        }
+      ui = try NativeRecoveryTestUI(controller, scene: scene, beforePresent: { presenter in
+        controller.configurePublicBackup(from: presenter,
+          accepted: { XCTFail("Restore has no public create save") },
+          transition: { _, _ in XCTFail("Restore and its busy form remain native") })
+      }, shown: { shown.fulfill() })
+    }
+    defer { onMain { ui.hide() } }
+    wait(for: [shown], timeout: 8)
+    try onMain {
+      for _ in 0..<23 { try ui.enter("abandon") }
+      try ui.enter("art")
+      let views = NativeRecoveryTestUI.descendants(ui.controller.view)
+      let word = try XCTUnwrap(views.compactMap { $0 as? IOSSecretWordCell }.first)
+      let proceed = try XCTUnwrap(views.compactMap { $0 as? UIButton }.first {
+        $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryConfirm
+      })
+      XCTAssertEqual(word.accessibilityValue, "art")
+      try ui.click(IOSNativeCopy.recoveryContinue)
+      XCTAssertTrue(ui.presenter.presentedViewController === ui.controller)
+      XCTAssertTrue(ui.controller.view.window === ui.window)
+      XCTAssertTrue(word.isDescendant(of: ui.controller.view))
+      XCTAssertTrue(proceed.isDescendant(of: ui.controller.view))
+      XCTAssertNil(word.accessibilityValue)
+      XCTAssertEqual(proceed.configuration?.title, IOSNativeCopy.recoveryContinue)
+      XCTAssertEqual(proceed.configuration?.showsActivityIndicator, true)
+      XCTAssertFalse(proceed.isEnabled)
+      proceed.sendActions(for: .touchUpInside)
+      XCTAssertEqual(committer.submissions, 1)
+      XCTAssertTrue(committer.restored)
+      XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.window).contains {
+        $0.accessibilityIdentifier == "vault.native.setup_frame_cover"
+      })
+      ui.controller.interrupt()
+      XCTAssertEqual(committer.cancels, 1)
+      XCTAssertEqual(completions, 0)
+      committer.cleanup?(.failure(.storage))
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(completions, 1)
   }
 
   func testCompactNoticeBadgeDoesNotCoverTheWarningText() throws {
@@ -3926,3 +4332,207 @@ func finishCreatedQuiz(
     XCTAssertEqual(active.outcome, index == 23 ? 4 : 1)
   }
 }
+
+#if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+// setup busy capture gate tests begin
+final class SetupBusyCaptureGateTests: XCTestCase {
+  private func onMain<T>(_ action: () throws -> T) rethrows -> T {
+    if Thread.isMainThread { return try action() }
+    return try DispatchQueue.main.sync(execute: action)
+  }
+
+  func testAcceptedActualResultIsHeldUntilReleaseForBothCallbackOrders() {
+    var held: [String] = []
+    var delivered: [String] = []
+
+    onMain {
+      let normal = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { held.append("normal") }, onExpired: { XCTFail("Unexpected expiration") },
+        onDelivered: {}, completion: { delivered.append($0) })
+      normal.resolveAdmission(true)
+      normal.receive("normal actual")
+      XCTAssertEqual(held, ["normal"])
+      XCTAssertTrue(delivered.isEmpty)
+      normal.release()
+      XCTAssertEqual(delivered, ["normal actual"])
+
+      let early = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { held.append("early") }, onExpired: { XCTFail("Unexpected expiration") },
+        onDelivered: {}, completion: { delivered.append($0) })
+      early.receive("early actual")
+      XCTAssertEqual(held, ["normal"])
+      XCTAssertEqual(delivered, ["normal actual"])
+      early.resolveAdmission(true)
+      XCTAssertEqual(held, ["normal", "early"])
+      XCTAssertEqual(delivered, ["normal actual"])
+      early.release()
+    }
+
+    XCTAssertEqual(delivered, ["normal actual", "early actual"])
+  }
+
+  func testRejectedActualResultIsDeliveredImmediatelyWithoutHolding() {
+    var held = 0
+    var expired = 0
+    var delivered: [String] = []
+
+    onMain {
+      let gate = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { held += 1 }, onExpired: { expired += 1 },
+        onDelivered: {}, completion: { delivered.append($0) })
+      gate.receive("actual rejection")
+      gate.resolveAdmission(false)
+    }
+
+    XCTAssertEqual(held, 0)
+    XCTAssertEqual(expired, 0)
+    XCTAssertEqual(delivered, ["actual rejection"])
+  }
+
+  func testReleaseBeforeResultAndAdmissionDoesNotManufactureAResult() {
+    var delivered: [String] = []
+    var receipts = 0
+
+    onMain {
+      let gate = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { XCTFail("A pre-released result must not be held") },
+        onExpired: { XCTFail("A pre-released gate must not expire") },
+        onDelivered: { receipts += 1 }, completion: { delivered.append($0) })
+      gate.release()
+      XCTAssertTrue(delivered.isEmpty)
+      XCTAssertEqual(receipts, 0)
+      gate.receive("actual late result")
+      XCTAssertTrue(delivered.isEmpty)
+      XCTAssertEqual(receipts, 0)
+      gate.resolveAdmission(true)
+    }
+
+    XCTAssertEqual(receipts, 1)
+    XCTAssertEqual(delivered, ["actual late result"])
+  }
+
+  func testDuplicateActualResultsAreDeliveredExactlyOnce() {
+    var receipts = 0
+    var delivered: [String] = []
+
+    onMain {
+      let gate = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: {}, onExpired: { XCTFail("Unexpected expiration") },
+        onDelivered: { receipts += 1 }, completion: { delivered.append($0) })
+      gate.resolveAdmission(true)
+      gate.receive("first actual result")
+      gate.receive("duplicate before release")
+      gate.release()
+      gate.receive("duplicate after release")
+      gate.release()
+    }
+
+    XCTAssertEqual(receipts, 1)
+    XCTAssertEqual(delivered, ["first actual result"])
+  }
+
+  func testFiniteBudgetReleasesHeldActualValueExactlyOnce() {
+    let expired = expectation(description: "finite gate budget expired")
+    let completed = expectation(description: "held actual value delivered")
+    var held = 0
+    var receipts = 0
+    var delivered: [String] = []
+    var gate: IOSSetupBusyCaptureResultGate<String>!
+
+    onMain {
+      gate = IOSSetupBusyCaptureResultGate<String>(budget: 0.03,
+        onHeld: { held += 1 }, onExpired: { expired.fulfill() },
+        onDelivered: { receipts += 1 }, completion: {
+          delivered.append($0)
+          completed.fulfill()
+        })
+      gate.resolveAdmission(true)
+      gate.receive("actual held value")
+    }
+    wait(for: [expired, completed], timeout: 1)
+    onMain {
+      gate.release()
+      gate.receive("duplicate actual value")
+    }
+
+    XCTAssertEqual(held, 1)
+    XCTAssertEqual(receipts, 1)
+    XCTAssertEqual(delivered, ["actual held value"])
+    gate = nil
+  }
+
+  func testBudgetExpirationBeforeActualResultPreservesLateActualFailure() {
+    let expired = expectation(description: "empty gate budget expired")
+    let completed = expectation(description: "late actual failure delivered")
+    var receipts = 0
+    var delivered: [String] = []
+    var gate: IOSSetupBusyCaptureResultGate<String>!
+
+    onMain {
+      gate = IOSSetupBusyCaptureResultGate<String>(budget: 0.03,
+        onHeld: { XCTFail("No actual result existed to hold") },
+        onExpired: { expired.fulfill() }, onDelivered: { receipts += 1 },
+        completion: {
+          delivered.append($0)
+          completed.fulfill()
+        })
+      gate.resolveAdmission(true)
+    }
+    wait(for: [expired], timeout: 1)
+    XCTAssertEqual(receipts, 0)
+    XCTAssertTrue(delivered.isEmpty)
+
+    onMain { gate.receive("actual late failure") }
+    wait(for: [completed], timeout: 1)
+    XCTAssertEqual(receipts, 1)
+    XCTAssertEqual(delivered, ["actual late failure"])
+    gate = nil
+  }
+
+  func testCancellationReleasePublishesReceiptBeforeCleanupWaiter() {
+    var events: [String] = []
+
+    onMain {
+      let gate = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { events.append("held") },
+        onExpired: { XCTFail("Unexpected expiration") },
+        onDelivered: { events.append("delivery receipt") },
+        completion: { events.append("terminal \($0)") })
+      gate.resolveAdmission(true)
+      gate.receive("actual result")
+
+      gate.release()
+      events.append("cleanup waiter forwarded")
+    }
+
+    XCTAssertEqual(events, [
+      "held", "delivery receipt", "terminal actual result", "cleanup waiter forwarded",
+    ])
+  }
+
+  func testDeliveryCallbacksCanReenterWithoutReplayingAnActualResult() {
+    var events: [String] = []
+    var gate: IOSSetupBusyCaptureResultGate<String>!
+
+    onMain {
+      gate = IOSSetupBusyCaptureResultGate<String>(budget: 1,
+        onHeld: { events.append("held"); gate.release() },
+        onExpired: { XCTFail("Released delivery must not expire") },
+        onDelivered: {
+          events.append("receipt")
+          gate.receive("duplicate during receipt")
+          gate.release()
+        }, completion: {
+          events.append($0)
+          gate.release()
+        })
+      gate.resolveAdmission(true)
+      gate.receive("actual result")
+      gate.receive("duplicate after terminal")
+    }
+    XCTAssertEqual(events, ["held", "receipt", "actual result"])
+    gate = nil
+  }
+}
+// setup busy capture gate tests end
+#endif

@@ -688,7 +688,7 @@ class MainActivitySecretLockTest {
         val native = SyntheticRecoveryNative()
         val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE)
         var completions = 0
-        val overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator) {
+        val overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator, publicPhase = { _, _ -> }) {
             assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
             completions++
         }
