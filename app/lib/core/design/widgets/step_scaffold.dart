@@ -44,6 +44,7 @@ class StepScaffold extends StatelessWidget {
     this.closeIdentifier,
     this.onClose,
     this.onBack,
+    this.backFenced = false,
     this.handlesSystemBack = true,
   }) : assert(!close || onClose != null);
 
@@ -89,6 +90,9 @@ class StepScaffold extends StatelessWidget {
   /// otherwise it pops this screen. Set it where back means something else,
   /// such as stepping back inside the screen.
   final VoidCallback? onBack;
+
+  /// Retain Back's idle paint while a temporary operation blocks navigation.
+  final bool backFenced;
 
   /// The product shell already owns Back for its state-machine pages.
   final bool handlesSystemBack;
@@ -234,6 +238,7 @@ class StepScaffold extends StatelessWidget {
                           close: close,
                           closeIdentifier: closeIdentifier,
                           onAction: close ? onClose : onBack,
+                          backFenced: backFenced,
                         ),
                       ),
                     ),
@@ -252,9 +257,9 @@ class StepScaffold extends StatelessWidget {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) back();
+        if (!didPop && !backFenced) back();
       },
-      child: VaultIosEdgeBack(enabled: true, onBack: back, child: page),
+      child: VaultIosEdgeBack(enabled: !backFenced, onBack: back, child: page),
     );
   }
 }
@@ -309,6 +314,7 @@ class _TopBar extends StatelessWidget {
     this.close = false,
     this.closeIdentifier,
     this.onAction,
+    this.backFenced = false,
     required this.height,
     this.title,
   });
@@ -318,6 +324,7 @@ class _TopBar extends StatelessWidget {
   final bool close;
   final String? closeIdentifier;
   final VoidCallback? onAction;
+  final bool backFenced;
   final String? title;
   final double height;
 
@@ -365,7 +372,7 @@ class _TopBar extends StatelessWidget {
                       onPressed: onAction,
                     )
                   : canPop
-                  ? BackChevron(onPressed: onAction)
+                  ? BackChevron(onPressed: onAction, enabled: !backFenced)
                   : null,
             ),
             Expanded(
@@ -401,11 +408,13 @@ class BackChevron extends StatelessWidget {
     this.onPressed,
     this.identifier = VaultSemanticIds.actionBack,
     this.semanticLabel = ShellCopy.back,
+    this.enabled = true,
   });
 
   final VoidCallback? onPressed;
   final String identifier;
   final String semanticLabel;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -415,7 +424,9 @@ class BackChevron extends StatelessWidget {
       identifier: identifier,
       semanticLabel: semanticLabel,
       scale: 0.92,
-      onPressed: onPressed ?? () => Navigator.of(context).maybePop(),
+      onPressed: enabled
+          ? onPressed ?? () => Navigator.of(context).maybePop()
+          : null,
       builder: (context, pressed) => SizedBox.square(
         dimension: 48,
         child: Center(

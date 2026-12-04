@@ -261,7 +261,9 @@ void main() {
       if (!initialRead.isCompleted) return initialRead.future;
       return rig.vault.unlockSettings;
     };
+    var configurations = 0;
     rig.vault.onConfigureBiometrics = () async {
+      configurations++;
       rig.vault.unlockSettings = enabled;
     };
     final unlockMethod = vaultControl(VaultSemanticIds.settingsUnlockMethod);
@@ -275,6 +277,20 @@ void main() {
     await tester.tap(biometrics);
     await tester.pump();
     expect(rig.vault.unlockSettings, enabled);
+    expect(rig.app.busy, isFalse);
+    expect(tester.widget<Semantics>(biometrics).properties.enabled, isFalse);
+    expect(
+      tester
+          .widget<Semantics>(vaultControl(VaultSemanticIds.actionBack))
+          .properties
+          .enabled,
+      isFalse,
+    );
+    await tester.tap(biometrics, warnIfMissed: false);
+    await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+    await tester.pump();
+    expect(configurations, 1);
+    expect(find.text('Unlock method'), findsOneWidget);
     final readsAfterConfigure = rig.vault.unlockSettingsReads;
 
     initialRead.complete(disabled);

@@ -9,6 +9,7 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
 import 'package:vizor_vault/features/settings/native/qr_auto_close_client.dart';
 import 'package:vizor_vault/features/setup/model/setup_lock_options.dart';
 import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
@@ -128,11 +129,15 @@ void main() {
             of: row,
             matching: find.byType(Switch),
           );
+          final targetControl = find.descendant(
+            of: row,
+            matching: find.byType(VaultSettingsToggle),
+          );
           for (final target in [
             find.text(setting.$2),
             find.text(setting.$2),
-            control,
-            control,
+            targetControl,
+            targetControl,
           ]) {
             final before = tester.widget<Switch>(control).value;
             impacts.clear();
@@ -144,7 +149,7 @@ void main() {
           for (final delta in [80.0, -80.0]) {
             impacts.clear();
             final before = tester.widget<Switch>(control).value;
-            await tester.drag(control, Offset(delta, 0));
+            await tester.drag(targetControl, Offset(delta, 0));
             await _frames(tester);
             expect(tester.widget<Switch>(control).value, !before);
             expect(impacts, ['HapticFeedbackType.lightImpact']);
@@ -198,7 +203,9 @@ void main() {
         expect(tester.widget<Switch>(control).onChanged, isNull);
         impacts.clear();
         await tester.tap(find.text('Auto-close QR screens'));
-        await tester.tap(control);
+        await tester.tap(
+          find.descendant(of: row, matching: find.byType(VaultSettingsToggle)),
+        );
         await _frames(tester);
         expect(impacts, isEmpty);
         expect(preference.writes, isEmpty);
