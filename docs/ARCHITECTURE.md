@@ -29,7 +29,7 @@ flowchart TD
   Scan[Native bounded scan] --> Hidden[Capture stopped and rendered-hidden ACK]
   Hidden --> Review[Verified immutable request and review]
   Review --> Approve[Deliberate approval]
-  Approve --> Auth[Native credential authorization, OS biometrics and one-use read grant]
+  Approve --> Auth[Native credential authorization, optional OS biometrics and one-use read grant]
   Auth --> Sign[Fresh identity check and signing]
   Sign --> Response[Native response publication fence]
   Response --> Retained[Retained response and accepted prefix]
@@ -49,8 +49,8 @@ flowchart TD
 - The native authorization owner registers and admits credential presentation
   and owns revoked pending-grant cleanup. Flutter renders only the bounded
   PIN/app-password input under the protocol below. Custody retrieval and
-  read-grant consumption remain
-  separate operations under [security authorization](SECURITY.md#wallet-custody-and-authorization).
+  read-grant consumption remain separate operations under
+  [security authorization](SECURITY.md#wallet-custody-and-authorization).
 - Security log observers are bounded, best-effort observers. They cannot
   authorize or delay signing; see [local security activity](SECURITY.md#local-security-activity).
 
