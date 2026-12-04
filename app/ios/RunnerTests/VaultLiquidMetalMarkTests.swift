@@ -5,6 +5,58 @@ import XCTest
 @testable import Runner
 
 final class VaultLiquidMetalMarkTests: XCTestCase {
+  func testMotionPolicyKeepsHealthyCallbacksAtFullRate() {
+    var policy = IOSVaultLiquidMetalMotionPolicy()
+    policy.setRunning(true)
+    for tick in 0..<240 {
+      policy.observeFrame(at: Double(tick) / 60)
+      XCTAssertTrue(policy.shouldEncodeFrame())
+    }
+    XCTAssertEqual(policy.tier, 0)
+  }
+
+  func testMotionPolicyKeepsHalfEncodingWithHealthyCallbacksAndRepeatedRefresh() {
+    var policy = IOSVaultLiquidMetalMotionPolicy()
+    policy.setRunning(true)
+    for tick in 0...60 { policy.observeFrame(at: Double(tick) / 40) }
+    XCTAssertEqual(policy.tier, 1)
+    var encoded = 0
+    for tick in 1...240 {
+      policy.setRunning(true) // Layout/trait refresh must not reset cadence.
+      policy.observeFrame(at: 1.5 + Double(tick) / 60)
+      if policy.shouldEncodeFrame() { encoded += 1 }
+    }
+    XCTAssertEqual(encoded, 120)
+    XCTAssertEqual(policy.tier, 1)
+  }
+
+  func testMotionPolicyStopsOnlyAfterAnotherSlowCallbackWindow() {
+    var policy = IOSVaultLiquidMetalMotionPolicy()
+    policy.setRunning(true)
+    for tick in 0...130 {
+      policy.setRunning(true) // Repeated refresh must not erase the probe.
+      policy.observeFrame(at: Double(tick) / 40)
+    }
+    XCTAssertEqual(policy.tier, 2)
+    XCTAssertFalse(policy.shouldEncodeFrame())
+  }
+
+  func testMotionPolicyResetsProbeAndCadenceOnlyAfterResume() {
+    var policy = IOSVaultLiquidMetalMotionPolicy()
+    policy.setRunning(true)
+    for tick in 0...60 { policy.observeFrame(at: Double(tick) / 40) }
+    XCTAssertTrue(policy.shouldEncodeFrame())
+    policy.setRunning(true)
+    XCTAssertFalse(policy.shouldEncodeFrame())
+    for tick in 1...40 { policy.observeFrame(at: 1.5 + Double(tick) / 40) }
+    policy.setRunning(false)
+    XCTAssertFalse(policy.shouldEncodeFrame())
+    policy.setRunning(true)
+    for tick in 0...40 { policy.observeFrame(at: 100 + Double(tick) / 40) }
+    XCTAssertEqual(policy.tier, 1) // The paused interval is not a slow window.
+    XCTAssertTrue(policy.shouldEncodeFrame())
+  }
+
   func testDetachedAndPausedClockDoesNotAdvance() {
     var clock = IOSVaultLiquidMetalClock()
     XCTAssertEqual(clock.time(at: 20), 0)
