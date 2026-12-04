@@ -1210,7 +1210,7 @@ final class RecoveryTests: XCTestCase {
 
   func testNativeVaultIconsLoadApprovedTemplateAssets() {
     XCTAssertEqual(IOSVaultIcon.allCases.map(\.rawValue),
-      ["back", "check", "close", "eye", "lock", "shield", "warning", "priority_high", "chevron_right"])
+      ["back", "check", "close", "eye", "shield", "warning", "chevron_right"])
     for icon in IOSVaultIcon.allCases {
       XCTAssertFalse(icon.image.isSymbolImage, "\(icon.rawValue) must not fall back to an SF Symbol")
       XCTAssertEqual(icon.image.renderingMode, .alwaysTemplate)
