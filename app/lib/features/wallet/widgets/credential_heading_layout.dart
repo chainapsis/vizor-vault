@@ -144,26 +144,35 @@ class _HeadingScrollLineState extends State<_HeadingScrollLine> {
   @override
   Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.ltr,
-    child: Scrollbar(
-      controller: _scroll,
-      thumbVisibility: true,
-      trackVisibility: true,
-      scrollbarOrientation: ScrollbarOrientation.bottom,
-      thickness: 3,
-      child: SingleChildScrollView(
+    // This viewport already sits inside the route's safe-area padding. Passing
+    // that inset to the local scrollbar would move its track over the glyphs.
+    child: MediaQuery.removePadding(
+      context: context,
+      removeTop: true,
+      removeBottom: true,
+      removeLeft: true,
+      removeRight: true,
+      child: Scrollbar(
         controller: _scroll,
-        scrollDirection: Axis.horizontal,
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          // Keep the scroll viewport's semantic actions. Only duplicate visual
-          // speech is excluded; its full unchanged label belongs to the heading.
-          child: ExcludeSemantics(
-            child: Text(
-              widget.text,
-              style: widget.style,
-              textDirection: TextDirection.ltr,
-              softWrap: false,
-              maxLines: 1,
+        thumbVisibility: true,
+        trackVisibility: true,
+        scrollbarOrientation: ScrollbarOrientation.bottom,
+        thickness: 3,
+        child: SingleChildScrollView(
+          controller: _scroll,
+          scrollDirection: Axis.horizontal,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            // Keep the scroll viewport's semantic actions. Only duplicate visual
+            // speech is excluded; its full unchanged label belongs to the heading.
+            child: ExcludeSemantics(
+              child: Text(
+                widget.text,
+                style: widget.style,
+                textDirection: TextDirection.ltr,
+                softWrap: false,
+                maxLines: 1,
+              ),
             ),
           ),
         ),
