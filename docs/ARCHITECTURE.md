@@ -221,6 +221,13 @@ Upgrade the shared-channel `walletEntryPresentation` to current-only version 2:
 exactly `{version:2,epoch,revision,surface}`, with positive int64 epoch/revision
 and `surface:waiting|home|entryFailure|lockFailure`. Reply exactly
 `{version:2,epoch,revision,surface,rendered:bool}` after that full opaque frame.
+The reply surface matches the request, with one closed safe downgrade: a
+requested `home` may acknowledge `entryFailure` on the same epoch/revision when
+the mandatory Dart inventory/context/bootstrap checks produced that actual safe
+failure successor after native open. Native validates only that exact pair or
+an exact match. An `entryFailure`, waiting or guidance ticket cannot acknowledge
+Home, and an old identity cannot replace a successor. Failure paint grants no
+wallet access and clears no custody fault.
 No v1 compatibility decoder. Install its subscriber before the shared-channel
 `attachPublicPresentationClient({version:2})`; native promptly returns exactly
 `{version:2,attached:true}` then publishes its pending public ticket. Readiness

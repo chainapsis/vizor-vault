@@ -429,6 +429,121 @@ void main() {
     );
   }
 
+  for (final contextFails in [false, true]) {
+    testWidgets(
+      'waiting stays painted until secret release with final entry ready, contextFails=$contextFails',
+      (tester) async {
+        final r = rig();
+        final context = Completer<WalletContextKind>();
+        r.passphrase.onContext = () => context.future;
+        final loading = r.app.refreshInventory();
+        await tester.runAsync(_flush);
+        const codec = StandardMethodCodec();
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMessageHandler(
+          secretRouteChannelName,
+          (_) async => codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0])),
+        );
+        final client = PlatformSecretRouteClient();
+        final credentials = CredentialRouteController(client);
+        addTearDown(() {
+          credentials.dispose();
+          client.dispose();
+          messenger.setMockMessageHandler(secretRouteChannelName, null);
+        });
+        Future<Object?> event(String method, Map<String, Object?> value) {
+          final result = Completer<Object?>();
+          unawaited(
+            messenger.handlePlatformMessage(
+              secretRouteChannelName,
+              codec.encodeMethodCall(MethodCall(method, value)),
+              (reply) => result.complete(codec.decodeEnvelope(reply!)),
+            ),
+          );
+          return result.future;
+        }
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            builder: (context, child) => CredentialRoutePresenter(
+              credentials: credentials,
+              app: r.app,
+              child: child!,
+            ),
+            home: ProductShell(
+              controller: r.app,
+              acknowledgeEntryFrames: false,
+            ),
+          ),
+        );
+        const identity = {
+          'version': 1,
+          'id': 1,
+          'generation': 1,
+          'revision': 1,
+        };
+        final presented = event('presentCredential', {
+          ...identity,
+          'flow': 'unlock',
+          'purpose': 'unlock',
+          'method': 'pin',
+          'actions': ['switchToPassword'],
+          'feedback': 'none',
+          'remainingMs': 0,
+          'vault': null,
+          'signing': null,
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await presented as Map)['rendered'], isTrue);
+        final hidden = event('concealCredential', {
+          ...identity,
+          'revision': 2,
+          'reason': 'completed',
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await hidden as Map)['rendered'], isTrue);
+        final waiting = r.entries.emit(
+          300,
+          surface: WalletEntrySurface.waiting,
+        );
+        await _paint(tester);
+        await _paint(tester);
+        expect(waiting.surface, WalletEntrySurface.waiting);
+        final finalFrame = r.entries.emit(300, revision: 2);
+        if (contextFails) {
+          context.completeError(const NativeFailure('vault_unavailable'));
+        } else {
+          context.complete(WalletContextKind.base);
+        }
+        await tester.runAsync(() => loading);
+        await _paint(tester);
+        await _paint(tester);
+        expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+        expect(finalFrame.completed, isFalse);
+        final released = event('releaseCredential', {
+          ...identity,
+          'revision': 2,
+        });
+        await _paint(tester);
+        await _paint(tester);
+        expect((await released as Map)['rendered'], isTrue);
+        await _paint(tester);
+        expect(find.byType(WalletEntryPublicScreen), findsNothing);
+        expect(
+          finalFrame.surface,
+          contextFails
+              ? WalletEntrySurface.entryFailure
+              : WalletEntrySurface.home,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets(
     'event before inspect result ACKs only a rendered confirmed Home',
     (tester) async {
@@ -548,7 +663,8 @@ void main() {
       r.passphrase.onContext = () => context.future;
       final loading = r.app.refreshInventory();
       await tester.runAsync(_flush);
-      final reply = r.entries.emit(5, surface: WalletEntrySurface.entryFailure);
+      final waiting = r.entries.emit(5, surface: WalletEntrySurface.waiting);
+      final reply = r.entries.emit(5, revision: 2);
       await tester.pumpWidget(_host(r.app));
       context.completeError(const NativeFailure('vault_unavailable'));
       await tester.runAsync(() => loading);
@@ -557,10 +673,12 @@ void main() {
       expect(r.app.hasViewingContext, isFalse);
       expect(r.app.stage, AppStage.shell);
       expect(r.app.homeAccessUnavailable, isTrue);
+      expect(r.app.publicWalletEntrySurface, isNull);
       expect(find.text(ShellCopy.checkThisWallet), findsOneWidget);
       expect(find.byType(HomeStatusContent), findsOneWidget);
       expect(reply.completed, isTrue);
       expect(reply.surface, WalletEntrySurface.entryFailure);
+      expect(waiting.surface, isNull);
     },
   );
 
