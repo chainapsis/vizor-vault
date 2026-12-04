@@ -8621,7 +8621,8 @@ final class VaultTests: XCTestCase {
       let contents = waiting.map(NativeRecoveryTestUI.descendants) ?? []
       XCTAssertFalse(contents.contains { $0 is UITextField || $0 is UIButton })
       XCTAssertTrue(contents.contains { $0.accessibilityIdentifier == "native.wallet.entry.waiting.title" })
-      XCTAssertTrue(contents.contains { $0 is UIActivityIndicatorView })
+      XCTAssertTrue(contents.contains { $0.accessibilityIdentifier == "native.wallet.entry.waiting.keypad" })
+      XCTAssertFalse(contents.contains { $0 is UIActivityIndicatorView })
     }
     if scenario == .earlyHome { return }
     if scenario == .replacement {

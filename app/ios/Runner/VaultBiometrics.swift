@@ -303,7 +303,8 @@ final class IOSVaultBiometrics {
 
   func authenticateIfEnabled(
     _ identity: IOSWalletCredentialIdentity,
-    current: @escaping () -> Bool
+    current: @escaping () -> Bool,
+    willPrompt: ((Presentation) throws -> Void)? = nil
   ) throws -> Bool {
     guard let enrollment = try marker(identity), current() else {
       if !current() { throw IOSVaultFailure.cancelled }
@@ -339,6 +340,10 @@ final class IOSVaultBiometrics {
     attributes[kSecMatchLimit as String] = kSecMatchLimitOne
     attributes[kSecReturnData as String] = true
     attributes[kSecUseAuthenticationContext as String] = context
+    // The same admitted operation owns this presentation notification. It
+    // carries no identity or result and adds no enrollment/capability probe.
+    try willPrompt?(Self.presentation(for: context.biometryType))
+    guard current() else { throw IOSVaultFailure.cancelled }
     var result: CFTypeRef?
     let status = SecItemCopyMatching(attributes as CFDictionary, &result)
     guard current() else { throw IOSVaultFailure.cancelled }

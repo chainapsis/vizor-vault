@@ -242,15 +242,43 @@ extension WalletEntryPresentationTests {
     onMain {
       guard let surface = waiting else { XCTFail("Missing public surface"); return }
       let nodes = NativeRecoveryTestUI.descendants(surface)
+      let scroll = nodes.compactMap { $0 as? UIScrollView }.first!
       let title = nodes.first { $0.accessibilityIdentifier == "native.wallet.entry.waiting.title" }!
-      let spinner = nodes.first { $0 is UIActivityIndicatorView }!
-      let mark = nodes.first { $0 is UIImageView }!
+      let mark = scroll.subviews.first!
       let detailText = method == .password ? "Passwords are case-sensitive." : IOSWalletPINPurpose.unlock.detail
       let detail = nodes.compactMap { $0 as? UILabel }.first { $0.text == detailText }!
       XCTAssertFalse(nodes.contains { $0 is UITextField || $0 is UIButton })
+      let identifiers = Set(nodes.compactMap(\.accessibilityIdentifier))
+      let chrome: [UIView]
+      if method == .pin {
+        XCTAssertTrue(identifiers.isSuperset(of: [
+          "native.wallet.entry.waiting.dots", "native.wallet.entry.waiting.keypad",
+          "native.wallet.entry.waiting.switch_method",
+        ]))
+        XCTAssertFalse(nodes.contains { $0 is UIActivityIndicatorView })
+        chrome = ["native.wallet.entry.waiting.dots", "native.wallet.entry.waiting.keypad",
+          "native.wallet.entry.waiting.switch_method"].map { id in
+            nodes.first { $0.accessibilityIdentifier == id }!
+          }
+      } else {
+        XCTAssertTrue(identifiers.isSuperset(of: [
+          "native.wallet.entry.waiting.password", "native.wallet.entry.waiting.unlock",
+          "native.wallet.entry.waiting.switch_method",
+        ]))
+        let unlock = nodes.first {
+          $0.accessibilityIdentifier == "native.wallet.entry.waiting.unlock"
+        }!
+        let busy = NativeRecoveryTestUI.descendants(unlock).compactMap { $0 as? UIActivityIndicatorView }
+        XCTAssertEqual(busy.count, 1)
+        XCTAssertTrue(busy[0].isAnimating)
+        chrome = ["native.wallet.entry.waiting.password", "native.wallet.entry.waiting.unlock",
+          "native.wallet.entry.waiting.switch_method"].map { id in
+            nodes.first { $0.accessibilityIdentifier == id }!
+          }
+      }
       surface.layoutIfNeeded()
       let original = surface.bounds.size
-      let publicNodes = [mark, title, detail, spinner]
+      let publicNodes = [mark, title, detail] + chrome
       let originalFrames = publicNodes.map { $0.convert($0.bounds, to: surface) }
       // Pure UIKit geometry under an actual scene; these sizes do not claim
       // an iPad hardware run or a changed credential interaction contract.
@@ -264,15 +292,22 @@ extension WalletEntryPresentationTests {
           let rect = publicNode.convert(publicNode.bounds, to: surface)
           XCTAssertTrue(rect.width > 0 && rect.height > 0 && !rect.isNull && !rect.isInfinite)
           XCTAssertGreaterThanOrEqual(rect.minX, safe.minX - 0.5)
-          XCTAssertGreaterThanOrEqual(rect.minY, safe.minY - 0.5)
           XCTAssertLessThanOrEqual(rect.maxX, safe.maxX + 0.5)
-          XCTAssertLessThanOrEqual(rect.maxY, safe.maxY + 0.5,
-            "Public waiting content must reflow after rotation/resize")
+          let contentRect = publicNode.convert(publicNode.bounds, to: scroll)
+          XCTAssertGreaterThanOrEqual(contentRect.minY, -0.5)
+          XCTAssertLessThanOrEqual(contentRect.maxY, scroll.contentSize.height + 0.5,
+            "Compact waiting content may overflow only inside its public scroll content")
         }
-        XCTAssertLessThanOrEqual(title.convert(title.bounds, to: surface).maxY,
-          detail.convert(detail.bounds, to: surface).minY + 0.5)
-        XCTAssertLessThanOrEqual(detail.convert(detail.bounds, to: surface).maxY,
-          spinner.convert(spinner.bounds, to: surface).minY + 0.5)
+        let ordered = [title, detail] + chrome
+        for pair in zip(ordered, ordered.dropFirst()) {
+          XCTAssertLessThanOrEqual(pair.0.convert(pair.0.bounds, to: scroll).maxY,
+            pair.1.convert(pair.1.bounds, to: scroll).minY + 0.5)
+        }
+        if size.height == 320 {
+          XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height,
+            "A physically short window must retain every public control through scrolling")
+          XCTAssertTrue(scroll.isScrollEnabled)
+        }
       }
       for (publicNode, originalFrame) in zip(publicNodes, originalFrames) {
         let restored = publicNode.convert(publicNode.bounds, to: surface)
