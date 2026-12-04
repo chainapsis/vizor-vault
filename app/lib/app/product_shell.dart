@@ -761,7 +761,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             AppStage.shell => _mainShell(),
             AppStage.unifiedScan => UnifiedScanScreen(
               controller: controller.unified,
-              connectionWarningIgnored: controller.ignoredOfflineRisk,
               cameraBuilder: widget.cameraBuilder,
               onExit: _closeUnifiedScan,
               onOpenApplicationSettings: _openUnifiedApplicationSettings,
@@ -788,7 +787,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                     controller.requests.showsUnifiedScanPresentation =>
               UnifiedScanScreen(
                 controller: controller.unified,
-                connectionWarningIgnored: controller.ignoredOfflineRisk,
                 selectedController: controller.requests,
                 cameraBuilder: widget.cameraBuilder,
                 onExit: () => _requestRequestExit(_closeRequestReview),
@@ -804,7 +802,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
                   : HomeConnectionWarningStrip(
                       connections: controller.connections!,
                     ),
-              connectionWarningIgnored: controller.ignoredOfflineRisk,
               accountName: controller.accountDisplayName,
               walletName: controller.homeWalletName,
               accountAvatar: controller.hasPassphraseWallet

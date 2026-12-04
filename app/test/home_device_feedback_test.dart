@@ -30,6 +30,51 @@ void main() {
 
   for (final brightness in Brightness.values) {
     for (final ignored in [false, true]) {
+      testWidgets(
+        'status Home warning ignores prior choice $ignored $brightness',
+        (tester) async {
+          var warnings = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(brightness),
+              home: HomeStatusContent(
+                name: 'Patient Guardian',
+                avatar: const SizedBox.square(dimension: 40),
+                onSettings: () {},
+                onScan: () {},
+                onConnect: () {},
+                onAddress: () {},
+                animateEntrance: false,
+                warning: () => warnings++,
+                admittedWithRisk: ignored,
+                hasNetworkPath: true,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.textContaining('Until Vault locks'), findsNothing);
+          expect(
+            vaultControl(VaultSemanticIds.homeConnectionNotice),
+            findsNothing,
+          );
+          final warning = vaultControl(VaultSemanticIds.homeConnectionWarning);
+          if (ignored) {
+            expect(warning, findsNothing);
+            expect(find.textContaining('Connected to a network'), findsNothing);
+          } else {
+            expect(warning.hitTestable(), findsOneWidget);
+            expect(
+              find.textContaining('This phone is connected to a network'),
+              findsOneWidget,
+            );
+            await tester.tap(warning);
+            expect(warnings, 1);
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+    for (final ignored in [false, true]) {
       for (final hidden in [false, true]) {
         testWidgets(
           'mini Home fits ignored=$ignored hidden=$hidden $brightness',

@@ -297,46 +297,43 @@ void main() {
     expect(rig.app.ignoredOfflineRisk, isFalse);
   });
 
-  testWidgets('overridden scanner shows advisory and can close normally', (
-    tester,
-  ) async {
-    final service = ConnectionFake()..result = mixedSettings;
-    final boundary = GlobalKey();
-    final viewport = captureViewports[1];
-    final rig = await host(tester, service, viewport, boundary: boundary);
-    rig.app.ignoreHomeConnectionWarning(
-      walletEpoch: rig.app.walletPresentationEpoch,
-    );
-    await rig.app.openRequestReview();
-    await tester.pumpAndSettle();
-    expect(rig.app.requests.phase, RequestPhase.scanning);
-    expect(
-      find.textContaining(ScreenCopy.offlineWarningIgnored),
-      findsOneWidget,
-    );
-    final warning = tester.getRect(
-      find.byKey(const ValueKey('scan-connection-warning')),
-    );
-    final camera = tester.getRect(
-      find.byKey(const ValueKey('scan-viewport-square')),
-    );
-    expect(warning.bottom, lessThan(camera.top));
-    expect(
-      find.text(ScreenCopy.offlineWarningIgnored).hitTestable(),
-      findsOneWidget,
-    );
-    await captureDesignSurface(
-      tester,
-      boundaryKey: boundary,
-      scenario: 'f8-ignored-during-scan',
-      viewport: viewport,
-      primaryControls: ['Cancel scan'],
-    );
-    await rig.app.closeRequestReview();
-    await tester.pumpAndSettle();
-    expect(rig.app.stage, AppStage.shell);
-    expect(rig.request.approvals, isEmpty);
-  });
+  testWidgets(
+    'overridden scanner omits the choice receipt and closes normally',
+    (tester) async {
+      final service = ConnectionFake()..result = mixedSettings;
+      final boundary = GlobalKey();
+      final viewport = captureViewports[1];
+      final rig = await host(tester, service, viewport, boundary: boundary);
+      rig.app.ignoreHomeConnectionWarning(
+        walletEpoch: rig.app.walletPresentationEpoch,
+      );
+      await rig.app.openRequestReview();
+      await tester.pumpAndSettle();
+      expect(rig.app.requests.phase, RequestPhase.scanning);
+      expect(rig.app.ignoredOfflineRisk, isTrue);
+      expect(
+        find.textContaining('Ignored until your wallet locks.'),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('scan-connection-warning')),
+        findsNothing,
+      );
+      expect(find.text('Connected to a network'), findsNothing);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'f8-ignored-during-scan',
+        viewport: viewport,
+        primaryControls: ['Cancel scan'],
+      );
+      await rig.app.closeRequestReview();
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.ignoredOfflineRisk, isTrue);
+      expect(rig.request.approvals, isEmpty);
+    },
+  );
 
   testWidgets(
     'newly active settings warn during a frozen review without retiring it',
