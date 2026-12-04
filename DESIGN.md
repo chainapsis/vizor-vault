@@ -390,6 +390,16 @@ empty plate over stationary Home.
 
 ### Native secret screens
 
+The shared PIN/password components are staged without product route callers.
+They do not attach themselves to native operations. `VaultPinKeypad` emits
+digit indices with key feedback disabled and static, value-free semantics;
+it never opens system text input. `VaultSecretTextField` uses an always-obscured,
+bounded password input client with no EditableText/UndoHistory, autofill,
+suggestions, personalization, clipboard actions, handwriting or restoration.
+Its route-owned controller transfers bytes once and retires; interrupted entry
+requires a fresh controller. Native admission, validation and cleanup remain
+the route owner's responsibility. Recovery and extra-word UI remain native.
+
 Keep PINs, passwords, all 24 words and extra words in the native views.
 The setup method and Extra security choices use the shared Flutter Lock page,
 with the existing StepScaffold, three-segment progress, fixed Continue dock and
