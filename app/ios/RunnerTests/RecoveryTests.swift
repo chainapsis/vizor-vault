@@ -290,8 +290,10 @@ final class NativeRecoveryTestUI {
   let window: UIWindow
   let presenter = UIViewController()
   let controller: IOSRecoveryViewController
+  private(set) var publicBackupPhase: IOSSetupBackupPhase?
   private weak var previousKeyWindow: UIWindow?
   init(_ controller: IOSRecoveryViewController, scene: UIWindowScene,
+       publicBackup: Bool = false,
        beforePresent: ((UIViewController) -> Void)? = nil,
        shown: @escaping () -> Void) throws {
     precondition(Thread.isMainThread)
@@ -305,16 +307,26 @@ final class NativeRecoveryTestUI {
     window.rootViewController = presenter
     window.makeKeyAndVisible()
     presenter.view.layoutIfNeeded()
+    if publicBackup {
+      controller.configurePublicBackup(from: presenter, accepted: {
+        XCTFail("This fixture does not submit the public backup")
+      }, transition: { [weak self] phase, _ in
+        self?.publicBackupPhase = phase
+        if phase == .backupIntroduction { shown() }
+      })
+    }
     beforePresent?(presenter)
-    presenter.present(controller, animated: false, completion: shown)
+    presenter.present(controller, animated: false, completion: publicBackup ? nil : shown)
     controller.view.layoutIfNeeded()
   }
   convenience init(_ controller: IOSRecoveryViewController,
+                   publicBackup: Bool = false,
                    beforePresent: ((UIViewController) -> Void)? = nil,
                    shown: @escaping () -> Void) throws {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
       .first { $0.activationState == .foregroundActive })
-    try self.init(controller, scene: scene, beforePresent: beforePresent, shown: shown)
+    try self.init(controller, scene: scene, publicBackup: publicBackup,
+      beforePresent: beforePresent, shown: shown)
   }
   func hide() { controller.close(); window.isHidden = true; previousKeyWindow?.makeKey() }
   func click(_ label: String) throws {
@@ -327,6 +339,14 @@ final class NativeRecoveryTestUI {
     button.sendActions(for: .touchUpInside)
   }
   func showSetupWordsIfNeeded() throws {
+    if publicBackupPhase == .backupIntroduction {
+      XCTAssertTrue(controller.acknowledgeSetupChoiceFrame())
+      try controller.continuePublicBackup(.revealWords)
+      publicBackupPhase = nil
+      presenter.present(controller, animated: false)
+      RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+      return
+    }
     if Self.descendants(controller.view).contains(where: {
       $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryShowWords
     }) {
@@ -1261,15 +1281,15 @@ final class RecoveryTests: XCTestCase {
     try onMain {
       let controller = IOSRecoveryViewController(testMode: .create, native: native,
         committer: ManualRecoveryCommitter(), capture: { .safe }) { _ in done.fulfill() }
-      ui = try NativeRecoveryTestUI(controller, shown: { shown.fulfill() })
+      ui = try NativeRecoveryTestUI(controller, publicBackup: true, shown: { shown.fulfill() })
     }
     wait(for: [shown], timeout: 8)
     try onMain {
-      let covered = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? IOSSecretWordCell }
-      XCTAssertEqual(covered.count, 24)
-      XCTAssertTrue(covered.allSatisfy { $0.accessibilityValue == nil })
-      try ui.click(IOSNativeCopy.showSetupWords)
-      RunLoop.main.run(until: Date().addingTimeInterval(0.43))
+      XCTAssertEqual(ui.publicBackupPhase, .backupIntroduction)
+      assertPublicBackupDetached(ui)
+      try ui.showSetupWordsIfNeeded()
+      XCTAssertTrue(ui.presenter.presentedViewController === ui.controller)
+      XCTAssertTrue(ui.controller.view.window === ui.window)
       for (width, category, columns) in [(393.0, UIContentSizeCategory.large, 3),
                                           (320.0, .accessibilityExtraExtraLarge, 1),
                                           (1024.0, .large, 3)] {
