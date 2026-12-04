@@ -382,6 +382,7 @@ void main() {
           initial: variant == 'read failure' ? null : settings,
           initialReadFailed: variant == 'read failure',
           onChanged: (_) {},
+          onOpenUnlockMethod: () async {},
         ),
       );
       await expectIndependentControls(

@@ -21,6 +21,7 @@ class VaultSigningSettingsScreen extends StatefulWidget {
     required this.controller,
     required this.initialReadFailed,
     required this.onChanged,
+    required this.onOpenUnlockMethod,
     this.initial,
   });
 
@@ -28,6 +29,7 @@ class VaultSigningSettingsScreen extends StatefulWidget {
   final VaultSigningSettings? initial;
   final bool initialReadFailed;
   final ValueChanged<VaultSigningSettings?> onChanged;
+  final Future<void> Function() onOpenUnlockMethod;
 
   @override
   State<VaultSigningSettingsScreen> createState() =>
@@ -42,6 +44,7 @@ class _VaultSigningSettingsScreenState
   late bool _failed = widget.initialReadFailed;
   bool _reading = false;
   bool _saving = false;
+  bool _openingUnlockMethod = false;
   bool _saveBecameInactive = false;
   bool _readBecameInactive = false;
   bool _refreshAfterResume = false;
@@ -69,6 +72,7 @@ class _VaultSigningSettingsScreenState
     if (!_refreshAfterResume ||
         _reading ||
         _saving ||
+        _openingUnlockMethod ||
         !_current ||
         !widget.controller.canManageWalletSecurity) {
       return;
@@ -77,7 +81,7 @@ class _VaultSigningSettingsScreenState
   }
 
   Future<void> _refresh({bool preserveDraft = true}) async {
-    if (!_current || _reading || _saving) return;
+    if (!_current || _reading || _saving || _openingUnlockMethod) return;
     final generation = ++_readGeneration;
     final recoveringSave = _refreshAfterResume && !preserveDraft;
     _readBecameInactive = false;
@@ -118,6 +122,7 @@ class _VaultSigningSettingsScreenState
     final policy = _draft;
     if (!_current ||
         _saving ||
+        _openingUnlockMethod ||
         policy == null ||
         !widget.controller.canManageWalletSecurity) {
       return;
@@ -149,6 +154,31 @@ class _VaultSigningSettingsScreenState
     }
   }
 
+  Future<void> _openUnlockMethod() async {
+    if (!_current ||
+        _saving ||
+        _openingUnlockMethod ||
+        !widget.controller.canManageWalletSecurity) {
+      return;
+    }
+    ++_readGeneration;
+    setState(() {
+      _openingUnlockMethod = true;
+      _reading = false;
+    });
+    try {
+      await widget.onOpenUnlockMethod();
+    } finally {
+      if (mounted) setState(() => _openingUnlockMethod = false);
+      if (_current) {
+        // Observe enrollment/policy after the real destination returns. Never
+        // enable a factor, choose a policy or replay its authorization here.
+        _refreshAfterResume = true;
+        _controllerChanged();
+      }
+    }
+  }
+
   @override
   void dispose() {
     widget.controller.removeListener(_controllerChanged);
@@ -164,12 +194,16 @@ class _VaultSigningSettingsScreenState
               widget.controller.hasLockedVault
           ? _settings
           : null;
-      final active = !_saving && widget.controller.canManageWalletSecurity;
+      final active =
+          !_saving &&
+          !_openingUnlockMethod &&
+          widget.controller.canManageWalletSecurity;
       final secondary = context.type.callout.copyWith(
         color: context.colors.inkSecondary,
       );
       return StepScaffold(
         onBack: () => Navigator.of(context).pop(),
+        backFenced: _openingUnlockMethod,
         title: 'Ask before signing',
         animateContent: false,
         content: [
@@ -212,6 +246,44 @@ class _VaultSigningSettingsScreenState
                     )
                   : null,
             ),
+            if (!settings.biometricEnabled) ...[
+              const SizedBox(height: 4),
+              Center(
+                child: Pressable(
+                  identifier: VaultSemanticIds.settingsSigningUnlockMethod,
+                  semanticLabel: 'Turn on in Unlock method',
+                  onPressed: active
+                      ? () => unawaited(_openUnlockMethod())
+                      : null,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              'Turn on in Unlock method',
+                              style: context.type.body.copyWith(
+                                color: context.colors.inkSecondary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            VaultIcons.chevronRight,
+                            size: 22,
+                            color: context.colors.inkTertiary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
             Text(
               'Wrong ${settings.usesPassword ? 'password' : 'PIN'} adds wait time only. Vizor Vault never erases itself.',
