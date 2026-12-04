@@ -679,7 +679,6 @@ class AppController extends ChangeNotifier {
   bool get passphraseBusy =>
       _privateOwner.isKind(PrivateOperationKind.passphrase);
   AppMessage? passphraseMessage;
-  WalletContextKind? _passphraseMessageContext;
   String? _passphraseId;
   int _passphraseEpoch = 0;
   int _walletContextEpoch = 0;
@@ -2706,11 +2705,6 @@ class AppController extends ChangeNotifier {
         accountAvatars.invalidate();
       }
       _walletContext = context;
-      if (_passphraseMessageContext != null &&
-          _passphraseMessageContext != context) {
-        passphraseMessage = null;
-        _passphraseMessageContext = null;
-      }
     }
   }
 
@@ -2744,7 +2738,6 @@ class AppController extends ChangeNotifier {
     // or hidden, and selection retirement still clears it unconditionally.
     accountAvatars.invalidate(preservePresentation: true);
     passphraseMessage = null;
-    _passphraseMessageContext = null;
     _newPrivateRoute();
     notifyListeners();
     try {
@@ -2778,11 +2771,6 @@ class AppController extends ChangeNotifier {
         throw const NativeFailure('invalid_passphrase_result');
       }
       _walletContext = selected;
-      _passphraseMessageContext = selected;
-      passphraseMessage =
-          !close && opened && selected == WalletContextKind.passphrase
-          ? AppMessage.passphraseOpened
-          : null;
     } on NativeFailure catch (failure) {
       if (_disposed || epoch != _passphraseEpoch) return;
       if (failure is CustodyFault) _ownCustodyFault ??= failure;
@@ -3036,15 +3024,12 @@ class AppController extends ChangeNotifier {
         operation: NativeOperation.phrase,
       );
       read.readReturn = result.protectedReadReturn;
-      final outcome = result.valueOrThrow;
+      result.valueOrThrow;
       if (_disposed || epoch != _phraseEpoch || !_operationIsCurrent(lease)) {
         return;
       }
       _phraseAttemptFailure = null;
       closedNormally = true;
-      phraseMessage = outcome == PhraseOutcome.closed
-          ? AppMessage.phraseHidden
-          : null;
     } on NativeFailure catch (failure) {
       if (_disposed || epoch != _phraseEpoch) {
         if (failure is CustodyFault) {

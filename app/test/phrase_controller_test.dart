@@ -125,7 +125,7 @@ void main() {
       app.acknowledgePhrase(true);
       await app.launchPhraseView();
       expect(phrase.launches.single, matches(RegExp(r'^[a-f0-9]{64}$')));
-      expect(AppCopy.optional(app.phraseMessage), 'Secret passphrase hidden.');
+      expect(app.phraseMessage, isNull);
       expect(app.phraseAcknowledged, isFalse);
       expect(app.stage, AppStage.shell);
       await app.launchPhraseView();

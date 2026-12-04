@@ -5,13 +5,11 @@ import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/design/widgets/vault_toast_notice.dart';
 
-enum _OtherCode { passphraseOpened }
+enum _OtherCode { vaultCredentialChanged }
 
 void main() {
   const neutral = <Enum>{
-    AppMessage.passphraseOpened,
     AppMessage.vaultCredentialChanged,
-    AppMessage.phraseHidden,
     ControllerMessageCode.addressCheckClosed,
     ControllerMessageCode.requestClosed,
     ControllerMessageCode.scanStopped,
@@ -51,8 +49,8 @@ void main() {
         expect(isVaultToastCode(code), isTrue);
       }
       expect(
-        VaultToastNotice.fromCode(AppMessage.passphraseOpened)!.text,
-        'Hidden vault opened.',
+        VaultToastNotice.fromCode(AppMessage.vaultCredentialChanged)!.text,
+        'Vault unlock credential changed.',
       );
       expect(
         VaultToastNotice.fromCode(ControllerMessageCode.requestClosed)!.text,
@@ -104,8 +102,11 @@ void main() {
     () {
       expect(VaultToastNotice.fromCode(null), isNull);
       expect(isVaultToastCode(null), isFalse);
-      expect(VaultToastNotice.fromCode(_OtherCode.passphraseOpened), isNull);
-      expect(isVaultToastCode(_OtherCode.passphraseOpened), isFalse);
+      expect(
+        VaultToastNotice.fromCode(_OtherCode.vaultCredentialChanged),
+        isNull,
+      );
+      expect(isVaultToastCode(_OtherCode.vaultCredentialChanged), isFalse);
     },
   );
 }

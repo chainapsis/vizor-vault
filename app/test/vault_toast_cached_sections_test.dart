@@ -124,7 +124,7 @@ void main() {
         expect(find.byKey(const ValueKey('cached-header')), findsNothing);
 
         expect(
-          showVaultToast(routeContext, AppMessage.passphraseOpened),
+          showVaultToast(routeContext, AppMessage.vaultCredentialChangeFailed),
           isNotNull,
         );
         await tester.pump();

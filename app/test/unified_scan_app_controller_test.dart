@@ -494,9 +494,9 @@ void main() {
         );
         rigs.add(rig);
         await rig.ready();
-        rig.app.recoveryMessage = AppMessage.phraseHidden;
+        rig.app.recoveryMessage = AppMessage.phraseExpired;
         await rig.app.openUnifiedScan(purpose: purpose);
-        expect(rig.app.recoveryMessage, AppMessage.phraseHidden);
+        expect(rig.app.recoveryMessage, AppMessage.phraseExpired);
         expect(rig.unified.starts, hasLength(1));
       }
     },
@@ -1202,7 +1202,7 @@ void main() {
     final rig = _Rig(selectionKind: 'request');
     rigs.add(rig);
     await rig.ready();
-    rig.app.recoveryMessage = AppMessage.phraseHidden;
+    rig.app.recoveryMessage = AppMessage.phraseExpired;
     await rig.app.openUnifiedScan();
     rig.emitUnifiedError('native');
     await tester.pump();
@@ -1227,8 +1227,13 @@ void main() {
     expect(rig.app.unified.terminalFailure, isNull);
     expect(vaultControl(VaultSemanticIds.actionClose), findsOneWidget);
     expect(find.text('Details for support'), findsNothing);
-    expect(rig.app.recoveryMessage, AppMessage.phraseHidden);
-    expect(find.text('Secret passphrase hidden.'), findsOneWidget);
+    expect(rig.app.recoveryMessage, AppMessage.phraseExpired);
+    expect(
+      find.text(
+        'Secret passphrase viewing expired. Start again in a private space.',
+      ),
+      findsOneWidget,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

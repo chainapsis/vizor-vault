@@ -121,7 +121,7 @@ void main() {
   );
 
   testWidgets(
-    'phrase completion waits through a slow native inventory observation',
+    'phrase completion stays quiet through a slow native inventory observation',
     (tester) async {
       final rig = await prepare(tester);
       final timing = _Timing();
@@ -137,7 +137,7 @@ void main() {
       final viewing = rig.app.launchPhraseView();
       await _paint(tester);
       expect(reads, 1);
-      expect(rig.app.phraseMessage, AppMessage.phraseHidden);
+      expect(rig.app.phraseMessage, isNull);
       expect(rig.app.inventoryBusy, isTrue);
       expect(find.byKey(_toast), findsNothing);
       expect(timing.calls, 0);
@@ -154,52 +154,45 @@ void main() {
       expect(rig.app.stage, AppStage.shell);
       expect(rig.app.section, AppSection.settings);
       expect(rig.app.inventoryBusy, isFalse);
-      expect(
-        find.text(AppCopy.message(AppMessage.phraseHidden)),
-        findsOneWidget,
-      );
-      expect(timing.calls, 1);
+      expect(find.text('Secret passphrase hidden.'), findsNothing);
+      expect(timing.calls, 0);
       rig.app.selectSection(AppSection.settings);
       await _paint(tester);
-      expect(timing.calls, 1);
+      expect(timing.calls, 0);
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets(
-    'native passphrase completion is observed once after native cover',
-    (tester) async {
-      final rig = await prepare(tester);
-      final timing = _Timing();
-      await tester.pumpWidget(_host(rig, timing));
-      final returned = Completer<PassphraseOutcome>();
-      rig.passphrase.onLaunch = () => returned.future;
-      final opening = rig.app.openPassphraseWallet();
-      await tester.pump();
-      expect(rig.app.nativePresentationCovered, isTrue);
-      expect(find.byKey(_toast), findsNothing);
-      rig.passphrase.selected = WalletContextKind.passphrase;
-      returned.complete(PassphraseOutcome.opened);
-      await opening;
-      await _paint(tester);
-      expect(rig.app.passphraseMessage, AppMessage.passphraseOpened);
-      expect(
-        find.text(AppCopy.message(AppMessage.passphraseOpened)),
-        findsOneWidget,
-      );
-      expect(timing.calls, 1);
-      rig.app.selectSection(AppSection.settings);
-      await _paint(tester);
-      expect(timing.calls, 1);
-      await tester.pump(const Duration(seconds: 4));
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.byKey(_toast), findsNothing);
-      rig.app.selectSection(AppSection.settings);
-      await _paint(tester);
-      expect(find.byKey(_toast), findsNothing);
-      expect(rig.app.passphraseMessage, AppMessage.passphraseOpened);
-    },
-  );
+  testWidgets('native hidden-vault opening stays quiet after native cover', (
+    tester,
+  ) async {
+    final rig = await prepare(tester);
+    final timing = _Timing();
+    await tester.pumpWidget(_host(rig, timing));
+    final returned = Completer<PassphraseOutcome>();
+    rig.passphrase.onLaunch = () => returned.future;
+    final opening = rig.app.openPassphraseWallet();
+    await tester.pump();
+    expect(rig.app.nativePresentationCovered, isTrue);
+    expect(find.byKey(_toast), findsNothing);
+    rig.passphrase.selected = WalletContextKind.passphrase;
+    returned.complete(PassphraseOutcome.opened);
+    await opening;
+    await _paint(tester);
+    expect(rig.app.passphraseMessage, isNull);
+    expect(find.text('Hidden vault opened.'), findsNothing);
+    expect(timing.calls, 0);
+    rig.app.selectSection(AppSection.settings);
+    await _paint(tester);
+    expect(timing.calls, 0);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byKey(_toast), findsNothing);
+    rig.app.selectSection(AppSection.settings);
+    await _paint(tester);
+    expect(find.byKey(_toast), findsNothing);
+    expect(rig.app.passphraseMessage, isNull);
+  });
 
   for (final failure in <String?>[null, 'vault_cancelled', 'vault_denied']) {
     testWidgets('deliberate hidden-vault cancellation is quiet $failure', (
@@ -237,7 +230,7 @@ void main() {
     });
   }
 
-  testWidgets('phrase return emits hidden once and unsafe retry stays inline', (
+  testWidgets('phrase return stays quiet and unsafe retry stays inline', (
     tester,
   ) async {
     final rig = await prepare(tester);
@@ -250,12 +243,12 @@ void main() {
     expect(rig.phrase.launches, hasLength(1));
     expect(rig.app.stage, AppStage.shell);
     expect(rig.app.section, AppSection.settings);
-    expect(rig.app.phraseMessage, AppMessage.phraseHidden);
-    expect(find.text(AppCopy.message(AppMessage.phraseHidden)), findsOneWidget);
-    expect(timing.calls, 1);
+    expect(rig.app.phraseMessage, isNull);
+    expect(find.text('Secret passphrase hidden.'), findsNothing);
+    expect(timing.calls, 0);
     rig.app.selectSection(AppSection.settings);
     await _paint(tester);
-    expect(timing.calls, 1);
+    expect(timing.calls, 0);
 
     rig.phrase.onLaunch = () async =>
         throw const NativeFailure('vault_recovery_screenshot_exposure');
@@ -266,7 +259,7 @@ void main() {
     expect(rig.app.phraseMessage, AppMessage.phraseScreenshotExposure);
     expect(find.byType(PhraseScreen), findsOneWidget);
     expect(find.byKey(_toast), findsNothing);
-    expect(find.text(AppCopy.message(AppMessage.phraseHidden)), findsNothing);
+    expect(find.text('Secret passphrase hidden.'), findsNothing);
     expect(
       find.descendant(
         of: find.byType(PhraseScreen),
@@ -276,7 +269,7 @@ void main() {
       ),
       findsWidgets,
     );
-    expect(timing.calls, 1);
+    expect(timing.calls, 0);
     expect(tester.takeException(), isNull);
   });
 
@@ -309,14 +302,42 @@ void main() {
   });
 
   testWidgets(
+    'native credential change still presents completion after native cover',
+    (tester) async {
+      final rig = await prepare(tester);
+      final timing = _Timing();
+      await tester.pumpWidget(_host(rig, timing));
+      final returned = Completer<PasscodeChangeOutcome>();
+      rig.vault.onChangePasscode = (_) => returned.future;
+      final changing = rig.app.changeVaultCredential();
+      await tester.pump();
+      expect(rig.app.nativePresentationCovered, isTrue);
+      expect(find.byKey(_toast), findsNothing);
+      returned.complete(PasscodeChangeOutcome.changed);
+      await changing;
+      await _paint(tester);
+      expect(rig.app.walletSecurityMessage, AppMessage.vaultCredentialChanged);
+      expect(find.text('Vault unlock credential changed.'), findsOneWidget);
+      expect(timing.calls, 1);
+      rig.app.selectSection(AppSection.settings);
+      await _paint(tester);
+      expect(timing.calls, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'mount does not replay stale completion and lock retires feedback',
     (tester) async {
       final rig = await prepare(tester);
+      rig.vault.onChangePasscode = (_) async => PasscodeChangeOutcome.changed;
+      await rig.app.changeVaultCredential();
       await rig.app.openPassphraseWallet();
       final timing = _Timing();
       await tester.pumpWidget(_host(rig, timing));
       await _paint(tester);
-      expect(rig.app.passphraseMessage, AppMessage.passphraseOpened);
+      expect(rig.app.passphraseMessage, isNull);
+      expect(rig.app.walletSecurityMessage, AppMessage.vaultCredentialChanged);
       expect(find.byKey(_toast), findsNothing);
       expect(timing.calls, 0);
       await rig.app.closePassphraseWallet();
