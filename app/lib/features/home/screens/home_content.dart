@@ -29,6 +29,7 @@ import '../motion/tilt_parallax.dart';
 import '../motion/unlock_motion.dart';
 import '../widgets/key_lane.dart';
 import '../widgets/lock_framing.dart';
+import '../widgets/lock_slot_geometry.dart';
 import '../widgets/lock_skeleton.dart';
 import '../widgets/padlock_look.dart';
 import '../widgets/padlock_preload.dart';
@@ -271,6 +272,8 @@ class _HomeContentState extends State<HomeContent>
 
   /// The empty slot in the home layout the lock is framed into.
   final GlobalKey _lockSlot = GlobalKey();
+  final GlobalKey _viewportKey = GlobalKey();
+  final ScrollController _homeScroll = ScrollController();
   Size _viewport = Size.zero;
   Rect? _slotRect;
   Rect? _keySlot;
@@ -289,6 +292,7 @@ class _HomeContentState extends State<HomeContent>
   LockFraming get _framing {
     final viewport = _viewport.isEmpty ? const Size(402, 874) : _viewport;
     final slot =
+        _renderedSlot() ??
         _slotRect ??
         Rect.fromCenter(
           center: Offset(viewport.width / 2, viewport.height * 0.4),
@@ -339,6 +343,7 @@ class _HomeContentState extends State<HomeContent>
   void initState() {
     super.initState();
     _intro = widget.firstRun;
+    _homeScroll.addListener(_applyPose);
     WidgetsBinding.instance.addObserver(this);
     _entrance.addStatusListener(_onEntranceStatus);
     _arrival.addStatusListener(_onArrivalStatus);
@@ -588,6 +593,7 @@ class _HomeContentState extends State<HomeContent>
     _present.dispose();
     _insert.dispose();
     _unlock.dispose();
+    _homeScroll.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (_sceneMade) _scene.dispose();
     super.dispose();
@@ -792,11 +798,16 @@ class _HomeContentState extends State<HomeContent>
         _shackleRestPosition + vm.Vector3(0, pose.shackleLift, 0);
   }
 
+  /// Scroll offsets change the paint transform without changing layout size.
+  /// Read that transform when the scene paints so its camera and the slot use
+  /// the same frame, including a restored scroll offset or a moving header.
+  Rect? _renderedSlot() =>
+      renderedLockSlot(slotKey: _lockSlot, viewportKey: _viewportKey);
+
   void _measureSlot() {
-    final box = _lockSlot.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize || !box.attached) return;
     if (!mounted) return;
-    final slot = box.localToGlobal(Offset.zero) & box.size;
+    final slot = _renderedSlot();
+    if (slot == null) return;
     final keySlot = _keySlotFor(slot);
     if (slot == _slotRect && keySlot == _keySlot) return;
     setState(() {
@@ -819,6 +830,8 @@ class _HomeContentState extends State<HomeContent>
       _openScanner();
       return;
     }
+    // Fit the key to the current scrolled slot before its first moving frame.
+    _measureSlot();
     unawaited(Haptics.knock());
     setState(() {
       _stage = _Stage.locked;
@@ -1022,6 +1035,7 @@ class _HomeContentState extends State<HomeContent>
                   // Full screen explicitly: the Scaffold body's constraints
                   // are loose.
                   child: SizedBox.expand(
+                    key: _viewportKey,
                     child: Stack(
                       children: [
                         // Behind everything: the characters across the top.
@@ -1040,9 +1054,15 @@ class _HomeContentState extends State<HomeContent>
                               child: RepaintBoundary(
                                 child: TickerMode(
                                   enabled: _shown && !_reduceMotion,
-                                  child: SceneView(
-                                    _scene,
-                                    cameraBuilder: _cameraAt,
+                                  // Only the scene needs a new paint on scroll.
+                                  // This also updates it with Reduce Motion,
+                                  // when the decorative scene ticker is muted.
+                                  child: AnimatedBuilder(
+                                    animation: _homeScroll,
+                                    builder: (context, _) => SceneView(
+                                      _scene,
+                                      cameraBuilder: _cameraAt,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1219,6 +1239,7 @@ class _HomeContentState extends State<HomeContent>
           builder: (context, constraints) => EdgeFade.whenScrollable(
             child: SingleChildScrollView(
               key: widget.scrollStorageKey,
+              controller: _homeScroll,
               physics: const ClampingScrollPhysics(),
               child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: constraints.maxHeight),

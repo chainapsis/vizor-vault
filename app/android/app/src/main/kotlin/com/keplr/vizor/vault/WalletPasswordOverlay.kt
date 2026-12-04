@@ -44,6 +44,7 @@ internal class WalletPasswordOverlay(
     private val switchCredential: (() -> Unit)? = null,
     private val showsSetupProgress: Boolean = false,
     private val authorizationDetail: String? = null,
+    private val retainEntryWaiting: ((WalletEntryWaitingPlate) -> Boolean)? = null,
 ) : FrameLayout(AppAppearance.themedContext(activity)), WalletCredentialOverlay {
     private val setupProgress = if (showsSetupProgress) NativeSetupProgress(context, NativeSetupProgress.Step.LOCK)
         else null
@@ -63,6 +64,9 @@ internal class WalletPasswordOverlay(
     private var cancelledByUser = false
     private var waitUntil = 0L
     private var returnCover: View? = null
+    private var entryWaitingTransferred = false
+    private var entryWaitingRetained = false
+    private var entryMark: ImageView? = null
     private val compact = resources.configuration.screenWidthDp < 360
     private val contentWidth = dp(minOf(420, resources.configuration.screenWidthDp - 48))
     override val blocksUserBack get() = running
@@ -181,6 +185,7 @@ internal class WalletPasswordOverlay(
         }
         if (purpose == WalletPasscodePurpose.UNLOCK) header.removeView(closeControl)
         if (compact && !setupMode) header.addView(ImageView(context).apply {
+            entryMark = this
             setImageResource(R.drawable.vault_credential_mark)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LayoutParams(dp(32), dp(32), Gravity.CENTER))
@@ -191,6 +196,7 @@ internal class WalletPasswordOverlay(
             if (compact) setPadding(0, dp(4), 0, 0)
         }
         if (!setupMode && !compact) body.addView(ImageView(context).apply {
+            entryMark = this
             setImageResource(R.drawable.vault_credential_mark)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(16); bottomMargin = dp(28) })
@@ -502,9 +508,21 @@ internal class WalletPasswordOverlay(
 
     private fun conceal() {
         eraseInput(); first?.fill(0); first = null
-        if (returnCover == null) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
+        val waiting = if (!entryWaitingTransferred && purpose == WalletPasscodePurpose.UNLOCK && retainEntryWaiting != null) {
+            entryWaitingTransferred = true
+            WalletEntryWaitingPlate.take(this, title, entryMark, canvas)
+        } else null
+        if (returnCover == null && !entryWaitingRetained) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
         visibility = INVISIBLE
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        waiting?.let { plate ->
+            plate.adoptAccessibility(hiddenSiblings)
+            if (retainEntryWaiting?.invoke(plate) == true) {
+                entryWaitingRetained = true
+                hiddenSiblings.clear()
+                if (NativeEntryMotion.retireEntryReturnCover(returnCover, plate)) returnCover = null
+            } else plate.restoreAccessibility()
+        }
     }
 
     private fun finish(result: Result<ByteArray?>) {

@@ -80,6 +80,7 @@ class RecoveryInstrumentation : Instrumentation() {
     private var unlockCaptureTheme: AppAppearance.Theme? = null
     private var unlockCaptureCreating = false
     private var unlockCapturePIN = false
+    private var entryWaitingCapture = false
     private var randomPersonaCapture = false
     private var malformedPasswordExpectedEnabled: Boolean? = null
     private var currentBaseWalletName: String? = null
@@ -164,7 +165,11 @@ class RecoveryInstrumentation : Instrumentation() {
             check(unlockCaptureTheme != AppAppearance.Theme.SYSTEM)
             unlockCaptureCreating = arguments.getString("setup") == "create"
             unlockCapturePIN = arguments.getString("credential") == "pin"
-            check(!unlockCapturePIN || unlockCaptureCreating)
+            val item3 = arguments.getString("item3")
+            check(item3 == null || item3 == "true")
+            entryWaitingCapture = item3 == "true"
+            check(!unlockCapturePIN || unlockCaptureCreating || entryWaitingCapture)
+            check(!entryWaitingCapture || !unlockCaptureCreating)
             randomPersonaCapture = arguments.getString("randomPersona") == "true"
             check(!randomPersonaCapture || (!unlockCaptureCreating && !unlockCapturePIN))
             malformedPasswordExpectedEnabled = arguments.getString("malformedPasswordExpectedEnabled")?.let {
@@ -172,6 +177,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 it == "true"
             }
             check(malformedPasswordExpectedEnabled == null || (!unlockCaptureCreating && !unlockCapturePIN))
+            check(!entryWaitingCapture || (!randomPersonaCapture && malformedPasswordExpectedEnabled == null))
         }
         nativeRemoveControls = arguments?.getString("nativeRemoveControls")?.also { check(it in setOf("light", "dark")) }
         if (lane == "walkthrough-r3") {
@@ -3984,6 +3990,9 @@ class RecoveryInstrumentation : Instrumentation() {
             .putExtra("vaultPasswordCustodyCapture", true)
             .putExtra("vaultBiometricVisualAvailable", true)
             .putExtra("vaultPublicRecoveryFixture", creating)
+            .apply {
+                if (entryWaitingCapture) putExtra("vaultE2ERootNamespace", "entry-waiting-${java.util.UUID.randomUUID()}")
+            }
         var activity = startActivitySync(launch) as E2EMainActivity
         currentActivity = activity
         waitForIdleSync()
@@ -4004,6 +4013,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         fun capture(name: String) {
+            if (entryWaitingCapture) return
             val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
             val hadProtection = mainNowResult {
                 val active = activity.window.attributes.flags and secure != 0
@@ -4051,13 +4061,13 @@ class RecoveryInstrumentation : Instrumentation() {
         capture("unlock-method")
         if (usePIN) {
             enterPublicTestWalletPasscode(activity,
-                selectSetupBiometrics = true, captureSetupPage = { title, _ ->
+                selectSetupBiometrics = !entryWaitingCapture, captureSetupPage = { title, _ ->
                 val setting = title == R.string.native_wallet_set
                 progress(lock, if (setting) 0.5f else 0.75f)
                 capture(if (setting) "set-pin" else "confirm-pin")
             })
         } else {
-            selectWalletCredential(window, "Password", biometrics = true)
+            selectWalletCredential(window, "Password", biometrics = !entryWaitingCapture)
             progress(lock, 0.6f)
             await {
                 activity.window.decorView.rootWindowInsets?.isVisible(
@@ -4069,7 +4079,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         // The fixture reports unavailable enrollment after the single method-page opt-in.
         // No second biometric-choice page is allowed.
-        await { descendants(window).filterIsInstance<TextView>().any {
+        if (!entryWaitingCapture) await { descendants(window).filterIsInstance<TextView>().any {
             it.isShown && it.text.toString() == activity.getString(R.string.native_biometric_setup_later)
         } }
         if (creating) {
@@ -4091,6 +4101,11 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutterScreen(FlutterScreenId.HOME)
         capture("restore-first-home")
         awaitSharedSpendHome()
+
+        if (entryWaitingCapture) {
+            runEntryWaitingCapture(activity, theme, usePIN, password, report)
+            return
+        }
 
         if (randomPersonaCapture) {
             fun editable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -4218,6 +4233,79 @@ class RecoveryInstrumentation : Instrumentation() {
         enterPassword(password)
         await { descendants(window).filterIsInstance<AndroidPhraseOverlay>().any { it.isShown } }
         report.putString("stream", "Public synthetic password restore, setup progress, cold unlock and fresh authorization passed.\n")
+    }
+
+    /** Real public fixture restore/reentry/removal; no result or frame delivery is held. */
+    private fun runEntryWaitingCapture(
+        activity: E2EMainActivity, theme: AppAppearance.Theme, usePIN: Boolean,
+        password: String, report: Bundle,
+    ) {
+        val capture = EntryWaitingCapture(this, activity, theme, usePIN)
+        fun views() = descendants(activity.window.decorView)
+        fun visible(role: FlutterControlRole) = flutterNode(role)?.let { it.isVisibleToUser && it.isEnabled } == true
+        fun home() = flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true &&
+            visible(FlutterControlId.SETTINGS_ENTRY)
+        fun removed() = flutterNode("Vault removed")?.isVisibleToUser == true
+        fun submit(purpose: WalletPasscodePurpose) {
+            await { views().any { it.isShown && if (usePIN) it is WalletPasscodeOverlay else it is WalletPasswordOverlay } }
+            mainNow {
+                val overlay = if (usePIN) views().filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }
+                    else views().filterIsInstance<WalletPasswordOverlay>().single { it.isShown }
+                check(EntryWaitingCapture.field(overlay, "purpose") == purpose)
+                if (usePIN) {
+                    for (digit in publicTestWalletPasscode) check(descendants(overlay).filterIsInstance<Button>()
+                        .single { it.isShown && it.isEnabled && it.text.toString() == digit.toString() }.performClick())
+                } else {
+                    val fields = descendants(overlay).filterIsInstance<EditText>().filter { it.isShown }.toList()
+                    check(fields.size == 1 && fields.single().text.isEmpty())
+                    fields.single().setText(password)
+                    check(descendants(overlay).filterIsInstance<Button>().single {
+                        it.isShown && it.isEnabled && it.text.toString() == "Continue" }.performClick())
+                    check(fields.single().text.isEmpty())
+                }
+            }
+        }
+        try {
+            capture.requiredPublicStill("restored-home", ::home)
+            openFlutterSettings()
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            clickFlutter(FlutterControlId.SETTINGS_LOCK_WALLET)
+            await { views().filterIsInstance<WalletPasscodeOverlay>().any { it.isShown } }
+            if (!usePIN) selectWalletCredential(activity.window.decorView, "Password")
+            capture.requiredCredentialStill("before-entry", WalletPasscodePurpose.UNLOCK)
+            capture.event("entry-submission")
+            submit(WalletPasscodePurpose.UNLOCK)
+            capture.observeTransition("entry-waiting", ::home, waiting = true,
+                beforeTerminalCheck = { handleHomeConnectionWarningIfPresent(onlyAlreadyOpen = true) })
+            awaitSharedSpendHome()
+            capture.requiredPublicStill("usable-home", ::home)
+            // Usability means a real enabled action, not merely a Home node.
+            openFlutterSettings()
+            awaitFlutterScreen(FlutterScreenId.SETTINGS)
+            clickFlutter(FlutterControlId.ACTION_BACK)
+            awaitSharedSpendHome()
+            capture.event("home-settings-back-verified")
+
+            openFlutterSettings()
+            clickFlutter(FlutterControlId.RETIREMENT_ENTRY)
+            awaitFlutter("Remove this vault?")
+            awaitFlutterActions(FlutterControlId.RETIREMENT_APPROVE)
+            capture.requiredPublicStill("removal-consent") {
+                visible(FlutterControlId.RETIREMENT_APPROVE) && flutterNode("Remove this vault?")?.isVisibleToUser == true
+            }
+            activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
+            capture.requiredCredentialStill("removal-credential", WalletPasscodePurpose.DELETE)
+            capture.event("removal-credential-submission")
+            submit(WalletPasscodePurpose.DELETE)
+            capture.observeTransition("removal-pending", ::removed, waiting = false) {
+                flutterNode("Removing vault…")?.isVisibleToUser == true &&
+                    flutterNode("Remove this vault?")?.isVisibleToUser == true
+            }
+            awaitFlutter("Vault removed")
+            capture.requiredRemovedStill(::removed)
+            report.putString("entryWaitingCaptureDirectory", capture.directory.absolutePath)
+            report.putString("stream", "Actual public fixture restore, credential entry, usable Home and consent-authorized removal; optional transient stills may be missing. No delivery hold or hardware claim.\n")
+        } finally { capture.finish() }
     }
 
     /**
@@ -6448,14 +6536,14 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun handleHomeConnectionWarningIfPresent(): Boolean {
+    private fun handleHomeConnectionWarningIfPresent(onlyAlreadyOpen: Boolean = false): Boolean {
         if (homeConnectionRemediationIsOpen()) {
             // Ignore may be below the sheet viewport; the shared click actor
             // scrolls it into view rather than requiring it to start clickable.
             clickFlutter(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING)
             return true
         }
-        if (flutterNode(FlutterControlId.HOME_CONNECTION_WARNING, action = true) != null) {
+        if (!onlyAlreadyOpen && flutterNode(FlutterControlId.HOME_CONNECTION_WARNING, action = true) != null) {
             clickFlutter(FlutterControlId.HOME_CONNECTION_WARNING)
             clickFlutter(FlutterControlId.HOME_IGNORE_CONNECTION_WARNING)
             return true
@@ -6480,6 +6568,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun awaitFlutterScreen(id: FlutterScreenId) {
         repeat(300) {
+            if (id == FlutterScreenId.HOME) handleHomeConnectionWarningIfPresent(onlyAlreadyOpen = true)
             if (flutterScreenNode(id)?.isVisibleToUser == true) {
                 if (id == FlutterScreenId.HOME) dismissHomeIntroduction()
                 return
@@ -9922,7 +10011,10 @@ class RecoveryInstrumentation : Instrumentation() {
             if (done) return
             Thread.sleep(50)
         }
-        error("Native component deadline exceeded")
+        val caller = Throwable().stackTrace.firstOrNull {
+            it.className == RecoveryInstrumentation::class.java.name && it.methodName != "await"
+        }
+        error("Native component deadline exceeded at ${caller?.methodName ?: "unknown"}:${caller?.lineNumber ?: -1}")
     }
 
     private fun descendants(view: View): Sequence<View> = sequence {

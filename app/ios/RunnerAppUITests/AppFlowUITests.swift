@@ -4915,10 +4915,14 @@ final class AppFlowUITests: XCTestCase {
       return address
     }
     let original = receiveAddress()
+    let originalDock = try receiveAddressDockFrames()
     recordDesignScreen("receive-original")
     tap(identifier: "vault.receive_address.rotate")
     let rotated = receiveAddress()
     XCTAssertNotEqual(rotated, original)
+    let rotatedDock = try receiveAddressDockFrames()
+    XCTAssertEqual(rotatedDock.check, originalDock.check)
+    XCTAssertEqual(rotatedDock.done, originalDock.done)
     recordDesignScreen("receive-rotated")
     tap(identifier: "vault.home.check_receive_address")
     allowCameraIfPrompted()
@@ -4927,6 +4931,14 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.response.hide_home")
     waitForLockedHome()
     observeUnifiedExit()
+    // Keep the check-address roundtrip above, then exercise the actual Done action.
+    tap(identifier: "vault.home.show_my_address")
+    wait(identifier: "vault.screen.receive_address")
+    _ = receiveAddress()
+    let finalDock = try receiveAddressDockFrames()
+    finalDock.doneButton.tap()
+    waitForLockedHome(selectFixtureNetwork: false)
+    assertCurrentUsableHomeAfterEntry()
     let receipt = XCTAttachment(data: try JSONEncoder().encode([original, rotated]),
                                 uniformTypeIdentifier: "public.json")
     receipt.name = "receive-visible-public-values"
@@ -5555,6 +5567,66 @@ final class AppFlowUITests: XCTestCase {
     awaitFlowMotionRecorderStop(flow: flow)
   }
 
+  private func receiveAddressDockFrames() throws -> (check: CGRect, done: CGRect, doneButton: XCUIElement) {
+    XCTAssertTrue(waitForStableAction(identifier: "vault.home.check_receive_address"))
+    let check = try XCTUnwrap(resolvedAction(
+      identifier: "vault.home.check_receive_address",
+      ownerScreen: "vault.screen.receive_address", requireButton: true))
+    let bounds = element(identifier: "vault.screen.receive_address").frame
+    let candidates = app.buttons.matching(NSPredicate(format: "label == %@", "Done"))
+      .allElementsBoundByIndex.filter { button in
+        guard button.exists && button.isEnabled else { return false }
+        let frame = button.frame
+        return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+          bounds.contains(frame) && app.frame.contains(frame) && button.isHittable
+      }
+    XCTAssertEqual(candidates.count, 1, "Receive must have exactly one usable Done button")
+    let done = try XCTUnwrap(candidates.count == 1 ? candidates.first : nil)
+    XCTAssertLessThanOrEqual(check.frame.maxY, done.frame.minY,
+      "Check an address must stay above Done")
+    return (check.frame, done.frame, done)
+  }
+
+  private func assertNativeEntryPresentationRetired() {
+    for identifier in ["native.wallet.entry.waiting", "native.wallet.entry.waiting.title",
+                       "native.wallet.entry.admission", "native.wallet.pin.back",
+                       "native.wallet.password.input"] {
+      XCTAssertFalse(element(identifier: identifier).exists, "Entry surface remains: \(identifier)")
+    }
+    XCTAssertFalse(app.staticTexts.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Opening your wallet")).firstMatch.exists)
+    XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
+  }
+
+  private func assertCurrentUsableHomeAfterEntry() {
+    XCTAssertTrue(waitForStableAction(identifier: "vault.action.scan_request"))
+    assertCleanUsableHomeAfterDone()
+    assertNativeEntryPresentationRetired()
+  }
+
+  private func exerciseSlowSettingsEdgeBack() {
+    reveal(identifier: "vault.settings.lock_wallet")
+    let width = app.frame.width
+    XCTAssertGreaterThan(width, 160)
+    let edgeX: CGFloat = 8
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: edgeX / width, dy: 0.5))
+    let shortEnd = app.coordinate(withNormalizedOffset:
+      CGVector(dx: (edgeX + 32) / width, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: shortEnd,
+      withVelocity: .slow, thenHoldForDuration: 0.2)
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+    XCTAssertTrue(element(identifier: "vault.settings.lock_wallet").isHittable)
+    let longEnd = app.coordinate(withNormalizedOffset:
+      CGVector(dx: (edgeX + 96) / width, dy: 0.5))
+    start.press(forDuration: 0.05, thenDragTo: longEnd,
+      withVelocity: .slow, thenHoldForDuration: 0.2)
+    waitForFlowMotionHome()
+    assertCurrentUsableHomeAfterEntry()
+    // Preserve the original Settings -> Lock -> real PIN continuation.
+    openSettings()
+    waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
+  }
+
   private func runFlowMotionCorrectUnlock(flow: String) {
     lockFlowMotionWallet()
     awaitFlowMotionRecorder(flow: flow)
@@ -5562,6 +5634,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("unlock-pin-action-start")
     enterFlowMotionPIN("123456")
     waitForFlowMotionHome()
+    assertCurrentUsableHomeAfterEntry()
     flowMotionEvent("home-ready")
     awaitFlowMotionRecorderStop(flow: flow)
   }
@@ -5589,14 +5662,13 @@ final class AppFlowUITests: XCTestCase {
 
   private func runFlowMotionLockAndReopen(flow: String) {
     awaitFlowMotionRecorder(flow: flow)
+    assertCurrentUsableHomeAfterEntry()
     flowMotionEvent("home-ready")
     flowMotionEvent("open-settings-action-start")
     openSettings()
     let settings = "vault.screen.settings"
-    wait(identifier: settings)
-    let heading = app.staticTexts["Settings"]
-    XCTAssertTrue(heading.exists && !heading.frame.isEmpty &&
-      element(identifier: settings).frame.contains(heading.frame))
+    waitForScreen(identifier: settings, expectedText: "Settings")
+    exerciseSlowSettingsEdgeBack()
     reveal(identifier: "vault.settings.lock_wallet")
     XCTAssertTrue(element(identifier: "vault.settings.lock_wallet").isHittable)
     flowMotionEvent("settings-ready")
@@ -5607,6 +5679,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("reopen-pin-action-start")
     enterFlowMotionPIN("123456")
     waitForFlowMotionHome()
+    assertCurrentUsableHomeAfterEntry()
     flowMotionEvent("home-reopened")
     awaitFlowMotionRecorderStop(flow: flow)
   }
@@ -5738,6 +5811,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func runFlowMotionRemoval(flow: String) {
     awaitFlowMotionRecorder(flow: flow)
+    assertCurrentUsableHomeAfterEntry()
     flowMotionEvent("home-ready")
     flowMotionEvent("open-settings-action-start")
     openSettings()
@@ -5748,6 +5822,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("remove-pin-action-start")
     enterSelectedWalletPIN(expectedPrompt: 1, title: "Enter this vault’s PIN")
     wait("Vault removed")
+    assertNativeEntryPresentationRetired()
     flowMotionEvent("wallet-removed")
     awaitFlowMotionRecorderStop(flow: flow)
   }
@@ -6670,114 +6745,127 @@ final class AppFlowUITests: XCTestCase {
       expectedText, expectedText + "\n", expectedText + ", ", "\n" + expectedText,
       "\n" + expectedText + "\n"
     )
-    var candidates = screen.descendants(matching: .any).matching(predicate).allElementsBoundByIndex
-    let screenLabel = screen.label
-    if screenLabel == expectedText || screenLabel.hasPrefix(expectedText + "\n") ||
-        screenLabel.hasPrefix(expectedText + ", ") || screenLabel.hasSuffix("\n" + expectedText) ||
-        screenLabel.contains("\n" + expectedText + "\n") {
-      candidates.append(screen)
-    }
-    var active = candidates.filter { candidate in
-      guard candidate.exists, candidate.isHittable else { return false }
-      let frame = candidate.frame
-      return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
-    }
-    // Shared task IDs belong to the body; the Scaffold AppBar is a sibling.
-    // A public header is a copy witness only, never an action target.
-    if active.isEmpty {
-      let windows = app.windows.allElementsBoundByIndex.filter { window in
-        window.exists && window.descendants(matching: .any).matching(
-          NSPredicate(format: "identifier == %@", identifier)).count == 1
+    var active = [XCUIElement]()
+    let resolveCopyWitnesses = { [self] in
+      var candidates = screen.descendants(matching: .any).matching(predicate).allElementsBoundByIndex
+      let screenLabel = screen.label
+      if screenLabel == expectedText || screenLabel.hasPrefix(expectedText + "\n") ||
+          screenLabel.hasPrefix(expectedText + ", ") || screenLabel.hasSuffix("\n" + expectedText) ||
+          screenLabel.contains("\n" + expectedText + "\n") {
+        candidates.append(screen)
       }
-      XCTAssertLessThanOrEqual(windows.count, 1, "A screen must have one native window owner")
-      if windows.count == 1, windows[0].frame.contains(screen.frame),
-         app.frame.contains(screen.frame) {
-        // This one diagnostic surface exposes its live region as a flat AX
-        // peer inside the screen, not as a header above the screen.
-        let partialStatusIsInActiveScan =
-          name.contains("testSigningRoundPartialCancelRescan") &&
-          identifier == "vault.screen.request_scan" &&
-          expectedText == "Receiving request… 11% estimated" &&
-          !element(identifier: "vault.native.recovery.screen").exists &&
-          resolvedAction(identifier: "vault.request.cancel", ownerScreen: identifier,
-                         requireButton: true) != nil
-        // Welcome's public heading is in its body, rather than an AppBar.
-        // Flutter may expose it as a peer of the screen's identifier container.
-        let welcomeTitleIsInActiveScreen =
-          identifier == "vault.screen.welcome" && expectedText == "Vizor Vault" &&
-          screen.isEnabled &&
-          resolvedAction(identifier: "vault.setup.create", ownerScreen: identifier,
-                         requireButton: true) != nil
-        let accountHeaderIsInActiveScreen =
-          identifier == "vault.screen.account_qr" && expectedText == "Scan with Vizor Wallet" &&
-          screen.isEnabled &&
-          resolvedAction(identifier: "vault.account_export.hide", ownerScreen: identifier,
-                         requireButton: true) != nil
-        // The Connect title can be a flat peer of the owned screen.
-        let connectHeaderIsInActiveScreen =
-          identifier == "vault.screen.account_export" &&
-          expectedText == "Connect Vizor Wallet" &&
-          screen.isEnabled &&
-          resolvedAction(identifier: "vault.account_export.approve", ownerScreen: identifier,
-                         requireButton: true) != nil
-        // The response heading now belongs to the scroll body. Match its AX
-        // peer only within the active response's frame and native window.
-        let responseTitleIsInActiveScreen =
-          identifier == "vault.screen.response" && expectedText == "Show to Vizor Wallet" &&
-          screen.isEnabled
-        let settingsTitleIsInActiveScreen =
-          identifier == "vault.screen.settings" && expectedText == "Settings" && screen.isEnabled
-        // Lock's Flutter heading can also be a peer of its screen container.
-        // Require the exact active Continue button before accepting that copy.
-        let setupLockTitleIsInActiveScreen =
-          identifier == "vault.screen.setup_lock" &&
-          expectedText == "How do you want to unlock Vizor Vault?" && screen.isEnabled &&
-          resolvedAction(identifier: "vault.setup.lock.continue", ownerScreen: identifier,
-                         requireButton: true) != nil
-        let backupTitleAction: String? = switch (identifier, expectedText) {
-        case ("vault.screen.setup_backup_introduction", "Your secret passphrase"):
-          "vault.setup.backup.reveal_words"
-        case ("vault.screen.setup_backup_exhausted", "Check your paper"):
-          "vault.setup.backup.show_words_again"
-        case ("vault.screen.setup_backup_confirmed", "Backup confirmed"):
-          "vault.setup.backup.save"
-        default: nil
+      active = candidates.filter { candidate in
+        guard candidate.exists, candidate.isHittable else { return false }
+        let frame = candidate.frame
+        return !frame.isEmpty && !frame.isNull && !frame.isInfinite && app.frame.intersects(frame)
+      }
+      // Shared task IDs belong to the body; the Scaffold AppBar is a sibling.
+      // A public header is a copy witness only, never an action target.
+      if active.isEmpty {
+        let windows = app.windows.allElementsBoundByIndex.filter { window in
+          window.exists && window.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@", identifier)).count == 1
         }
-        let confirmedBusyRoles = windows[0].descendants(matching: .any).matching(
-          NSPredicate(format: "identifier == %@", "vault.setup.commit.busy")).allElementsBoundByIndex
-        let backupTitleIsInActiveScreen = screen.isEnabled && {
-          if identifier == "vault.screen.setup_backup_confirmed", expectedText == "Backup confirmed",
-             !confirmedBusyRoles.isEmpty {
-            // This disabled state is copy evidence, never an enabled action fallback.
-            guard confirmedBusyRoles.count == 1 else { return false }
-            let busy = confirmedBusyRoles[0]
-            let frame = busy.frame
-            return busy.exists && busy.elementType == .button && !busy.isEnabled &&
-              busy.label == "Save vault" &&
-              !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
-              screen.frame.contains(frame) && windows[0].frame.contains(frame) &&
-              app.frame.contains(frame) &&
-              !element(identifier: "vault.setup.backup.save").exists
+        XCTAssertLessThanOrEqual(windows.count, 1, "A screen must have one native window owner")
+        if windows.count == 1, windows[0].frame.contains(screen.frame),
+           app.frame.contains(screen.frame) {
+          // This one diagnostic surface exposes its live region as a flat AX
+          // peer inside the screen, not as a header above the screen.
+          let partialStatusIsInActiveScan =
+            name.contains("testSigningRoundPartialCancelRescan") &&
+            identifier == "vault.screen.request_scan" &&
+            expectedText == "Receiving request… 11% estimated" &&
+            !element(identifier: "vault.native.recovery.screen").exists &&
+            resolvedAction(identifier: "vault.request.cancel", ownerScreen: identifier,
+                           requireButton: true) != nil
+          // Welcome's public heading is in its body, rather than an AppBar.
+          // Flutter may expose it as a peer of the screen's identifier container.
+          let welcomeTitleIsInActiveScreen =
+            identifier == "vault.screen.welcome" && expectedText == "Vizor Vault" &&
+            screen.isEnabled &&
+            resolvedAction(identifier: "vault.setup.create", ownerScreen: identifier,
+                           requireButton: true) != nil
+          let accountHeaderIsInActiveScreen =
+            identifier == "vault.screen.account_qr" && expectedText == "Scan with Vizor Wallet" &&
+            screen.isEnabled &&
+            resolvedAction(identifier: "vault.account_export.hide", ownerScreen: identifier,
+                           requireButton: true) != nil
+          // The Connect title can be a flat peer of the owned screen.
+          let connectHeaderIsInActiveScreen =
+            identifier == "vault.screen.account_export" &&
+            expectedText == "Connect Vizor Wallet" &&
+            screen.isEnabled &&
+            resolvedAction(identifier: "vault.account_export.approve", ownerScreen: identifier,
+                           requireButton: true) != nil
+          // The response heading now belongs to the scroll body. Match its AX
+          // peer only within the active response's frame and native window.
+          let responseTitleIsInActiveScreen =
+            identifier == "vault.screen.response" && expectedText == "Show to Vizor Wallet" &&
+            screen.isEnabled
+          let settingsTitleIsInActiveScreen =
+            identifier == "vault.screen.settings" && expectedText == "Settings" && screen.isEnabled
+          // Lock's Flutter heading can also be a peer of its screen container.
+          // Require the exact active Continue button before accepting that copy.
+          let setupLockTitleIsInActiveScreen =
+            identifier == "vault.screen.setup_lock" &&
+            expectedText == "How do you want to unlock Vizor Vault?" && screen.isEnabled &&
+            resolvedAction(identifier: "vault.setup.lock.continue", ownerScreen: identifier,
+                           requireButton: true) != nil
+          let backupTitleAction: String? = switch (identifier, expectedText) {
+          case ("vault.screen.setup_backup_introduction", "Your secret passphrase"):
+            "vault.setup.backup.reveal_words"
+          case ("vault.screen.setup_backup_exhausted", "Check your paper"):
+            "vault.setup.backup.show_words_again"
+          case ("vault.screen.setup_backup_confirmed", "Backup confirmed"):
+            "vault.setup.backup.save"
+          default: nil
           }
-          return backupTitleAction.map {
-            resolvedAction(identifier: $0, ownerScreen: identifier, requireButton: true) != nil
-          } == true
-        }()
-        active = windows[0].descendants(matching: .any).matching(
-          NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { candidate in
-            guard candidate.exists, candidate.isEnabled, candidate.isHittable,
-                  candidate.elementType == .staticText || candidate.elementType == .other ||
-                    (welcomeTitleIsInActiveScreen && candidate.elementType == .image) else { return false }
-            let frame = candidate.frame
-            return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
-              (frame.maxY <= screen.frame.minY ||
-                ((partialStatusIsInActiveScan || welcomeTitleIsInActiveScreen || accountHeaderIsInActiveScreen ||
-                    connectHeaderIsInActiveScreen || responseTitleIsInActiveScreen || settingsTitleIsInActiveScreen ||
-                    setupLockTitleIsInActiveScreen || backupTitleIsInActiveScreen) &&
-                  screen.frame.contains(frame))) &&
-              windows[0].frame.contains(frame) && app.frame.contains(frame)
-          }
+          let confirmedBusyRoles = windows[0].descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@", "vault.setup.commit.busy")).allElementsBoundByIndex
+          let backupTitleIsInActiveScreen = screen.isEnabled && {
+            if identifier == "vault.screen.setup_backup_confirmed", expectedText == "Backup confirmed",
+               !confirmedBusyRoles.isEmpty {
+              // This disabled state is copy evidence, never an enabled action fallback.
+              guard confirmedBusyRoles.count == 1 else { return false }
+              let busy = confirmedBusyRoles[0]
+              let frame = busy.frame
+              return busy.exists && busy.elementType == .button && !busy.isEnabled &&
+                busy.label == "Save vault" &&
+                !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+                screen.frame.contains(frame) && windows[0].frame.contains(frame) &&
+                app.frame.contains(frame) &&
+                !element(identifier: "vault.setup.backup.save").exists
+            }
+            return backupTitleAction.map {
+              resolvedAction(identifier: $0, ownerScreen: identifier, requireButton: true) != nil
+            } == true
+          }()
+          active = windows[0].descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { candidate in
+              guard candidate.exists, candidate.isEnabled, candidate.isHittable,
+                    candidate.elementType == .staticText || candidate.elementType == .other ||
+                      (welcomeTitleIsInActiveScreen && candidate.elementType == .image) else { return false }
+              let frame = candidate.frame
+              return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+                (frame.maxY <= screen.frame.minY ||
+                  ((partialStatusIsInActiveScan || welcomeTitleIsInActiveScreen || accountHeaderIsInActiveScreen ||
+                      connectHeaderIsInActiveScreen || responseTitleIsInActiveScreen || settingsTitleIsInActiveScreen ||
+                      setupLockTitleIsInActiveScreen || backupTitleIsInActiveScreen) &&
+                    screen.frame.contains(frame))) &&
+                windows[0].frame.contains(frame) && app.frame.contains(frame)
+            }
+        }
       }
+      return active.count == 1
+    }
+    if identifier == "vault.screen.welcome", expectedText == "Vizor Vault" {
+      // The screen role may precede its existing title's actionable AX frame.
+      // Await the same owned-copy predicate; retain the assertion below.
+      let titleReady = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in resolveCopyWitnesses() }, object: nil)
+      _ = XCTWaiter.wait(for: [titleReady], timeout: 5)
+    } else {
+      _ = resolveCopyWitnesses()
     }
     var publicWelcomeFacts = ""
     if active.count != 1, identifier == "vault.screen.welcome", r3CreatedCase != nil {

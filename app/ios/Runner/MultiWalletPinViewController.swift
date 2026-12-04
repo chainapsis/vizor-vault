@@ -1,5 +1,88 @@
 import UIKit
 
+/// Owns only newly created public chrome after the credential controller exits.
+private final class IOSWalletEntryWaitingSurface: UIView {
+  private let scroll = IOSNativeOverflowScrollView(frame: .zero)
+  private var publicViews: [UIView] = []
+  private var originalFrames: [CGRect] = []
+  private let originalSize: CGSize
+  private let originalInsets: UIEdgeInsets
+  private var originalFonts: [UIFont] = []
+
+  init(frame: CGRect, safeAreaInsets: UIEdgeInsets) {
+    originalSize = frame.size
+    originalInsets = safeAreaInsets
+    super.init(frame: frame)
+    autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    scroll.contentInsetAdjustmentBehavior = .never
+    addSubview(scroll)
+  }
+  required init?(coder: NSCoder) { nil }
+
+  func install(mark: UIImageView, title: UILabel, detail: UILabel?, progress: UIActivityIndicatorView) {
+    publicViews = [mark, title] + (detail.map { [$0] } ?? []) + [progress]
+    originalFrames = publicViews.map(\.frame)
+    originalFonts = publicViews.compactMap { ($0 as? UILabel)?.font }
+    for view in publicViews {
+      view.autoresizingMask = []
+      scroll.addSubview(view)
+    }
+    setNeedsLayout()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    scroll.frame = bounds
+    guard publicViews.count >= 3 else { return }
+    let fonts = publicViews.compactMap { ($0 as? UILabel)?.font }
+    if bounds.size == originalSize, safeAreaInsets == originalInsets, fonts == originalFonts {
+      // The first portrait frame must match the outgoing public heading exactly.
+      for (view, frame) in zip(publicViews, originalFrames) { view.frame = frame }
+      scroll.contentSize = bounds.size
+      scroll.isScrollEnabled = false
+      scroll.contentOffset = .zero
+      return
+    }
+    let safe = bounds.inset(by: safeAreaInsets)
+    let labelWidth = max(1, min(max(0, safe.width - 48), originalFrames[1].width))
+    let sizes = zip(publicViews, originalFrames).map { view, original -> CGSize in
+      guard let label = view as? UILabel else { return original.size }
+      label.layoutIfNeeded()
+      return CGSize(width: labelWidth,
+        height: ceil(label.sizeThatFits(CGSize(width: labelWidth, height: .greatestFiniteMagnitude)).height))
+    }
+    // Retain the original rhythm where it fits, compressing only public gaps.
+    let gaps = (1..<publicViews.count).map { index -> CGFloat in
+      let original = max(0, originalFrames[index].minY - originalFrames[index - 1].maxY)
+      return min(original, index == 1 ? 28 : (index == publicViews.count - 1 ? 24 : 12))
+    }
+    let contentHeight = sizes.reduce(0) { $0 + $1.height } + gaps.reduce(0, +)
+    let originalTop = max(0, originalFrames[0].minY - originalInsets.top)
+    var y = safe.minY + min(originalTop, max(0, (safe.height - contentHeight) / 3))
+    for index in publicViews.indices {
+      if index > 0 { y += gaps[index - 1] }
+      let size = sizes[index]
+      publicViews[index].frame = CGRect(x: safe.midX - size.width / 2, y: y,
+        width: size.width, height: size.height)
+      y += size.height
+    }
+    // Enlarged text or very short windows retain readable public content.
+    scroll.contentSize = CGSize(width: bounds.width, height: max(bounds.height, y + safeAreaInsets.bottom))
+    scroll.isScrollEnabled = scroll.contentSize.height > bounds.height
+    if !scroll.isScrollEnabled { scroll.contentOffset = .zero }
+  }
+
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    setNeedsLayout()
+  }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    setNeedsLayout()
+  }
+}
+
 private final class IOSWalletPasswordField: IOSPrivateTextField {
   private weak var revealControl: UIButton?
   private var credentialLabel = "password"
@@ -134,6 +217,7 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
   private let allowsMethodSelection: Bool
   private var completion: Completion?
   private var inFlightCancellation: Completion?
+  private var entryPresentationHandoff: ((IOSWalletPINViewController) -> Bool)?
   private var phaseBackAction: (() -> Void)?
   private var pin: IOSWalletPIN
   // Presentation-only count. It never contains digit values and may outlive
@@ -259,6 +343,77 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
 
   private var isSetupMethodFlow: Bool { setupMethodFlow }
   private var isStandaloneUnlock: Bool { purpose == .unlock && allowsMethodSelection }
+
+  func configureEntryPresentationHandoff(_ handoff: @escaping (IOSWalletPINViewController) -> Bool) {
+    precondition(Thread.isMainThread && isStandaloneUnlock && !closed)
+    entryPresentationHandoff = handoff
+  }
+
+  /// Copy only the fixed public heading geometry into a new waiting surface.
+  /// The credential subtree, buffers, keypad and callbacks are never retained.
+  func makeEntryWaitingSurface() -> UIView? {
+    precondition(Thread.isMainThread)
+    guard closed, isStandaloneUnlock, let window = viewIfLoaded?.window else { return nil }
+    view.accessibilityElementsHidden = true
+    presentedPINCount = 0
+    refreshIndicators()
+    let surface = IOSWalletEntryWaitingSurface(frame: window.bounds, safeAreaInsets: window.safeAreaInsets)
+    surface.backgroundColor = Self.padCanvas
+    surface.isOpaque = true
+    surface.isUserInteractionEnabled = true
+    surface.accessibilityViewIsModal = true
+    surface.accessibilityIdentifier = "native.wallet.entry.waiting"
+    let mark = UIImageView(image: promptMark.image)
+    mark.frame = promptMark.convert(promptMark.bounds, to: window)
+    mark.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin]
+    mark.contentMode = promptMark.contentMode
+    mark.tintColor = promptMark.tintColor
+    mark.isAccessibilityElement = false
+    surface.addSubview(mark)
+    func copy(_ original: UILabel, role: IOSVaultFoundation.TypeRole, text: String) -> UILabel {
+      let label = IOSNativeTextLabel(role: role)
+      label.frame = original.convert(original.bounds, to: window)
+      label.autoresizingMask = [.flexibleWidth]
+      label.text = text
+      label.font = original.font
+      label.textColor = original.textColor
+      label.textAlignment = original.textAlignment
+      label.numberOfLines = original.numberOfLines
+      label.adjustsFontForContentSizeCategory = original.adjustsFontForContentSizeCategory
+      surface.addSubview(label)
+      label.layoutIfNeeded()
+      return label
+    }
+    let title = copy(promptLabel, role: IOSVaultFoundation.title,
+      text: credentialMethod == .password ? IOSNativeCopy.passwordEnterTitle : IOSWalletPINPurpose.unlock.prompt)
+    title.accessibilityTraits.insert(.header)
+    title.accessibilityIdentifier = "native.wallet.entry.waiting.title"
+    // Retry feedback can temporarily occupy detailLabel. Retain only the
+    // selected method's fixed public unlock copy after stopping its countdown.
+    let publicDetail = credentialMethod == .password
+      ? "Passwords are case-sensitive." : IOSWalletPINPurpose.unlock.detail
+    let detail = publicDetail.map { copy(detailLabel, role: IOSVaultFoundation.body, text: $0) }
+    detail?.textColor = IOSRecoveryStyle.secondary
+    let progress = UIActivityIndicatorView(style: .medium)
+    progress.sizeToFit()
+    progress.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin]
+    let region: UIView = credentialMethod == .pin ? indicatorContainer : passwordField
+    let frame = region.convert(region.bounds, to: window)
+    progress.center = CGPoint(x: window.bounds.midX, y: frame.midY)
+    progress.color = IOSRecoveryStyle.heading
+    progress.isAccessibilityElement = true
+    progress.accessibilityLabel = "Please wait"
+    progress.startAnimating()
+    surface.addSubview(progress)
+    surface.install(mark: mark, title: title, detail: detail, progress: progress)
+    return surface
+  }
+
+  func dismissUnderEntryWaitingSurface() {
+    precondition(Thread.isMainThread && closed)
+    guard presentingViewController != nil else { credentialDidDismiss(); return }
+    dismiss(animated: false) { self.credentialDidDismiss() }
+  }
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -1176,9 +1331,12 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     inFlightCancellation = nil
     phaseBackAction = nil
     setupMethodBackAction = nil
+    let handoff = entryPresentationHandoff
+    entryPresentationHandoff = nil
     if case .failure = result { pin.erase() }
+    let retained = handoff?(self) == true
     callback?(result)
-    dismissWithGroundCover()
+    if !retained { dismissWithGroundCover() }
   }
 
   func replace(
@@ -1318,9 +1476,11 @@ final class IOSWalletPINViewController: UIViewController, UITextFieldDelegate {
     inFlightCancellation = nil
     phaseBackAction = nil
     setupMethodBackAction = nil
+    let handoff = entryPresentationHandoff
+    entryPresentationHandoff = nil
     // A closing recovery parent owns the one dismissal/reveal of its entire
     // native stack. Private input is already erased and concealed above.
-    if revealing { dismissWithGroundCover() }
+    if revealing, handoff?(self) != true { dismissWithGroundCover() }
   }
 
   func beginSetupBiometricPrompt() {

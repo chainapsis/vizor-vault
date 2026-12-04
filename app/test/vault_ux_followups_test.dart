@@ -381,8 +381,8 @@ void main() {
       final attempt = app.launchRetirement();
       await tester.pump();
       expect(app.retirementBusy, isTrue);
-      expect(find.text('Removing vault…'), findsOneWidget);
-      expect(find.text('Remove this vault?'), findsNothing);
+      expect(find.bySemanticsLabel('Removing vault…'), findsOneWidget);
+      expect(find.text('Remove this vault?'), findsOneWidget);
       expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(find.text('Keep vault'), findsNothing);
       await capture('removal-busy', []);

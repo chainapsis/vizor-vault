@@ -237,6 +237,10 @@ void main() {
               });
             }
             final receipt = Completer<RetirementStatus>();
+            final confirmationElement = tester.element(
+              find.byKey(const ValueKey('retirement-decision-content')),
+            );
+            final dockBounds = tester.getRect(dock);
             service.onLaunch = (_) => receipt.future;
             tester.semantics.tap(
               vaultSemanticsControl(VaultSemanticIds.retirementApprove),
@@ -244,8 +248,15 @@ void main() {
             await tester.pump();
             expect(service.launches, hasLength(1));
             expect(app.retirementBusy, isTrue);
-            expect(find.text('Removing vault…'), findsOneWidget);
-            expect(find.text('Remove this vault?'), findsNothing);
+            expect(find.bySemanticsLabel('Removing vault…'), findsOneWidget);
+            expect(find.text('Remove this vault?'), findsOneWidget);
+            expect(
+              tester.element(
+                find.byKey(const ValueKey('retirement-decision-content')),
+              ),
+              same(confirmationElement),
+            );
+            expect(tester.getRect(dock), dockBounds);
             expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
             expect(
               vaultControlAncestor<VaultButton>(
@@ -254,7 +265,7 @@ void main() {
               findsNothing,
             );
             expect(find.text('Close'), findsNothing);
-            expect(find.byType(CircularProgressIndicator), findsOneWidget);
+            expect(find.byType(CircularProgressIndicator), findsNothing);
             await tester.binding.handlePopRoute();
             await tester.pump();
             await tester.dragFrom(const Offset(10, 300), const Offset(180, 0));

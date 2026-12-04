@@ -188,6 +188,14 @@ final class _InventoryFlight {
   final _InventoryRequest request;
 }
 
+final class _WalletEntryPaintAttempt {
+  _WalletEntryPaintAttempt(this.inventoryEpoch);
+  final int inventoryEpoch;
+  WalletEntryPresentation? frame;
+  bool opened = false;
+  int? completedWalletEpoch;
+}
+
 final class _UnavailableAccountDisplayNameStore
     implements AccountDisplayNameClient {
   const _UnavailableAccountDisplayNameStore();
@@ -286,6 +294,7 @@ class AppController extends ChangeNotifier {
     UnifiedScanClient? unifiedScanService,
     CameraPermissionClient? unifiedCameraService,
     WalletSelectionEventClient? walletSelectionEvents,
+    WalletEntryPresentationClient? walletEntryEvents,
     Future<void> Function()? waitForHiddenFrame,
     Duration Function()? accountNow,
     AppStage initialStage = AppStage.loading,
@@ -360,6 +369,10 @@ class AppController extends ChangeNotifier {
         unawaited(closeAccountReveal());
       }
     });
+    _walletEntryPresentationSubscription =
+        (walletEntryEvents ?? PlatformPrivacyEventClient.instance)
+            .walletEntryPresentations
+            .listen(_receiveWalletEntryPresentation);
     _walletSelectionSubscription =
         (walletSelectionEvents ?? PlatformPrivacyEventClient.instance)
             .walletSelectionsRetired
@@ -644,11 +657,105 @@ class AppController extends ChangeNotifier {
       AppMessage.appSettingsUnavailable;
   StreamSubscription<String>? _privacySubscription;
   StreamSubscription<WalletSelectionRetirement>? _walletSelectionSubscription;
+  StreamSubscription<WalletEntryPresentation>?
+  _walletEntryPresentationSubscription;
+  _WalletEntryPaintAttempt? _walletEntryPaintAttempt;
+  int _lastNativeWalletEntryPresentation = 0;
   int _lastNativeWalletRetirement = 0;
   final Set<PrivateOperationLease> _backgroundRetiredOwners = {};
 
   final AppState _state;
   AppStage get stage => _state.stage;
+
+  void _retireWalletEntryPaint() {
+    _walletEntryPaintAttempt?.frame?.acknowledgeFrame(surface: null);
+    _walletEntryPaintAttempt = null;
+  }
+
+  void _receiveWalletEntryPresentation(WalletEntryPresentation frame) {
+    if (frame.epoch <= _lastNativeWalletEntryPresentation) {
+      frame.acknowledgeFrame(surface: null);
+      return;
+    }
+    _lastNativeWalletEntryPresentation = frame.epoch;
+    final attempt = _walletEntryPaintAttempt;
+    if (_disposed || attempt == null) {
+      frame.acknowledgeFrame(surface: null);
+      return;
+    }
+    attempt.frame?.acknowledgeFrame(surface: null);
+    attempt.frame = frame;
+    notifyListeners();
+  }
+
+  WalletEntryPresentation? get pendingWalletEntryPresentation =>
+      _walletEntryPaintAttempt?.frame;
+
+  /// Presentation readiness only. The native inspect and inventory proofs
+  /// continue to decide whether Home exists at all.
+  WalletEntrySurface? get walletEntryPresentationSurface {
+    final attempt = _walletEntryPaintAttempt;
+    if (_disposed ||
+        !_active ||
+        attempt == null ||
+        attempt.completedWalletEpoch != _walletEntryEpoch ||
+        busy ||
+        setupFlow.active) {
+      return null;
+    }
+    if (stage == AppStage.storageBlocked) {
+      return WalletEntrySurface.entryFailure;
+    }
+    if (stage == AppStage.shell &&
+        _homePresentationSettled &&
+        homeAccessUnavailable) {
+      // The existing Check this wallet panel has no viewing actions. It is a
+      // real public failure successor even when native open itself succeeded.
+      return WalletEntrySurface.entryFailure;
+    }
+    if (attempt.opened &&
+        stage == AppStage.shell &&
+        section == AppSection.home &&
+        _walletEntryState == WalletEntryState.opened &&
+        hasLockedVault &&
+        hasViewingContext &&
+        _homePresentationSettled &&
+        !_setupCleanupFault &&
+        custodyFault == null) {
+      return WalletEntrySurface.home;
+    }
+    return null;
+  }
+
+  void acknowledgeWalletEntryFrame(
+    WalletEntryPresentation frame,
+    WalletEntrySurface surface,
+  ) {
+    final attempt = _walletEntryPaintAttempt;
+    if (!identical(attempt?.frame, frame) ||
+        walletEntryPresentationSurface != surface) {
+      return;
+    }
+    attempt!.frame = null;
+    frame.acknowledgeFrame(surface: surface);
+  }
+
+  /// Cold entry keeps the platform launch surface until native entry has its
+  /// opaque presentation or a real public route is ready. Releasing the first
+  /// Flutter frame behind native entry does not acknowledge Home readiness.
+  bool get initialPresentationReady =>
+      !_disposed &&
+      _active &&
+      (pendingWalletEntryPresentation != null ||
+          (!inventoryBusy &&
+              _completedInventorySerial > 0 &&
+              switch (stage) {
+                AppStage.welcome || AppStage.storageBlocked => true,
+                AppStage.shell =>
+                  _homePresentationSettled &&
+                      (hasViewingContext || homeAccessUnavailable),
+                _ => false,
+              }));
   bool _dispatch(AppEvent event, {AppRouteStamp? from}) =>
       _state.dispatch(event, from: from ?? _state.stamp);
   final _privateOwner = PrivateOperationOwner();
@@ -1721,6 +1828,7 @@ class AppController extends ChangeNotifier {
   /// Drops display caches and publication epochs, without editing stored metadata
   /// or abandoning native owners that still have to drain.
   void _retireWalletPresentation({bool forAddition = false}) {
+    _retireWalletEntryPaint();
     _preparationSettingsVisit = null;
     _walletSummary = null;
     _additionWelcome = false;
@@ -2002,11 +2110,15 @@ class AppController extends ChangeNotifier {
       _coldEntryAttempted = true;
       _inventoryAuthenticationEpoch = epoch;
       _entryInspectionFailure = null;
+      _retireWalletEntryPaint();
+      final paintAttempt = _WalletEntryPaintAttempt(epoch);
+      _walletEntryPaintAttempt = paintAttempt;
       notifyListeners();
       switch (await _vault.inspect()) {
         case VaultEntryOpened(:final inventory):
           observed = inventory;
           openedProof = true;
+          paintAttempt.opened = true;
         case VaultEntryObserved(:final inventory):
           observed = inventory;
         case VaultEntryCancelled():
@@ -2259,6 +2371,10 @@ class AppController extends ChangeNotifier {
             recoveryMessage == AppMessage.recoveryInterrupted)) {
       recoveryMessage = AppMessage.recoveryInterrupted;
       _setupInterruptionReceipt = Object();
+    }
+    if (_walletEntryPaintAttempt case final attempt?
+        when attempt.inventoryEpoch == epoch) {
+      attempt.completedWalletEpoch = _walletEntryEpoch;
     }
     ++_completedInventorySerial;
     notifyListeners();
@@ -2942,7 +3058,13 @@ class AppController extends ChangeNotifier {
   }
 
   bool _showReceiveAddress = false;
+  bool _receiveAddressOpening = false;
   bool get showingReceiveAddress => _showReceiveAddress;
+  bool get waitingForReceiveAddress =>
+      stage == AppStage.accountReveal &&
+      _showReceiveAddress &&
+      _receiveAddressOpening &&
+      accountBusy;
 
   bool get canOpenAccountReveal =>
       !homeConnectionBlocked &&
@@ -2968,6 +3090,7 @@ class AppController extends ChangeNotifier {
     }
     _newPrivateRoute();
     _showReceiveAddress = receiveAddress;
+    _receiveAddressOpening = receiveAddress;
     accountAcknowledged = false;
     accountMessage = null;
     _dispatch(AppEvent.openAccount);
@@ -3470,6 +3593,7 @@ class AppController extends ChangeNotifier {
     final epoch = ++_accountEpoch;
     final id = newPrivateOperationId();
     final admittedAt = _accountNow();
+    final entryRoute = _state.stamp;
     final metadata = hasPassphraseWallet ? null : setupMetadata;
     final metadataSession = WalletSelectionController.latest;
     final read = _PrivateRead(id, lease);
@@ -3560,6 +3684,7 @@ class AppController extends ChangeNotifier {
           metadata.effectiveHeight == actualHeight;
       _accountStartMetadata = matchingPreview ? metadata : null;
       accountDisplay = display;
+      if (_showReceiveAddress) _receiveAddressOpening = false;
       _accountDisplayDeadline = deadline;
     } on NativeFailure catch (failure) {
       if (!_disposed && epoch == _accountEpoch) {
@@ -3593,6 +3718,10 @@ class AppController extends ChangeNotifier {
       if (!_disposed && epoch == _accountEpoch) {
         if (accountDisplay == null) {
           await closeAccountReveal(returnHome: false, message: accountMessage);
+          if (!_disposed && _state.stamp == entryRoute && _showReceiveAddress) {
+            _receiveAddressOpening = false;
+            notifyListeners();
+          }
         } else {
           notifyListeners();
         }
@@ -4441,6 +4570,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _retireWalletEntryPaint();
     setupFlow.removeListener(_forwardSetupFlowChange);
     setupFlow.dispose();
     _pendingRetirementFrame?.acknowledgeFrame(rendered: false);
@@ -4453,6 +4583,7 @@ class AppController extends ChangeNotifier {
       unawaited(_passphrase.cancel(passphraseId).catchError((_) {}));
     }
     unawaited(_walletSelectionSubscription?.cancel());
+    unawaited(_walletEntryPresentationSubscription?.cancel());
     ++_navigationEpoch;
     ++_inventoryEpoch;
     _invalidateAccountName();
