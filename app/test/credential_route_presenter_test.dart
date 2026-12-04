@@ -1,14 +1,17 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/secret_route_contract.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
 
 import 'support/connection_state_fake.dart';
 import 'support/custody_fakes.dart';
@@ -136,6 +139,112 @@ void main() {
       isTrue,
     );
     await _paint(tester);
+  }
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final scenario in [
+      'rising keyboard',
+      'initial inset',
+      'confirmation',
+      'enlarged text',
+      'resized window',
+    ]) {
+      testWidgets(
+        '${platform.name} automatically reveals the whole focused password above the dock: $scenario',
+        (tester) async {
+          final semantics = tester.ensureSemantics();
+          debugDefaultTargetPlatformOverride = platform;
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(375, 812);
+          tester.view.padding = const FakeViewPadding(top: 44, bottom: 34);
+          tester.view.viewPadding = const FakeViewPadding(top: 44, bottom: 34);
+          if (scenario == 'enlarged text') {
+            tester.platformDispatcher.textScaleFactorTestValue = 2;
+          }
+          addTearDown(() {
+            debugDefaultTargetPlatformOverride = null;
+            tester.view.resetDevicePixelRatio();
+            tester.view.resetPhysicalSize();
+            tester.view.resetPadding();
+            tester.view.resetViewPadding();
+            tester.view.resetViewInsets();
+            tester.platformDispatcher.clearTextScaleFactorTestValue();
+          });
+          try {
+            await mount(tester);
+            if (scenario == 'initial inset') {
+              tester.view.viewInsets = const FakeViewPadding(bottom: 340);
+            }
+            await present(
+              tester,
+              _frame(
+                flow: scenario == 'confirmation' ? 'setupCreate' : 'unlock',
+                purpose: scenario == 'confirmation' ? 'set' : 'unlock',
+                method: 'password',
+                actions: scenario == 'confirmation'
+                    ? const ['back']
+                    : const ['switchToPin'],
+              ),
+            );
+            await activate(tester);
+            final clients = tester.testTextInput.log
+                .where((call) => call.method == 'TextInput.setClient')
+                .length;
+            if (scenario != 'initial inset') {
+              tester.view.viewInsets = const FakeViewPadding(bottom: 340);
+              await _paint(tester);
+            }
+            if (scenario == 'resized window') {
+              tester.view.physicalSize = const Size(320, 740);
+              await _paint(tester);
+            }
+            if (scenario == 'confirmation') {
+              await tester.testTextInput.receiveAction(TextInputAction.next);
+              await _paint(tester);
+            }
+            await tester.pumpAndSettle();
+            // No actor ensureVisible/drag: focus and metrics must reveal it.
+            final field = tester.getRect(
+              scenario == 'confirmation'
+                  ? find.byType(VaultSecretTextField).last
+                  : find.byType(VaultSecretTextField).first,
+            );
+            final dock = tester.getRect(
+              find.descendant(
+                of: find.byType(CredentialRouteForm),
+                matching: find.byType(Dock),
+              ),
+            );
+            expect(field.top, greaterThanOrEqualTo(96));
+            expect(field.bottom, lessThanOrEqualTo(dock.top - 12));
+            if (scenario != 'confirmation') {
+              expect(
+                tester.testTextInput.log
+                    .where((call) => call.method == 'TextInput.setClient')
+                    .length,
+                clients,
+              );
+            }
+            if (scenario == 'rising keyboard') {
+              final position = Scrollable.of(
+                tester.element(find.byType(VaultSecretTextField)),
+                axis: Axis.vertical,
+              ).position;
+              expect(position.pixels, greaterThan(0));
+              position.jumpTo(0);
+              tester.testTextInput.enterText('PublicFixture1!');
+              await _paint(tester);
+              // Editing does not fight a deliberate scroll to read the title.
+              expect(position.pixels, 0);
+              expect(submissions, isEmpty);
+            }
+            expect(tester.takeException(), isNull);
+          } finally {
+            semantics.dispose();
+          }
+        },
+      );
+    }
   }
 
   testWidgets(
