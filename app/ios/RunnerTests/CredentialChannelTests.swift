@@ -227,7 +227,9 @@ final class CredentialChannelTests: XCTestCase {
     _ = harness.call("attach", ["version": 1])
     _ = try harness.admit()
     harness.render(try XCTUnwrap(harness.calls.last), "pin")
+    XCTAssertEqual(harness.calls.last?.method, "activateCredential")
     harness.activate(try XCTUnwrap(harness.calls.last))
+    XCTAssertFalse(harness.coordinator.requiresCover)
     var fields = harness.identity(for: try XCTUnwrap(harness.calls.last))
     fields["action"] = "switchToPassword"
     XCTAssertEqual(harness.call("credentialAction", fields), .accepted)
@@ -308,12 +310,18 @@ private final class CredentialPresentationHarness {
     var fields = identity(for: call)
     fields["surface"] = surface; fields["rendered"] = true
     call.reply(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(fields))
-    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    drainAcknowledgementQueue()
   }
 
   func activate(_ call: Call) {
     var fields = identity(for: call); fields["accepted"] = true
     call.reply(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(fields))
-    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    drainAcknowledgementQueue()
+  }
+
+  private func drainAcknowledgementQueue() {
+    let drained = XCTestExpectation(description: "Native acknowledgement queue drained")
+    DispatchQueue.main.async { drained.fulfill() }
+    XCTAssertEqual(XCTWaiter.wait(for: [drained], timeout: 2), .completed)
   }
 }
