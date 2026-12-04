@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -86,6 +87,7 @@ class _VaultSettingsToggleState extends State<VaultSettingsToggle> {
           },
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
+            dragStartBehavior: DragStartBehavior.down,
             onTap: _enabled ? () => _request(!widget.value) : null,
             onHorizontalDragStart: _enabled ? (_) => _drag = 0 : null,
             onHorizontalDragUpdate: _enabled

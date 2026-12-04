@@ -9,6 +9,47 @@ import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
 void main() {
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final direction in TextDirection.values) {
+      for (final target in [false, true]) {
+        testWidgets(
+          '${platform.name} $direction threshold drag keeps net direction $target',
+          (tester) async {
+            final requests = <bool>[];
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(Brightness.light, platform: platform),
+                home: Scaffold(
+                  body: Directionality(
+                    textDirection: direction,
+                    child: Center(
+                      child: VaultSettingsToggle(
+                        value: true,
+                        available: true,
+                        onChanged: requests.add,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            final axis =
+                (target ? 1.0 : -1.0) *
+                (direction == TextDirection.ltr ? 1 : -1);
+            final gesture = await tester.startGesture(
+              tester.getCenter(find.byType(VaultSettingsToggle)),
+            );
+            await gesture.moveBy(Offset(40 * axis, 0));
+            await tester.pump(const Duration(milliseconds: 16));
+            await gesture.moveBy(Offset(-axis, 0));
+            await tester.pump(const Duration(milliseconds: 16));
+            expect(requests, isEmpty);
+            expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+            await gesture.up();
+            await tester.pumpAndSettle();
+            expect(requests, target ? isEmpty : [false]);
+            expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+          },
+        );
+      }
       testWidgets('${platform.name} committed toggle inputs $direction', (
         tester,
       ) async {
