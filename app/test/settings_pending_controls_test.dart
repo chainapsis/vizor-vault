@@ -9,6 +9,7 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
@@ -64,6 +65,157 @@ void main() {
   const native = MethodChannel('com.keplr.vizor.vault/native');
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final resumeBeforeResult in [false, true]) {
+      for (final readFails in [false, true]) {
+        testWidgets(
+          '${platform.name} biometric resume before result=$resumeBeforeResult read fails=$readFails',
+          (tester) async {
+            final rig = RetirementRig();
+            final osReply = Completer<void>();
+            final readback = Completer<VaultUnlockSettings>();
+            var holdRead = false;
+            rig.vault.onConfigureBiometrics = () => osReply.future;
+            rig.vault.onReadUnlockSettings = () => holdRead
+                ? readback.future
+                : Future.value(rig.vault.unlockSettings);
+            await _mount(tester, rig, platform);
+            final unlock = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+            await tester.ensureVisible(unlock);
+            await tester.tap(unlock);
+            await tester.pumpAndSettle();
+            final toggle = vaultControl(VaultSemanticIds.settingsBiometrics);
+            final back = vaultControl(VaultSemanticIds.actionBack);
+            holdRead = true;
+            await tester.tap(toggle);
+            await tester.pump();
+            final readsBefore = rig.vault.unlockSettingsReads;
+            rig.app.onLifecycle(AppLifecycleState.inactive);
+            await tester.pump();
+            if (resumeBeforeResult) {
+              rig.app.onLifecycle(AppLifecycleState.resumed);
+              await tester.pump();
+            }
+            osReply.complete();
+            await tester.pump(const Duration(milliseconds: 16));
+            if (!resumeBeforeResult) {
+              expect(rig.vault.unlockSettingsReads, readsBefore);
+              expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
+              expect(_properties(tester, toggle).toggled, isFalse);
+              expect(_properties(tester, toggle).enabled, isFalse);
+              expect(_properties(tester, back).enabled, isFalse);
+              rig.app.onLifecycle(AppLifecycleState.resumed);
+              await tester.pump(const Duration(milliseconds: 16));
+            }
+            expect(rig.vault.unlockSettingsReads, greaterThan(readsBefore));
+            expect(_properties(tester, toggle).toggled, isFalse);
+            expect(_properties(tester, toggle).enabled, isFalse);
+            expect(_properties(tester, back).enabled, isFalse);
+            if (readFails) {
+              readback.completeError(const NativeFailure('vault_unavailable'));
+            } else {
+              readback.complete(
+                const VaultUnlockSettings(
+                  usesPassword: false,
+                  biometricName: 'Biometrics',
+                  biometricEnabled: true,
+                  biometricAvailable: true,
+                ),
+              );
+            }
+            await tester.pumpAndSettle();
+            if (readFails) {
+              expect(find.text('Couldn’t load. Tap to retry.'), findsOneWidget);
+              expect(_properties(tester, toggle).onTap, isNotNull);
+            } else {
+              expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
+              expect(_properties(tester, toggle).toggled, isTrue);
+              expect(_properties(tester, toggle).enabled, isTrue);
+            }
+            expect(_properties(tester, back).enabled, isTrue);
+            final settledReads = rig.vault.unlockSettingsReads;
+            await tester.pump(const Duration(seconds: 1));
+            expect(rig.vault.unlockSettingsReads, settledReads);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+
+    testWidgets(
+      '${platform.name} biometric resume retries an interrupted readback',
+      (tester) async {
+        final rig = RetirementRig();
+        final firstRead = Completer<VaultUnlockSettings>();
+        final resumedRead = Completer<VaultUnlockSettings>();
+        var holdRead = false, afterResume = false;
+        rig.vault.onReadUnlockSettings = () => !holdRead
+            ? Future.value(rig.vault.unlockSettings)
+            : afterResume
+            ? resumedRead.future
+            : firstRead.future;
+        await _mount(tester, rig, platform);
+        final unlock = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+        await tester.ensureVisible(unlock);
+        await tester.tap(unlock);
+        await tester.pumpAndSettle();
+        final toggle = vaultControl(VaultSemanticIds.settingsBiometrics);
+        holdRead = true;
+        await tester.tap(toggle);
+        await tester.pump(const Duration(milliseconds: 16));
+        final firstReads = rig.vault.unlockSettingsReads;
+        rig.app.onLifecycle(AppLifecycleState.inactive);
+        firstRead.complete(rig.vault.unlockSettings);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
+        expect(_properties(tester, toggle).enabled, isFalse);
+        afterResume = true;
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(rig.vault.unlockSettingsReads, greaterThan(firstReads));
+        expect(_properties(tester, toggle).enabled, isFalse);
+        resumedRead.complete(rig.vault.unlockSettings);
+        await tester.pumpAndSettle();
+        expect(_properties(tester, toggle).enabled, isTrue);
+        expect(_properties(tester, toggle).toggled, isFalse);
+        expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final replaceWallet in [false, true]) {
+      testWidgets(
+        '${platform.name} biometric resume wait retires on ${replaceWallet ? 'wallet replacement' : 'page disposal'}',
+        (tester) async {
+          final rig = RetirementRig();
+          final osReply = Completer<void>();
+          rig.vault.onConfigureBiometrics = () => osReply.future;
+          await _mount(tester, rig, platform);
+          final unlock = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+          await tester.ensureVisible(unlock);
+          await tester.tap(unlock);
+          await tester.pumpAndSettle();
+          await tester.tap(vaultControl(VaultSemanticIds.settingsBiometrics));
+          await tester.pump();
+          rig.app.onLifecycle(AppLifecycleState.inactive);
+          osReply.complete();
+          await tester.pump(const Duration(milliseconds: 16));
+          final reads = rig.vault.unlockSettingsReads;
+          final epoch = rig.app.walletPresentationEpoch;
+          if (replaceWallet) {
+            rig.walletSelections.retire(99);
+            await tester.pumpAndSettle();
+            expect(rig.app.walletPresentationEpoch, isNot(epoch));
+          } else {
+            await tester.pumpWidget(const SizedBox.shrink());
+          }
+          rig.app.onLifecycle(AppLifecycleState.resumed);
+          await tester.pumpAndSettle();
+          expect(rig.vault.unlockSettingsReads, reads);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
     for (final enabledAfterRead in [false, true]) {
       testWidgets(
         '${platform.name} stale initial read cannot replace pending biometric toggle $enabledAfterRead',
