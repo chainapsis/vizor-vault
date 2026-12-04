@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart';
 
 class VaultPinDots extends StatelessWidget {
   const VaultPinDots({super.key, required this.length, this.error = false})
@@ -27,7 +28,7 @@ class VaultPinDots extends StatelessWidget {
                   ? context.colors.danger
                   : i < length
                   ? context.colors.ink
-                  : context.colors.inkTertiary,
+                  : context.colors.surfacePressed,
             ),
           ),
         ],
@@ -155,6 +156,7 @@ class VaultPinKeypad extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: context.colors.surface,
+            boxShadow: value == -1 ? null : VaultShadows.raised(context.colors),
           ),
           child: Text(
             value == -1 ? '⌫' : label,
