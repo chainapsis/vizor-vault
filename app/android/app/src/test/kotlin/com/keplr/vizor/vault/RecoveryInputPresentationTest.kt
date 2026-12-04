@@ -502,9 +502,9 @@ class RecoveryInputPresentationTest {
             val title = descendants(introduction).filterIsInstance<NativeVizorText>()
                 .single { it.text.toString() == "Your secret passphrase" }
             assertEquals("Your secret passphrase", title.text.toString())
-            assertEquals(VaultFoundationTokens.title2.typeface(), title.typeface)
-            assertEquals(22f, title.textSize)
-            assertEquals(1, title.lineCount)
+            assertEquals(VaultFoundationTokens.title.typeface(), title.typeface)
+            assertEquals(30f, title.textSize)
+            assertEquals(2, title.lineCount)
             val layout = title.layout
             for (line in 0 until layout.lineCount) {
                 assertEquals(0, layout.getEllipsisCount(line))
@@ -733,11 +733,11 @@ class RecoveryInputPresentationTest {
             assertEquals(2, announcements.size)
             fields.forEach { it.editableText.clear() }
             assertEquals(View.GONE, warning.visibility)
-            assertEquals(listOf("Passphrase", "Confirm passphrase"), fields.map {
+            assertEquals(listOf("Extra word", "Confirm extra word"), fields.map {
                 ((it.parent as ViewGroup).getChildAt(0) as TextView).text.toString()
             })
             assertEquals(listOf("Extra word", "Enter it again"), fields.map { it.hint.toString() })
-            assertEquals(listOf("Extra word", "Enter it again"), fields.map { it.contentDescription.toString() })
+            assertEquals(listOf("Extra word", "Confirm extra word"), fields.map { it.contentDescription.toString() })
             assertEquals(28, (fields[0].parent as View).top - introduction.bottom)
             assertEquals(12, (fields[1].parent as View).top - (fields[0].parent as View).bottom)
             fields.forEach { field ->
@@ -792,6 +792,7 @@ class RecoveryInputPresentationTest {
             assertSame(scroll.parent, dock.parent)
             assertFalse(descendants(scroll).contains(submit))
             assertFalse(descendants(scroll).contains(cancel))
+            assertEquals(View.OVER_SCROLL_IF_CONTENT_SCROLLS, scroll.overScrollMode)
             assertEquals(0, scrollParams.height)
             assertEquals(1f, scrollParams.weight)
             assertTrue(scroll.bottom <= dock.top)
@@ -839,7 +840,14 @@ class RecoveryInputPresentationTest {
             fields[0].setText("alpha")
             assertFalse(submit.isEnabled)
             fields[1].setText("different")
-            assertTrue(submit.isEnabled) // Existing native mismatch policy decides equality.
+            assertFalse(submit.isEnabled)
+            directSubmit.invoke(overlay)
+            assertEquals(activity.getString(R.string.native_passphrase_mismatch), status.text.toString())
+            assertEquals(0, completions)
+            fields[1].setText("alpha")
+            assertTrue(submit.isEnabled)
+            fields[1].setText("different")
+            assertFalse(submit.isEnabled)
             fields[0].editableText.clear()
             assertFalse(submit.isEnabled)
             status.text = ""

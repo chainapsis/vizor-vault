@@ -343,10 +343,14 @@ guards. Gestures never grant readiness or retain an outgoing private surface.
 
 Keep the current waiting surface through native entry and data preparation.
 Cold entry keeps the platform launch ground until its native or public
-successor is available. PIN/password completion retains the same wiped public
-heading and waiting layout after private controls and authentication ownership
-are gone; reveal the final Home or public failure only after its matching
-rendered frame. Do not insert an Opening your wallet page. First My address
+successor is available. Native unlock completion retains callback-free public
+chrome after private input and authentication ownership are gone: disabled PIN
+dots/keypad or an empty password card with activity inside its disabled primary
+button. An admitted biometric step changes once to app-owned biometric chrome
+under the real OS prompt and retains that phase after success. Reveal Home or
+the public failure only after its matching rendered frame and existing native
+readiness proof. Public replicas never retain editors, secret buffers, keyboard
+or authentication callbacks. Do not insert an Opening your wallet page. First My address
 entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
@@ -404,7 +408,19 @@ external enrollment or settings from setup: leaving the app cancels setup.
 Outside setup, an external settings action is allowed only when returning loses
 nothing beyond needing to unlock again; otherwise keep the same text-only treatment.
 
-Place a static Vault mark above the PIN prompt. Render the PIN as six dots over
+Setup and approval keep their static Vault mark. Standalone native unlock uses
+the shared Liquid Metal material in a 56-point square with its baked internal
+margins and a 28-point heading gap. Vault, Face ID and fingerprint shapes use
+the same preprocessed masks and shader parameters as Flutter. Lift dark-page
+RGB 12% toward white; shade light-page RGB by 12%, preserving alpha. On iOS,
+an independent Metal view caches the pipeline/textures and compiles bundled
+MSL once off the main thread. Android uses AGSL on API33+ and the same frame-zero
+material on API30-32. Reduce Motion holds frame zero; detached, background or
+covered marks stop ticking. A public replica shares the animation epoch rather
+than replaying an entrance. Renderer preparation never admits or delays Home.
+The operating system retains ownership of its biometric dialog.
+
+Render the PIN as six dots over
 a round keypad. Show a back arrow on setup screens. The password setup screen
 has two tall native inputs with persistent labels, a show or hide control on
 each, and live password rules. Use the system sans face and a strong ink
@@ -441,7 +457,9 @@ Waits start after the sixth incorrect attempt with tiers of 1, 5, 15 and
 60 minutes.
 
 Show **Your secret passphrase** with the words covered until **Show words**.
-Show all 24 numbered words in one scrolling grid, in row order. In Settings,
+Show all 24 numbered words in one scrolling grid, in row order.
+The covered public preview mirrors the native grid using constant masks; reveal
+keeps its card geometry while the words remain entirely native. In Settings,
 place **Your Secret Passphrase** in the navigation bar using headline 17/22
 semibold, with the selected vault name as a centered 16/21 semibold body eyebrow.
 Show no additional paper instruction. Keep the shield note **Anyone who sees
@@ -567,7 +585,7 @@ design and keep their recovery presentation.
   **My address** in a two-column row. The faint ASCII field is decorative.
   The first Home turns, swells and lands over 2820 ms, revealing the layout
   with a soft ring. Consume that arrival only after visible completion;
-  concealment pauses it and native lock or retirement takes priority. At 393 × 852 and normal text, both tiles
+  concealment pauses it and native lock or retirement takes priority. At 375 × 812 and normal text, both tiles
   and their labels fit with the connection notice. Keep current event
   guidance. Disabled shortcuts use secondary ink on a sunken surface with at
   least 4.5:1 contrast.
@@ -596,7 +614,8 @@ design and keep their recovery presentation.
   blocking action slot at 54 pt during first Home, with no strip,
   hit target or accessibility action until that arrival has visibly completed.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
-  occupies Scan's place; an admitted warning sits beneath it.
+  occupies Scan's place. **Ignore until Vizor Vault locks** restores Scan and
+  hides the Online badge for that opened-vault session; Lock resets the choice.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
   on transaction and account QR screens where it identifies what is reviewed

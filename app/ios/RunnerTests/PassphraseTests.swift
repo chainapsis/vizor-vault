@@ -3,6 +3,30 @@ import XCTest
 @testable import Runner
 
 final class PassphraseTests: XCTestCase {
+  func testEdgeBackUsesTheSharedDistanceFlickAndReversalThresholds() {
+    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 63, velocity: 0))
+    XCTAssertTrue(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 64, velocity: 0))
+    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 15, velocity: 700))
+    XCTAssertTrue(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 16, velocity: 500))
+    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 80, velocity: -101))
+    XCTAssertTrue(IOSPassphraseViewController.shouldCommitEdgeBack(translation: 80, velocity: -100))
+    XCTAssertFalse(IOSPassphraseViewController.shouldCommitEdgeBack(translation: -80, velocity: 0))
+  }
+
+  func testConfirmationAvailabilityMatchesBIP39NFKDWithoutTrimmingOrCaseFolding() {
+    XCTAssertFalse(IOSPassphraseConfirmation.matches("", ""))
+    XCTAssertFalse(IOSPassphraseConfirmation.matches("public", ""))
+    XCTAssertFalse(IOSPassphraseConfirmation.matches("public", "different"))
+    XCTAssertFalse(IOSPassphraseConfirmation.matches("public", "Public"))
+    XCTAssertFalse(IOSPassphraseConfirmation.matches(" public ", "public"))
+    XCTAssertTrue(IOSPassphraseConfirmation.matches(" ", " "))
+    XCTAssertTrue(IOSPassphraseConfirmation.matches("Caf\u{00e9}", "Cafe\u{0301}"))
+    XCTAssertTrue(IOSPassphraseConfirmation.matches("\u{fb03}", "ffi"))
+    XCTAssertTrue(IOSPassphraseConfirmation.matches("\u{ff21}", "A"))
+    XCTAssertFalse(IOSPassphraseConfirmation.matches(String(repeating: "x", count: 1025),
+      String(repeating: "x", count: 1025)))
+  }
+
   private func submit(
     _ owner: IOSPassphraseContextOwner, _ first: IOSPassphraseUTF8, _ confirmation: IOSPassphraseUTF8,
     _ body: (VaultNativeToken, UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> UInt32

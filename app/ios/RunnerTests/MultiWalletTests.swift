@@ -633,8 +633,25 @@ final class MultiWalletTests: XCTestCase {
       }
       XCTAssertEqual(controller.testCredentialMethod, .pin)
       XCTAssertEqual(controller.testPresentedPINCount, 2)
-      XCTAssertEqual(toggle.currentTitle, "Use a password")
+      XCTAssertEqual(toggle.configuration?.title ?? toggle.currentTitle, "Use a password")
+      XCTAssertNotNil(toggle.configuration?.image)
+      XCTAssertEqual(toggle.configuration?.image?.size, CGSize(width: 20, height: 20))
+      XCTAssertEqual(toggle.configuration?.imagePlacement, .leading)
+      XCTAssertEqual(toggle.configuration?.imagePadding, 8)
+      XCTAssertEqual(toggle.configuration?.contentInsets,
+        NSDirectionalEdgeInsets(top: 12, leading: 22, bottom: 12, trailing: 22))
+      XCTAssertEqual(toggle.titleLabel?.numberOfLines, 0)
+      XCTAssertEqual(toggle.titleLabel?.lineBreakMode, .byWordWrapping)
+      XCTAssertEqual(toggle.titleLabel?.font.pointSize,
+        IOSVaultFoundation.headline.font(compatibleWith: controller.traitCollection).pointSize)
+      XCTAssertTrue(toggle.constraints.contains {
+        $0.firstAttribute == .height && $0.relation == .greaterThanOrEqual && $0.constant == 54
+      })
       XCTAssertFalse(controller.testKeypadArea.isHidden)
+      controller.view.layoutIfNeeded()
+      XCTAssertLessThanOrEqual(controller.testKeypadArea.convert(
+        controller.testKeypadArea.bounds, to: controller.view).maxY,
+        toggle.convert(toggle.bounds, to: controller.view).minY)
       let keypadTop = controller.testKeypadArea.convert(
         controller.testKeypadArea.bounds, to: controller.view).minY
       for visible in [controller.testIndicators, controller.testFeedbackLabel] {
@@ -650,7 +667,14 @@ final class MultiWalletTests: XCTestCase {
       toggle.sendActions(for: .touchUpInside)
       XCTAssertEqual(controller.testCredentialMethod, .password)
       XCTAssertEqual(controller.testPresentedPINCount, 0)
-      XCTAssertEqual(toggle.currentTitle, "Use a 6-digit PIN")
+      XCTAssertEqual(toggle.configuration?.title ?? toggle.currentTitle, "Use a 6-digit PIN")
+      XCTAssertNotNil(toggle.configuration?.image)
+      controller.view.layoutIfNeeded()
+      let passwordContinue = self.descendants(controller.view).first {
+        $0.accessibilityIdentifier == "native.wallet.password.continue"
+      }!
+      XCTAssertLessThanOrEqual(passwordContinue.convert(passwordContinue.bounds, to: controller.view).maxY,
+        toggle.convert(toggle.bounds, to: controller.view).minY)
       field.text = "PublicFixture1!"
       field.sendActions(for: .editingChanged)
       toggle.sendActions(for: .touchUpInside)
@@ -689,8 +713,17 @@ final class MultiWalletTests: XCTestCase {
       toggle?.sendActions(for: .touchUpInside)
       XCTAssertEqual(controller.testCredentialMethod, .password)
       XCTAssertEqual(controller.testDetailLabel.text, "Try again in 0:01")
-      XCTAssertFalse(self.descendants(controller.view).compactMap { $0 as? UITextField }
-        .first { $0.accessibilityIdentifier == "native.wallet.password.input" }?.isEnabled ?? true)
+      let field = self.descendants(controller.view).compactMap { $0 as? UITextField }
+        .first { $0.accessibilityIdentifier == "native.wallet.password.input" }
+      let reveal = field.flatMap { field in
+        self.descendants(field).compactMap { $0 as? UIButton }.first
+      }
+      XCTAssertFalse(field?.isEnabled ?? true)
+      XCTAssertTrue(field?.isSecureTextEntry ?? false)
+      XCTAssertFalse(reveal?.isEnabled ?? true)
+      reveal?.sendActions(for: .touchUpInside)
+      XCTAssertTrue(field?.isSecureTextEntry ?? false,
+        "A delayed password field must not reveal through its disabled rightView")
       switched.fulfill()
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
@@ -3585,6 +3618,104 @@ final class MultiWalletTests: XCTestCase {
       XCTAssertEqual(submissions, 1)
       controller.finishPresentation()
     }
+  }
+
+  func testSubmittedUnlockPINStaysDisabledAndBiometricWaitingCannotReturnToCredentials() throws {
+    var submitted: IOSWalletPIN?
+    let controller = IOSWalletPINViewController(
+      purpose: .unlock, allowsMethodSelection: true
+    ) { result in submitted = try? result.get() }
+    controller.testDisplaySafety = { true }
+    enter([1, 2, 3, 4, 5, 6], in: controller)
+    defer {
+      submitted?.erase()
+      controller.finishPresentation()
+    }
+
+    let dots = try XCTUnwrap(controller.testIndicators as? UIStackView)
+    XCTAssertEqual(controller.testPresentedPINCount, 6)
+    XCTAssertEqual(dots.arrangedSubviews.compactMap { $0.subviews.first }.filter {
+      $0.backgroundColor == IOSRecoveryStyle.heading
+    }.count, 6)
+    let digits = descendants(controller.view).compactMap { $0 as? UIButton }.filter {
+      Int($0.configuration?.title ?? $0.currentTitle ?? "") != nil
+    }
+    XCTAssertEqual(digits.count, 10)
+    XCTAssertTrue(digits.allSatisfy { !$0.isEnabled })
+
+    let presentation = IOSVaultBiometrics.Presentation(
+      displayName: "Face ID", systemImageName: "faceid")
+    try controller.beginUnlockBiometricPrompt(presentation)
+    let waiting = try XCTUnwrap(controller.view.subviews.last {
+      $0.accessibilityIdentifier == "native.wallet.entry.waiting"
+    })
+    let waitingNodes = descendants(waiting)
+    XCTAssertTrue(waitingNodes.compactMap { ($0 as? UILabel)?.text }
+      .contains("Face ID to finish unlocking"))
+    XCTAssertTrue(waitingNodes.compactMap { ($0 as? UILabel)?.text }
+      .contains("Confirm with Face ID to unlock Vizor Vault."))
+    let detail = try XCTUnwrap(waitingNodes.compactMap { $0 as? UILabel }.first {
+      $0.text == "Confirm with Face ID to unlock Vizor Vault."
+    })
+    XCTAssertGreaterThanOrEqual(detail.bounds.height + 0.5,
+      detail.sizeThatFits(CGSize(width: detail.bounds.width, height: .greatestFiniteMagnitude)).height)
+    XCTAssertFalse(waitingNodes.contains { $0 is UITextField || $0 is UIButton })
+    XCTAssertFalse(waitingNodes.contains {
+      ["native.wallet.entry.waiting.dots", "native.wallet.entry.waiting.keypad",
+       "native.wallet.entry.waiting.password", "native.wallet.entry.waiting.unlock",
+       "native.wallet.entry.waiting.switch_method"].contains($0.accessibilityIdentifier)
+    })
+
+    try controller.beginUnlockBiometricPrompt(presentation)
+    let waitingAfterRepeat = controller.view.subviews.filter {
+      $0.accessibilityIdentifier == "native.wallet.entry.waiting"
+    }
+    XCTAssertEqual(waitingAfterRepeat.count, 1)
+    XCTAssertTrue(waitingAfterRepeat[0] === waiting)
+    XCTAssertTrue(descendants(waitingAfterRepeat[0]).compactMap { ($0 as? UILabel)?.text }
+      .contains("Face ID to finish unlocking"))
+    XCTAssertTrue(digits.allSatisfy { !$0.isEnabled },
+      "Repeated prompt notification must not restore credential input")
+  }
+
+  func testSubmittedStandalonePasswordConcealsAndDisablesRevealWhileBusy() throws {
+    var submitted: IOSWalletPIN?
+    let controller = IOSWalletPINViewController(
+      purpose: .unlock, allowsMethodSelection: true
+    ) { result in submitted = try? result.get() }
+    controller.testDisplaySafety = { true }
+    enter([], in: controller)
+    defer {
+      submitted?.erase()
+      controller.finishPresentation()
+    }
+    let toggle = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }.first {
+      $0.accessibilityIdentifier == "native.wallet.unlock.switch_method"
+    })
+    toggle.sendActions(for: .touchUpInside)
+    let field = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UITextField }.first {
+      $0.accessibilityIdentifier == "native.wallet.password.input"
+    })
+    let reveal = try XCTUnwrap(descendants(field).compactMap { $0 as? UIButton }.first)
+    let unlock = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIButton }.first {
+      $0.accessibilityIdentifier == "native.wallet.password.continue"
+    })
+    field.text = "PublicFixture1!"
+    field.sendActions(for: .editingChanged)
+    XCTAssertTrue(unlock.isEnabled)
+    reveal.sendActions(for: .touchUpInside)
+    XCTAssertFalse(field.isSecureTextEntry)
+    unlock.sendActions(for: .touchUpInside)
+    XCTAssertNotNil(submitted)
+    XCTAssertFalse(field.isEnabled)
+    XCTAssertTrue(field.isSecureTextEntry)
+    XCTAssertFalse(reveal.isEnabled)
+    reveal.sendActions(for: .touchUpInside)
+    XCTAssertTrue(field.isSecureTextEntry)
+    XCTAssertFalse(unlock.isEnabled)
+    XCTAssertEqual(unlock.configuration?.showsActivityIndicator, true)
+    XCTAssertFalse(toggle.isEnabled)
+    XCTAssertEqual(toggle.alpha, 0.32, accuracy: 0.001)
   }
 
   func testWrongUnlockPINShakesOnlyTheDotsUnlessMotionIsReduced() {

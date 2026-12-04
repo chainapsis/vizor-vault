@@ -1374,8 +1374,8 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(introInScroll.minY, 16, accuracy: 0.5)
       XCTAssertEqual(firstCard.minY - introInScroll.maxY, 28, accuracy: 0.5)
       XCTAssertEqual(confirmationCard.minY - firstCard.maxY, 12, accuracy: 0.5)
-      XCTAssertEqual(controller.testFirstLabel.text, "Passphrase")
-      XCTAssertEqual(controller.testConfirmationLabel.text, "Confirm passphrase")
+      XCTAssertEqual(controller.testFirstLabel.text, "Extra word")
+      XCTAssertEqual(controller.testConfirmationLabel.text, "Confirm extra word")
       XCTAssertEqual(controller.testFirstField.placeholder, "Extra word")
       XCTAssertEqual(controller.testConfirmationField.placeholder, "Enter it again")
       let introRect = intro.convert(intro.bounds, to: controller.view)
@@ -4625,11 +4625,11 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(controller.testFirstField.placeholder, "Extra word")
       XCTAssertEqual(controller.testConfirmationField.placeholder, "Enter it again")
       XCTAssertEqual(controller.testFirstField.accessibilityLabel, "Extra word")
-      XCTAssertEqual(controller.testConfirmationField.accessibilityLabel, "Enter it again")
+      XCTAssertEqual(controller.testConfirmationField.accessibilityLabel, "Confirm extra word")
       XCTAssertEqual(controller.testFirstField.returnKeyType, .next)
       XCTAssertEqual(controller.testConfirmationField.returnKeyType, .done)
-      XCTAssertEqual(controller.testFirstLabel.text, "Passphrase")
-      XCTAssertEqual(controller.testConfirmationLabel.text, "Confirm passphrase")
+      XCTAssertEqual(controller.testFirstLabel.text, "Extra word")
+      XCTAssertEqual(controller.testConfirmationLabel.text, "Confirm extra word")
       XCTAssertFalse(controller.testFirstLabel.isAccessibilityElement)
       XCTAssertFalse(controller.testConfirmationLabel.isAccessibilityElement)
       XCTAssertTrue(controller.testFirstLabel.accessibilityElementsHidden)
@@ -4672,6 +4672,13 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(cancelRect.minX, safe.minX + 10)
       XCTAssertEqual(scroll.frame.minY, navigationBar.frame.maxY, accuracy: 0.01)
       XCTAssertGreaterThan(controller.testScrollView.contentSize.height, 0)
+      XCTAssertFalse(controller.testScrollView.alwaysBounceVertical)
+      XCTAssertEqual(controller.testScrollView.bounces,
+        controller.testScrollView.contentSize.height > controller.testScrollView.bounds
+          .inset(by: controller.testScrollView.adjustedContentInset).height + 0.5)
+      XCTAssertTrue(controller.view.gestureRecognizers?.contains {
+        ($0 as? UIScreenEdgePanGestureRecognizer)?.edges == .left
+      } ?? false)
       controller.testSubmit()
       XCTAssertEqual(controller.testError, "Enter an extra word.")
       XCTAssertEqual(sessions.passphraseSubmits, 0)
@@ -4700,6 +4707,17 @@ final class VaultTests: XCTestCase {
       controller.testConfirmationField.text = "public passphrase"
       controller.testConfirmationField.sendActions(for: .editingChanged)
       XCTAssertTrue(controller.testSubmitButton.isEnabled)
+      controller.testConfirmationField.text = "different public fixture"
+      controller.testConfirmationField.sendActions(for: .editingChanged)
+      XCTAssertFalse(controller.testSubmitButton.isEnabled, "Nonempty mismatched values cannot open")
+      XCTAssertFalse(controller.textFieldShouldReturn(controller.testConfirmationField))
+      XCTAssertEqual(sessions.passphraseSubmits, 0)
+      XCTAssertEqual(controller.testFirstField.text, "public passphrase")
+      XCTAssertEqual(controller.testConfirmationField.text, "different public fixture")
+      controller.testFirstField.text = "public caf\u{00e9}"
+      controller.testConfirmationField.text = "public cafe\u{0301}"
+      controller.testConfirmationField.sendActions(for: .editingChanged)
+      XCTAssertTrue(controller.testSubmitButton.isEnabled, "Preserve BIP39 NFKD-equivalent confirmation")
       controller.testConfirmationField.text = ""
       controller.testConfirmationField.sendActions(for: .editingChanged)
       XCTAssertFalse(controller.testSubmitButton.isEnabled)
@@ -4712,7 +4730,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(controller.testError, "Finish entering the extra word in both fields before continuing.")
       XCTAssertEqual(sessions.passphraseSubmits, 0)
       XCTAssertEqual(keychain.readPolicies.count, baselineReads)
-      controller.close()
+      controller.testEdgeBack()
       XCTAssertTrue(submit.superview!.accessibilityElementsHidden)
       XCTAssertFalse(controller.view.subviews.last!.isHidden)
     }
@@ -8603,7 +8621,8 @@ final class VaultTests: XCTestCase {
       let contents = waiting.map(NativeRecoveryTestUI.descendants) ?? []
       XCTAssertFalse(contents.contains { $0 is UITextField || $0 is UIButton })
       XCTAssertTrue(contents.contains { $0.accessibilityIdentifier == "native.wallet.entry.waiting.title" })
-      XCTAssertTrue(contents.contains { $0 is UIActivityIndicatorView })
+      XCTAssertTrue(contents.contains { $0.accessibilityIdentifier == "native.wallet.entry.waiting.keypad" })
+      XCTAssertFalse(contents.contains { $0 is UIActivityIndicatorView })
     }
     if scenario == .earlyHome { return }
     if scenario == .replacement {
