@@ -1,0 +1,356 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/app.dart';
+import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/core/native/secret_route_contract.dart';
+import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
+
+import 'support/connection_state_fake.dart';
+import 'support/custody_fakes.dart';
+import 'support/passphrase_fakes.dart';
+
+const _codec = StandardMethodCodec();
+const _shared = MethodChannel('com.keplr.vizor.vault/native');
+const _identity = {'version': 1, 'id': 1, 'generation': 1, 'revision': 1};
+Map<String, Object?> _frame({
+  String flow = 'unlock',
+  String purpose = 'unlock',
+  String method = 'pin',
+  List<String> actions = const ['switchToPassword'],
+  Map<String, Object?>? signing,
+}) => {
+  ..._identity,
+  'flow': flow,
+  'purpose': purpose,
+  'method': method,
+  'actions': actions,
+  'feedback': 'none',
+  'remainingMs': 0,
+  'vault': null,
+  'signing': signing,
+};
+
+Future<Object?> _native(String method, Object? arguments) {
+  final result = Completer<Object?>();
+  unawaited(
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          secretRouteChannelName,
+          _codec.encodeMethodCall(MethodCall(method, arguments)),
+          (reply) => result.complete(
+            reply == null ? null : _codec.decodeEnvelope(reply),
+          ),
+        ),
+  );
+  return result.future;
+}
+
+Future<void> _paint(WidgetTester tester) async {
+  for (var i = 0; i < 3; i++) {
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+  }
+}
+
+void main() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  final submissions = <Map<Object?, Object?>>[];
+  final actions = <String>[];
+  final controls = <String>[];
+  setUp(() {
+    submissions.clear();
+    actions.clear();
+    controls.clear();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(_shared, (
+      call,
+    ) async {
+      if (call.method == 'attachPublicPresentationClient') {
+        return {'version': 2, 'attached': true};
+      }
+      return null;
+    });
+    binding.defaultBinaryMessenger.setMockMessageHandler(
+      secretRouteChannelName,
+      (packet) async {
+        final call = _codec.decodeMethodCall(packet!);
+        controls.add(call.method);
+        if (call.method == 'submitCredential') {
+          final args = Map<Object?, Object?>.from(call.arguments as Map);
+          args['primary'] = Uint8List.fromList(args['primary'] as Uint8List);
+          if (args['confirmation'] != null) {
+            args['confirmation'] = Uint8List.fromList(
+              args['confirmation'] as Uint8List,
+            );
+          }
+          submissions.add(args);
+        }
+        if (call.method == 'credentialAction') {
+          actions.add((call.arguments as Map)['action'] as String);
+        }
+        return _codec.encodeSuccessEnvelope(Uint8List.fromList([1, 0]));
+      },
+    );
+  });
+  tearDown(() {
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(_shared, null);
+    binding.defaultBinaryMessenger.setMockMessageHandler(
+      secretRouteChannelName,
+      null,
+    );
+  });
+
+  Future<void> mount(WidgetTester tester) async {
+    final signer = VaultController(CustodyObservationNative());
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _paint(tester);
+      signer.dispose();
+    });
+    await tester.pumpWidget(
+      VaultApp(
+        controller: signer,
+        vaultService: MemoryVaultService(),
+        passphraseService: PassphraseFake(),
+        connectionStateService: ConnectionFake(),
+      ),
+    );
+    await _paint(tester);
+  }
+
+  Future<void> present(WidgetTester tester, Map<String, Object?> frame) async {
+    final ack = _native('presentCredential', frame);
+    await _paint(tester);
+    expect((await ack as Map)['rendered'], isTrue);
+    expect(tester.takeException(), isNull);
+  }
+
+  Future<void> activate(WidgetTester tester) async {
+    expect(
+      (await _native('activateCredential', _identity) as Map)['accepted'],
+      isTrue,
+    );
+    await _paint(tester);
+  }
+
+  testWidgets(
+    'global PIN is inert until native activation and submits exactly once',
+    (tester) async {
+      await mount(tester);
+      await present(tester, _frame());
+      final keypad = tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad));
+      expect(keypad.enabled, isFalse);
+      keypad.onDigit(2);
+      expect(tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length, 0);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      await activate(tester);
+      for (var i = 0; i < 6; i++) {
+        tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).onDigit(2);
+      }
+      await _paint(tester);
+      expect(submissions, hasLength(1));
+      expect(submissions.single.keys.toSet(), {
+        ..._identity.keys,
+        'primary',
+        'confirmation',
+      });
+      expect(submissions.single['confirmation'], isNull);
+      expect(tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length, 6);
+      expect(
+        tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).enabled,
+        isFalse,
+      );
+      tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).onDigit(2);
+      await _paint(tester);
+      expect(submissions, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'password Next preserves first field; native owns combined comparison',
+    (tester) async {
+      await mount(tester);
+      await present(
+        tester,
+        _frame(
+          flow: 'setupCreate',
+          purpose: 'set',
+          method: 'password',
+          actions: const ['back'],
+        ),
+      );
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      await activate(tester);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      tester.testTextInput.enterText('PublicFixture1!');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await _paint(tester);
+      expect(submissions, isEmpty);
+      final fields = tester
+          .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
+          .toList();
+      expect(fields.first.controller.length, 15);
+      expect(fields.last.focusNode!.hasFocus, isTrue);
+      // Deliberately different public markers: only native may compare them.
+      tester.testTextInput.enterText('OtherFixture2!');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _paint(tester);
+      expect(submissions, hasLength(1));
+      expect((submissions.single['primary'] as Uint8List).length, 15);
+      expect((submissions.single['confirmation'] as Uint8List).length, 14);
+      expect(find.byType(VaultSecretTextField), findsNothing);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      expect(find.text('Continue'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'conceal removes actual input before ACK and release cannot restore it',
+    (tester) async {
+      await mount(tester);
+      await present(
+        tester,
+        _frame(method: 'password', actions: const ['switchToPin']),
+      );
+      await activate(tester);
+      tester.testTextInput.enterText('PublicFixture1!');
+      await tester.pump();
+      final oldField = tester.widget<VaultSecretTextField>(
+        find.byType(VaultSecretTextField),
+      );
+      final hidden = _native('concealCredential', {
+        ..._identity,
+        'revision': 2,
+        'reason': 'background',
+      });
+      await _paint(tester);
+      expect((await hidden as Map)['rendered'], isTrue);
+      expect(oldField.controller.isEmpty, isTrue);
+      expect(find.byType(VaultSecretTextField), findsNothing);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      final released = _native('releaseCredential', {
+        ..._identity,
+        'revision': 2,
+      });
+      await _paint(tester);
+      expect((await released as Map)['rendered'], isTrue);
+      expect(find.byType(VaultSecretTextField), findsNothing);
+      expect(submissions, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'method action fences old input before requesting native switch',
+    (tester) async {
+      await mount(tester);
+      await present(tester, _frame());
+      await activate(tester);
+      tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).onDigit(2);
+      await tester.ensureVisible(find.text('Use a password'));
+      await tester.tap(find.text('Use a password'));
+      await _paint(tester);
+      expect(actions, ['switchToPassword']);
+      expect(find.byType(VaultSecretTextField), findsNothing);
+      expect(
+        tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).enabled,
+        isFalse,
+      );
+      expect(submissions, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'system Back is fenced while armed and delegates only an allowed active action',
+    (tester) async {
+      await mount(tester);
+      await present(
+        tester,
+        _frame(flow: 'change', purpose: 'current', actions: const ['back']),
+      );
+      await tester.binding.handlePopRoute();
+      await _paint(tester);
+      expect(actions, isEmpty);
+      await activate(tester);
+      await tester.binding.handlePopRoute();
+      await _paint(tester);
+      expect(actions, ['back']);
+      await tester.binding.handlePopRoute();
+      await _paint(tester);
+      expect(actions, ['back']);
+    },
+  );
+
+  testWidgets(
+    'mounted resume sends one readiness and cannot reactivate old input',
+    (tester) async {
+      await mount(tester);
+      expect(controls.where((method) => method == 'attach'), hasLength(1));
+      await present(tester, _frame());
+      await activate(tester);
+      tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).onDigit(2);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await _paint(tester);
+      expect(find.byType(VaultPinKeypad), findsNothing);
+      final early = await _native('presentCredential', {
+        ..._frame(),
+        'revision': 2,
+      });
+      expect((early as Map)['rendered'], isFalse);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _paint(tester);
+      expect(controls.where((method) => method == 'attach'), hasLength(2));
+      expect(
+        (await _native('activateCredential', _identity) as Map)['accepted'],
+        isFalse,
+      );
+      final hidden = _native('concealCredential', {
+        ..._identity,
+        'revision': 2,
+        'reason': 'background',
+      });
+      await _paint(tester);
+      expect((await hidden as Map)['rendered'], isTrue);
+      await present(tester, {..._frame(), 'revision': 3});
+      expect(tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length, 0);
+      expect(
+        tester.widget<VaultPinKeypad>(find.byType(VaultPinKeypad)).enabled,
+        isFalse,
+      );
+      await _paint(tester);
+      expect(controls.where((method) => method == 'attach'), hasLength(2));
+      expect(submissions, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'signing uses only the verified native amount and keeps long title scrollable',
+    (tester) async {
+      tester.view.physicalSize = const Size(375, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await mount(tester);
+      await present(
+        tester,
+        _frame(
+          flow: 'signing',
+          purpose: 'authorize',
+          actions: const ['cancel'],
+          signing: {'kind': 'amount', 'display': '21000000.12345678 ZEC'},
+        ),
+      );
+      expect(find.text('Enter your PIN'), findsOneWidget);
+      expect(find.text('To sign 21000000.12345678 ZEC'), findsOneWidget);
+      expect(find.byType(VaultPinKeypad), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
