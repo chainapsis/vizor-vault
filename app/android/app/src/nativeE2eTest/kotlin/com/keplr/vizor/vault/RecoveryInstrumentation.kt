@@ -5894,7 +5894,12 @@ class RecoveryInstrumentation : Instrumentation() {
         stage = "Flutter restoration launch"
         clickFlutter(FlutterControlId.SETUP_RESTORE)
         enterPublicTestWalletPasscode(activity)
-        await { descendants(activity.window.decorView).any { it is AndroidRecoveryOverlay } }
+        stage = "await native restoration input after credential handoff"
+        await {
+            descendants(activity.window.decorView).filterIsInstance<EditText>().singleOrNull {
+                it.id == R.id.vault_native_recovery_word_input
+            }?.let { it.isShown && it.isEnabled } == true
+        }
     }
 
     private fun continueFlutterPreparation(resultAction: FlutterControlId) {
