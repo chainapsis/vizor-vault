@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
+import '../theme/tokens.dart';
 import 'pressable.dart';
 
 /// Current password input only: no restoration, editing history or comparison.
@@ -78,6 +79,8 @@ class VaultSecretTextField extends StatefulWidget {
     required this.label,
     required this.controller,
     required this.enabled,
+    this.error = false,
+    this.identifier,
     this.focusNode,
     this.onChanged,
     this.onSubmitted,
@@ -87,6 +90,10 @@ class VaultSecretTextField extends StatefulWidget {
   final String label;
   final VaultPasswordController controller;
   final bool enabled;
+  final bool error;
+
+  /// A static public control role, never an input or operation identity.
+  final String? identifier;
   final FocusNode? focusNode;
   final VoidCallback? onChanged, onSubmitted;
   final TextInputAction textInputAction;
@@ -374,6 +381,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
           children: [
             Expanded(
               child: Semantics(
+                identifier: widget.identifier,
                 label: widget.label,
                 textField: true,
                 obscured: true,
@@ -400,8 +408,14 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
                       foregroundDecoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color: focused ? c.ink : c.inkTertiary,
-                          width: focused ? 3 : 1,
+                          color: widget.error
+                              ? c.danger
+                              : focused
+                              ? c.ink
+                              : c.inkTertiary,
+                          width: focused || widget.error
+                              ? VaultStroke.outline
+                              : 1,
                         ),
                       ),
                       child: ClipRect(

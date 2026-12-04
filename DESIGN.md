@@ -393,17 +393,26 @@ empty plate over stationary Home.
 The shared PIN/password components are staged without product route callers.
 They do not attach themselves to native operations. `VaultPinKeypad` emits
 digit indices with key feedback disabled and static, value-free semantics;
-it never opens system text input. `VaultSecretTextField` uses a bounded,
-default-obscured password input client with separate Show/Hide controls. Its
+it never opens system text input. Empty dots use `surfacePressed`; digit keys
+retain the shared raised shadow in light mode. `VaultSecretTextField` uses a
+bounded password input client, obscured by default, with separate Show/Hide
+controls. Its
 platform keyboard configuration stays obscured during deliberate app reveal;
-fixed field semantics always exclude the value. It mounts no EditableText or
-UndoHistory and disables autofill,
+fixed field semantics always exclude the value. Its optional `error` flag
+paints the existing danger outline without changing input validation, focus or
+ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Its read-only `rules` record exposes live boolean
 format guidance without a credential value. Native admission, validation and
 cleanup remain the route owner's responsibility. Recovery and extra-word UI
 remain native.
+
+Credential automation roles are static public semantics identifiers. PIN keys
+use `vault.credential.pin.key.0` through `.9`, and Delete uses
+`vault.credential.pin.delete`. The password field's optional `identifier` names
+only its value-excluded control node. Never derive these roles from an input,
+wallet, flow or native operation identity. The route owns its role registry.
 
 Keep PINs, passwords, all 24 words and extra words in the native views.
 The setup method and Extra security choices use the shared Flutter Lock page,

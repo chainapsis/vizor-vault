@@ -71,11 +71,15 @@ final class PlatformSecretRouteClient {
   }
 
   static final _owners = Expando<PlatformSecretRouteClient>();
+  static final _uncertainRenderers = Expando<bool>();
   static const _codec = StandardMethodCodec();
   final BinaryMessenger _messenger;
   final _events = StreamController<SecretRouteEvent>.broadcast(sync: true);
   final _pending = <SecretRouteEvent>{};
   bool _disposed = false;
+
+  bool get rendererCleanupUncertain => _uncertainRenderers[_messenger] == true;
+  void markRendererCleanupUncertain() => _uncertainRenderers[_messenger] = true;
 
   Stream<SecretRouteEvent> get events => _events.stream;
 
