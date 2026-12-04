@@ -49,6 +49,9 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30, 35])
 class RecoveryInputPresentationTest {
+    class EditingActivity : Activity() {
+        override fun hasWindowFocus() = true
+    }
     private val errorCopy = "Type a full word, or choose a suggestion."
 
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
@@ -1486,7 +1489,7 @@ class RecoveryInputPresentationTest {
     }
 
     @Test fun wrongPasswordFeedbackStaysInsideTheKeyboardViewportAt320WithEnlargedText() {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val controller = Robolectric.buildActivity(EditingActivity::class.java).setup().visible()
         val activity = controller.get()
         activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
             screenWidthDp = 320; fontScale = 1.3f
@@ -1503,20 +1506,24 @@ class RecoveryInputPresentationTest {
                 try {
                     overlay.present(root)
                     settle(root, 320, 740)
+                    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(48))
                     overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
                         .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 24))
                         .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 285))
                         .setVisible(WindowInsets.Type.ime(), true).build())
                     overlay.showFeedback(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH))
                     settle(root, 320, 740)
+                    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(48))
                     val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
                     val bounds = android.graphics.Rect(0, 0, scroll.width, scroll.height)
                     overlay.offsetDescendantRectToMyCoords(scroll, bounds)
+                    // This rectangle is the viewport, not coordinates inside the scrolled content.
+                    bounds.offset(scroll.scrollX, scroll.scrollY)
                     val label = descendants(overlay).filterIsInstance<TextView>()
                         .single { it.text.toString() == "That password didn’t open a vault." }
                     val textBounds = android.graphics.Rect(0, 0, label.width, label.height)
                     overlay.offsetDescendantRectToMyCoords(label, textBounds)
-                    assertTrue("$purpose feedback clipped: $textBounds / $bounds", bounds.contains(textBounds))
+                    assertTrue("$purpose feedback clipped: $textBounds / $bounds focus=${descendants(overlay).filterIsInstance<EditText>().first().hasFocus()} window=${activity.hasWindowFocus()} attached=${overlay.isAttachedToWindow} scroll=${scroll.scrollY}", bounds.contains(textBounds))
                     assertEquals(label.text.length, label.layout.getLineEnd(label.layout.lineCount - 1))
                     assertTrue(label.height >= label.layout.height)
                 } finally { overlay.close(); shadowOf(Looper.getMainLooper()).idle() }
@@ -1563,7 +1570,7 @@ class RecoveryInputPresentationTest {
 
     @Config(qualifiers = "w320dp-h740dp")
     @Test fun compactPasswordTitlesStayInTheViewportWithTheKeyboardAcrossPurposes() {
-        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val controller = Robolectric.buildActivity(EditingActivity::class.java).setup().visible()
         val activity = controller.get()
         activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
             screenWidthDp = 320; fontScale = 1.3f
@@ -1582,15 +1589,19 @@ class RecoveryInputPresentationTest {
                 try {
                     overlay.present(root)
                     settle(root, 320, 740)
+                    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(48))
                     overlay.dispatchApplyWindowInsets(WindowInsets.Builder()
                         .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 24, 0, 24))
                         .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 285))
                         .setVisible(WindowInsets.Type.ime(), true).build())
                     settle(root, 320, 740)
+                    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(48))
                     fun checkVisible() {
                         val scroll = descendants(overlay).filterIsInstance<ScrollView>().single()
                         val bounds = android.graphics.Rect(0, 0, scroll.width, scroll.height)
                         overlay.offsetDescendantRectToMyCoords(scroll, bounds)
+                        // This rectangle is the viewport, not coordinates inside the scrolled content.
+                        bounds.offset(scroll.scrollX, scroll.scrollY)
                         val title = descendants(overlay).filterIsInstance<NativeVizorText>().single {
                             it.isAccessibilityHeading && it.lineBoxSp == VaultFoundationTokens.title.lineHeightSp
                         }
@@ -1601,13 +1612,14 @@ class RecoveryInputPresentationTest {
                         val field = descendants(overlay).filterIsInstance<EditText>().first()
                         val fieldBounds = android.graphics.Rect(0, 0, field.width, field.height)
                         overlay.offsetDescendantRectToMyCoords(field, fieldBounds)
-                        assertTrue("$purpose input clipped: $fieldBounds / $bounds", bounds.contains(fieldBounds))
+                        assertTrue("$purpose input clipped: $fieldBounds / $bounds focus=${field.hasFocus()} window=${activity.hasWindowFocus()} attached=${overlay.isAttachedToWindow} scroll=${scroll.scrollY}", bounds.contains(fieldBounds))
                     }
                     checkVisible()
                     if (purpose == WalletPasscodePurpose.SET) {
                         descendants(overlay).filterIsInstance<EditText>().single().setText("PublicFixture1!")
                         descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "Continue" }.performClick()
                         settle(root, 320, 740)
+                    shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(48))
                         checkVisible()
                     }
                 } finally { overlay.close(); shadowOf(Looper.getMainLooper()).idle() }
