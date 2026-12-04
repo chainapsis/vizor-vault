@@ -989,10 +989,10 @@ internal class AndroidRecoveryOverlay(
         }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
 
-    private fun updateEntryLayout() {
+    private fun updateEntryLayout(layoutWidth: Int = width) {
         val backupReveal = mode == AndroidRecoverySession.Mode.CREATE &&
             recoverySession?.phase == AndroidRecoverySession.Phase.REVEALING
-        val available = (width - paddingLeft - paddingRight).coerceAtLeast(0)
+        val available = (layoutWidth - paddingLeft - paddingRight).coerceAtLeast(0)
         val columnParams = column.layoutParams as LayoutParams
         val columnWidth = if (backupReveal && available > 0) minOf(available, dp(568)) else LayoutParams.MATCH_PARENT
         if (columnParams.width != columnWidth || columnParams.gravity != Gravity.CENTER_HORIZONTAL) {
@@ -1024,9 +1024,11 @@ internal class AndroidRecoveryOverlay(
         }
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        updateEntryLayout()
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Set the viewport-dependent bounds before measuring children. A
+        // post-layout width change leaves the word grid one traversal behind.
+        updateEntryLayout(MeasureSpec.getSize(widthMeasureSpec))
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     private fun acceptTypedWord(word: String) {

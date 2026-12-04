@@ -66,12 +66,12 @@ class RecoveryPublicHandoffTest {
         }
         fun show() { overlay.present(root); settle() }
         fun settle(width: Int = 390) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
             repeat(3) {
                 root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(844, View.MeasureSpec.EXACTLY))
                 root.layout(0, 0, width, 844)
             }
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
         }
         fun action(value: String) { assertTrue(cover!!.acknowledge()); overlay.continuePublicBackup(value); settle() }
         fun answer(option: Int) {
@@ -106,6 +106,7 @@ class RecoveryPublicHandoffTest {
             }
             for (width in listOf(393, 1024, 393)) {
                 f.settle(width)
+                assertEquals(width, f.root.width)
                 val views = descendants(f.overlay)
                 val card = views.filterIsInstance<NativeSeedPhraseCard>().single()
                 val action = f.overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
