@@ -1129,23 +1129,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     return (controller, concreteCommitter)
   }
 
-  #if DEBUG
-  /// Direct native fixture entry; production setup always uses the public owner.
-  func presentRecovery(mode: IOSRecoverySession.Mode, from presenter: UIViewController,
-                       credentialMethod: IOSWalletCredentialMethod = .pin,
-                       useBiometrics: Bool = false,
-                       storageOwner: IOSVaultStorageGate.Owner? = nil,
-                       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
-    guard let (controller, committer) = prepareRecovery(
-      mode: mode, from: presenter, storageOwner: storageOwner, completion: completion) else { return }
-    do {
-      try committer.chooseSetupCredential(credentialMethod, useBiometrics: useBiometrics,
-        back: { [weak controller] in controller?.close() })
-      presenter.present(controller, animated: false)
-    } catch { controller.close() }
-  }
-  #endif
-
   private func setupCapability() -> IOSVaultBiometrics.SetupCapability {
     #if DEBUG
     if let presentation = testSetupBiometricPresentation {

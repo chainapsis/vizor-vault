@@ -9082,7 +9082,7 @@ final class VaultTests: XCTestCase {
     }
   }
 
-  func testDirectOccupiedRecoveryPresentationWithoutPermissionStopsBeforeWords() throws {
+  func testOccupiedCreateRecoveryLaunchWithoutPermissionStopsBeforeWords() throws {
     let (store, _, directory) = try actualMultiWalletStore()
     defer {
       try? store.lockUntilSettled()
@@ -9095,10 +9095,8 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(
-      testVault: coordinator, admission: admission, testMultiWallet: store)
+      testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
-    let done = expectation(description: "direct occupied recovery refused")
-    var outcome: Result<Void, IOSVaultFailure>?
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
       let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
@@ -9111,18 +9109,21 @@ final class VaultTests: XCTestCase {
       window.makeKeyAndVisible()
       bridge.configure(messenger: messenger, presenter: { presenter })
       bridge.didBecomeActive()
-      bridge.presentRecovery(mode: .restore, from: presenter) {
-        outcome = $0
-        done.fulfill()
-      }
     }
     defer { onMain { window.isHidden = true; previous?.makeKeyAndVisible() } }
 
-    wait(for: [done], timeout: 2)
-    XCTAssertEqual(outcome?.failure, .cancelled)
+    let response = bridgeCall(messenger, "beginSetupFlow", [
+      "version": 1, "id": String(repeating: "c", count: 64), "mode": "create",
+      "profile": "ios-keychain-device-passcode",
+    ])
+    XCTAssertEqual((response as? FlutterError)?.code, "vault_unavailable")
+    XCTAssertFalse(response is [String: Any], "A refused creation cannot publish a setup owner")
+    XCTAssertFalse(bridge.testRecoveryAdmissionHasFault)
+    let successor = try coordinator.storageGate.reserveOwner()
+    successor.close()
     onMain {
       XCTAssertNil(presenter.presentedViewController,
-        "The internal presentation entry must enforce command 18 independently")
+        "Creation must enforce command 18 before exposing native credentials or words")
     }
   }
 
@@ -9139,10 +9140,10 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(
-      testVault: coordinator, admission: admission, testMultiWallet: store)
+      testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     let done = expectation(description: "claimed recovery cancelled after revocation")
-    var outcome: Result<Void, IOSVaultFailure>?
+    var outcome: [String: Any]?
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
       let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
@@ -9155,18 +9156,34 @@ final class VaultTests: XCTestCase {
       window.makeKeyAndVisible()
       bridge.configure(messenger: messenger, presenter: { presenter })
       bridge.didBecomeActive()
-      bridge.presentRecovery(mode: .restore, from: presenter) {
-        outcome = $0
-        done.fulfill()
-      }
-      let recovery = try XCTUnwrap(
-        presenter.presentedViewController as? IOSRecoveryViewController)
-      recovery.close()
     }
     defer { onMain { window.isHidden = true; previous?.makeKeyAndVisible() } }
 
-    wait(for: [done], timeout: 3)
-    XCTAssertEqual(outcome?.failure, .cancelled)
+    let id = String(repeating: "e", count: 64)
+    let begun = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", [
+      "version": 1, "id": id, "mode": "restore",
+      "profile": "ios-keychain-device-passcode",
+    ]) as? [String: Any])
+    XCTAssertEqual(begun["phase"] as? String, "lockChoice")
+    let frame: [String: Any] = ["version": 1, "id": id,
+      "generation": try XCTUnwrap(begun["generation"]), "revision": 1]
+    XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", frame) as? [String: Any])?["acknowledged"] as? Bool, true)
+    onMain {
+      messenger.call("continueSetupFlow", arguments: frame.merging([
+        "method": "pin", "useBiometrics": false
+      ]) { _, new in new }) { outcome = $0 as? [String: Any]; done.fulfill() }
+    }
+    waitForWalletPIN(in: presenter)
+    try onMain {
+      let recovery = try XCTUnwrap(presenter.presentedViewController as? IOSRecoveryViewController)
+      XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell })
+      recovery.close()
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(outcome?["phase"] as? String, "cancelled")
+    XCTAssertFalse(bridge.testRecoveryAdmissionHasFault)
+    let successor = try coordinator.storageGate.reserveOwner()
+    successor.close()
     let pin = IOSWalletPIN()
     [UInt8(1), 2, 3, 4, 5, 6].forEach { XCTAssertTrue(pin.append($0)) }
     let refused = try store.perform(kind: .add, pin: pin, current: { true })
@@ -9186,10 +9203,10 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission,
       testMultiWallet: store)
     let bridge = NativeBridge(
-      testVault: coordinator, admission: admission, testMultiWallet: store)
+      testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     let messenger = NativeBridgeTestMessenger()
     let done = expectation(description: "initial empty recovery cancelled normally")
-    var outcome: Result<Void, IOSVaultFailure>?
+    var outcome: [String: Any]?
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
       let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
@@ -9202,18 +9219,34 @@ final class VaultTests: XCTestCase {
       window.makeKeyAndVisible()
       bridge.configure(messenger: messenger, presenter: { presenter })
       bridge.didBecomeActive()
-      bridge.presentRecovery(mode: .restore, from: presenter) {
-        outcome = $0
-        done.fulfill()
-      }
-      let recovery = try XCTUnwrap(
-        presenter.presentedViewController as? IOSRecoveryViewController)
-      recovery.close()
     }
     defer { onMain { window.isHidden = true; previous?.makeKeyAndVisible() } }
 
-    wait(for: [done], timeout: 3)
-    XCTAssertEqual(outcome?.failure, .cancelled)
+    let id = String(repeating: "e", count: 64)
+    let begun = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", [
+      "version": 1, "id": id, "mode": "restore",
+      "profile": "ios-keychain-device-passcode",
+    ]) as? [String: Any])
+    XCTAssertEqual(begun["phase"] as? String, "lockChoice")
+    let frame: [String: Any] = ["version": 1, "id": id,
+      "generation": try XCTUnwrap(begun["generation"]), "revision": 1]
+    XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", frame) as? [String: Any])?["acknowledged"] as? Bool, true)
+    onMain {
+      messenger.call("continueSetupFlow", arguments: frame.merging([
+        "method": "pin", "useBiometrics": false
+      ]) { _, new in new }) { outcome = $0 as? [String: Any]; done.fulfill() }
+    }
+    waitForWalletPIN(in: presenter)
+    try onMain {
+      let recovery = try XCTUnwrap(presenter.presentedViewController as? IOSRecoveryViewController)
+      XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell })
+      recovery.close()
+    }
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(outcome?["phase"] as? String, "cancelled")
+    XCTAssertFalse(bridge.testRecoveryAdmissionHasFault)
+    let successor = try coordinator.storageGate.reserveOwner()
+    successor.close()
     XCTAssertEqual(store.observation().state, .empty)
   }
 
@@ -9249,7 +9282,7 @@ final class VaultTests: XCTestCase {
       testExpectations: SyntheticVaultExpectations(), admission: admission,
       storageGate: gate, testMultiWallet: store)
     let bridge = NativeBridge(
-      testVault: coordinator, admission: admission, testMultiWallet: store)
+      testVault: coordinator, admission: admission, testPresentationSafe: { true }, testMultiWallet: store)
     bridge.testSetupBiometricPresentation = .init(
       displayName: "Face ID", systemImageName: "faceid")
     let evaluationStarted = expectation(description: "setup biometric evaluation started")
@@ -9266,6 +9299,31 @@ final class VaultTests: XCTestCase {
     premature?.isInverted = true
     var providerSettled = false
     var outcome: Result<Void, IOSVaultFailure>?
+    let messenger = NativeBridgeTestMessenger()
+    let setupID = String(repeating: "b", count: 64)
+    var introductionSnapshot: [String: Any]?
+    func observe(_ raw: Any?) {
+      guard let packet = raw as? [String: Any], let phase = packet["phase"] as? String else {
+        XCTFail("Setup must return a public snapshot"); return
+      }
+      if phase == "backupIntroduction" { introductionSnapshot = packet; return }
+      guard ["failed", "cancelled", "cancelledAfterBackupExhaustion", "completed"].contains(phase) else {
+        XCTFail("Unexpected setup reply phase: \(phase)"); return
+      }
+      guard outcome == nil else { return } // Continue and cancel join the same terminal owner.
+      if !providerSettled { premature?.fulfill() }
+      if phase == "cancelled" { outcome = .failure(.cancelled) }
+      else if phase == "cancelledAfterBackupExhaustion" { outcome = .failure(.backupExhausted) }
+      else {
+        switch packet["code"] as? String {
+        case "vault_storage": outcome = .failure(.storage)
+        case "vault_inactive": outcome = .failure(.inactive)
+        case "vault_recovery_interrupted": outcome = .failure(.recoveryInterrupted)
+        default: XCTFail("Unexpected terminal setup result"); outcome = .failure(.native)
+        }
+      }
+      finished.fulfill()
+    }
     var window: UIWindow!, previous: UIWindow?, presenter: UIViewController!
     try onMain {
       let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
@@ -9276,12 +9334,8 @@ final class VaultTests: XCTestCase {
       window = UIWindow(windowScene: scene)
       window.rootViewController = presenter
       window.makeKeyAndVisible()
+      bridge.configure(messenger: messenger, presenter: { presenter })
       bridge.didBecomeActive()
-      bridge.presentRecovery(mode: .create, from: presenter, useBiometrics: true) {
-        if !providerSettled { premature?.fulfill() }
-        outcome = $0
-        finished.fulfill()
-      }
     }
     defer {
       try? store.lockUntilSettled()
@@ -9293,6 +9347,17 @@ final class VaultTests: XCTestCase {
       }
     }
 
+    let begun = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", ["version": 1, "id": setupID,
+      "mode": "create", "profile": "ios-keychain-device-passcode"]) as? [String: Any])
+    let setupOwner: [String: Any] = ["version": 1, "id": setupID,
+      "generation": try XCTUnwrap(begun["generation"])]
+    let first = setupOwner.merging(["revision": 1]) { _, new in new }
+    XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", first) as? [String: Any])?["acknowledged"] as? Bool, true)
+    onMain {
+      messenger.call("continueSetupFlow", arguments: first.merging([
+        "method": "pin", "useBiometrics": true
+      ]) { _, new in new }, completion: observe)
+    }
     waitForWalletPIN(in: presenter)
     var pin = try XCTUnwrap(onMainValue { self.presentedWalletPIN(in: presenter) })
     try onMain {
@@ -9332,7 +9397,7 @@ final class VaultTests: XCTestCase {
       XCTAssertTrue(bridge.testRecoveryAdmissionHasFault)
       XCTAssertTrue(recovery.testShieldVisible)
       XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains {
-        $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryShowWords
+        $0 is IOSSecretWordCell
       })
       XCTAssertThrowsError(try gate.reserveOwner())
       return
@@ -9356,22 +9421,40 @@ final class VaultTests: XCTestCase {
       onMain {
         XCTAssertTrue(recovery.testShieldVisible)
         XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains {
-          $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryShowWords
+          $0 is IOSSecretWordCell
         })
         simulatesInactive = false
+        bridge.didBecomeActive()
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
       }
-      let wordsReady = expectation(for: NSPredicate { _, _ in
+      let introductionReady = expectation(for: NSPredicate { _, _ in
         self.onMainValue {
-          !recovery.testShieldVisible && NativeRecoveryTestUI.descendants(recovery.view).contains {
-            $0.accessibilityIdentifier == IOSNativeAccessibilityID.recoveryShowWords
-          }
+          introductionSnapshot != nil && recovery.testPublicBackupDetached &&
+            recovery.testShieldVisible &&
+            !NativeRecoveryTestUI.descendants(recovery.view).contains { $0 is IOSSecretWordCell }
         }
       }, evaluatedWith: presenter)
-      wait(for: [wordsReady], timeout: 3)
+      wait(for: [introductionReady], timeout: 3)
+      let introduction = try XCTUnwrap(introductionSnapshot)
+      let frame = setupOwner.merging(["revision": try XCTUnwrap(introduction["revision"])]) { _, new in new }
+      XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", frame) as? [String: Any])?["acknowledged"] as? Bool, true)
+      onMain {
+        messenger.call("continueSetupFlow", arguments: frame.merging(["action": "revealWords"]) { _, new in new },
+          completion: observe)
+      }
+      let revealed = expectation(for: NSPredicate { _, _ in
+        self.onMainValue {
+          recovery.viewIfLoaded?.window === window && !recovery.testShieldVisible &&
+            NativeRecoveryTestUI.descendants(recovery.view).filter { $0 is IOSSecretWordCell }.count == 24
+        }
+      }, evaluatedWith: presenter)
+      wait(for: [revealed], timeout: 3)
     }
 
-    onMain { bridge.resetSensitiveState() }
+    onMain {
+      bridge.resetSensitiveState()
+      messenger.call("cancelSetupFlow", arguments: setupOwner, completion: observe)
+    }
     if let premature {
       wait(for: [premature], timeout: 0.15)
       XCTAssertNil(outcome, "Revocation alone is not an OS callback/cleanup acknowledgement")
@@ -9438,7 +9521,7 @@ final class VaultTests: XCTestCase {
             } else { XCTAssertEqual(result.failure, .cancelled, "Cancel at \(stage)") }
             finished.fulfill()
           }
-          ui = try NativeRecoveryTestUI(recovery) { shown.fulfill() }
+          ui = try NativeRecoveryTestUI(recovery, publicBackup: !stage.restores) { shown.fulfill() }
         }
         wait(for: [shown, padReady], timeout: 8)
         func enterPIN(_ lastDigit: Int) throws {
@@ -9468,7 +9551,8 @@ final class VaultTests: XCTestCase {
         }
         if stage.passesPIN {
           let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            recovery.presentedViewController == nil && !recovery.testShieldVisible
+            recovery.presentedViewController == nil && (stage.restores
+              ? !recovery.testShieldVisible : ui.publicBackupPhase == .backupIntroduction)
           }, object: nil)
           wait(for: [ready], timeout: 8)
           try onMain {
@@ -9498,8 +9582,15 @@ final class VaultTests: XCTestCase {
                   XCTAssertFalse(choice.isDescendant(of: recovery.view))
                   let labels = NativeRecoveryTestUI.descendants(recovery.view)
                     .compactMap { ($0 as? UILabel)?.text }
-                  XCTAssertTrue(labels.contains(index == 23
-                    ? IOSNativeCopy.backupConfirmed : IOSNativeCopy.backupQuizSelectWord(index + 2)))
+                  if index == 23 {
+                    XCTAssertEqual(ui.publicBackupPhase, .backupConfirmed)
+                    XCTAssertTrue(recovery.testPublicBackupDetached)
+                    XCTAssertFalse(NativeRecoveryTestUI.descendants(recovery.view).contains {
+                      $0 is IOSSecretWordCell || $0 is UITextField
+                    })
+                  } else {
+                    XCTAssertTrue(labels.contains(IOSNativeCopy.backupQuizSelectWord(index + 2)))
+                  }
                 }
                 XCTAssertEqual(native.confirmationChecks, 24)
               }
