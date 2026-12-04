@@ -83,14 +83,99 @@ storage boundary.
 An additional iOS Secure Enclave wrapper requires evidence of a concrete
 benefit. Do not infer interchangeable platform guarantees from chip names.
 
-No root, slot key, entropy, seed, derived key or read grant crosses Dart. A
-PIN, password, recovery word or passphrase crosses Dart only as
-[Secret screens in Flutter](#secret-screens-in-flutter) allows. Kotlin/Swift
-passes secret bytes or opaque native sessions directly across the JNI/C ABI to
-Rust. Otherwise Dart receives opaque handles, fixed statuses, non-secret review
-data and selected-vault display metadata only.
+Roots, seeds, slot keys, entropy, derived keys, read grants and native setup
+tokens never cross Dart, and Dart never assembles a phrase string. Kotlin/Swift
+passes their secret bytes or opaque native sessions directly across the JNI/C
+ABI to Rust. PIN/app-password input and recovery-word/extra-word screens have
+the limited Flutter exceptions below; other Dart traffic remains opaque public
+handles, fixed statuses, non-secret review data and selected-vault display
+metadata.
 Entry and inventory responses expose no slot count, vault names, IDs or
 credentials; unauthenticated addition reports only `locked` or `full`.
+
+### Flutter credential entry
+
+PIN and app-password entry may use Flutter under these conditions. This permits
+input presentation and a bounded submission, not Dart authorization or custody.
+
+- Collect six ASCII digit bytes with Vault's own numeric keypad, without a
+  system keyboard, text field or PIN string. Set every key's
+  `enableFeedback: false` to suppress the extra app-generated digit click
+  broadcast; retain the existing static accessibility labels and value-free
+  feedback. This does not hide deliberate accessibility exploration or
+  observation of the keypad.
+- Keep app-password fields obscured (`obscureText: true`), with
+  `autofillHints: null`, `enableSuggestions: false`, `autocorrect: false` and
+  `enableIMEPersonalizedLearning: false`. Disable smart punctuation and stylus
+  handwriting. Retain native host autofill/content-capture exclusions and iOS
+  third-party-keyboard rejection. These settings do not guarantee that an OS
+  keyboard retains no copy.
+- Keep input only in the active, non-restorable entry owner and its bounded
+  in-flight submission buffers. No general Dart provider/cache, persistence,
+  logs, exceptions, diagnostics, restoration or undo/redo history may retain it.
+  Select and verify widgets/controllers that do not retain credential history:
+  `TextEditingController.clear()` alone leaves earlier values in `UndoHistory`.
+  On submit, background, concealment/revocation or route exit, drop input,
+  selection, composition and history references, remove the input widgets and
+  dispose their controllers; a retry creates empty input. Isolate/process death
+  does not prove that Dart cleanup ran.
+- Submit the complete credential once per admitted action through a dedicated,
+  bounded MethodChannel credential API with typed byte arrays. Keep the existing
+  six-ASCII-digit and 8–64-byte password bounds, including separate bounds for
+  confirmation fields. No per-keystroke stream, general-purpose channel,
+  reflective Rust command or Dart FRB secret serialization is allowed. Bind the
+  closed schema to the same exact native request/session owner, purpose,
+  generation and original applicable deadline; reject stale, duplicate or
+  expanded submissions.
+  Never echo credentials in replies or error details. Keep encoded buffers
+  immutable until their transport borrow ends, then clear directly owned
+  mutable input/encoded buffers on every exit. Native code retains its owned
+  decoded/worker buffers until their last borrow ends and zeroizes them on
+  every exit.
+
+Before Flutter can collect input, native code must register the private
+presentation and confirm safe foreground/capture state under its exact owner.
+Set Android `FLAG_SECURE` before creating Flutter; keep the iOS native privacy
+cover in place before the first Flutter frame. Only the exact safe-frame
+handoff and a native recheck may uncover credential entry. Native lifecycle and
+capture handlers cover and revoke first, independently of Dart callbacks;
+background or capture never restores an old input or authorization on resume.
+
+The durable attempt budget, comparisons, biometrics, Rust calls, key derivation,
+grants and zeroization of native/Rust owned buffers remain native-authoritative.
+Flutter input or a frame acknowledgement grants none of them. Dart strings,
+text-input/engine buffers and codec copies cannot be reliably overwritten or
+zeroized; clearing references or requesting GC is not erasure. This exception
+accepts weaker memory assurance than native-only credential entry.
+
+### Flutter recovery-word and extra-word screens
+
+Recovery-word display, backup quiz, recovery-word entry and passphrase/extra-word
+screens may use Flutter under the registration, capture, cover and revocation
+conditions of credential entry, plus these:
+
+- Individual words and extra-word input may be present in Dart only while their
+  screen is shown. Never join words into a phrase in Dart. Display receives
+  each word from native code for the exact presentation owner and generation;
+  entry submits words and extra words as bounded byte arrays under the
+  credential channel rules above.
+- Semantics never publish a recovery word, typed prefix, suggestion or
+  extra-word content. Word cells, suggestions and quiz options carry position
+  or purpose labels only. Entry fields keep their purpose label and redact
+  their editable value; a standard visible Flutter text field publishes its
+  text to accessibility services, including accessibility tools, and does not
+  meet this rule. On Android API 34 and later, also mark the hosting Flutter
+  view accessibility-data-sensitive; that filters only services not declared
+  as accessibility tools.
+- Entry fields use the credential field settings, unobscured where the screen
+  shows the typed prefix. Checksum validation and the canonical record stay
+  native.
+- Dispose word display, quiz state, fields and controllers on hide, submit,
+  cancel, background, capture and owner replacement.
+
+Display can place all 24 words in Dart at once. This accepts weaker memory
+assurance than native-only phrase screens for the most sensitive secret Vault
+holds; Dart, text-layout, text-input and keyboard copies cannot be zeroized.
 
 ## Authorization and shared attempt budget
 
@@ -226,9 +311,10 @@ It never gates setup, Home, review or signing.
 
 ### Entry, addition, credential change and removal
 
-An occupied store exposes native PIN/password entry only. Addition starts from
-an opened vault's Settings action, which opens Welcome without retiring the
-selection; Back from Welcome locks the selection and returns to fresh native
+An occupied store exposes only PIN/password entry under the native
+authorization owner. Addition starts from an opened vault's Settings action,
+which opens Welcome without retiring the selection; Back from Welcome locks
+the selection and returns to fresh
 credential entry. A full precheck can still return to the opened source's
 Settings without entering setup. Welcome reads public capacity,
 then native atomically transfers the exact selected-vault action into a keyless,
@@ -330,39 +416,6 @@ secrets. Seed generation and signing randomness come from the native OS CSPRNG;
 QR input and request IDs cannot select them. Deterministic seeds/RNGs are test
 only.
 
-### Secret screens in Flutter
-
-A PIN, password, recovery word or passphrase may be present in Dart only while
-the Flutter screen that enters, confirms or displays it is shown. This lowers
-memory assurance compared with native-only secret screens: Dart strings and
-typed data cannot be zeroized, and garbage collection, the text-input channel,
-engine text buffers and the keyboard keep copies. Do not promise erasure of
-those copies. Root, slot key, entropy, seed, derived keys and read grants never
-reach Dart.
-
-- Before a secret reaches Dart, native code registers the Flutter secret
-  presentation for the exact operation and confirms a safe capture state. The
-  native window protection, privacy cover, capture revocation, screenshot
-  handling and keyboard-extension refusal then apply to that screen as they do
-  to native secret screens. Flutter hides the secret and acknowledges
-  revocation before native releases the cover.
-- Collect a PIN with a Flutter keypad, not a text field. PIN digits never
-  become a Dart `String`, and keypad buttons send no tap-feedback semantics
-  events.
-- Secret text fields disable personalized learning, suggestions, autocorrect,
-  smart punctuation, autofill and stylus handwriting; password fields are
-  obscured. Semantics never publish typed recovery words or passphrase
-  content. Word cells, suggestions and quiz options carry position or purpose
-  labels only. On Android API 34 and later, mark the hosting Flutter view as
-  accessibility-data-sensitive.
-- Never assemble a phrase string in Dart. Secrets reach native code as bytes in
-  the request for the exact operation, through the native request/session
-  owner; never as a `String` channel argument and never through Dart FRB
-  serialization.
-- Dispose secret fields, controllers and display state on submit, hide, cancel,
-  background, capture and owner replacement. Clearing a text controller alone
-  leaves earlier input in its undo history.
-
 ## Bootstrap inventory and custody faults
 
 `vaultInventory` returns only `empty`, `locked`, `missing`, `inconsistent`,
@@ -383,9 +436,9 @@ storage again. Dart stores no inventory-authentication cache.
 Observe public inventory at cold entry, after protected-storage operations, on
 actual foreground return and explicit retry. Temporary busy/inactive results
 preserve the current surface and last verified public snapshot. Actual
-background/lock revokes private operations and selection; return to native
-credential entry. Returning from account, phrase, address or signing pages does
-not perform another protected read.
+background/lock revokes private operations and selection; return to credential
+entry under the native owner. Returning from account, phrase, address or signing
+pages does not perform another protected read.
 
 Only exact native `vault_custody_missing` and `vault_custody_corrupt` results
 from protected preparation/validation become typed custody faults. Generic
@@ -580,8 +633,8 @@ Creation uses 256 OS-CSPRNG bits, English BIP-39 with 24 words and an empty
 BIP-39 passphrase, deriving a 64-byte seed and ZIP32 account 0. Words are native
 bounded dictionary indices; never assemble or pass a phrase string through
 Flutter. Individual words reach Dart only as
-[Secret screens in Flutter](#secret-screens-in-flutter) allows. Validate every
-word and checksum. The canonical operation-local
+[Flutter recovery-word and extra-word screens](#flutter-recovery-word-and-extra-word-screens)
+allows. Validate every word and checksum. The canonical operation-local
 plaintext record is exactly 80 bytes: 8-byte domain, 2-byte version, 1-byte
 network, 4-byte account, 1-byte backup flag, 32-byte entropy and 32-byte account
 commitment. Validate length, version, profile, backup and rederived commitment
@@ -614,7 +667,8 @@ keyboards; disables correction, spelling, smart punctuation, OS autocomplete,
 autofill and restoration; and keeps BIP-39 suggestions and active-prefix
 drawing native. Both request password semantics to discourage dictation, block
 clipboard export, conceal on lifecycle/capture and keep word buffers native
-outside [Secret screens in Flutter](#secret-screens-in-flutter).
+outside
+[Flutter recovery-word and extra-word screens](#flutter-recovery-word-and-extra-word-screens).
 Keyboard private options and iOS one-time-code content type are hints, not
 guarantees; OS keyboards, voice services, accessibility and compromised OS
 remain residual exposure.
