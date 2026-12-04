@@ -360,6 +360,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var credentialPublicSurface: IOSCredentialPublicSurface?
   private var credentialPrompt: IOSCredentialPrompt?
   private var credentialMessenger: FlutterBinaryMessenger?
+  private var credentialBackgroundEpoch: UInt64 = 0
   private var retireCredentialBinding: ((UIViewController?) -> Bool)?
   private var lockGuidanceTicket: IOSCredentialPublicSurface.Ticket?
   private var lockGuidanceRendered = false
@@ -1594,11 +1595,18 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
     var waiting: IOSCredentialPublicSurface.Ticket?
     var retiredEngine = false
+    let backgroundEpoch = credentialBackgroundEpoch
     let entry = flow == .unlock ? entryWaitingPresentation : nil
     try prompt.bind(registry: registry, flow: flow, vault: vault, signing: signing,
       current: { sameRoot() && current() },
       handoff: { [weak self, weak presenter] completed in
         guard let self, sameRoot() else { completed(false); return }
+        if self.credentialBackgroundEpoch != backgroundEpoch {
+          // The operation was revoked by actual background. Its accepted work
+          // has drained and its input is hidden before this handoff is called.
+          // The native scene cover is its successor, never a new waiting route.
+          self.installCredentialCover(); completed(true); return
+        }
         if let entry, self.entryWaitingPresentation === entry, entry.ticket == nil,
            self.lifecycleGate.ticketIfActive() != nil, !self.accountDisplayIsSafe {
           self.retireEntryWaitingUnderPrivacyCover()
@@ -1634,7 +1642,9 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           guard let waiting else { completed(false); return }
           publicSurface.awaitFrame(waiting) { [weak self, weak entry] rendered in
             guard let self else { completed(false); return }
-            if let entry, self.entryWaitingPresentation !== entry {
+            if self.credentialBackgroundEpoch != backgroundEpoch {
+              self.installCredentialCover(); completed(true)
+            } else if let entry, self.entryWaitingPresentation !== entry {
               self.installCredentialCover(); completed(true)
             } else { completed(rendered) }
           }
@@ -2392,6 +2402,15 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func resetSensitiveState() {
+    installCredentialCover()
+    credentialBackgroundEpoch &+= 1
+    retireEntryWaitingUnderPrivacyCover()
+    if let publicSurface = credentialPublicSurface, let ticket = publicSurface.ticket,
+       ticket !== lockGuidanceTicket {
+      // Retiring invokes pending waiters synchronously. The epoch must already
+      // fence both their callback and a not-yet-started handoff above.
+      publicSurface.retireUnderOpaqueSuccessor(ticket)
+    }
     credentialPresentations?.revoke(.cancelled, reason: "background")
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()

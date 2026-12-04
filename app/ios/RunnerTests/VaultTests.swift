@@ -6363,6 +6363,10 @@ final class VaultTests: XCTestCase {
         messenger.configure(bridge, presenter: presenter)
         installFixedSelectedReauthorization(on: coordinator, store: store)
         bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+        // This fixture invokes the bridge directly instead of the scene's
+        // initial activation, and has no credential route to acknowledge.
+        IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
+          cleanupRequiresCover: bridge.requiresPrivacyCover)
         messenger.call("launchPhraseView", arguments: ["version": 1, "id": id]) { response in
           completions += 1
           let failure = response as? FlutterError
@@ -8545,6 +8549,96 @@ final class VaultTests: XCTestCase {
     try exerciseCredentialEngineReplacement(detachOldRoot: false)
   }
 
+  func testNonEntryBackgroundRetiresOnlyAfterHiddenDrainAndRejectsOldWaitingACK() throws {
+    for heldWorker in [false, true] {
+      let (store, _, directory) = try actualMultiWalletStore()
+      defer { try? store.lock(); try? FileManager.default.removeItem(at: directory) }
+      let admission = IOSRustAdmission()
+      let vault = IOSVaultCoordinator(testKeychain: SyntheticVaultKeychain(),
+        testExpectations: SyntheticVaultExpectations(), admission: admission, testMultiWallet: store)
+      let bridge = NativeBridge(testVault: vault, admission: admission,
+        testPresentationSafe: { true }, testMultiWallet: store)
+      let messenger = NativeBridgeTestMessenger()
+      let entered = expectation(description: "native worker entered")
+      let terminal = expectation(description: "native worker actually drained")
+      let locked = expectation(description: "actual background selection lock drained")
+      let waiting = heldWorker ? nil : expectation(description: "generic waiting ACK held")
+      let resume = DispatchSemaphore(value: 0)
+      defer { resume.signal() }
+      var terminalCount = 0, waitingCount = 0
+      var oldWaitingReply: (() -> Void)?
+      var window: UIWindow!, root: UIViewController!, previous: UIWindow?
+      try onMain {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive })
+        previous = scene.windows.first { $0.isKeyWindow }
+        root = UIViewController(); window = UIWindow(windowScene: scene)
+        window.rootViewController = root; window.makeKeyAndVisible()
+        messenger.publicCredentialReply = { fields, reply in
+          waitingCount += 1
+          var ack = fields; ack["rendered"] = true
+          oldWaitingReply = { reply(ack) }; waiting?.fulfill()
+        }
+        messenger.configure(bridge, presenter: root)
+        bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+        bridge.testMultiWalletBackgroundLockDidFinish = { locked.fulfill() }
+      }
+      defer { onMain { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() } }
+      let flow = IOSWalletPINAttemptFlow(purpose: .authorize,
+        worker: DispatchQueue(label: "credential.background-regression"),
+        presenter: { prompt in
+          try bridge.presentCredential(prompt, flow: .signingPolicy, from: root,
+            vault: .init(name: "Public fixture", number: 1), current: { true })
+        }, attempt: { _, current in
+          entered.fulfill()
+          if heldWorker {
+            guard resume.wait(timeout: .now() + 8) == .success else { throw IOSVaultFailure.storage }
+            XCTAssertFalse(current())
+            throw IOSVaultFailure.cancelled
+          }
+          return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0, continuation: Data())
+        })
+      onMain { flow.start { _ in terminalCount += 1; terminal.fulfill() } }
+      waitForWalletPIN(in: root)
+      onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: root) }
+      wait(for: [entered], timeout: 3)
+      if let waiting { wait(for: [terminal, waiting], timeout: 3) }
+      onMain {
+        bridge.willResignActive(); bridge.resetSensitiveState()
+        XCTAssertTrue(bridge.requiresPrivacyCover)
+        XCTAssertFalse(bridge.testCredentialInputIsActive)
+        if heldWorker { XCTAssertEqual(terminalCount, 0) }
+        bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
+        if heldWorker {
+          let early = IOSCredentialPrompt(purpose: .unlock) { _ in }
+          XCTAssertThrowsError(try bridge.presentCredential(early, flow: .unlock, from: root, current: { true }))
+        }
+      }
+      if heldWorker { resume.signal(); wait(for: [terminal], timeout: 3) }
+      wait(for: [locked], timeout: 3)
+      let retired = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { bridge.testCredentialPrompt == nil && !bridge.hasPrivatePresentation }
+      }, evaluatedWith: nil)
+      wait(for: [retired], timeout: 3)
+      try onMain {
+        XCTAssertEqual(terminalCount, 1)
+        XCTAssertEqual(waitingCount, heldWorker ? 0 : 1,
+          "Actual background must not create another generic waiting owner")
+        XCTAssertFalse(bridge.requiresPrivacyCover)
+        let successor = IOSCredentialPrompt(purpose: .unlock) { _ in }
+        try bridge.presentCredential(successor, flow: .unlock, from: root, current: { true })
+        oldWaitingReply?()
+        XCTAssertTrue(bridge.testCredentialPrompt === successor)
+        messenger.publicCredentialReply = nil
+        successor.interrupt(); successor.finishPresentation()
+      }
+      let successorRetired = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { bridge.testCredentialPrompt == nil }
+      }, evaluatedWith: nil)
+      wait(for: [successorRetired], timeout: 3)
+    }
+  }
+
   func testDetachedOldEngineRetirementStillRequiresPermanentNativeConcealment() throws {
     try exerciseCredentialEngineReplacement(detachOldRoot: true)
   }
@@ -9074,6 +9168,7 @@ final class VaultTests: XCTestCase {
       })
       bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
     }
+    let configuredPresenterRequests = presenterRequests
 
     let invalidRequests: [Any?] = [
       nil, [:] as [String: Any], ["version": 1], ["version": true],
@@ -9101,7 +9196,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(
       (unavailable?["inventory"] as? [String: Any])?["state"] as? String,
       "unavailable")
-    XCTAssertEqual(presenterRequests, 0,
+    XCTAssertEqual(presenterRequests, configuredPresenterRequests,
       "Unavailable authentication or key storage must not open the PIN keypad")
 
     observation = IOSVaultInventoryObservation(.locked, recoveryEligible: true)
@@ -9118,7 +9213,7 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(openedInventory?["state"] as? String, "locked")
     XCTAssertEqual(openedInventory?["profile"] as? String,
       "ios-keychain-device-passcode")
-    XCTAssertEqual(presenterRequests, 0,
+    XCTAssertEqual(presenterRequests, configuredPresenterRequests,
       "An already-ready selected vault must not present another PIN keypad")
     XCTAssertNoThrow(try gate.acquireObservation().close())
   }
@@ -9155,6 +9250,7 @@ final class VaultTests: XCTestCase {
       })
       bridge.didBecomeActive(); NativeBridgeTestMessenger.resumeReadiness(for: bridge)
     }
+    let configuredBridgePresenterRequests = bridgePresenterRequests
     defer {
       onMain {
         window.isHidden = true
@@ -9211,7 +9307,7 @@ final class VaultTests: XCTestCase {
       "locked")
     XCTAssertEqual(recoveryPINs.count, 1,
       "Inspecting the selected vault must not present another numeric PIN")
-    XCTAssertEqual(bridgePresenterRequests, 0,
+    XCTAssertEqual(bridgePresenterRequests, configuredBridgePresenterRequests,
       "The already-selected OPENED path must not request an unlock presenter")
     XCTAssertEqual(rootKeychain.readPolicies.count, protectedReadsAfterSetup,
       "The already-selected OPENED path must not perform another protected Root64 read")
@@ -10171,8 +10267,7 @@ final class VaultTests: XCTestCase {
     wait(for: [lockFinished], timeout: 1)
   }
 
-  func testNonRetryableWalletLockFailureShowsGuidanceWithoutRemovingPrivacyCover() throws {
-    let guidanceText = "Close and reopen this app before another protected action."
+  func testNonRetryableWalletLockFailureRequiresPublicGuidanceACKBeforeUncovering() throws {
     for failure in [IOSVaultFailure.storage, .native] {
       let admission = IOSRustAdmission()
       let bridge = NativeBridge(
@@ -10182,6 +10277,12 @@ final class VaultTests: XCTestCase {
       var window: UIWindow!, previous: UIWindow?, scene: UIWindowScene!
       let firstFinished = expectation(description: "non-retryable background Lock finished")
       let retryFinished = expectation(description: "foreground Lock still fails")
+      let guidanceShown = expectation(description: "exact public lock guidance requested")
+      var guidanceFrame: [String: Any]?, guidanceReply: ((Any?) -> Void)?
+      messenger.publicCredentialReply = { fields, reply in
+        XCTAssertEqual(fields["surface"] as? String, "lockFailure")
+        guidanceFrame = fields; guidanceReply = reply; guidanceShown.fulfill()
+      }
       var completions = 0
       bridge.testMultiWalletBackgroundLock = { throw failure }
       bridge.testMultiWalletBackgroundLockDidFinish = {
@@ -10225,30 +10326,40 @@ final class VaultTests: XCTestCase {
       wait(for: [firstFinished], timeout: 2)
       try onMain {
         let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
-        let guidance = NativeRecoveryTestUI.descendants(cover)
-          .compactMap { $0 as? UILabel }.filter { $0.text == guidanceText }
-        XCTAssertEqual(guidance.count, 1,
-          "A non-PENDING Rust Lock failure must show the existing restart guidance")
-        XCTAssertFalse(cover.accessibilityElementsHidden)
-        XCTAssertTrue(cover.accessibilityViewIsModal,
-          "The guidance must not expose the covered wallet's accessibility tree")
         XCTAssertEqual(cover.alpha, 1)
         XCTAssertTrue(cover.isOpaque)
         XCTAssertTrue(window.subviews.last === cover)
         XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending)
         XCTAssertTrue(bridge.requiresPrivacyCover)
         sceneDelegate.sceneDidBecomeActive(scene)
+        NativeBridgeTestMessenger.resumeReadiness(for: bridge)
       }
-      wait(for: [retryFinished], timeout: 2)
+      wait(for: [retryFinished, guidanceShown], timeout: 2)
       try onMain {
         let cover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
-        XCTAssertEqual(NativeRecoveryTestUI.descendants(cover)
-          .compactMap { $0 as? UILabel }.filter { $0.text == guidanceText }.count, 1)
         XCTAssertTrue(bridge.requiresPrivacyCover)
         XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending)
         XCTAssertEqual(cover.alpha, 1)
         XCTAssertTrue(cover.isOpaque)
+        var reply = try XCTUnwrap(guidanceFrame)
+        XCTAssertEqual(Set(reply.keys), ["version", "epoch", "revision", "surface"])
+        XCTAssertEqual(reply["version"] as? Int, 2)
+        reply["rendered"] = true
+        guidanceReply?(reply)
       }
+      let painted = expectation(for: NSPredicate { _, _ in
+        self.onMainValue { !bridge.requiresPrivacyCover }
+      }, evaluatedWith: nil)
+      wait(for: [painted], timeout: 2)
+      onMain {
+        XCTAssertTrue(bridge.testMultiWalletBackgroundLockIsPending,
+          "Public guidance paint cannot clear the native custody lock fence")
+        XCTAssertTrue(bridge.walletLockFailureRequiresGuidance)
+        IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window, captureSafe: true,
+          cleanupRequiresCover: bridge.requiresPrivacyCover)
+        XCTAssertNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+      }
+      XCTAssertEqual((bridgeCall(messenger, "vaultInventory", nil) as? FlutterError)?.code, "vault_busy")
     }
   }
 
