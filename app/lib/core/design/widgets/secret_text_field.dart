@@ -119,8 +119,11 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (!widget.enabled || oldWidget.label != widget.label) {
       _retire();
     }
-    if (oldWidget.textInputAction != widget.textInputAction) {
-      _closeInput();
+    if (oldWidget.textInputAction != widget.textInputAction &&
+        _enabled &&
+        _focusNode.hasFocus &&
+        (_connection?.attached ?? false)) {
+      _connection!.updateConfig(_configuration);
     }
   }
 
@@ -154,31 +157,30 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (_focusNode.hasFocus) _openInput();
   }
 
+  TextInputConfiguration get _configuration => TextInputConfiguration(
+    viewId: View.of(context).viewId,
+    // Android's engine ORs PASSWORD into this variation. Starting from
+    // VISIBLE_PASSWORD would leave that visible variation set (0x90).
+    inputType: defaultTargetPlatform == TargetPlatform.android
+        ? TextInputType.text
+        : TextInputType.visiblePassword,
+    obscureText: true,
+    autocorrect: false,
+    enableSuggestions: false,
+    enableIMEPersonalizedLearning: false,
+    enableInlinePrediction: false,
+    enableInteractiveSelection: false,
+    smartDashesType: SmartDashesType.disabled,
+    smartQuotesType: SmartQuotesType.disabled,
+    autofillConfiguration: AutofillConfiguration.disabled,
+    inputAction: widget.textInputAction,
+    keyboardAppearance: Theme.of(context).brightness,
+  );
+
   void _openInput() {
     if (!_enabled) return;
     if (!(_connection?.attached ?? false)) {
-      _connection = TextInput.attach(
-        this,
-        TextInputConfiguration(
-          viewId: View.of(context).viewId,
-          // Android's engine ORs PASSWORD into this variation. Starting from
-          // VISIBLE_PASSWORD would leave that visible variation set (0x90).
-          inputType: defaultTargetPlatform == TargetPlatform.android
-              ? TextInputType.text
-              : TextInputType.visiblePassword,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          enableInlinePrediction: false,
-          enableInteractiveSelection: false,
-          smartDashesType: SmartDashesType.disabled,
-          smartQuotesType: SmartQuotesType.disabled,
-          autofillConfiguration: AutofillConfiguration.disabled,
-          inputAction: widget.textInputAction,
-          keyboardAppearance: Theme.of(context).brightness,
-        ),
-      );
+      _connection = TextInput.attach(this, _configuration);
       _connection!.setEditingState(widget.controller._value);
     }
     _connection!.show();
