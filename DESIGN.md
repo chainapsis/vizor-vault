@@ -396,9 +396,12 @@ digit indices with key feedback disabled and static, value-free semantics;
 it never opens system text input. Empty dots use `surfacePressed`; digit keys
 retain the shared raised shadow in light mode. `VaultSecretTextField` uses a
 bounded password input client, obscured by default, with separate Show/Hide
-controls. Its
-platform keyboard configuration stays obscured during deliberate app reveal;
-fixed field semantics always exclude the value. Its optional `error` flag
+controls. Its platform keyboard configuration stays obscured during deliberate
+app reveal.
+Its purpose-only activation button never advertises a text-field semantics
+role: a native text-input proxy can expose live input despite an empty Dart
+semantics value. Keep its label, focus and activation; exclude all input values
+in masked, Show and Hide states. Its optional `error` flag
 paints the existing danger outline without changing input validation, focus or
 ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
