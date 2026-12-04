@@ -3,7 +3,7 @@ import Foundation
 /// One current-only public frame on the shared channel. This owns visual proof
 /// only; a waiting ACK cannot settle storage or admit a protected operation.
 final class IOSCredentialPublicSurface {
-  enum Surface: String { case waiting, home, entryFailure, lockFailure }
+  enum Surface: String { case waiting, home, entryFailure, lockFailure, welcome }
   final class Ticket {
     fileprivate let epoch: Int64
     fileprivate var revision: Int64 = 1

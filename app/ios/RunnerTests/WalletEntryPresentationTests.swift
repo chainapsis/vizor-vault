@@ -89,8 +89,8 @@ final class WalletEntryPresentationTests: XCTestCase {
   }
 
   func testOnlyHomeCanAcknowledgeTheClosedEntryFailureBranch() throws {
-    for requested: IOSCredentialPublicSurface.Surface in [.waiting, .home, .entryFailure, .lockFailure] {
-      for actual: IOSCredentialPublicSurface.Surface in [.waiting, .home, .entryFailure, .lockFailure] {
+    for requested: IOSCredentialPublicSurface.Surface in [.waiting, .home, .entryFailure, .lockFailure, .welcome] {
+      for actual: IOSCredentialPublicSurface.Surface in [.waiting, .home, .entryFailure, .lockFailure, .welcome] {
         let peer = PublicCredentialTestPeer()
         XCTAssertTrue(peer.surface.attach(["version": 2])); drain()
         var checked: [IOSCredentialPublicSurface.Surface] = []
@@ -169,7 +169,7 @@ final class WalletEntryPresentationTests: XCTestCase {
     enum Interruption: CaseIterable { case inactive, repeated, resumed, background }
     enum ReplyOrder: CaseIterable { case beforeAttach, queuedAcrossAttach, afterAttach }
     var exercised = 0
-    for surface: IOSCredentialPublicSurface.Surface in [.waiting, .home, .entryFailure, .lockFailure] {
+    for surface: IOSCredentialPublicSurface.Surface in [.waiting, .home, .entryFailure, .lockFailure, .welcome] {
       for interruption in Interruption.allCases {
         for order in ReplyOrder.allCases {
           for accepted in [false, true] {
@@ -237,7 +237,7 @@ final class WalletEntryPresentationTests: XCTestCase {
         }
       }
     }
-    XCTAssertEqual(exercised, 96, "Four surfaces x four interruptions x three reply orders x true/false")
+    XCTAssertEqual(exercised, 120, "Five surfaces x four interruptions x three reply orders x true/false")
   }
 
   private func drain() {
