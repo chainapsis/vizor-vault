@@ -3654,6 +3654,11 @@ final class MultiWalletTests: XCTestCase {
       .contains("Face ID to finish unlocking"))
     XCTAssertTrue(waitingNodes.compactMap { ($0 as? UILabel)?.text }
       .contains("Confirm with Face ID to unlock Vizor Vault."))
+    let detail = try XCTUnwrap(waitingNodes.compactMap { $0 as? UILabel }.first {
+      $0.text == "Confirm with Face ID to unlock Vizor Vault."
+    })
+    XCTAssertGreaterThanOrEqual(detail.bounds.height + 0.5,
+      detail.sizeThatFits(CGSize(width: detail.bounds.width, height: .greatestFiniteMagnitude)).height)
     XCTAssertFalse(waitingNodes.contains { $0 is UITextField || $0 is UIButton })
     XCTAssertFalse(waitingNodes.contains {
       ["native.wallet.entry.waiting.dots", "native.wallet.entry.waiting.keypad",

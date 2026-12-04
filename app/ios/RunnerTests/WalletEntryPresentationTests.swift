@@ -244,7 +244,7 @@ extension WalletEntryPresentationTests {
       let nodes = NativeRecoveryTestUI.descendants(surface)
       let scroll = nodes.compactMap { $0 as? UIScrollView }.first!
       let title = nodes.first { $0.accessibilityIdentifier == "native.wallet.entry.waiting.title" }!
-      let mark = scroll.subviews.first!
+      let mark = nodes.first { $0.accessibilityIdentifier == "native.wallet.entry.waiting.mark" }!
       let detailText = method == .password ? "Passwords are case-sensitive." : IOSWalletPINPurpose.unlock.detail
       let detail = nodes.compactMap { $0 as? UILabel }.first { $0.text == detailText }!
       XCTAssertFalse(nodes.contains { $0 is UITextField || $0 is UIButton })
@@ -290,7 +290,8 @@ extension WalletEntryPresentationTests {
         let safe = surface.bounds.inset(by: surface.safeAreaInsets)
         for publicNode in publicNodes {
           let rect = publicNode.convert(publicNode.bounds, to: surface)
-          XCTAssertTrue(rect.width > 0 && rect.height > 0 && !rect.isNull && !rect.isInfinite)
+          XCTAssertTrue(rect.width > 0 && rect.height > 0 && !rect.isNull && !rect.isInfinite,
+            "\(publicNode.accessibilityIdentifier ?? String(describing: type(of: publicNode))) frame=\(rect) window=\(size)")
           XCTAssertGreaterThanOrEqual(rect.minX, safe.minX - 0.5)
           XCTAssertLessThanOrEqual(rect.maxX, safe.maxX + 0.5)
           let contentRect = publicNode.convert(publicNode.bounds, to: scroll)

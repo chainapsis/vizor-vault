@@ -343,10 +343,14 @@ guards. Gestures never grant readiness or retain an outgoing private surface.
 
 Keep the current waiting surface through native entry and data preparation.
 Cold entry keeps the platform launch ground until its native or public
-successor is available. PIN/password completion retains the same wiped public
-heading and waiting layout after private controls and authentication ownership
-are gone; reveal the final Home or public failure only after its matching
-rendered frame. Do not insert an Opening your wallet page. First My address
+successor is available. Native unlock completion retains callback-free public
+chrome after private input and authentication ownership are gone: disabled PIN
+dots/keypad or an empty password card with activity inside its disabled primary
+button. An admitted biometric step changes once to app-owned biometric chrome
+under the real OS prompt and retains that phase after success. Reveal Home or
+the public failure only after its matching rendered frame and existing native
+readiness proof. Public replicas never retain editors, secret buffers, keyboard
+or authentication callbacks. Do not insert an Opening your wallet page. First My address
 entry waits on Home until its native receive result exists; QR visibility still
 waits for its own presentation lease. Rotation and close conceal private pixels
 immediately while retaining geometry, then show the actual result.
@@ -404,7 +408,19 @@ external enrollment or settings from setup: leaving the app cancels setup.
 Outside setup, an external settings action is allowed only when returning loses
 nothing beyond needing to unlock again; otherwise keep the same text-only treatment.
 
-Place a static Vault mark above the PIN prompt. Render the PIN as six dots over
+Setup and approval keep their static Vault mark. Standalone native unlock uses
+the shared Liquid Metal material in a 56-point square with its baked internal
+margins and a 28-point heading gap. Vault, Face ID and fingerprint shapes use
+the same preprocessed masks and shader parameters as Flutter. Lift dark-page
+RGB 12% toward white; shade light-page RGB by 12%, preserving alpha. On iOS,
+an independent Metal view caches the pipeline/textures and compiles bundled
+MSL once off the main thread. Android uses AGSL on API33+ and the same frame-zero
+material on API30-32. Reduce Motion holds frame zero; detached, background or
+covered marks stop ticking. A public replica shares the animation epoch rather
+than replaying an entrance. Renderer preparation never admits or delays Home.
+The operating system retains ownership of its biometric dialog.
+
+Render the PIN as six dots over
 a round keypad. Show a back arrow on setup screens. The password setup screen
 has two tall native inputs with persistent labels, a show or hide control on
 each, and live password rules. Use the system sans face and a strong ink
