@@ -197,7 +197,8 @@ def verify_provenance(receipts):
         require(isinstance(data, dict) and data.get("ok") is True, "Orca inbox unavailable")
         messages = data["result"]["messages"]
         require(isinstance(messages, list), "missing Orca messages")
-        wanted = {(r["lane"].lower(), r["handle"]) for r in receipts}
+        # The inbox spans PRs; a review of another head cannot revoke this one.
+        wanted = {(r["lane"].lower(), r["handle"], r["head"]) for r in receipts}
         latest = {}
         for message in messages:
             if not isinstance(message, dict):
@@ -211,7 +212,7 @@ def verify_provenance(receipts):
             matches = [match for match in matches if match]
             for match in matches:
                 lane, handle, sha, verdict = match.groups()
-                key = (lane.lower(), handle)
+                key = (lane.lower(), handle, sha)
                 if key not in wanted or sender[:13] != handle:
                     continue
                 require(len(matches) == 1, "ambiguous Orca review receipt")
@@ -225,7 +226,7 @@ def verify_provenance(receipts):
                     latest[key] = dict(message, line=match[0], head=sha, verdict=verdict)
         confirmed = None
         for receipt in receipts:
-            message = latest.get((receipt["lane"].lower(), receipt["handle"]))
+            message = latest.get((receipt["lane"].lower(), receipt["handle"], receipt["head"]))
             if message is None:
                 continue
             if message["head"] == receipt["head"] and message["verdict"] == "changes":

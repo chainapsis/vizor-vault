@@ -165,14 +165,14 @@ class SourceTests(unittest.TestCase):
             with self.subTest(order=order), patch.object(GATE, "run_json", return_value=data):
                 self.assertFalse(GATE.verify_provenance(receipts)["ok"])
 
-    def test_newer_original_sender_stale_head_cannot_reuse_old_clean(self):
+    def test_unrelated_head_does_not_supersede_original_review_for_this_head(self):
         receipts = GATE.lane_check([comment(RECEIPT)], AUTHOR, HEAD)[1]
         data = {"ok": True, "result": {"messages": [
             {"id": "msg_new", "sequence": 20, "from_handle": SENDER, "body": RECEIPT.replace(HEAD, OLD)},
             {"id": "msg_old", "sequence": 10, "from_handle": SENDER, "body": RECEIPT},
         ]}}
         with patch.object(GATE, "run_json", return_value=data):
-            self.assertFalse(GATE.verify_provenance(receipts)["ok"])
+            self.assertTrue(GATE.verify_provenance(receipts)["ok"])
 
     def test_fresh_original_clean_can_supersede_changes_but_missing_sequence_cannot(self):
         receipts = GATE.lane_check([comment(RECEIPT)], AUTHOR, HEAD)[1]
@@ -236,6 +236,21 @@ class IntegratedGateTests(unittest.TestCase):
                 patch.object(GATE, "read_comments", return_value=[summary(), comment(RECEIPT, 2)]), \
                 patch.object(GATE, "read_threads", return_value=[]), \
                 patch.object(GATE, "run_json", return_value=data):
+            self.assertEqual(GATE.inspect(167, GATE.DEFAULT_BASE)["exit_code"], 2)
+
+    def test_complete_inspect_does_not_erase_revocation_when_reviewer_reviews_another_pr(self):
+        pr = {"head": HEAD, "base": GATE.DEFAULT_BASE, "body": AUTHOR}
+        android = RECEIPT.replace("Root", "Android").replace("term_d867234c", "term_7f823b9c")
+        messages = [
+            {"id": "root_old", "sequence": 10, "from_handle": SENDER, "body": RECEIPT},
+            {"id": "android", "sequence": 15, "from_handle": "term_7f823b9c-0aea-48ec-a164-4487f7e4caf3", "body": android},
+            {"id": "root_changes", "sequence": 20, "from_handle": SENDER, "body": RECEIPT.replace("clean", "changes")},
+            {"id": "root_other_pr", "sequence": 30, "from_handle": SENDER, "body": RECEIPT.replace(HEAD, OLD)},
+        ]
+        with patch.object(GATE, "read_pr", return_value=pr), \
+                patch.object(GATE, "read_comments", return_value=[summary(), comment(RECEIPT, 2), comment(android, 3)]), \
+                patch.object(GATE, "read_threads", return_value=[]), \
+                patch.object(GATE, "run_json", return_value={"ok": True, "result": {"messages": messages}}):
             self.assertEqual(GATE.inspect(167, GATE.DEFAULT_BASE)["exit_code"], 2)
 
     def test_head_base_or_author_declaration_changes_abort_the_snapshot(self):
