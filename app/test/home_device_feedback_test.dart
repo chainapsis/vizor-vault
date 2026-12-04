@@ -31,85 +31,86 @@ void main() {
   for (final brightness in Brightness.values) {
     for (final ignored in [false, true]) {
       for (final hidden in [false, true]) {
-        testWidgets('mini Home fits ignored=$ignored hidden=$hidden $brightness', (
-          tester,
-        ) async {
-          final viewport = (
-            name: 'iOS-375-100-${brightness.name}',
-            size: const Size(375, 812),
-            textScale: 1.0,
-            brightness: brightness,
-          );
-          configureCaptureViewport(tester, viewport, safeArea: true);
-          final boundary = GlobalKey();
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: buildAppTheme(brightness, platform: TargetPlatform.iOS),
-              home: RepaintBoundary(
-                key: boundary,
-                child: HomeContent(
-                  name: hidden ? 'Hidden vault' : 'Patient Guardian',
-                  avatar: const SizedBox.square(dimension: 40),
-                  onSettings: () {},
-                  onScan: () {},
-                  onConnect: () {},
-                  onAddress: () {},
-                  warning: () {},
-                  autoShowWarning: false,
-                  admittedWithRisk: ignored,
-                  isHidden: hidden,
-                  passphraseClose: hidden ? () {} : null,
+        testWidgets(
+          'mini Home fits ignored=$ignored hidden=$hidden $brightness',
+          (tester) async {
+            final viewport = (
+              name: 'iOS-375-100-${brightness.name}',
+              size: const Size(375, 812),
+              textScale: 1.0,
+              brightness: brightness,
+            );
+            configureCaptureViewport(tester, viewport, safeArea: true);
+            final boundary = GlobalKey();
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: buildAppTheme(brightness, platform: TargetPlatform.iOS),
+                home: RepaintBoundary(
+                  key: boundary,
+                  child: HomeContent(
+                    name: hidden ? 'Hidden vault' : 'Patient Guardian',
+                    avatar: const SizedBox.square(dimension: 40),
+                    onSettings: () {},
+                    onScan: () {},
+                    onConnect: () {},
+                    onAddress: () {},
+                    warning: () {},
+                    autoShowWarning: false,
+                    admittedWithRisk: ignored,
+                    isHidden: hidden,
+                    passphraseClose: hidden ? () {} : null,
+                  ),
                 ),
               ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          await captureDesignSurface(
-            tester,
-            boundaryKey: boundary,
-            scenario:
-                'mini-home-${ignored ? 'ignored' : 'online'}-${hidden ? 'hidden' : 'base'}',
-            viewport: viewport,
-            primaryControls: const ['Connect Vizor Wallet', 'My address'],
-            evidence: const {
-              'surface': 'Host layout; native/GPU motion is not established',
-            },
-          );
-          final scroll = tester
-              .state<ScrollableState>(
-                find
-                    .descendant(
-                      of: find.byType(HomeContent),
-                      matching: find.byType(Scrollable),
-                    )
-                    .first,
-              )
-              .position;
-          expect(scroll.maxScrollExtent, closeTo(0, .01));
-          expect(scroll.pixels, closeTo(0, .01));
-          expect(
-            vaultControl(VaultSemanticIds.homeConnectionNotice),
-            findsNothing,
-          );
-          final slot = ignored
-              ? vaultControl(VaultSemanticIds.actionScanRequest)
-              : vaultControl(VaultSemanticIds.homeConnectionWarning);
-          expect(slot.hitTestable(), findsOneWidget);
-          final tile = vaultControl(VaultSemanticIds.homeConnectWallet);
-          expect(
-            tester.getRect(tile).top - tester.getRect(slot).bottom,
-            greaterThanOrEqualTo(24),
-          );
-          for (final id in [
-            VaultSemanticIds.homeConnectWallet,
-            VaultSemanticIds.homeShowMyAddress,
-          ]) {
-            final control = vaultControl(id);
-            expect(control.hitTestable(), findsOneWidget);
-            expect(tester.getRect(control).bottom, lessThanOrEqualTo(778));
-          }
-          expect(tester.takeException(), isNull);
-        });
+            );
+            await tester.pumpAndSettle();
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario:
+                  'mini-home-${ignored ? 'ignored' : 'online'}-${hidden ? 'hidden' : 'base'}',
+              viewport: viewport,
+              primaryControls: const ['Connect Vizor Wallet', 'My address'],
+              evidence: const {
+                'surface': 'Host layout; native/GPU motion is not established',
+              },
+            );
+            final scroll = tester
+                .state<ScrollableState>(
+                  find
+                      .descendant(
+                        of: find.byType(HomeContent),
+                        matching: find.byType(Scrollable),
+                      )
+                      .first,
+                )
+                .position;
+            expect(scroll.maxScrollExtent, closeTo(0, .01));
+            expect(scroll.pixels, closeTo(0, .01));
+            expect(
+              vaultControl(VaultSemanticIds.homeConnectionNotice),
+              findsNothing,
+            );
+            final slot = ignored
+                ? vaultControl(VaultSemanticIds.actionScanRequest)
+                : vaultControl(VaultSemanticIds.homeConnectionWarning);
+            expect(slot.hitTestable(), findsOneWidget);
+            final tile = vaultControl(VaultSemanticIds.homeConnectWallet);
+            expect(
+              tester.getRect(tile).top - tester.getRect(slot).bottom,
+              greaterThanOrEqualTo(24),
+            );
+            for (final id in [
+              VaultSemanticIds.homeConnectWallet,
+              VaultSemanticIds.homeShowMyAddress,
+            ]) {
+              final control = vaultControl(id);
+              expect(control.hitTestable(), findsOneWidget);
+              expect(tester.getRect(control).bottom, lessThanOrEqualTo(778));
+            }
+            expect(tester.takeException(), isNull);
+          },
+        );
       }
     }
 
