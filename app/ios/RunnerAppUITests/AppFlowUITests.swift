@@ -4257,6 +4257,70 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     tap(identifier: "vault.settings.lock_wallet")
     assertStandaloneUnlockMethodSwitch()
+    switchCredentialMethod()
+    waitForStandalonePassword()
+    assertStandalonePasswordKeyboardEditing()
+    enterVaultPassword("Password1!")
+    waitForLockedHome(selectFixtureNetwork: false)
+  }
+
+  private func assertStandalonePasswordKeyboardEditing() {
+    let field = element(identifier: "vault.credential.password.primary")
+    let submit = element(identifier: "vault.credential.submit")
+    let keyboard = app.keyboards.firstMatch
+    let delete = keyboard.keys.matching(NSPredicate(
+      format: "label IN %@ OR identifier IN %@",
+      ["delete", "Delete", "삭제"], ["delete", "Delete", "삭제"])).firstMatch
+    func assertSubmissionEnabled(_ enabled: Bool) {
+      let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        submit.exists && submit.isEnabled == enabled
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed,
+        "Actual keyboard edits must update the public submission threshold")
+    }
+    func deleteLastCharacter() {
+      XCTAssertTrue(delete.exists && delete.isEnabled && delete.isHittable,
+        "Use the actual software keyboard Delete key")
+      delete.tap()
+      assertSubmissionEnabled(false)
+    }
+    field.tap()
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+    let show = app.buttons["Show password"]
+    let revealed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      field.exists && show.exists && submit.exists &&
+        self.app.frame.contains(field.frame) && self.app.frame.contains(show.frame) &&
+        field.frame.maxY <= submit.frame.minY - 12 &&
+        show.frame.maxY <= submit.frame.minY - 12
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [revealed], timeout: 5), .completed,
+      "The whole password field and Show must clear Open without manual scrolling")
+    recordDesignScreen("vault-cold-unlock-password-editing-empty", fullDisplay: true)
+    XCTAssertFalse(submit.isEnabled)
+    // A public throwaway value tests length only. Never read the field value,
+    // attach a hierarchy, or capture pixels while any entered text is present.
+    field.typeText("Fixture1")
+    assertSubmissionEnabled(true)
+    deleteLastCharacter()
+    field.typeText("1")
+    assertSubmissionEnabled(true)
+    XCTAssertTrue(show.isEnabled && show.isHittable)
+    show.tap()
+    XCTAssertTrue(app.buttons["Hide password"].exists)
+    deleteLastCharacter()
+    field.typeText("1")
+    assertSubmissionEnabled(true)
+    let hide = app.buttons["Hide password"]
+    XCTAssertTrue(hide.isEnabled && hide.isHittable)
+    hide.tap()
+    XCTAssertTrue(app.buttons["Show password"].exists)
+    deleteLastCharacter()
+    field.tap()
+    field.typeText("1")
+    assertSubmissionEnabled(true)
+    deleteLastCharacter()
+    for _ in 0..<7 { delete.tap() }
+    assertSubmissionEnabled(false)
   }
 
   func testPublicPasswordFeedbackWithKeyboard() {
