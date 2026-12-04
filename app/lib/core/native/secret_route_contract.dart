@@ -151,7 +151,7 @@ final class CredentialSigningHeader {
   final CredentialSigningKind kind;
   final String? display;
   static final _amount = RegExp(
-    r'^(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,8})? (?:ZEC|TAZ)$',
+    r'^[0-9]+(?:\.[0-9]{1,8})? (?:ZEC|TAZ)$',
   );
 
   static CredentialSigningHeader? parse(Object? value) {

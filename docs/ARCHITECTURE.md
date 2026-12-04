@@ -128,7 +128,7 @@ until native publishes a ready revision after its clock/budget check.
 
 | Direction / method | Exact arguments after common identity | Meaning |
 | --- | --- | --- |
-| Dart → native `attach` | Only `{version:1}`; no identity | Register the one engine client. Reply promptly; publish pending presentation asynchronously afterward. No authentication or input admission. |
+| Dart → native `attach` | Only `{version:1}`; no identity | Idempotent readiness for this same engine binding, after the subscribed presenter is mounted and Dart is resumed. Reply promptly; publish pending presentation asynchronously afterward. No authentication or input admission. |
 | Native → Dart `presentCredential` | Full public frame above | Native is covered/armed. Replace only an already concealed predecessor. Mount empty, disabled input; reply after its exact opaque frame. |
 | Native → Dart `activateCredential` | Identity only | Same armed revision, after native accepted its frame ACK and rechecked owner/capture/lifecycle. Only now enable input/focus. |
 | Dart → native `submitCredential` | Identity plus `primary:Uint8List`, `confirmation:Uint8List?` | One complete submission. PIN is six ASCII digit bytes; password keeps 8–64 visible ASCII bytes. Confirmation is present only for combined password set and separately bounded. No String/JSON/base64/hex payload or edit stream. |
@@ -145,6 +145,27 @@ Conceal/release replies use the rendered shape with `surface:'hidden'` or
 `surface:'released'` respectively. Wrong/stale/duplicate/disposed/inactive
 requests NACK and cannot hide a successor. A frame ACK is an application
 protocol assertion after `endOfFrame`, not GPU-presentation or erasure proof.
+
+Native lifecycle activation may precede Dart resumed readiness. An exact-tuple
+`rendered:false` reply preserves a covered pending visual transition instead
+of treating an ordinary inactive renderer as a malformed ACK. Dart sends one
+idempotent `attach` after the mounted resumed frame, including each real resume;
+there is no polling or timer retry. Native may then publish a fresh revision
+for concealment and an otherwise still-authorized empty route, or finish the
+terminal public handoff. A ticket revoked by actual background is never
+rearmed by readiness. Wrong tuples, malformed replies and unknown fields still
+fail closed; readiness never renews the owner, attempt or deadline.
+If the first presentation was NACKed before Dart adopted any ticket, a fresh
+monotonic native conceal identity may install only an empty opaque barrier in
+the absent renderer. Its hidden proof permits cleanup/release, never activation.
+It cannot replace a live/newer owner or reuse an already retired identity.
+
+OS biometric prompts begin only after the exact secret-hidden ACK. A native
+credential worker may wait boundedly for that proof, then recheck its current
+owner and original deadline before invoking the OS. The native main thread
+never waits. Async setup enrollment also starts after hidden proof. Timeout,
+revocation or uncertain cleanup retains native protection and cannot start a
+prompt from stale input.
 
 Native accepts a submit into its existing owned buffer and promptly replies
 only that adoption was accepted. The existing serial worker, attempt reservation,
@@ -199,7 +220,8 @@ and `surface:waiting|home|entryFailure|lockFailure`. Reply exactly
 No v1 compatibility decoder. Install its subscriber before the shared-channel
 `attachPublicPresentationClient({version:2})`; native promptly returns exactly
 `{version:2,attached:true}` then publishes its pending public ticket. Readiness
-grants no storage, authentication or visual release.
+is idempotent for the same engine binding and is repeated only after an actual
+mounted Dart resume. It grants no storage, authentication or visual release.
 
 The required order is native cover/revoke → secret hidden ACK → public waiting
 or guidance frame ACK → credential-barrier release ACK → native safe-cover
@@ -216,6 +238,16 @@ inventory/context proof must agree before final Home/failure ACK; a waiting ACK
 cannot substitute. Guidance/replacement supersedes any pending old ACK. Native
 keeps the cover on missing listener, bad ACK or uncertain cleanup; no timer,
 frame acknowledgement or public signal grants a protected action.
+
+Settings credential, biometric-removal and signing-policy operations do not
+publish a final `home` ticket for their Settings successor. Their waiting frame
+is bound to the current Dart operation lease, route, section and selection.
+Native completes cleanup independently of the general API result, waits for
+the waiting ACK, then releases the secret barrier after its actual handoff.
+Flutter retains waiting until the general API is terminal, secret release has
+completed, and the matching safe Settings/shell successor has painted. A
+changed route/selection or custody fault cannot reuse that proof. The entry
+inventory/context checks and final `home`/`entryFailure` ACK remain separate.
 
 ## Validation and signing
 

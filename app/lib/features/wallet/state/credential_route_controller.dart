@@ -132,15 +132,22 @@ final class CredentialRouteController extends ChangeNotifier {
         event.acknowledge(accepted);
       case CredentialConcealment():
         final current = _ticket;
-        if (current == null ||
-            !current.sameOwner(event.ticket) ||
-            event.ticket.revision <= current.revision) {
+        final mayInstallBarrier =
+            current == null &&
+            _phase == CredentialRoutePhase.absent &&
+            event.ticket.id > _lastId;
+        final mayRetireCurrent =
+            current != null &&
+            current.sameOwner(event.ticket) &&
+            event.ticket.revision > current.revision;
+        if (!mayInstallBarrier && !mayRetireCurrent) {
           event.acknowledge(false);
           return;
         }
         _rejectPending();
         final cleared = _clearInput();
         _frame = null;
+        _lastId = event.ticket.id;
         _ticket = event.ticket;
         _hiddenFrameAcknowledged = false;
         _armedFrameAcknowledged = false;

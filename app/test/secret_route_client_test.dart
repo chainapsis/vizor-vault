@@ -285,7 +285,11 @@ void main() {
   });
 
   test('signing is native display only with no extra request facts', () {
-    for (final display in ['1.25 ZEC', '0.00000001 TAZ']) {
+    for (final display in [
+      '1.25 ZEC',
+      '0.00000001 TAZ',
+      '${'1' * 19}.12345678 ZEC',
+    ]) {
       final frame = CredentialRouteFrame.parse({
         ..._frame(),
         'flow': 'signing',
