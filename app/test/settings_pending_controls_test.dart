@@ -66,6 +66,77 @@ void main() {
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final enabledAfterRead in [false, true]) {
       testWidgets(
+        '${platform.name} stale initial read cannot replace pending biometric toggle $enabledAfterRead',
+        (tester) async {
+          final rig = RetirementRig();
+          final osReply = Completer<void>();
+          var mutations = 0;
+          rig.vault.onConfigureBiometrics = () async {
+            mutations++;
+            await osReply.future;
+          };
+          final boundary = await _mount(tester, rig, platform);
+          final initial = Completer<VaultUnlockSettings>();
+          final fresh = Completer<VaultUnlockSettings>();
+          var reads = 0;
+          rig.vault.onReadUnlockSettings = () =>
+              ++reads == 1 ? initial.future : fresh.future;
+          final unlock = vaultControl(VaultSemanticIds.settingsUnlockMethod);
+          await tester.ensureVisible(unlock);
+          await tester.pumpAndSettle();
+          await tester.tap(unlock);
+          await tester.pumpAndSettle();
+          expect(reads, 1);
+          final toggle = vaultControl(VaultSemanticIds.settingsBiometrics);
+          final back = vaultControl(VaultSemanticIds.actionBack);
+          final geometry = tester.getRect(toggle);
+          final idle = await _pixels(tester, boundary);
+          await tester.tap(toggle);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(mutations, 1);
+          expect(rig.app.busy, isTrue);
+          initial.complete(rig.vault.unlockSettings);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(rig.app.busy, isTrue);
+          expect(_properties(tester, toggle).toggled, isFalse);
+          expect(_properties(tester, toggle).enabled, isFalse);
+          expect(tester.getRect(toggle), geometry);
+          expect(find.text('Couldn’t load. Tap to retry.'), findsNothing);
+          expect(await _pixels(tester, boundary), orderedEquals(idle));
+          expect(
+            reads,
+            1,
+            reason: 'Do not re-read while the OS action owns admission',
+          );
+          await tester.tap(toggle, warnIfMissed: false);
+          await tester.tap(back);
+          osReply.complete();
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(rig.app.busy, isFalse);
+          // The covered Settings page also refreshes this public metadata
+          // after the controller releases its native operation.
+          expect(reads, greaterThan(1));
+          expect(_properties(tester, toggle).toggled, isFalse);
+          expect(_properties(tester, toggle).enabled, isFalse);
+          expect(_properties(tester, back).enabled, isFalse);
+          expect(mutations, 1);
+          fresh.complete(
+            VaultUnlockSettings(
+              usesPassword: false,
+              biometricName: 'Biometrics',
+              biometricEnabled: enabledAfterRead,
+              biometricAvailable: true,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(_properties(tester, toggle).enabled, isTrue);
+          expect(_properties(tester, toggle).toggled, enabledAfterRead);
+          expect(_properties(tester, back).enabled, isTrue);
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets(
         '${platform.name} biometric fence spans OS result and native readback $enabledAfterRead',
         (tester) async {
           final rig = RetirementRig();

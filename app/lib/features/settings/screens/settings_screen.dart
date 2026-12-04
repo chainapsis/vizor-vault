@@ -1308,6 +1308,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
   bool _readAgain = false;
   bool _applying = false;
   Completer<void>? _readFinished;
+  int _readGeneration = 0;
 
   @override
   void initState() {
@@ -1329,6 +1330,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
     final finished = _readFinished = Completer<void>();
     try {
       do {
+        final generation = _readGeneration;
         _readAgain = false;
         if (_readState == _UnlockSettingsReadState.failed && mounted) {
           setState(() => _readState = _UnlockSettingsReadState.loading);
@@ -1340,6 +1342,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           settings = null;
         }
         if (!_readAgain &&
+            generation == _readGeneration &&
             mounted &&
             _epoch == widget.controller.walletPresentationEpoch) {
           setState(() {
@@ -1363,7 +1366,12 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
     if (_applying || !widget.controller.canManageWalletSecurity) {
       return;
     }
-    setState(() => _applying = true);
+    setState(() {
+      // An earlier read can return a rejected old native revision while the
+      // OS action is pending. Keep the known row until the fresh readback.
+      ++_readGeneration;
+      _applying = true;
+    });
     try {
       await action();
       if (mounted) await _refresh();
