@@ -432,6 +432,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             )),
             title: 'Settings',
             handlesSystemBack: false,
+            animateContent: false,
             onBack: controller.busy || controller.accountNames.busy
                 ? null
                 : () => controller.selectSection(AppSection.home),
