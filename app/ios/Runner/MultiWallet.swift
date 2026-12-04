@@ -992,6 +992,30 @@ final class IOSWalletPIN {
 
   init(method: IOSWalletCredentialMethod = .pin) { self.method = method }
 
+  /// Adopts a complete bounded channel submission without constructing a String
+  /// or retaining a codec view. Only this native owner reaches the worker.
+  static func adoptingASCII(
+    _ input: UnsafeBufferPointer<UInt8>, method: IOSWalletCredentialMethod
+  ) -> IOSWalletPIN? {
+    switch method {
+    case .pin:
+      guard input.count == pinCount, input.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
+    case .password:
+      guard (passwordMinimum...passwordMaximum).contains(input.count),
+            input.allSatisfy({ (0x21...0x7e).contains($0) }),
+            input.contains(where: { (0x41...0x5a).contains($0) || (0x61...0x7a).contains($0) }),
+            input.contains(where: { (0x30...0x39).contains($0) }),
+            input.contains(where: {
+              !((0x30...0x39).contains($0) || (0x41...0x5a).contains($0) || (0x61...0x7a).contains($0))
+            }) else { return nil }
+    }
+    guard let source = input.baseAddress else { return nil }
+    let owned = IOSWalletPIN(method: method)
+    owned.bytes.pointer.update(from: source, count: input.count)
+    owned.length = input.count
+    return owned
+  }
+
   func append(_ digit: UInt8) -> Bool {
     guard method == .pin, length < Self.pinCount, digit < 10 else { return false }
     bytes.pointer[length] = 48 + digit
