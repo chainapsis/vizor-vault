@@ -212,6 +212,7 @@ void main() {
           'mismatch',
           'duplicate',
           'delayed',
+          'delayedCancel',
           'checking',
         ]) {
           if (variant != 'none' && layout.name != '393') continue;
@@ -226,6 +227,13 @@ void main() {
                   'setup-create-pin',
                   'setup-create-password',
                 },
+                'delayed' => const {
+                  'unlock-pin',
+                  'unlock-password',
+                  'change-current-pin',
+                  'change-current-password',
+                },
+                'delayedCancel' => const {'signing-pin', 'signing-password'},
                 _ => const {'unlock-pin', 'unlock-password'},
               };
               if (!allowed.contains(scenario.name)) continue;
@@ -244,6 +252,9 @@ void main() {
             testWidgets(
               '${platform.name} ${brightness.name} ${scenario.name} ${layout.name} $variant actual global form',
               (tester) async {
+                final feedback = variant == 'delayedCancel'
+                    ? 'delayed'
+                    : variant;
                 final shadowsWereDisabled = debugDisableShadows;
                 debugDisableShadows = false;
                 addTearDown(() => debugDisableShadows = shadowsWereDisabled);
@@ -329,15 +340,17 @@ void main() {
                     'flow': scenario.flow,
                     'purpose': scenario.purpose,
                     'method': scenario.method,
-                    'actions': scenario.flow == 'unlock'
+                    'actions': variant == 'delayedCancel'
+                        ? ['cancel']
+                        : scenario.flow == 'unlock'
                         ? [
                             scenario.method == 'pin'
                                 ? 'switchToPassword'
                                 : 'switchToPin',
                           ]
                         : ['back'],
-                    'feedback': variant == 'checking' ? 'none' : variant,
-                    'remainingMs': variant == 'delayed' ? 60000 : 0,
+                    'feedback': variant == 'checking' ? 'none' : feedback,
+                    'remainingMs': feedback == 'delayed' ? 60000 : 0,
                     'vault':
                         [
                           'unlock',
@@ -371,7 +384,7 @@ void main() {
                     'activateCredential',
                     identity,
                   ) as Map)['accepted'],
-                  variant != 'delayed',
+                  feedback != 'delayed',
                 );
                 await _paint(tester);
                 if (variant == 'checking') {
@@ -433,7 +446,10 @@ void main() {
                   primaryControls: const [],
                   evidence: {
                     'simulatedKeyboardInset': layout.keyboard,
-                    'nativeFrameState': variant,
+                    'nativeFrameState': feedback,
+                    'navigationVariant': variant == 'delayedCancel'
+                        ? 'advertised cancel'
+                        : 'default',
                     'shadowRendering': 'enabled (debugDisableShadows=false)',
                     'scope': 'Actual VaultApp global form via synthetic native channel events; empty input or checking chrome after synthetic submission; host render, not native/OS protection acceptance',
                   },

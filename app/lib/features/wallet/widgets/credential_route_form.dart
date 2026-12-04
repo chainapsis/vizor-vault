@@ -484,6 +484,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         : frame.actions.contains(CredentialAction.cancel)
         ? CredentialAction.cancel
         : null;
+    final canNavigate =
+        back != null && !_retired && widget.controller.canPerform(back);
     final pin = frame.method == CredentialMethod.pin;
     final confirmationError =
         frame.combinedPassword &&
@@ -621,7 +623,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           onClose: back == CredentialAction.cancel
               ? () => unawaited(widget.controller.perform(back!))
               : null,
-          backFenced: !_enabled,
+          backFenced: !canNavigate,
           body: body,
           actions: pin
               ? const []
