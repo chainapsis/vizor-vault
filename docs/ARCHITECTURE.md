@@ -239,15 +239,23 @@ cannot substitute. Guidance/replacement supersedes any pending old ACK. Native
 keeps the cover on missing listener, bad ACK or uncertain cleanup; no timer,
 frame acknowledgement or public signal grants a protected action.
 
-Settings credential, biometric-removal and signing-policy operations do not
-publish a final `home` ticket for their Settings successor. Their waiting frame
-is bound to the current Dart operation lease, route, section and selection.
-Native completes cleanup independently of the general API result, waits for
-the waiting ACK, then releases the secret barrier after its actual handoff.
-Flutter retains waiting until the general API is terminal, secret release has
-completed, and the matching safe Settings/shell successor has painted. A
-changed route/selection or custody fault cannot reuse that proof. The entry
-inventory/context checks and final `home`/`entryFailure` ACK remain separate.
+Non-entry credential operations do not reinterpret their public successor as
+`home`. Waiting is bound to the existing caller lease, native credential owner,
+route, section and selection. A caller records only its checked result: Settings
+API completion, signing authorization result, validated account display, exact
+removal receipt, drained cancellation, or setup's validated next public frame.
+The account, signing or setup parent can remain live after this credential child
+ends; waiting does not require abandoning the QR/response/setup owner.
+
+Native cleanup and public-result publication progress independently. After the
+waiting ACK and actual credential cleanup, native releases the secret barrier
+while waiting remains opaque. Flutter retires waiting only after that release,
+the exact caller result and a matching safe successor frame. Setup's existing
+public-frame ACK is fenced until that successor actually paints; native must
+not wait for that final ACK before releasing the credential barrier. Waiting is
+the already-painted safe handoff, never a final setup/Home proof. A changed
+route/selection, retired caller or custody fault cannot reuse an old proof. The
+entry inventory/context checks and final `home`/`entryFailure` ACK stay separate.
 
 ## Validation and signing
 
