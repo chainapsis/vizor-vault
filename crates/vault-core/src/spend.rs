@@ -585,6 +585,7 @@ struct PoolAnalysis {
     input_zat: u64,
     output_zat: u64,
     opaque_zero_output_count: u32,
+    unqualified_sapling_padding: bool,
     action_count: usize,
     required_input_dependencies: Vec<VerifiedShieldedInputFact>,
     verified_output_dependencies: Vec<VerifiedShieldedOutputFact>,
@@ -738,8 +739,11 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         &one_time_inputs,
         pool_context,
     )?;
-    // Orchard opacity is admitted only at its individually checked Action.
-    if sapling.input_zat != 0 && ironwood.opaque_zero_output_count != 0 {
+    // Each Orchard Action records qualification independently. Finish both
+    // pool analyses first so existing commitment/inflow refusals keep priority.
+    if sapling.input_zat != 0
+        && (orchard.unqualified_sapling_padding || ironwood.opaque_zero_output_count != 0)
+    {
         return Err(SpendError::InvalidCommitment(
             "incomplete Sapling padding review".to_owned(),
         ));
@@ -1243,6 +1247,7 @@ fn analyze_pool(
     let mut input_zat = 0u64;
     let mut output_zat = 0u64;
     let mut opaque_zero_output_count = 0u32;
+    let mut unqualified_sapling_padding = false;
     let mut action_count = 0usize;
     let mut declared = None;
     let mut required_input_dependencies = Vec::new();
@@ -1501,9 +1506,7 @@ fn analyze_pool(
                             && pool == ReviewPool::Orchard
                             && !verified_opaque_counterpart
                         {
-                            return Err(custom(format!(
-                                "action {index}: incomplete Sapling padding review"
-                            )));
+                            unqualified_sapling_padding = true;
                         }
                         opaque_zero_output_count = opaque_zero_output_count
                             .checked_add(1)
@@ -1650,6 +1653,7 @@ fn analyze_pool(
         input_zat,
         output_zat,
         opaque_zero_output_count,
+        unqualified_sapling_padding,
         action_count,
         required_input_dependencies,
         verified_output_dependencies,
