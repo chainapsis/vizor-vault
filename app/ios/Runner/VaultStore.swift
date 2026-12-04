@@ -829,7 +829,7 @@ private enum IOSVaultReadIntent {
 struct IOSSelectedReauthorizationRequest {
   let purpose: IOSSelectedReauthorizationPurpose
   let intent: Data
-  let displayDetail: String?
+  let displayDetail: [String: Any]?
   let deadline: TimeInterval?
 }
 
@@ -2008,7 +2008,7 @@ final class IOSVaultCoordinator {
   ) -> IOSSelectedReauthorizationRequest? {
     let purpose: IOSSelectedReauthorizationPurpose
     let token: VaultNativeToken?
-    let displayDetail: String?
+    let displayDetail: [String: Any]?
     switch intent {
     case .signingRoundFinish(let owner):
       purpose = .signingRoundFinish
@@ -2488,7 +2488,7 @@ final class IOSVaultCoordinator {
   }
 
   /// Approval is admitted on main before the one and only protected read.
-  func finishSigningRound(review: VaultNativeToken, binding: [UInt8], pinDisplayDetail: String?,
+  func finishSigningRound(review: VaultNativeToken, binding: [UInt8], pinDisplayDetail: [String: Any]?,
                           deadline _: TimeInterval,
                           diagnostics: IOSPhraseDiagnosticTrace,
                           completion: @escaping SigningRoundFinishCompletion) {

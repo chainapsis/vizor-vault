@@ -1341,7 +1341,7 @@ final class AppFlowUITests: XCTestCase {
     wait("To show the secret passphrase for \(walletName).")
     XCTAssertFalse(element("To show the secret passphrase for this vault.").exists)
     recordDesignScreen("phrase-pin-selected-wallet.png")
-    tap(identifier: "native.wallet.pin.back")
+    exitCredential()
     wait(identifier: "vault.phrase.entry")
     tap(identifier: "vault.phrase.entry")
     slideToApprove(identifier: "vault.phrase.approve")
@@ -1497,7 +1497,7 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     tap(identifier: "vault.settings.lock_wallet")
     wait("Enter a vault’s PIN")
-    for digit in 1...6 { app.buttons[String(digit)].tap() }
+    enterFlowMotionPIN("123456")
     waitForLockedHome()
 
     // A third process must recover that newly restored slot without resetting
@@ -1508,7 +1508,7 @@ final class AppFlowUITests: XCTestCase {
     app.launch()
     wait("Enter a vault’s PIN")
     XCTAssertFalse(element(identifier: "vault.setup.create").exists)
-    for digit in 1...6 { app.buttons[String(digit)].tap() }
+    enterFlowMotionPIN("123456")
     waitForLockedHome()
     XCTAssertFalse(element("Storage could not be checked").exists)
     let home = XCTAttachment(screenshot: app.screenshot())
@@ -2107,7 +2107,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(element("Set a PIN").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.word.1").exists)
-    tap(identifier: "native.wallet.pin.back")
+    exitCredential()
     leaveSetupLock()
     wait("Enter a vault’s PIN")
     enterFlowMotionPIN("123456")
@@ -2127,7 +2127,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.word.1").exists)
     if capture {
-      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 2 of 3: Lock")
+      assertSetupLockProgress(native: true)
       recordDesignScreen("pilot-pin-set")
     }
     enterFlowMotionPIN(pin)
@@ -2135,7 +2135,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
     if capture {
-      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 2 of 3: Lock")
+      assertSetupLockProgress(native: true)
       recordDesignScreen("pilot-pin-confirm")
     }
     enterFlowMotionPIN(pin)
@@ -2169,7 +2169,7 @@ final class AppFlowUITests: XCTestCase {
     case .password(let password):
       wait("Enter your password")
       XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
-      let field = element(identifier: "native.wallet.password.input")
+      let field = element(identifier: "vault.credential.password.primary")
       XCTAssertTrue(field.waitForExistence(timeout: 10) && field.isEnabled && field.isHittable)
       enterVaultPassword(password)
     }
@@ -3793,9 +3793,9 @@ final class AppFlowUITests: XCTestCase {
     waitForScreen(identifier: "vault.screen.account_export", expectedText: "Connect Vizor Wallet")
     tap(identifier: "vault.account_export.approve")
     wait("Enter your PIN")
-    wait(identifier: "native.wallet.pin.back")
+    waitForCredentialExit()
     XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
-    tap(identifier: "native.wallet.pin.back")
+    exitCredential()
     waitForScreen(identifier: "vault.screen.account_export", expectedText: "Connect Vizor Wallet")
     XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
     tapAccountExportButton(credential: .pin("123456"))
@@ -4239,11 +4239,11 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.setup.lock.method.password")
     tap(identifier: "vault.setup.lock.continue")
     wait("Set a password")
-    XCTAssertTrue(element(identifier: "native.wallet.password.input").isHittable)
-    XCTAssertTrue(element(identifier: "native.wallet.password.confirmation").isHittable)
+    XCTAssertTrue(element(identifier: "vault.credential.password.primary").isHittable)
+    XCTAssertTrue(element(identifier: "vault.credential.password.confirmation").isHittable)
     recordDesignScreen("vault-password-landscape", fullDisplay: true)
     XCUIDevice.shared.orientation = .portrait
-    tap(identifier: "native.wallet.pin.back")
+    exitCredential()
     leaveSetupLock()
   }
 
@@ -4259,7 +4259,7 @@ final class AppFlowUITests: XCTestCase {
     openSettings()
     tap(identifier: "vault.settings.lock_wallet")
     assertStandaloneUnlockMethodSwitch()
-    tap(identifier: "native.wallet.unlock.switch_method")
+    switchCredentialMethod()
     wait("Enter your password")
     assertWrongPasswordFeedback()
   }
@@ -4268,8 +4268,8 @@ final class AppFlowUITests: XCTestCase {
     enterVaultPassword("WrongFixture2!")
     wait("That password didn’t open a vault.")
     XCTAssertTrue(app.keyboards.firstMatch.exists)
-    let feedback = element(identifier: "native.wallet.password.feedback")
-    let action = element(identifier: "native.wallet.password.continue")
+    let feedback = element("That password didn’t open a vault.")
+    let action = element(identifier: "vault.credential.submit")
     XCTAssertGreaterThan(feedback.frame.height, 0)
     XCTAssertLessThanOrEqual(feedback.frame.maxY, action.frame.minY - 8,
       "The full error line must be visible above the fixed footer")
@@ -4280,10 +4280,10 @@ final class AppFlowUITests: XCTestCase {
     wait("Enter a vault’s PIN")
     XCTAssertFalse(element(identifier: "vault.setup.lock.continue").exists)
     recordDesignScreen("vault-cold-unlock-pin", fullDisplay: true)
-    tap(identifier: "native.wallet.unlock.switch_method")
+    switchCredentialMethod()
     wait("Enter your password")
     recordDesignScreen("vault-cold-unlock-password", fullDisplay: true)
-    tap(identifier: "native.wallet.unlock.switch_method")
+    switchCredentialMethod()
     wait("Enter a vault’s PIN")
     recordDesignScreen("vault-cold-unlock-pin-return", fullDisplay: true)
   }
@@ -4303,7 +4303,7 @@ final class AppFlowUITests: XCTestCase {
     wait(identifier: "vault.screen.settings")
     tap(identifier: "vault.settings.lock_wallet")
     assertStandaloneUnlockMethodSwitch()
-    tap(identifier: "native.wallet.unlock.switch_method")
+    switchCredentialMethod()
     wait("Enter your password")
     assertWrongPasswordFeedback()
     enterVaultPassword(password)
@@ -4324,9 +4324,9 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.retirement.entry")
     slideToApprove(identifier: "vault.retirement.approve")
     wait("Enter this vault’s password")
-    XCTAssertFalse(element(identifier: "native.wallet.unlock.switch_method").exists)
+    XCTAssertFalse(credentialMethodSwitch().exists)
     recordDesignScreen("vault-password-delete", fullDisplay: true)
-    tap(identifier: "native.wallet.pin.back")
+    exitCredential()
     wait(identifier: "vault.retirement.keep")
     XCTAssertFalse(element("Check vault removal").exists)
     XCTAssertFalse(element(identifier: "vault.retirement.recheck").exists)
@@ -4370,7 +4370,7 @@ final class AppFlowUITests: XCTestCase {
     enterVaultPassword(password)
     let saved = expectation(for: NSPredicate { _, _ in
       self.element(identifier: "vault.settings.signing.save").exists &&
-        !self.element(identifier: "native.wallet.password.input").exists &&
+        !self.element(identifier: "vault.credential.password.primary").exists &&
         self.element(identifier: "vault.settings.signing.save").isEnabled
     }, evaluatedWith: app)
     wait(for: [saved], timeout: 15)
@@ -4387,7 +4387,7 @@ final class AppFlowUITests: XCTestCase {
     app.launchArguments.append("--vault-presentation-resume")
     app.launch()
     wait("Enter a vault’s PIN")
-    tap(identifier: "native.wallet.unlock.switch_method")
+    switchCredentialMethod()
     enterVaultPassword(password)
     waitForLockedHome(selectFixtureNetwork: false)
     openSettings()
@@ -4405,43 +4405,72 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.setup.lock.continue")
     wait("Set a password")
     assertSetupLockProgress(native: true)
-    let first = element(identifier: "native.wallet.password.input")
-    let confirmation = element(identifier: "native.wallet.password.confirmation")
+    let first = element(identifier: "vault.credential.password.primary")
+    let confirmation = element(identifier: "vault.credential.password.confirmation")
     first.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     recordDesignScreen("\(name)-set", fullDisplay: true)
     first.typeText(password)
     confirmation.tap(); confirmation.typeText(password)
     recordDesignScreen("\(name)-complete")
-    tap(identifier: "native.wallet.password.continue")
+    tap(identifier: "vault.credential.submit")
   }
 
   private func assertSetupLockProgress(native: Bool = false) {
-    if native {
-      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 2 of 3: Lock")
-    } else {
-      let screen = element(identifier: "vault.screen.setup_lock")
-      XCTAssertTrue(screen.exists)
-      let windows = app.windows.allElementsBoundByIndex.filter { window in
-        window.exists && window.descendants(matching: .any).matching(
-          NSPredicate(format: "identifier == %@", "vault.screen.setup_lock")).count == 1
-      }
-      XCTAssertEqual(windows.count, 1)
-      guard let window = windows.first else { return }
+    let identifier = native ? "vault.screen.credential" : "vault.screen.setup_lock"
+    let screen = element(identifier: identifier)
+    XCTAssertTrue(screen.exists)
+    let windows = app.windows.allElementsBoundByIndex.filter { window in
+      window.exists && window.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier == %@", identifier)).count == 1
+    }
+    XCTAssertEqual(windows.count, 1)
+    guard let window = windows.first else { return }
+    if !native {
       XCTAssertNotNil(resolvedAction(identifier: "vault.setup.lock.continue",
         ownerScreen: "vault.screen.setup_lock", requireButton: true))
-      // Flutter can expose this read-only progress label as a native AX peer.
-      // Keep its exact screen/window and visible geometry instead of assuming ancestry.
-      let progress = window.descendants(matching: .any).matching(
-        NSPredicate(format: "label == %@", "Step 2 of 3: Lock"))
-        .allElementsBoundByIndex.filter { item in
-          guard item.exists else { return false }
-          let frame = item.frame
-          return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
-            screen.frame.contains(frame) && window.frame.contains(frame) && app.frame.contains(frame)
-        }
-      XCTAssertEqual(progress.count, 1)
     }
+    let progress = window.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", "Step 2 of 3: Lock"))
+      .allElementsBoundByIndex.filter { item in
+        guard item.exists else { return false }
+        let frame = item.frame
+        return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+          screen.frame.contains(frame) && window.frame.contains(frame) && app.frame.contains(frame)
+      }
+    XCTAssertEqual(progress.count, 1)
+  }
+
+  private var credentialExitIsAvailable: Bool {
+    guard element(identifier: "vault.screen.credential").exists else { return false }
+    return element(identifier: "vault.action.back").exists || element(identifier: "vault.action.cancel").exists
+  }
+
+  private func waitForCredentialExit() {
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.credentialExitIsAvailable
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+  }
+
+  private func exitCredential() {
+    waitForCredentialExit()
+    let back = element(identifier: "vault.action.back")
+    let control = back.exists ? back : element(identifier: "vault.action.cancel")
+    XCTAssertTrue(control.isEnabled && control.isHittable)
+    control.tap()
+  }
+
+  private func credentialMethodSwitch() -> XCUIElement {
+    let password = app.buttons["Use a password"]
+    return password.exists ? password : app.buttons["Use a 6-digit PIN"]
+  }
+
+  private func switchCredentialMethod() {
+    XCTAssertTrue(element(identifier: "vault.screen.credential").exists)
+    let control = credentialMethodSwitch()
+    XCTAssertTrue(control.exists && control.isEnabled && control.isHittable)
+    control.tap()
   }
 
   private func leaveSetupLock() {
@@ -4464,7 +4493,7 @@ final class AppFlowUITests: XCTestCase {
       }
       return false
     }
-    let field = element(identifier: "native.wallet.password.input")
+    let field = element(identifier: "vault.credential.password.primary")
     guard ready(field, timeout: 10) else {
       XCTFail("Native password input must be ready before entry")
       return
@@ -4476,12 +4505,12 @@ final class AppFlowUITests: XCTestCase {
       return
     }
     field.typeText(password)
-    let submit = keyboard.buttons.matching(NSPredicate(format: "label ==[c] %@", "Continue")).firstMatch
+    let submit = element(identifier: "vault.credential.submit")
     guard field.exists, field.isEnabled, ready(submit, timeout: 5) else {
       XCTFail("Native password keyboard Continue must be ready after entry")
       return
     }
-    // The native return-key delegate applies the same validation as the page action.
+    // Submit through the actual shared control after actual OS text input.
     submit.tap()
   }
 
@@ -4906,7 +4935,7 @@ final class AppFlowUITests: XCTestCase {
     capturePassphraseEvidence("firstReview")
     slideToApprove(identifier: "vault.review.approve")
     prepareSelectedWalletPIN(expectedPrompt: 1)
-    tap(identifier: "native.wallet.pin.back")
+    exitCredential()
     wait("Scan a new request when you are ready.")
     XCTAssertFalse(element("Step 2 of 2").exists)
     capturePassphraseEvidence("signingDenied")
@@ -5161,9 +5190,9 @@ final class AppFlowUITests: XCTestCase {
     reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
     openRemoval()
     slideToApprove(identifier: "vault.retirement.approve")
-    wait(identifier: "native.wallet.pin.back")
+    waitForCredentialExit()
     XCTAssertFalse(element(identifier: "vault.screen.retirement").isHittable)
-    tap(identifier: "native.wallet.pin.back")
+    exitCredential()
     wait(identifier: "vault.screen.retirement")
     wait(identifier: "vault.retirement.approve")
     XCTAssertTrue(waitForStableAction(identifier: "vault.retirement.approve"))
@@ -5171,13 +5200,13 @@ final class AppFlowUITests: XCTestCase {
                   element(identifier: "vault.retirement.approve").isHittable)
     XCTAssertTrue(element(identifier: "vault.screen.retirement").frame.contains(
       element(identifier: "vault.retirement.approve").frame))
-    XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
+    XCTAssertFalse(credentialExitIsAvailable)
     XCTAssertFalse(element("Removal cancelled. This vault is still on this phone.").exists)
     // Retrying consent creates a fresh credential operation; Back must settle
     // its own cancelled receipt without a protected read or removal.
     slideToApprove(identifier: "vault.retirement.approve")
-    wait(identifier: "native.wallet.pin.back")
-    tap(identifier: "native.wallet.pin.back")
+    waitForCredentialExit()
+    exitCredential()
     wait(identifier: "vault.screen.retirement")
     wait(identifier: "vault.retirement.approve")
     XCTAssertTrue(waitForStableAction(identifier: "vault.retirement.approve"))
@@ -5185,7 +5214,7 @@ final class AppFlowUITests: XCTestCase {
                   element(identifier: "vault.retirement.approve").isHittable)
     XCTAssertTrue(element(identifier: "vault.screen.retirement").frame.contains(
       element(identifier: "vault.retirement.approve").frame))
-    XCTAssertFalse(element(identifier: "native.wallet.pin.back").exists)
+    XCTAssertFalse(credentialExitIsAvailable)
     XCTAssertFalse(element("Removal cancelled. This vault is still on this phone.").exists)
     tap(identifier: "vault.retirement.keep")
     reveal(identifier: "vault.phrase.entry"); XCTAssertEqual(element(identifier: "vault.phrase.entry").label, "View secret passphrase")
@@ -5283,7 +5312,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("repeat-pin-ready")
     if isWalkthroughFlowMotionCapture {
       flowMotionEvent("confirmation-back-action-start")
-      tap(identifier: "native.wallet.pin.back")
+      exitCredential()
       wait("Set a PIN")
       flowMotionEvent("confirmation-back-to-set")
       enterFlowMotionPIN("123456")
@@ -5342,9 +5371,8 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func assertNativeEntryPresentationRetired() {
-    for identifier in ["native.wallet.entry.waiting", "native.wallet.entry.waiting.title",
-                       "native.wallet.entry.admission", "native.wallet.pin.back",
-                       "native.wallet.password.input"] {
+    for identifier in ["vault.screen.wallet_entry_waiting", "vault.screen.credential",
+                       "vault.credential.password.primary"] {
       XCTAssertFalse(element(identifier: identifier).exists, "Entry surface remains: \(identifier)")
     }
     XCTAssertFalse(app.staticTexts.matching(
@@ -5534,7 +5562,7 @@ final class AppFlowUITests: XCTestCase {
     if isWalkthroughFlowMotionCapture {
       prepareSelectedWalletPIN(expectedPrompt: 1)
       flowMotionEvent("phrase-pin-back-action-start")
-      tap(identifier: "native.wallet.pin.back")
+      exitCredential()
       waitForScreen(identifier: "vault.screen.settings", expectedText: "Settings")
       guard let expected = walkthroughReturn else {
         XCTFail("Walkthrough Settings baseline was not recorded")
@@ -5766,7 +5794,7 @@ final class AppFlowUITests: XCTestCase {
   private func waitForFlowMotionPinReady() -> Bool {
     let deadline = Date().addingTimeInterval(120)
     while Date() < deadline {
-      let zero = self.app.buttons["0"]
+      let zero = self.element(identifier: "vault.credential.pin.key.0")
       if zero.exists && zero.isEnabled && zero.isHittable { return true }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
@@ -5778,7 +5806,7 @@ final class AppFlowUITests: XCTestCase {
     var disabledSince: Date?
     while Date() < deadline {
       let now = Date()
-      let zero = self.app.buttons["0"]
+      let zero = self.element(identifier: "vault.credential.pin.key.0")
       if zero.exists && !zero.isEnabled {
         disabledSince = disabledSince ?? now
         if now.timeIntervalSince(disabledSince!) >= 2 { return true }
@@ -5787,7 +5815,7 @@ final class AppFlowUITests: XCTestCase {
       }
       RunLoop.current.run(until: Date().addingTimeInterval(0.1))
     }
-    let zero = self.app.buttons["0"]
+    let zero = self.element(identifier: "vault.credential.pin.key.0")
     print("VAULT_FLOW_PIN_DIAGNOSTIC " +
       "zero=\(zero.exists)/\(zero.isEnabled)/\(zero.isHittable)")
     return false
@@ -5872,7 +5900,11 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private func enterFlowMotionPIN(_ pin: String) {
-    for digit in pin { app.buttons[String(digit)].tap() }
+    for digit in pin {
+      let key = element(identifier: "vault.credential.pin.key.\(digit)")
+      XCTAssertTrue(key.exists && key.isEnabled && key.isHittable)
+      key.tap()
+    }
   }
 
   private func unlockPublicFixtureWithPIN(_ pin: String) {
@@ -6172,7 +6204,7 @@ final class AppFlowUITests: XCTestCase {
   private func removeFixture() {
     openRemoval()
     slideToApprove(identifier: "vault.retirement.approve")
-    wait(identifier: "native.wallet.pin.back")
+    waitForCredentialExit()
     authenticate("Allow")
     wait("Vault removed")
     wait("Close Vizor Vault and open it again.")
@@ -6211,9 +6243,9 @@ final class AppFlowUITests: XCTestCase {
   private func authenticate(_ action: String, timeout: TimeInterval = 15) {
     if welcomeFlow {
       XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
-      let pin = app.buttons["1"]
+      let pin = element(identifier: "vault.credential.pin.key.1")
       XCTAssertTrue(pin.waitForExistence(timeout: timeout))
-      if action == "Deny" { tap(identifier: "native.wallet.pin.back"); return }
+      if action == "Deny" { exitCredential(); return }
       XCTAssertEqual(action, "Allow", "Fault injection must use an explicit current-store test seam")
       enterFlowMotionPIN("123456")
       return
@@ -6246,7 +6278,7 @@ final class AppFlowUITests: XCTestCase {
   ) {
     prepareSelectedWalletPIN(expectedPrompt: expectedPrompt, title: title)
     for digit in pin {
-      let key = app.buttons[String(digit)]
+      let key = element(identifier: "vault.credential.pin.key.\(digit)")
       XCTAssertTrue(key.exists && key.isEnabled && key.isHittable)
       key.tap()
     }

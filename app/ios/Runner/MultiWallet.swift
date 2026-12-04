@@ -1556,6 +1556,7 @@ final class IOSMultiWalletStore {
     selectedSession: IOSWalletSelectionSession,
     policy: IOSSigningAuthorizationPolicy,
     deadline: TimeInterval,
+    willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)? = nil,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard intent.count == 33, (1...4).contains(intent[0]),
@@ -1569,7 +1570,7 @@ final class IOSMultiWalletStore {
         policy == .credentialThenBiometrics,
       rejectRetiredEnrollment: intent[0] != IOSSelectedReauthorizationPurpose.phrase.rawValue &&
         policy == .credentialThenBiometrics,
-      verificationOnly: false, current: current)
+      verificationOnly: false, willPromptBiometrics: willPromptBiometrics, current: current)
   }
 
   /// Verifies only the existing account-export lease. It returns no read grant.
@@ -1579,6 +1580,7 @@ final class IOSMultiWalletStore {
     selectedSession: IOSWalletSelectionSession,
     policy: IOSSigningAuthorizationPolicy,
     deadline: TimeInterval,
+    willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)? = nil,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard lease.count == 32, lease.contains(where: { $0 != 0 }) else {
@@ -1589,7 +1591,7 @@ final class IOSMultiWalletStore {
       selectedSession: selectedSession, deadline: deadline,
       requiresBiometrics: policy == .credentialThenBiometrics,
       rejectRetiredEnrollment: policy == .credentialThenBiometrics,
-      verificationOnly: true, current: current)
+      verificationOnly: true, willPromptBiometrics: willPromptBiometrics, current: current)
   }
 
   private func authorizeSelectedCredential(
@@ -1601,6 +1603,7 @@ final class IOSMultiWalletStore {
     requiresBiometrics: Bool,
     rejectRetiredEnrollment: Bool,
     verificationOnly: Bool,
+    willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)?,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard pin.isComplete, current(), monotonicNow() < deadline,
@@ -1685,7 +1688,7 @@ final class IOSMultiWalletStore {
               throw IOSVaultFailure.unavailable
             }
             biometricEnrollmentRetired = try authenticateBiometricEnrollment(
-              identity!, selectedCurrent, nil)
+              identity!, selectedCurrent, willPromptBiometrics)
             if rejectRetiredEnrollment {
               if biometricEnrollmentRetired { throw IOSVaultBiometrics.policyChangedFailure() }
               guard try signingPolicyReader(expectedIdentity) == .credentialThenBiometrics else {

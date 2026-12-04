@@ -53,7 +53,7 @@ enum IOSWalletPINFeedback: Equatable {
 /// accepted worker to return before reporting that cleanup is complete.
 final class IOSWalletPINAttemptFlow {
   typealias Attempt = (IOSWalletPIN, @escaping () -> Bool) throws -> IOSWalletAttemptResult
-  typealias Presenter = (IOSWalletPINViewController) throws -> Void
+  typealias Presenter = (IOSCredentialPrompt) throws -> Void
   typealias Completion = (Result<IOSWalletAttemptResult, IOSVaultFailure>) -> Void
 
   private let purpose: IOSWalletPINPurpose
@@ -72,7 +72,7 @@ final class IOSWalletPINAttemptFlow {
   private var completion: Completion?
   private var cleanupWaiters: [() -> Void] = []
   private var cancellationResultWaiters: [Completion] = []
-  private weak var controller: IOSWalletPINViewController?
+  private var controller: IOSCredentialPrompt?
 
   init(
     purpose: IOSWalletPINPurpose,
@@ -116,19 +116,19 @@ final class IOSWalletPINAttemptFlow {
     generation &+= 1
     let ticket = generation
     lock.unlock()
-    let handler: IOSWalletPINViewController.Completion = { [weak self] result in
+    let handler: IOSCredentialPrompt.Completion = { [weak self] result in
       self?.received(result, ticket: ticket)
     }
     if let controller {
       controller.replace(
-        purpose: purpose, walletName: walletName, feedback: feedback,
+        purpose: purpose, feedback: feedback,
         credentialMethod: credentialMethod,
         completion: handler)
       return
     }
-    let controller = IOSWalletPINViewController(
-      purpose: purpose, walletName: walletName, feedback: feedback,
-      authorizationDetail: authorizationDetail, credentialMethod: credentialMethod,
+    let controller = IOSCredentialPrompt(
+      purpose: purpose, feedback: feedback,
+      credentialMethod: credentialMethod,
       allowsMethodSelection: allowsMethodSelection, completion: handler)
     self.controller = controller
     do { try presenter(controller) }
@@ -328,7 +328,7 @@ final class IOSWalletPINAttemptFlow {
 /// authorization is the only value retained between screens; wallet material
 /// is reopened by Rust only after the confirmed new PIN is submitted.
 final class IOSWalletPasscodeChangeFlow {
-  typealias Presenter = (IOSWalletPINViewController) throws -> Void
+  typealias Presenter = (IOSCredentialPrompt) throws -> Void
   typealias Attempt = (IOSWalletPIN, Data, @escaping () -> Bool) throws -> IOSWalletAttemptResult
 
   private let worker: DispatchQueue
@@ -345,7 +345,7 @@ final class IOSWalletPasscodeChangeFlow {
   private var firstNewPIN: IOSWalletPIN?
   private var authorization = Data()
   private var authorizationDeadline: TimeInterval?
-  private weak var controller: IOSWalletPINViewController?
+  private var controller: IOSCredentialPrompt?
   private var terminal: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var cleanupWaiters: [() -> Void] = []
   private var cancellationResultWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
@@ -356,6 +356,7 @@ final class IOSWalletPasscodeChangeFlow {
     oldMethod: IOSWalletCredentialMethod = .pin,
     worker: DispatchQueue,
     monotonicNow: @escaping () -> TimeInterval = IOSMonotonicClock.now,
+    willPromptBiometrics: ((@escaping () -> Bool) throws -> Void)? = nil,
     presenter: @escaping Presenter
   ) {
     self.worker = worker
@@ -363,7 +364,9 @@ final class IOSWalletPasscodeChangeFlow {
     self.monotonicNow = monotonicNow
     self.presenter = presenter
     oldAttempt = { pin, _, current in
-      try store.perform(kind: .oldPasscode, pin: pin, current: current)
+      try store.perform(kind: .oldPasscode, pin: pin,
+        willPromptBiometrics: willPromptBiometrics.map { hook in { _ in try hook(current) } },
+        current: current)
     }
     newAttempt = { pin, authorization, current in
       return try store.perform(
@@ -441,7 +444,7 @@ final class IOSWalletPasscodeChangeFlow {
         completion: handler)
       return
     }
-    let controller = IOSWalletPINViewController(
+    let controller = IOSCredentialPrompt(
       purpose: purpose, feedback: feedback,
       phaseBackAction: phaseBackAction, credentialMethod: credentialMethod,
       allowsMethodSelection: allowsMethodSelection, completion: handler)
@@ -490,7 +493,12 @@ final class IOSWalletPasscodeChangeFlow {
       guard let self else { return }
       switch result {
       case .failure(let failure): self.cancelFromPresentedPIN(failure)
-      case .success(let pin): self.firstNewPIN = pin; self.presentConfirmation()
+      case .success(let pin):
+        // The shared password set frame already collected both fields and the
+        // native presentation registry compared them. PIN keeps its separate
+        // native candidate and Confirm phase.
+        if pin.method == .password { self.commitNewCredential(pin) }
+        else { self.firstNewPIN = pin; self.presentConfirmation() }
       }
     }
   }
@@ -517,26 +525,27 @@ final class IOSWalletPasscodeChangeFlow {
         }
         confirmation.erase()
         self.firstNewPIN = nil
-        self.run(
-          firstNewPIN, authorization: self.authorization,
-          deadline: self.authorizationDeadline,
-          attempt: self.newAttempt, commitsChange: true
-        ) { result in
-          switch result {
-          case .success(let value) where value.outcome == .ok:
-            self.authorization.removeAll(keepingCapacity: false)
-            self.authorizationDeadline = nil
-            self.cleanupAndFinish(.success(()))
-          case .success(let value) where value.outcome == .duplicate && value.continuation.count == 32:
-            self.authorization = value.continuation
-            self.presentNewPIN(feedback: .duplicate)
-          case .success(let value) where value.outcome == .delayed:
-            self.presentNewPIN(feedback: .delayed(milliseconds: value.delayMilliseconds))
-          case .success(let value):
-            self.cleanupAndFinish(.failure(IOSMultiWalletStore.failure(for: value.outcome)))
-          case .failure(let failure): self.cleanupAndFinish(.failure(failure))
-          }
-        }
+        self.commitNewCredential(firstNewPIN)
+      }
+    }
+  }
+
+  private func commitNewCredential(_ credential: IOSWalletPIN) {
+    run(credential, authorization: authorization, deadline: authorizationDeadline,
+        attempt: newAttempt, commitsChange: true) { result in
+      switch result {
+      case .success(let value) where value.outcome == .ok:
+        self.authorization.removeAll(keepingCapacity: false)
+        self.authorizationDeadline = nil
+        self.cleanupAndFinish(.success(()))
+      case .success(let value) where value.outcome == .duplicate && value.continuation.count == 32:
+        self.authorization = value.continuation
+        self.presentNewPIN(feedback: .duplicate)
+      case .success(let value) where value.outcome == .delayed:
+        self.presentNewPIN(feedback: .delayed(milliseconds: value.delayMilliseconds))
+      case .success(let value):
+        self.cleanupAndFinish(.failure(IOSMultiWalletStore.failure(for: value.outcome)))
+      case .failure(let failure): self.cleanupAndFinish(.failure(failure))
       }
     }
   }
@@ -623,11 +632,11 @@ final class IOSWalletPasscodeChangeFlow {
     authorizationDeadline = nil
     lock.unlock()
     firstNewPIN?.erase(); firstNewPIN = nil
-    controller?.finishPresentation()
     worker.async {
       var cleanupOK = true
       if !token.isEmpty { do { try self.release(token) } catch { cleanupOK = false } }
       DispatchQueue.main.async {
+        self.controller?.finishPresentation()
         callback?(cleanupOK ? result : .failure(.storage))
         let final: Result<Void, IOSVaultFailure> = cleanupOK ? result : .failure(.storage)
         resultWaiters.forEach { $0(final) }

@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4A4352454400000100000004 /* CredentialProtocolTestClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000004 /* CredentialProtocolTestClient.swift */; };
+		4A4352454400000100000003 /* IOSCredentialNativeSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */; };
+		4A4352454400000100000002 /* IOSCredentialPublicSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000002 /* IOSCredentialPublicSurface.swift */; };
+		4A4352454400000100000001 /* IOSCredentialPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A4352454400000200000001 /* IOSCredentialPrompt.swift */; };
 		E34ACAB2B669F3DF2991960F /* IOSCredentialPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36D55B3E5DE38ACC91BBACB9 /* IOSCredentialPresentation.swift */; };
 		B2512CFAF82D45A24F69D904 /* CredentialChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CB2DB43533FB68C29F804E0 /* CredentialChannelTests.swift */; };
 		C655070D07E8A33F3253E2BD /* IOSCredentialChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92B8D5EC5A581739F87D837 /* IOSCredentialChannel.swift */; };
@@ -15,7 +19,6 @@
 		DE4864D4C49C9BF2518BF13E /* LiquidMetal in Resources */ = {isa = PBXBuildFile; fileRef = 014F6C72381925736FFECDB2 /* LiquidMetal */; };
 		B4346303B906C10DC644DD3B /* VaultLiquidMetalMarkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42AF43D347A5340DF930B909 /* VaultLiquidMetalMarkView.swift */; };
 		F202612030000000100000002 /* SetupFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000002 /* SetupFlowTests.swift */; };
-		F202612030000000100000003 /* WalletEntryPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000003 /* WalletEntryPresentation.swift */; };
 		F202612030000000100000004 /* WalletEntryPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000004 /* WalletEntryPresentationTests.swift */; };
 		F202612030000000100000001 /* SetupFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000001 /* SetupFlow.swift */; };
 		F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20261201000000200000002 /* HomePresentationEffectsTests.swift */; };
@@ -24,7 +27,6 @@
 		C02120000000000100000001 /* ConnectionPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000001 /* ConnectionPathMonitor.swift */; };
 		C02120000000000100000002 /* ConnectionPathMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000002 /* ConnectionPathMonitorTests.swift */; };
 		7D4D57414C00000100000001 /* MultiWallet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000001 /* MultiWallet.swift */; };
-		7D4D57414C00000100000002 /* MultiWalletPinViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4D57414C00000200000002 /* MultiWalletPinViewController.swift */; };
 		7D42494F4D00000100000001 /* VaultBiometrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D42494F4D00000200000001 /* VaultBiometrics.swift */; };
 		7D5345434C00000100000001 /* WalletSecurityLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5345434C00000200000001 /* WalletSecurityLog.swift */; };
 		7D4F52434800000100000001 /* IOSSelectedWalletAuthorizationPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4F52434800000200000001 /* IOSSelectedWalletAuthorizationPresenter.swift */; };
@@ -133,6 +135,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		4A4352454400000200000004 /* CredentialProtocolTestClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProtocolTestClient.swift; sourceTree = "<group>"; };
+		4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialNativeSurface.swift; sourceTree = "<group>"; };
+		4A4352454400000200000002 /* IOSCredentialPublicSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialPublicSurface.swift; sourceTree = "<group>"; };
+		4A4352454400000200000001 /* IOSCredentialPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialPrompt.swift; sourceTree = "<group>"; };
 		36D55B3E5DE38ACC91BBACB9 /* IOSCredentialPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialPresentation.swift; sourceTree = "<group>"; };
 		9CB2DB43533FB68C29F804E0 /* CredentialChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialChannelTests.swift; sourceTree = "<group>"; };
 		A92B8D5EC5A581739F87D837 /* IOSCredentialChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSCredentialChannel.swift; sourceTree = "<group>"; };
@@ -142,7 +148,6 @@
 		40C4F3A3944F2C95C8573EEE /* VaultLiquidMetalMark.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; name = VaultLiquidMetalMark.metal; path = LiquidMetal/VaultLiquidMetalMark.metal; sourceTree = "<group>"; };
 		42AF43D347A5340DF930B909 /* VaultLiquidMetalMarkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultLiquidMetalMarkView.swift; sourceTree = "<group>"; };
 		F202612030000000200000002 /* SetupFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlowTests.swift; sourceTree = "<group>"; };
-		F202612030000000200000003 /* WalletEntryPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletEntryPresentation.swift; sourceTree = "<group>"; };
 		F202612030000000200000004 /* WalletEntryPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletEntryPresentationTests.swift; sourceTree = "<group>"; };
 		F202612030000000200000001 /* SetupFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlow.swift; sourceTree = "<group>"; };
 		F20261201000000200000002 /* HomePresentationEffectsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePresentationEffectsTests.swift; sourceTree = "<group>"; };
@@ -151,7 +156,6 @@
 		C02120000000000200000001 /* ConnectionPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitor.swift; sourceTree = "<group>"; };
 		C02120000000000200000002 /* ConnectionPathMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitorTests.swift; sourceTree = "<group>"; };
 		7D4D57414C00000200000001 /* MultiWallet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWallet.swift; sourceTree = "<group>"; };
-		7D4D57414C00000200000002 /* MultiWalletPinViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiWalletPinViewController.swift; sourceTree = "<group>"; };
 		7D42494F4D00000200000001 /* VaultBiometrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultBiometrics.swift; sourceTree = "<group>"; };
 		7D5345434C00000200000001 /* WalletSecurityLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletSecurityLog.swift; sourceTree = "<group>"; };
 		7D4F52434800000200000001 /* IOSSelectedWalletAuthorizationPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IOSSelectedWalletAuthorizationPresenter.swift; sourceTree = "<group>"; };
@@ -282,6 +286,7 @@
 				F202612030000000200000004 /* WalletEntryPresentationTests.swift */,
 				7D5345414C00000200000008 /* RecoveryTests.swift */,
 				7D4D57414C00000200000003 /* MultiWalletTests.swift */,
+				4A4352454400000200000004 /* CredentialProtocolTestClient.swift */,
 				9CB2DB43533FB68C29F804E0 /* CredentialChannelTests.swift */,
 				7DB10A370000000200000001 /* BiometricSettingsTests.swift */,
 				7DB10A370000000200000002 /* CredentialBiometricLifecycleTests.swift */,
@@ -378,7 +383,9 @@
 				A52500000000000200000002 /* ScanPreviewRenderer.swift */,
 				A52500000000000200000001 /* ScanPreviewPresentation.swift */,
 				7D4D57414C00000200000001 /* MultiWallet.swift */,
-				7D4D57414C00000200000002 /* MultiWalletPinViewController.swift */,
+				4A4352454400000200000001 /* IOSCredentialPrompt.swift */,
+				4A4352454400000200000002 /* IOSCredentialPublicSurface.swift */,
+				4A4352454400000200000003 /* IOSCredentialNativeSurface.swift */,
 				36D55B3E5DE38ACC91BBACB9 /* IOSCredentialPresentation.swift */,
 				A92B8D5EC5A581739F87D837 /* IOSCredentialChannel.swift */,
 				8043CB6898F0BFE4C2FD7D91 /* IOSCredentialFlows.swift */,
@@ -406,7 +413,6 @@
 				7D5345414C0000020000000A /* RecoveryViewController.swift */,
 				7D5345414C00000200000009 /* RecoverySubmission.swift */,
 				F202612030000000200000001 /* SetupFlow.swift */,
-				F202612030000000200000003 /* WalletEntryPresentation.swift */,
 				7D5345414C00000200000007 /* RecoverySession.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -682,6 +688,7 @@
 				F202612030000000100000004 /* WalletEntryPresentationTests.swift in Sources */,
 				7D5345414C00000100000008 /* RecoveryTests.swift in Sources */,
 				7D4D57414C00000100000003 /* MultiWalletTests.swift in Sources */,
+				4A4352454400000100000004 /* CredentialProtocolTestClient.swift in Sources */,
 				B2512CFAF82D45A24F69D904 /* CredentialChannelTests.swift in Sources */,
 				7DB10A370000000100000001 /* BiometricSettingsTests.swift in Sources */,
 				7DB10A370000000100000002 /* CredentialBiometricLifecycleTests.swift in Sources */,
@@ -708,7 +715,9 @@
 				A52500000000000100000002 /* ScanPreviewRenderer.swift in Sources */,
 				A52500000000000100000001 /* ScanPreviewPresentation.swift in Sources */,
 				7D4D57414C00000100000001 /* MultiWallet.swift in Sources */,
-				7D4D57414C00000100000002 /* MultiWalletPinViewController.swift in Sources */,
+				4A4352454400000100000001 /* IOSCredentialPrompt.swift in Sources */,
+				4A4352454400000100000002 /* IOSCredentialPublicSurface.swift in Sources */,
+				4A4352454400000100000003 /* IOSCredentialNativeSurface.swift in Sources */,
 				E34ACAB2B669F3DF2991960F /* IOSCredentialPresentation.swift in Sources */,
 				C655070D07E8A33F3253E2BD /* IOSCredentialChannel.swift in Sources */,
 				7291682CB72EA41DC9705085 /* IOSCredentialFlows.swift in Sources */,
@@ -734,7 +743,6 @@
 				7D5345414C0000010000000A /* RecoveryViewController.swift in Sources */,
 				7D5345414C00000100000009 /* RecoverySubmission.swift in Sources */,
 				F202612030000000100000001 /* SetupFlow.swift in Sources */,
-				F202612030000000100000003 /* WalletEntryPresentation.swift in Sources */,
 				7D5345414C00000100000007 /* RecoverySession.swift in Sources */,
 				2C5CB1987BB4702DCAD33DB5 /* IOSAppE2E.swift in Sources */,
 				A84C11F010174A2B8C2A0001 /* IOSSigningFaultE2E.swift in Sources */,

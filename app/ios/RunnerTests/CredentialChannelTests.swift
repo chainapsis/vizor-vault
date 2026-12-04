@@ -187,6 +187,48 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(harness.faults, 0)
   }
 
+  func testCoveredEngineRetirementIgnoresPendingACKAndWaitsForNativeDrain() throws {
+    let harness = CredentialPresentationHarness()
+    _ = harness.call("attach", ["version": 1])
+    let entry = try harness.admit()
+    let pending = try XCTUnwrap(harness.calls.last)
+    XCTAssertFalse(harness.coordinator.retireBindingUnderNativeCover { false })
+    XCTAssertTrue(harness.coordinator.hasPresentation)
+    let sent = harness.calls.count
+    XCTAssertTrue(harness.coordinator.retireBindingUnderNativeCover { true })
+    XCTAssertEqual(harness.calls.count, sent, "A permanently hidden engine needs no new Dart conceal ACK")
+    XCTAssertTrue(harness.coordinator.hasPresentation, "Visual proof cannot abandon accepted native work")
+    pending.reply(nil)
+    harness.drainAcknowledgementQueue()
+    XCTAssertEqual(harness.faults, 0)
+    XCTAssertTrue(harness.coordinator.requiresCover)
+    var completions = 0
+    harness.coordinator.finish(entry, handoff: { _ in XCTFail("Retired engine has a native opaque successor") }) {
+      XCTAssertTrue($0); completions += 1
+    }
+    XCTAssertEqual(completions, 1)
+    XCTAssertFalse(harness.coordinator.hasPresentation)
+    harness.render(pending, "pin")
+    XCTAssertEqual(completions, 1)
+    XCTAssertEqual(harness.calls.count, sent)
+    XCTAssertThrowsError(try harness.admit(), "A retired binding cannot admit another credential")
+  }
+
+  func testCoveredEngineRetirementCanDrainAfterAnEarlierVisualFault() throws {
+    let harness = CredentialPresentationHarness()
+    _ = harness.call("attach", ["version": 1])
+    let entry = try harness.admit()
+    harness.render(try XCTUnwrap(harness.calls.last), "hidden")
+    XCTAssertEqual(harness.faults, 1)
+    XCTAssertTrue(harness.coordinator.hasPresentation)
+    XCTAssertTrue(harness.coordinator.retireBindingUnderNativeCover { true })
+    var released: Bool?
+    harness.coordinator.finish(entry, handoff: { _ in XCTFail("Old Dart protocol stays retired") }) { released = $0 }
+    XCTAssertEqual(released, true)
+    XCTAssertFalse(harness.coordinator.hasPresentation)
+    XCTAssertEqual(harness.faults, 1, "Native retirement must not reactivate or forgive the old renderer")
+  }
+
   func testDelayReadyRevisionUsesTheOriginalNativeClockNotACKTime() throws {
     let harness = CredentialPresentationHarness()
     _ = harness.call("attach", ["version": 1])
@@ -257,6 +299,189 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertFalse(IOSCredentialVaultContext(name: "Public\nfixture", number: 1).isValid)
     XCTAssertFalse(IOSCredentialVaultContext(name: "Public fixture", number: 6).isValid)
   }
+
+  func testExactNACKWaitsForReadinessThenUsesFreshConcealAndEmptyFrame() throws {
+    let harness = CredentialPresentationHarness()
+    _ = harness.call("attach", ["version": 1])
+    _ = try harness.admit()
+    let first = try XCTUnwrap(harness.calls.last)
+    harness.render(first, "pin", rendered: false)
+    XCTAssertEqual(harness.faults, 0)
+    XCTAssertTrue(harness.coordinator.requiresCover)
+    let count = harness.calls.count
+    XCTAssertEqual(harness.call("attach", ["version": 1]), .accepted)
+    XCTAssertEqual(harness.calls.count, count)
+    harness.drainAcknowledgementQueue()
+    let conceal = try XCTUnwrap(harness.calls.last)
+    XCTAssertEqual(conceal.method, "concealCredential")
+    harness.render(conceal, "hidden")
+    let replacement = try XCTUnwrap(harness.calls.last)
+    XCTAssertEqual(replacement.method, "presentCredential")
+    XCTAssertEqual(harness.call("submitCredential", harness.input(for: first)), .staleRoute)
+    harness.render(replacement, "pin")
+    harness.activate(try XCTUnwrap(harness.calls.last))
+    XCTAssertFalse(harness.coordinator.requiresCover)
+    XCTAssertEqual(harness.call("submitCredential", harness.input(for: replacement)), .accepted)
+    XCTAssertEqual(harness.submissions, 1)
+  }
+
+  func testReadinessCannotRearmAnActuallyRevokedNACKedOwner() throws {
+    let harness = CredentialPresentationHarness()
+    _ = harness.call("attach", ["version": 1])
+    _ = try harness.admit()
+    harness.render(try XCTUnwrap(harness.calls.last), "pin", rendered: false)
+    harness.coordinator.revoke(.cancelled, reason: "background")
+    _ = harness.call("attach", ["version": 1])
+    harness.drainAcknowledgementQueue()
+    harness.render(try XCTUnwrap(harness.calls.last), "hidden")
+    XCTAssertEqual(harness.calls.last?.method, "concealCredential")
+    XCTAssertEqual(harness.submissions, 0)
+    XCTAssertEqual(harness.faults, 0)
+    XCTAssertTrue(harness.coordinator.requiresCover)
+  }
+
+  func testReleaseNACKReprovesHiddenAndPublicSuccessorBeforeRelease() throws {
+    let harness = CredentialPresentationHarness()
+    _ = harness.call("attach", ["version": 1])
+    let entry = try harness.admit()
+    var handoffs = 0
+    var finished: Bool?
+    harness.coordinator.finish(entry, handoff: { handoffs += 1; $0(true) }, completion: { finished = $0 })
+    harness.render(try XCTUnwrap(harness.calls.last), "hidden")
+    XCTAssertEqual(handoffs, 1)
+    harness.render(try XCTUnwrap(harness.calls.last), "released", rendered: false)
+    XCTAssertNil(finished)
+    XCTAssertEqual(harness.faults, 0)
+    _ = harness.call("attach", ["version": 1])
+    harness.drainAcknowledgementQueue()
+    XCTAssertEqual(harness.calls.last?.method, "concealCredential")
+    harness.render(try XCTUnwrap(harness.calls.last), "hidden")
+    XCTAssertEqual(handoffs, 2)
+    XCTAssertEqual(harness.calls.last?.method, "releaseCredential")
+    harness.render(try XCTUnwrap(harness.calls.last), "released")
+    XCTAssertEqual(finished, true)
+    XCTAssertEqual(harness.submissions, 0)
+  }
+}
+
+extension CredentialChannelTests {
+  func testUnlockHasOnlyTheNativeMethodSwitchAndNoInventoryOrSetupAction() throws {
+    let peer = CredentialProtocolTestClient()
+    var submissions = 0
+    let prompt = IOSCredentialPrompt(purpose: .unlock, allowsMethodSelection: true) { result in
+      if case .success(let input) = result { submissions += 1; input.erase() }
+    }
+    try peer.present(prompt, flow: .unlock)
+    waitForProtocol { peer.active }
+    XCTAssertEqual(peer.lastFrame?["method"] as? String, "pin")
+    XCTAssertEqual(peer.lastFrame?["actions"] as? [String], ["switchToPassword"])
+    XCTAssertTrue(peer.lastFrame?["vault"] is NSNull)
+    XCTAssertTrue(peer.lastFrame?["signing"] is NSNull)
+    XCTAssertEqual(peer.action(.cancel), .denied)
+    XCTAssertEqual(peer.action(.back), .denied)
+    XCTAssertEqual(peer.action(.switchToPassword), .accepted)
+    waitForProtocol { peer.active && peer.lastFrame?["method"] as? String == "password" }
+    XCTAssertEqual(peer.lastFrame?["actions"] as? [String], ["switchToPin"])
+    XCTAssertEqual(submissions, 0)
+    peer.close()
+  }
+
+  func testNativeMethodSwitchKeepsTheOriginalAbsoluteDelayWithoutAComparison() throws {
+    let peer = CredentialProtocolTestClient()
+    peer.clock = 100
+    var submissions = 0
+    let prompt = IOSCredentialPrompt(purpose: .unlock,
+      feedback: .delayed(milliseconds: 60_000), allowsMethodSelection: true) { result in
+      if case .success(let input) = result { submissions += 1; input.erase() }
+    }
+    try peer.present(prompt, flow: .unlock)
+    waitForProtocol { peer.active }
+    peer.clock = 110
+    XCTAssertEqual(peer.action(.switchToPassword), .accepted)
+    waitForProtocol { peer.active && peer.lastFrame?["method"] as? String == "password" }
+    XCTAssertEqual(peer.lastFrame?["remainingMs"] as? Int, 50_000)
+    XCTAssertEqual(peer.lastFrame?["feedback"] as? String, "delayed")
+    XCTAssertEqual(peer.submit(Array("Public1!".utf8)), .busy)
+    XCTAssertEqual(submissions, 0)
+    peer.close()
+  }
+
+  func testNativeSubmitIsAdoptedOnceAndSubmittedActionsCannotReplayIt() throws {
+    let peer = CredentialProtocolTestClient()
+    var submissions = 0
+    let prompt = IOSCredentialPrompt(purpose: .authorize) { result in
+      if case .success(let input) = result { submissions += 1; input.erase() }
+    }
+    try peer.present(prompt, flow: .signingPolicy)
+    waitForProtocol { peer.active }
+    XCTAssertEqual(peer.submit(Array(repeating: 0x30, count: 6)), .accepted)
+    XCTAssertEqual(peer.submit(Array(repeating: 0x30, count: 6)), .busy)
+    XCTAssertEqual(peer.action(.cancel), .denied)
+    XCTAssertEqual(submissions, 1)
+    peer.close()
+  }
+
+  func testCombinedPasswordMismatchNeverStartsTheNativeAttemptAndRequiresFreshInput() throws {
+    let peer = CredentialProtocolTestClient()
+    var submissions = 0
+    let prompt = IOSCredentialPrompt(purpose: .set, credentialMethod: .password) { result in
+      if case .success(let input) = result { submissions += 1; input.erase() }
+    }
+    try peer.present(prompt, flow: .setupCreate)
+    waitForProtocol { peer.active }
+    XCTAssertEqual(peer.submit(Array("Public1!".utf8), confirmation: Array("Public2!".utf8)), .accepted)
+    waitForProtocol { peer.active && peer.lastFrame?["feedback"] as? String == "confirmationMismatch" }
+    XCTAssertEqual(submissions, 0)
+    XCTAssertEqual(peer.submit(Array("Public1!".utf8), confirmation: Array("Public1!".utf8)), .accepted)
+    XCTAssertEqual(submissions, 1)
+    peer.close()
+  }
+
+  func testNativePhaseProducedDuringOSInactivityIsNotDroppedOrReauthorized() throws {
+    let peer = CredentialProtocolTestClient()
+    var submissions = 0
+    let prompt = IOSCredentialPrompt(purpose: .current) { result in
+      if case .success(let input) = result { submissions += 1; input.erase() }
+    }
+    try peer.present(prompt, flow: .change)
+    waitForProtocol { peer.active }
+    peer.resignActive()
+    prompt.replace(purpose: .set, feedback: .none, completion: { _ in })
+    XCTAssertEqual(peer.lastFrame?["purpose"] as? String, "current")
+    XCTAssertTrue(peer.registry.requiresCover)
+    peer.resume()
+    waitForProtocol { peer.active && peer.lastFrame?["purpose"] as? String == "set" }
+    XCTAssertEqual(submissions, 0)
+    XCTAssertEqual(peer.faults, 0)
+    peer.close()
+  }
+
+  func testWorkerCannotStartBiometricsBeforeTheExactHiddenACK() throws {
+    let peer = CredentialProtocolTestClient()
+    peer.holdConceal = true
+    let prompt = IOSCredentialPrompt(purpose: .authorize) { _ in }
+    try peer.present(prompt, flow: .signingPolicy)
+    waitForProtocol { peer.active }
+    let permitted = expectation(description: "worker receives exact hidden proof")
+    permitted.assertForOverFulfill = true
+    DispatchQueue(label: "credential.hidden-proof.worker").async {
+      do {
+        try prompt.awaitBiometricConcealment(deadline: IOSMonotonicClock.now() + 2, current: { true })
+        permitted.fulfill()
+      } catch { XCTFail("Exact current hidden proof should permit the original OS call") }
+    }
+    waitForProtocol { peer.concealedReply != nil }
+    XCTAssertTrue(peer.registry.requiresCover)
+    let reply = try XCTUnwrap(peer.concealedReply)
+    peer.concealedReply = nil; peer.holdConceal = false; reply()
+    wait(for: [permitted], timeout: 2)
+    peer.close()
+  }
+
+  private func waitForProtocol(_ condition: @escaping () -> Bool) {
+    let ready = expectation(for: NSPredicate { _, _ in condition() }, evaluatedWith: nil)
+    wait(for: [ready], timeout: 2)
+  }
 }
 
 private final class CredentialPresentationHarness {
@@ -306,9 +531,9 @@ private final class CredentialPresentationHarness {
     return fields
   }
 
-  func render(_ call: Call, _ surface: String) {
+  func render(_ call: Call, _ surface: String, rendered: Bool = true) {
     var fields = identity(for: call)
-    fields["surface"] = surface; fields["rendered"] = true
+    fields["surface"] = surface; fields["rendered"] = rendered
     call.reply(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(fields))
     drainAcknowledgementQueue()
   }
@@ -319,7 +544,7 @@ private final class CredentialPresentationHarness {
     drainAcknowledgementQueue()
   }
 
-  private func drainAcknowledgementQueue() {
+  func drainAcknowledgementQueue() {
     let drained = XCTestExpectation(description: "Native acknowledgement queue drained")
     DispatchQueue.main.async { drained.fulfill() }
     XCTAssertEqual(XCTWaiter.wait(for: [drained], timeout: 2), .completed)

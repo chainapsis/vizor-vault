@@ -5562,6 +5562,8 @@ private final class IOSAppE2EAuthentication {
   private var status: OSStatus?
   private var corruptFixture = false
   private weak var alert: UIAlertController?
+  private var fixtureWindow: UIWindow?
+  private weak var previousWindow: UIWindow?
   private var observer: NSObjectProtocol?
   private var sequence = 0
 
@@ -5575,11 +5577,8 @@ private final class IOSAppE2EAuthentication {
       switch presented {
       case let phrase as IOSPhraseViewController:
         presenter = phrase
-      case let pin as IOSWalletPINViewController:
-        presenter = pin
       case let recovery as IOSRecoveryViewController:
-        // The PIN dismisses before the protected setup read starts. Its
-        // recovery parent remains the exact synthetic authentication presenter.
+        // Recovery remains the exact native owner across the shared editor.
         presenter = recovery
       default:
         return nil
@@ -5606,6 +5605,20 @@ private final class IOSAppE2EAuthentication {
       }
       guard presenter.presentedViewController == nil, presenter.viewIfLoaded?.window != nil,
             !presenter.isBeingDismissed else { self.finish(errSecNotAvailable); return }
+      guard let scene = source.viewIfLoaded?.window?.windowScene,
+            scene.activationState == .foregroundActive else {
+        self.finish(errSecNotAvailable); return
+      }
+      // A real OS prompt is above the application's native privacy cover. This
+      // excluded fixture models that separate public surface without uncovering
+      // Flutter or a suspended native word owner, and without another engine.
+      let fixtureWindow = UIWindow(windowScene: scene)
+      let fixturePresenter = UIViewController()
+      fixtureWindow.rootViewController = fixturePresenter
+      fixtureWindow.windowLevel = .alert + 1
+      self.previousWindow = source.viewIfLoaded?.window
+      self.fixtureWindow = fixtureWindow
+      fixtureWindow.makeKeyAndVisible()
       let alert = UIAlertController(title: "Synthetic key access",
         message: "Public test fixture only. This is not OS authentication.", preferredStyle: .alert)
       alert.view.accessibilityIdentifier = "vault.test.auth.dialog"
@@ -5638,7 +5651,7 @@ private final class IOSAppE2EAuthentication {
           self.finish(errSecUserCanceled, source: "background")
           alert.dismiss(animated: false)
         }
-      presenter.present(alert, animated: false)
+      fixturePresenter.present(alert, animated: false)
     }
     condition.lock()
     let deadline = Date().addingTimeInterval(40)
@@ -5649,6 +5662,11 @@ private final class IOSAppE2EAuthentication {
     DispatchQueue.main.async {
       if let observer = self.observer { NotificationCenter.default.removeObserver(observer) }
       self.alert?.dismiss(animated: false)
+      self.fixtureWindow?.isHidden = true
+      self.fixtureWindow?.rootViewController = nil
+      self.fixtureWindow = nil
+      self.previousWindow?.makeKey()
+      self.previousWindow = nil
     }
     return (result, corrupted)
   }

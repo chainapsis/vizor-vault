@@ -149,20 +149,28 @@ struct IOSCredentialRouteIdentity: Equatable {
   }
 
   func renderedReply(_ data: Data?, surface: String) -> Bool {
+    renderedResponse(data, surface: surface) == true
+  }
+
+  func renderedResponse(_ data: Data?, surface: String) -> Bool? {
     guard let packet = IOSCredentialWirePacket(data), let map = packet.successMap(),
           Set(map.keys) == ["version", "id", "generation", "revision", "surface", "rendered"],
           IOSCredentialRouteIdentity(fields: map) == self,
           packet.string(map["surface"], maximum: 8) == surface,
-          case .boolean(true)? = map["rendered"] else { return false }
-    return true
+          case .boolean(let rendered)? = map["rendered"] else { return nil }
+    return rendered
   }
 
   func activationReply(_ data: Data?) -> Bool {
+    activationResponse(data) == true
+  }
+
+  func activationResponse(_ data: Data?) -> Bool? {
     guard let packet = IOSCredentialWirePacket(data), let map = packet.successMap(),
           Set(map.keys) == ["version", "id", "generation", "revision", "accepted"],
           IOSCredentialRouteIdentity(fields: map) == self,
-          case .boolean(true)? = map["accepted"] else { return false }
-    return true
+          case .boolean(let accepted)? = map["accepted"] else { return nil }
+    return accepted
   }
 }
 

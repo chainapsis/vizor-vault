@@ -36,8 +36,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     IOSWalletPINPurpose,
     IOSWalletPINFeedback,
     IOSWalletCredentialMethod,
-    @escaping IOSWalletPINViewController.Completion
-  ) throws -> IOSWalletPINViewController
+    @escaping IOSCredentialPrompt.Completion
+  ) throws -> IOSCredentialPrompt
 
   private final class Lifetime {
     private let lock = NSLock()
@@ -64,7 +64,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
   private var token: VaultNativeToken?
   private var consumed = false
   private var firstPIN: IOSWalletPIN?
-  private weak var pinController: IOSWalletPINViewController?
+  private var pinController: IOSCredentialPrompt?
   private var terminal: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var cleanupWaiters: [(Result<Void, IOSVaultFailure>) -> Void] = []
   private var started = false
@@ -177,9 +177,10 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
           setupReady != nil, lifetime.isCurrent, use?.isCurrent == true,
           let setupMethodBack else { return }
     firstPIN?.erase(); firstPIN = nil
-    pinController?.finishPresentation(revealing: false)
+    let prompt = pinController
     pinController = nil
     setupMethodBack()
+    prompt?.finishPresentation()
   }
 
   func protectRecovery(
@@ -376,7 +377,6 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     // Enrollment is accepted native work. Revocation invalidates its context,
     // but cleanup must still join the OS reply before releasing this owner.
     running = true
-    pinController.beginSetupBiometricPrompt()
     let current = { self.lifetime.isCurrent && !self.closed }
     let completion: (Result<IOSVaultBiometrics.PendingEnrollment, IOSVaultFailure>) -> Void = { result in
       DispatchQueue.main.async {
@@ -398,14 +398,19 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         }
       }
     }
-    #if DEBUG
-    if let prepare = self.testPrepareBiometricEnrollment {
-      prepare(current, completion)
-      return
+    pinController.concealForBiometrics { hidden in
+      guard hidden, current(), self.use?.isCurrent == true else {
+        self.running = false
+        self.finish(.failure(self.deferredPINFailure ?? .cancelled)); return
+      }
+      #if DEBUG
+      if let prepare = self.testPrepareBiometricEnrollment {
+        prepare(current, completion)
+        return
+      }
+      #endif
+      IOSVaultBiometrics.shared.prepareEnrollment(current: current, completion: completion)
     }
-    #endif
-    IOSVaultBiometrics.shared.prepareEnrollment(
-      current: current, completion: completion)
   }
 
   private func finishBiometricChoice(
@@ -415,22 +420,13 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
       running = false
       finish(.failure(.cancelled)); return
     }
-    // Keep accepted presentation work joined through the real child detach,
-    // including the credential-only path that skips enrollment.
-    running = true
-    pinController.finishPresentation(revealing: false)
-    pinController.dismiss(animated: false) {
-      self.running = false
-      self.pinController = nil
-      guard pinController.presentingViewController == nil, pinController.viewIfLoaded?.window == nil else {
-        self.finish(.failure(.storage)); return
-      }
-      guard self.lifetime.isCurrent, !self.closed else {
-        self.finish(.failure(self.deferredPINFailure ?? .cancelled)); return
-      }
-      self.setupReady = nil
-      ready(.success(()))
-    }
+    // Publish the validated next setup state independently of secret release.
+    // The shared waiting frame remains opaque while Dart paints that successor.
+    running = false
+    self.pinController = nil
+    setupReady = nil
+    ready(.success(()))
+    pinController.finishPresentation()
   }
 
   private func presentPINPhase(
@@ -438,8 +434,8 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     _ feedback: IOSWalletPINFeedback,
     credentialMethod: IOSWalletCredentialMethod = .pin,
     phaseBackAction: (() -> Void)? = nil,
-    completion: @escaping IOSWalletPINViewController.Completion
-  ) throws -> IOSWalletPINViewController {
+    completion: @escaping IOSCredentialPrompt.Completion
+  ) throws -> IOSCredentialPrompt {
     if let pinController {
       pinController.replace(
         purpose: purpose, feedback: feedback,
@@ -498,7 +494,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
     let callback = terminal ?? setupReady
     terminal = nil
     setupReady = nil
-    pinController?.finishPresentation(revealing: false)
+    let departingPrompt = pinController
     pinController = nil
     worker.async { [self, cleanupLock, abortDraft] in
       var cleanupOK = true
@@ -520,6 +516,7 @@ final class IOSMultiWalletRecoveryCommitter: IOSRecoveryCommitter {
         else { storageFailed = !cleanupOK }
         if storageFailed { use?.block() }
         use?.close()
+        departingPrompt?.finishPresentation()
         let final: Result<Void, IOSVaultFailure> = storageFailed ? .failure(.storage) : result
         let cleanupResult: Result<Void, IOSVaultFailure> = storageFailed
           ? .failure(.storage) : .success(())

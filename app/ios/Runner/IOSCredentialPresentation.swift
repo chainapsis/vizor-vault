@@ -102,7 +102,7 @@ struct IOSCredentialFrame {
 /// Visual admission only. Native operation closures retain their own worker,
 /// storage lease, candidate, original deadline and terminal result.
 final class IOSCredentialPresentationCoordinator {
-  enum Phase { case queued, arming, activating, visible, delayed, submitted, concealing, hidden, releasing, retired, fault }
+  enum Phase { case queued, arming, activating, visible, delayed, submitted, concealing, hidden, releasing, awaitingReady, awaitingNativeDrain, retired, fault }
 
   final class Entry {
     fileprivate var identity: IOSCredentialRouteIdentity
@@ -119,6 +119,8 @@ final class IOSCredentialPresentationCoordinator {
     fileprivate var hiddenWaiters: [() -> Void] = []
     fileprivate var finishWaiters: [(Bool) -> Void] = []
     fileprivate var delayDeadline: TimeInterval?
+    fileprivate var resumeVisual: (() -> Void)?
+    fileprivate var finishHandoff: ((@escaping (Bool) -> Void) -> Void)?
 
     fileprivate init(identity: IOSCredentialRouteIdentity, frame: IOSCredentialFrame,
                      current: @escaping () -> Bool,
@@ -141,6 +143,8 @@ final class IOSCredentialPresentationCoordinator {
   private let send: Send
   private let now: () -> TimeInterval
   private var attached = false
+  private var readyForVisual = false
+  private var retiredBinding = false
   private(set) var entry: Entry?
 
   init(generation: Int64, safe: @escaping () -> Bool, cover: @escaping () -> Void,
@@ -154,9 +158,41 @@ final class IOSCredentialPresentationCoordinator {
   }
 
   var hasPresentation: Bool { entry != nil }
+
+  /// Native permanently conceals the exact retired engine hierarchy first.
+  /// This visual successor never settles or abandons an accepted worker.
+  @discardableResult
+  func retireBindingUnderNativeCover(_ proof: () -> Bool) -> Bool {
+    precondition(Thread.isMainThread)
+    guard proof() else { return false }
+    retiredBinding = true
+    if let entry {
+      // The exact old hierarchy is permanently hidden by native code. Stop
+      // its visual protocol before detaching the old messenger; only the
+      // accepted native worker's actual drain can now retire this entry.
+      entry.ackTimer?.invalidate(); entry.ackTimer = nil
+      entry.delayTimer?.invalidate(); entry.delayTimer = nil
+      entry.hiddenWaiters.removeAll(); entry.resumeVisual = nil
+      entry.finishHandoff = nil; entry.phase = .awaitingNativeDrain
+      let notify = !entry.revoked
+      entry.revoked = true
+      if notify { entry.revoke(.cancelled) }
+      if entry.nativeSettled { retireCoveredEntry(entry) }
+    }
+    return true
+  }
+
+  private func retireCoveredEntry(_ entry: Entry) {
+    guard retiredBinding, self.entry === entry, entry.nativeSettled else { return }
+    entry.ackTimer?.invalidate(); entry.delayTimer?.invalidate()
+    entry.hiddenWaiters.removeAll(); entry.resumeVisual = nil; entry.finishHandoff = nil
+    entry.phase = .retired; self.entry = nil
+    let waiters = entry.finishWaiters; entry.finishWaiters.removeAll()
+    coverChanged(); waiters.forEach { $0(true) }
+  }
   var requiresCover: Bool {
     guard let entry else { return false }
-    guard !entry.revoked, entry.current(), safe() else { return true }
+    guard readyForVisual, !entry.revoked, entry.current(), safe() else { return true }
     switch entry.phase {
     case .visible, .delayed, .submitted: return false
     default: return true
@@ -168,7 +204,7 @@ final class IOSCredentialPresentationCoordinator {
              action: @escaping (IOSCredentialAction) -> Void,
              revoke: @escaping (IOSVaultFailure) -> Void) throws -> Entry {
     precondition(Thread.isMainThread)
-    guard entry == nil else { throw IOSVaultFailure.busy }
+    guard !retiredBinding, entry == nil else { throw IOSVaultFailure.busy }
     cover()
     guard frame.isValid, current(), safe(), Self.nextID < Int64.max else { throw IOSVaultFailure.inactive }
     Self.nextID += 1
@@ -181,28 +217,39 @@ final class IOSCredentialPresentationCoordinator {
     return entry
   }
 
-  func replace(_ entry: Entry, frame: IOSCredentialFrame) {
+  func replace(_ entry: Entry, frame: IOSCredentialFrame, preservingDelay: Bool = false) {
     precondition(Thread.isMainThread)
     guard self.entry === entry, !entry.revoked, frame.isValid else { return }
-    let delayDeadline = frame.delayMilliseconds > 0
+    let delayDeadline = preservingDelay ? entry.delayDeadline : frame.delayMilliseconds > 0
       ? now() + Double(frame.delayMilliseconds) / 1000 : nil
     conceal(entry, reason: "replaced") { [weak self, weak entry] in
       guard let self, let entry, self.entry === entry,
-            !entry.revoked, entry.phase == .hidden, entry.current(), self.safe(), self.advance(entry) else { return }
+            !entry.revoked, entry.phase == .hidden, entry.current(), self.advance(entry) else { return }
       entry.frame = frame
       entry.delayDeadline = delayDeadline
-      entry.phase = .queued; self.publish(entry)
+      entry.phase = .queued
+      if !self.safe() || !self.readyForVisual {
+        self.waitForReadiness(entry) { [weak self, weak entry] in
+          guard let self, let entry, !entry.revoked else { return }
+          entry.phase = .queued; self.publish(entry)
+        }
+      } else { self.publish(entry) }
     }
   }
 
   /// Synchronous native protection precedes any Dart notification or OS prompt.
-  func concealForBiometrics(_ entry: Entry) {
-    conceal(entry, reason: "biometric", completion: {})
+  func concealForBiometrics(_ entry: Entry, completion: @escaping (Bool) -> Void = { _ in }) {
+    guard self.entry === entry, !entry.revoked, entry.current() else { completion(false); return }
+    conceal(entry, reason: "biometric") { [weak self, weak entry] in
+      guard let self, let entry else { completion(false); return }
+      completion(self.entry === entry && !entry.revoked && entry.current() && entry.phase == .hidden)
+    }
   }
 
   func didBecomeActive() {
     precondition(Thread.isMainThread)
-    guard let entry, !entry.revoked, entry.current(), safe() else { return }
+    resumePendingVisual()
+    guard readyForVisual, let entry, !entry.revoked, entry.current(), safe() else { return }
     if entry.phase == .delayed { scheduleDelayEnd(entry) }
     else if entry.phase == .visible {
       // An interrupted editor is empty on return; it needs a new exact frame,
@@ -211,8 +258,15 @@ final class IOSCredentialPresentationCoordinator {
     } else if entry.phase == .queued { publish(entry) }
   }
 
+  func willResignActive() {
+    precondition(Thread.isMainThread)
+    cover()
+    readyForVisual = false
+  }
+
   func revoke(_ failure: IOSVaultFailure, reason: String) {
     precondition(Thread.isMainThread)
+    guard !retiredBinding else { return }
     guard let entry else { return }
     cover()
     let notify = !entry.revoked
@@ -228,27 +282,50 @@ final class IOSCredentialPresentationCoordinator {
               completion: @escaping (Bool) -> Void) {
     precondition(Thread.isMainThread)
     guard self.entry === entry else { completion(false); return }
+    if retiredBinding {
+      entry.finishWaiters.append(completion)
+      entry.nativeSettled = true
+      retireCoveredEntry(entry)
+      return
+    }
     guard entry.phase != .fault else { completion(false); return }
     entry.finishWaiters.append(completion)
     guard !entry.nativeSettled else { return }
     entry.nativeSettled = true
+    entry.finishHandoff = handoff
     conceal(entry, reason: "completed") { [weak self, weak entry] in
       guard let self, let entry, self.entry === entry, entry.phase == .hidden else { return }
-      handoff { [weak self, weak entry] ready in
+      self.finishHidden(entry)
+    }
+  }
+
+  private func finishHidden(_ entry: Entry) {
+    guard self.entry === entry, entry.phase == .hidden, entry.nativeSettled,
+          let handoff = entry.finishHandoff else { return }
+    handoff { [weak self, weak entry] ready in
         guard let self, let entry, self.entry === entry,
               entry.phase == .hidden, entry.nativeSettled else { return }
         guard ready else { self.fail(entry); return }
         entry.phase = .releasing
         self.invoke("releaseCredential", entry: entry, fields: entry.identity.fields) { data, identity in
-          guard identity.renderedReply(data, surface: "released") else {
-            self.fail(entry); return
+          guard let rendered = identity.renderedResponse(data, surface: "released") else { self.fail(entry); return }
+          if !rendered {
+            self.waitForReadiness(entry) { [weak self, weak entry] in
+              guard let self, let entry else { return }
+              entry.hiddenWaiters.append { [weak self, weak entry] in
+                guard let self, let entry else { return }
+                self.finishHidden(entry)
+              }
+              self.sendConceal(entry, reason: "completed")
+            }
+            return
           }
           entry.phase = .retired; self.entry = nil
+          entry.finishHandoff = nil
           let waiters = entry.finishWaiters; entry.finishWaiters.removeAll()
           self.coverChanged(); waiters.forEach { $0(true) }
         }
       }
-    }
   }
 
   func handle(_ method: String, fields: [String: IOSCredentialWirePacket.Value],
@@ -257,14 +334,14 @@ final class IOSCredentialPresentationCoordinator {
     if method == "attach" || method == "detach" {
       guard Set(fields.keys) == ["version"], case .integer(1)? = fields["version"] else { return .invalidRequest }
       if method == "detach" {
-        attached = false; revoke(.cancelled, reason: "replaced"); return .accepted
+        attached = false; readyForVisual = false
+        revoke(.cancelled, reason: "replaced"); return .accepted
       }
-      guard !attached else { return .busy }
       attached = true
+      readyForVisual = true
       // Attachment acknowledgement must not wait for a Flutter frame.
       DispatchQueue.main.async { [weak self] in
-        guard let self, let entry = self.entry, entry.phase == .queued else { return }
-        self.publish(entry)
+        self?.resumePendingVisual()
       }
       return .accepted
     }
@@ -274,7 +351,7 @@ final class IOSCredentialPresentationCoordinator {
     guard Set(fields.keys) == expected,
           let identity = IOSCredentialRouteIdentity(fields: fields) else { return .invalidRequest }
     guard attached, let entry, !entry.revoked, identity == entry.identity else { return .staleRoute }
-    guard entry.current(), safe() else { cover(); return .inactive }
+    guard readyForVisual, entry.current(), safe() else { cover(); return .inactive }
     if method == "credentialAction" {
       guard entry.phase == .visible || entry.phase == .delayed,
             let name = packet.string(fields["action"], maximum: 16),
@@ -316,7 +393,7 @@ final class IOSCredentialPresentationCoordinator {
   }
 
   private func publish(_ entry: Entry) {
-    guard self.entry === entry, attached, !entry.revoked, entry.phase == .queued else { return }
+    guard self.entry === entry, attached, readyForVisual, !entry.revoked, entry.phase == .queued else { return }
     cover()
     guard entry.current(), safe() else { fail(entry); return }
     if let deadline = entry.delayDeadline, now() >= deadline {
@@ -334,7 +411,9 @@ final class IOSCredentialPresentationCoordinator {
     }
     invoke("presentCredential", entry: entry, fields: fields) { data, identity in
       let surface = entry.frame.method == .pin ? "pin" : "password"
-      guard !entry.revoked, identity.renderedReply(data, surface: surface), entry.current(), self.safe() else { self.fail(entry); return }
+      guard let rendered = identity.renderedResponse(data, surface: surface) else { self.fail(entry); return }
+      if !rendered { self.deferPresentation(entry); return }
+      guard !entry.revoked, entry.current(), self.safe() else { self.fail(entry); return }
       if entry.frame.delayMilliseconds > 0 {
         entry.phase = .delayed
         self.coverChanged()
@@ -342,7 +421,9 @@ final class IOSCredentialPresentationCoordinator {
       } else {
         entry.phase = .activating
         self.invoke("activateCredential", entry: entry, fields: entry.identity.fields) { data, identity in
-          guard !entry.revoked, identity.activationReply(data), entry.current(), self.safe() else { self.fail(entry); return }
+          guard let accepted = identity.activationResponse(data) else { self.fail(entry); return }
+          if !accepted { self.deferPresentation(entry); return }
+          guard !entry.revoked, entry.current(), self.safe() else { self.fail(entry); return }
           entry.phase = .visible; self.coverChanged()
         }
       }
@@ -376,16 +457,67 @@ final class IOSCredentialPresentationCoordinator {
     if entry.phase == .hidden { completion(); return }
     guard entry.phase != .retired, entry.phase != .fault, entry.phase != .releasing else { completion(); return }
     entry.hiddenWaiters.append(completion)
-    if entry.phase == .concealing { return }
+    if entry.phase == .concealing || entry.phase == .awaitingReady { return }
+    sendConceal(entry, reason: reason)
+  }
+
+  private func sendConceal(_ entry: Entry, reason: String) {
+    guard self.entry === entry else { return }
+    if !attached || !readyForVisual {
+      waitForReadiness(entry) { [weak self, weak entry] in
+        guard let self, let entry else { return }
+        self.sendConceal(entry, reason: reason)
+      }
+      return
+    }
     entry.ackTimer?.invalidate()
     guard advance(entry) else { return }
     entry.phase = .concealing
     var fields = entry.identity.fields; fields["reason"] = reason
     invoke("concealCredential", entry: entry, fields: fields) { data, identity in
-      guard identity.renderedReply(data, surface: "hidden") else { self.fail(entry); return }
+      guard let rendered = identity.renderedResponse(data, surface: "hidden") else { self.fail(entry); return }
+      if !rendered {
+        self.waitForReadiness(entry) { [weak self, weak entry] in
+          guard let self, let entry else { return }
+          self.sendConceal(entry, reason: reason)
+        }
+        return
+      }
       entry.phase = .hidden
       let waiters = entry.hiddenWaiters; entry.hiddenWaiters.removeAll()
       waiters.forEach { $0() }
+    }
+  }
+
+  private func deferPresentation(_ entry: Entry) {
+    waitForReadiness(entry) { [weak self, weak entry] in
+      guard let self, let entry else { return }
+      entry.hiddenWaiters.append { [weak self, weak entry] in
+        guard let self, let entry, self.entry === entry, !entry.revoked,
+              !entry.nativeSettled, entry.phase == .hidden,
+              entry.current(), self.safe(), self.advance(entry) else { return }
+        entry.phase = .queued; self.publish(entry)
+      }
+      self.sendConceal(entry, reason: "replaced")
+    }
+  }
+
+  private func waitForReadiness(_ entry: Entry, resume: @escaping () -> Void) {
+    guard self.entry === entry else { return }
+    cover(); readyForVisual = false
+    entry.ackTimer?.invalidate(); entry.ackTimer = nil
+    entry.delayTimer?.invalidate(); entry.delayTimer = nil
+    entry.phase = .awaitingReady
+    entry.resumeVisual = resume
+  }
+
+  private func resumePendingVisual() {
+    guard attached, readyForVisual, safe(), let entry else { return }
+    if let resume = entry.resumeVisual {
+      entry.resumeVisual = nil
+      resume()
+    } else if entry.phase == .queued, !entry.revoked {
+      publish(entry)
     }
   }
 
@@ -420,6 +552,7 @@ final class IOSCredentialPresentationCoordinator {
     entry.ackTimer?.invalidate(); entry.delayTimer?.invalidate()
     let finishWaiters = entry.finishWaiters; entry.finishWaiters.removeAll()
     entry.hiddenWaiters.removeAll()
+    entry.resumeVisual = nil; entry.finishHandoff = nil
     fault()
     if !entry.revoked { entry.revoked = true; entry.revoke(.storage) }
     finishWaiters.forEach { $0(false) }

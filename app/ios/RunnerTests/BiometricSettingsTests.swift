@@ -19,6 +19,7 @@ private final class BiometricSettingsHarness {
   let previousWindow: UIWindow?
   let worker = DispatchQueue(label: "test.biometric.settings.\(UUID().uuidString)")
   let clock = BiometricSettingsClock()
+  let credentials = CredentialProtocolTestClient()
 
   var foreground = true
   var selectionCurrent = true
@@ -111,6 +112,9 @@ private final class BiometricSettingsHarness {
       releaseAuthorization: { [weak self] authorization in
         self?.releasedAuthorizations.append(authorization)
         if let failure = self?.releaseFailure { throw failure }
+      }, presentCredential: { [weak self] prompt, _ in
+        guard let self else { throw IOSVaultFailure.cancelled }
+        try self.credentials.present(prompt, flow: .biometricRemoval)
       }, fallbackAttempt: { [weak self] pin, current in
         guard let self else { throw IOSVaultFailure.storage }
         self.fallbackCalls += 1
@@ -123,6 +127,7 @@ private final class BiometricSettingsHarness {
   }
 
   func closeWindow() {
+    credentials.close()
     window.isHidden = true
     window.rootViewController = nil
     previousWindow?.makeKeyAndVisible()
@@ -638,20 +643,13 @@ final class BiometricSettingsTests: XCTestCase {
   private func enterFallback(_ harness: BiometricSettingsHarness) throws {
     let ready = expectation(for: NSPredicate { _, _ in
       self.onMain {
-        guard let controller = harness.presenter.presentedViewController as? IOSWalletPINViewController else {
-          return false
-        }
-        return !controller.testShieldVisible
+        harness.credentials.active
       }
     }, evaluatedWith: nil)
     wait(for: [ready], timeout: 8)
     try onMain {
-      let controller = try XCTUnwrap(harness.presenter.presentedViewController as? IOSWalletPINViewController)
-      for digit in 1...6 {
-        let button = try XCTUnwrap(NativeRecoveryTestUI.descendants(controller.view).compactMap { $0 as? UIButton }
-          .first { $0.title(for: .normal) == String(digit) })
-        button.sendActions(for: .touchUpInside)
-      }
+      XCTAssertNotNil(harness.credentials.prompt)
+      XCTAssertEqual(harness.credentials.submit(Array("123456".utf8)), .accepted)
     }
   }
 

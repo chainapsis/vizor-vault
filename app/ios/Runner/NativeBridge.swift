@@ -354,6 +354,21 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var walletAttemptRequestId: String?
   private var walletPasscodeChange: IOSWalletPasscodeChangeFlow?
   private var walletPasscodeChangeRequestId: String?
+  private static var credentialEngineGeneration: Int64 = 0
+  private var credentialChannel: IOSCredentialChannel?
+  private var credentialPresentations: IOSCredentialPresentationCoordinator?
+  private var credentialPublicSurface: IOSCredentialPublicSurface?
+  private var credentialPrompt: IOSCredentialPrompt?
+  private var credentialMessenger: FlutterBinaryMessenger?
+  private var retireCredentialBinding: ((UIViewController?) -> Bool)?
+  private var lockGuidanceTicket: IOSCredentialPublicSurface.Ticket?
+  private var lockGuidanceRendered = false
+  #if DEBUG
+  var testCredentialPrompt: IOSCredentialPrompt? { credentialPrompt }
+  var testCredentialInputIsActive: Bool {
+    credentialPresentations?.hasPresentation == true && credentialPresentations?.requiresCover == false
+  }
+  #endif
   private lazy var selectedAuthorizationPresenter = IOSSelectedWalletAuthorizationPresenter(
     host: self, store: multiWallet, worker: rustQueue)
   private let multiWalletMutationLock = NSLock()
@@ -364,7 +379,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     case unavailable
   }
   private final class EntryWaitingPresentation {
-    weak var controller: IOSWalletPINViewController?
+    weak var controller: IOSCredentialPrompt?
     weak var presenter: UIViewController?
     weak var sourceView: UIView?
     weak var window: UIWindow?
@@ -372,16 +387,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     let childIdentity: ObjectIdentifier
     let mutation: UInt64
     let originallyHidden: Bool
-    var admissionCover: UIView?
-    var waitingSurface: UIView?
-    var lease: IOSWalletEntryPresentationLease!
+    var ticket: IOSCredentialPublicSurface.Ticket?
     var selection: EntrySelectionFence = .unavailable
     var childDetached = false
     var nativeSettled = false
     var opened = false
     var isWaiting = false
 
-    init(controller: IOSWalletPINViewController?, childIdentity: ObjectIdentifier, presenter: UIViewController,
+    init(controller: IOSCredentialPrompt?, childIdentity: ObjectIdentifier, presenter: UIViewController,
          window: UIWindow, scene: UIWindowScene, mutation: UInt64,
          originallyHidden: Bool) {
       self.controller = controller; self.presenter = presenter
@@ -390,7 +403,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       self.mutation = mutation; self.originallyHidden = originallyHidden
     }
   }
-  private var walletEntryPresentationEpoch: Int64 = 0
   private var entryWaitingPresentation: EntryWaitingPresentation?
   private var multiWalletBackgroundLockPending = false
   private var multiWalletBackgroundLockAttemptInFlight = false
@@ -702,9 +714,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var hasPhrasePresentation: Bool { phrasePresenter != nil }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { entryWaitingPresentation != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
+  var hasPrivatePresentation: Bool { credentialPrompt != nil || credentialPresentations?.hasPresentation == true || entryWaitingPresentation != nil || setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var requiresPrivacyCover: Bool {
-    entryWaitingPresentation?.isWaiting == true || multiWalletBackgroundLockPending || multiWalletRetirementRenderEpoch != nil ||
+    credentialPrompt?.requiresCover == true || credentialPresentations?.requiresCover == true || credentialPublicSurface?.requiresCover == true ||
+      multiWalletCleanupFault || (multiWalletBackgroundLockPending && !lockGuidanceRendered) ||
+      (multiWalletRetirementRenderEpoch != nil && !lockGuidanceRendered) ||
       biometricSettings?.requiresPrivacyCover == true ||
       scanPreviewPresentation.requiresPrivacyCover || hasPrivateAccountDisplay || signingRounds.requiresPrivacyCover || addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover || recoveryAdmission.hasFault || phraseAdmission.hasFault || passphraseAdmission.hasFault || vault.hasCleanupFault
   }
@@ -1121,12 +1135,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               recovery.presentedViewController == nil, !recovery.isBeingDismissed else {
           throw IOSVaultFailure.inactive
         }
-        let controller = IOSWalletPINViewController(
-          purpose: purpose, feedback: feedback, showsSetupProgress: true,
+        let controller = IOSCredentialPrompt(
+          purpose: purpose, feedback: feedback,
           credentialMethod: method,
           setupMethodBackAction: { setupCommitter?.returnToSetupChoice() },
           completion: completion)
-        recovery.present(controller, animated: false)
+        try self.presentCredential(controller,
+          flow: mode == .create ? .setupCreate : .setupRestore, from: recovery,
+          current: { root.isCurrent })
         return controller
       })
     setupCommitter = concreteCommitter
@@ -1342,7 +1358,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     requestId: String? = nil,
     walletName: String? = nil,
     from presenter: UIViewController,
-    entryPresentation: ((IOSWalletPINViewController) throws -> Void)? = nil,
+    entryPresentation: ((IOSCredentialPrompt) throws -> Void)? = nil,
     credentialAttemptStarted: (() -> Void)? = nil,
     retainOwnershipWhen: ((IOSWalletAttemptResult) -> Bool)? = nil,
     completion: @escaping (
@@ -1351,7 +1367,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     ) -> Void
   ) {
     precondition(Thread.isMainThread)
-    guard walletAttempt == nil, lifecycleGate.ticketIfActive() != nil,
+    guard walletAttempt == nil, credentialPresentations?.hasPresentation != true,
+          lifecycleGate.ticketIfActive() != nil,
           presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil,
           !presenter.isBeingDismissed, !presenter.isBeingPresented else {
       completion(.failure(.busy), nil, nil); return
@@ -1375,7 +1392,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     let revokedSuccessCleanup: (() throws -> Void)? = kind == .unlock
       ? { try store.lock() }
       : nil
-    weak var unlockController: IOSWalletPINViewController?
     let flow = IOSWalletPINAttemptFlow(
       purpose: purpose,
       walletName: walletName,
@@ -1387,29 +1403,23 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               presenter.presentedViewController == nil,
               !presenter.isBeingDismissed else { throw IOSVaultFailure.inactive }
         try entryPresentation?(controller)
-        if kind == .unlock { unlockController = controller }
-        presenter.present(controller, animated: false) { [weak self, weak controller] in
-          guard let self, let controller,
-                let entry = self.entryWaitingPresentation,
-                entry.controller === controller else { return }
-          // Admission already emitted its event under this exact opaque cover.
-          // Remove only that cover after UIKit has installed the credential UI.
-          entry.admissionCover?.removeFromSuperview()
-          entry.admissionCover = nil
-        }
+        let context = kind == .unlock ? nil : try self.credentialVaultContext()
+        try self.presentCredential(controller,
+          flow: kind == .unlock ? .unlock : kind == .delete ? .removal : .signingPolicy,
+          from: presenter, vault: context, current: { use.isCurrent })
       },
       attempt: { pin, current in
         guard use.isCurrent, current() else { throw IOSVaultFailure.cancelled }
         credentialAttemptStarted?()
         return try store.perform(
           kind: kind, pin: pin,
-          willPromptBiometrics: kind == .unlock ? { _ in
-            try DispatchQueue.main.sync {
-              guard use.isCurrent, current(),
-                    let controller = unlockController else { throw IOSVaultFailure.cancelled }
-              try controller.beginUnlockBiometricPrompt()
-            }
-          } : nil,
+          willPromptBiometrics: { _ in
+            // Existing attempts bound their native provider to currentness.
+            // The extra ten-second bound limits visual proof only; it never
+            // renews an authorization or an attempt deadline.
+            try self.awaitCredentialBiometrics(deadline: IOSMonotonicClock.now() + 10,
+              current: { use.isCurrent && current() })
+          },
           current: { use.isCurrent && current() })
       },
       revokedSuccessCleanup: revokedSuccessCleanup)
@@ -1435,109 +1445,34 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   private func installEntryWaitingPresentation(
-    controller: IOSWalletPINViewController, presenter: UIViewController
+    controller: IOSCredentialPrompt, presenter: UIViewController
   ) throws -> EntryWaitingPresentation {
-    precondition(Thread.isMainThread)
     guard let source = presenter.viewIfLoaded, let window = source.window,
           let scene = window.windowScene, lifecycleGate.ticketIfActive() != nil,
-          accountDisplayIsSafe, walletEntryPresentationEpoch < Int64.max else {
+          accountDisplayIsSafe, entryWaitingPresentation == nil else {
       throw IOSVaultFailure.inactive
     }
-    controller.loadViewIfNeeded()
     let entry = EntryWaitingPresentation(
-      controller: controller, childIdentity: ObjectIdentifier(controller), presenter: presenter, window: window, scene: scene,
+      controller: controller, childIdentity: ObjectIdentifier(controller),
+      presenter: presenter, window: window, scene: scene,
       mutation: selectedAuthorizationMutationTicket(),
-      originallyHidden: entryWaitingPresentation?.originallyHidden ?? source.accessibilityElementsHidden)
-    let cover = UIView(frame: window.bounds)
-    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    cover.backgroundColor = controller.view.backgroundColor
-    cover.isOpaque = true
-    cover.isUserInteractionEnabled = true
-    cover.accessibilityViewIsModal = true
-    cover.accessibilityIdentifier = "native.wallet.entry.admission"
-    window.addSubview(cover)
-    entry.admissionCover = cover
-    replaceEntryWaitingPresentation(with: entry)
-    controller.configureEntryPresentationHandoff { [weak self, weak entry] child in
-      guard let self, let entry, self.entryWaitingPresentation === entry,
-            entry.controller === child, let window = entry.window,
-            child.viewIfLoaded?.window === window else { return false }
-      // Capture may precede the scene observer at this terminal boundary.
-      // Install its opaque successor before retiring the exact public lease.
-      if lifecycleGate.ticketIfActive() != nil, !accountDisplayIsSafe {
-        retireEntryWaitingUnderPrivacyCover()
-        return false
-      }
-      guard let waiting = child.makeEntryWaitingSurface() else { return false }
-      // Install the public replacement before UIKit can detach private content.
-      window.addSubview(waiting)
-      entry.waitingSurface = waiting
-      entry.isWaiting = true
-      entry.sourceView?.accessibilityElementsHidden = true
-      entry.admissionCover?.removeFromSuperview()
-      entry.admissionCover = nil
-      child.dismissUnderEntryWaitingSurface()
-      return true
-    }
-    let childIdentity = entry.childIdentity
-    controller.afterCredentialDismissal { [weak self] in
-      guard let self else { return }
-      // A readiness retry may transfer this already public surface while the
-      // exact original dismissal callback is still queued.
-      guard let current = self.entryWaitingPresentation,
-            current.childIdentity == childIdentity,
-            current.controller?.presentingViewController == nil else { return }
-      current.childDetached = true
-      current.lease.markSecretChildDetached()
-    }
-    emitEntryWaitingPresentation(entry)
+      originallyHidden: source.accessibilityElementsHidden)
+    entryWaitingPresentation = entry
     return entry
   }
 
-  private func replaceEntryWaitingPresentation(with entry: EntryWaitingPresentation) {
-    let old = entryWaitingPresentation
-    walletEntryPresentationEpoch += 1
-    entry.lease = IOSWalletEntryPresentationLease(
-      epoch: walletEntryPresentationEpoch,
-      isCurrent: { [weak self, weak entry] surface in
-        guard let self, let entry else { return false }
-        return self.entryWaitingIsCurrent(entry, surface: surface)
-      }, release: { [weak self, weak entry] in
-        guard let self, let entry else { return }
-        entry.admissionCover?.removeFromSuperview()
-        entry.waitingSurface?.removeFromSuperview()
-        entry.admissionCover = nil
-        entry.waitingSurface = nil
-        guard self.entryWaitingPresentation === entry else { return }
-        self.entryWaitingPresentation = nil
-        entry.sourceView?.accessibilityElementsHidden = entry.originallyHidden
-        self.notifyPrivacyCoverMayBeRemovedIfSafe()
-      })
-    entryWaitingPresentation = entry
-    // The caller has already installed the new opaque admission/waiting view.
-    old?.lease.retireUnderOpaqueSuccessor()
-  }
-
-  private func emitEntryWaitingPresentation(_ entry: EntryWaitingPresentation) {
-    channel?.invokeMethod("walletEntryPresentation", arguments: entry.lease.event) { [weak entry] reply in
-      DispatchQueue.main.async { entry?.lease.receive(reply) }
-    }
-  }
-
   private func entryWaitingIsCurrent(
-    _ entry: EntryWaitingPresentation, surface: IOSWalletEntryPresentationLease.Surface
+    _ entry: EntryWaitingPresentation, surface: IOSCredentialPublicSurface.Surface
   ) -> Bool {
-    guard entryWaitingPresentation === entry, entry.isWaiting, entry.nativeSettled,
-          entry.childDetached, let presenter = entry.presenter, let source = entry.sourceView,
-          let window = entry.window, let scene = entry.scene,
+    guard entryWaitingPresentation === entry, let presenter = entry.presenter,
+          let source = entry.sourceView, let window = entry.window, let scene = entry.scene,
           recoveryPresentationSource() === presenter, presenter.viewIfLoaded === source,
           source.window === window, window.windowScene === scene,
-          entry.waitingSurface?.superview === window,
           presenter.presentedViewController == nil,
           !presenter.isBeingDismissed, !presenter.isBeingPresented,
-          lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
-          selectedAuthorizationMutationTicket() == entry.mutation,
-          entry.selection != .unavailable,
+          selectedAuthorizationMutationTicket() == entry.mutation else { return false }
+    if surface == .waiting { return true }
+    guard entry.nativeSettled, entry.childDetached, entry.selection != .unavailable,
           readEntrySelectionFence() == entry.selection else { return false }
     if surface == .home {
       guard entry.opened, inspectVaultObservation().state == .locked,
@@ -1550,8 +1485,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     _ entry: EntryWaitingPresentation?, opened: Bool, cleanupSafe: Bool
   ) {
     guard let entry, entryWaitingPresentation === entry else { return }
-    entry.nativeSettled = true
-    entry.opened = opened
+    entry.nativeSettled = true; entry.opened = opened
     entry.selection = readEntrySelectionFence()
     let selectionSafe: Bool
     switch entry.selection {
@@ -1559,7 +1493,21 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     case .absent: selectionSafe = !opened
     case .unavailable: selectionSafe = false
     }
-    entry.lease.markNativeSettled(opened: opened, cleanupSafe: cleanupSafe && selectionSafe)
+    guard cleanupSafe, selectionSafe else { credentialPresentationFailed(); return }
+    finishEntryPublicSuccessorIfReady(entry)
+  }
+
+  private func finishEntryPublicSuccessorIfReady(_ entry: EntryWaitingPresentation) {
+    guard entryWaitingPresentation === entry, entry.nativeSettled, entry.childDetached,
+          let ticket = entry.ticket, let publicSurface = credentialPublicSurface else { return }
+    publicSurface.show(entry.opened ? .home : .entryFailure, on: ticket)
+    publicSurface.awaitFrame(ticket) { [weak self, weak entry] rendered in
+      guard let self, let entry, self.entryWaitingPresentation === entry else { return }
+      guard rendered else { self.credentialPresentationFailed(); return }
+      publicSurface.retire(ticket)
+      self.entryWaitingPresentation = nil
+      self.notifyPrivacyCoverMayBeRemovedIfSafe()
+    }
   }
 
   private func readEntrySelectionFence() -> EntrySelectionFence {
@@ -1568,47 +1516,170 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
       if let testEntrySelectionSession { return .selected(try testEntrySelectionSession()) }
       #endif
       return .selected(try multiWallet.selectionSession())
-    } catch IOSVaultFailure.cancelled {
-      // Command 15 explicitly reports a missing/stale selection. This can
-      // release failed entry presentation only, never adopt an opened wallet.
-      return .absent
-    } catch {
-      return .unavailable
-    }
+    } catch IOSVaultFailure.cancelled { return .absent }
+    catch { return .unavailable }
   }
 
-  /// Only an explicit new inspect may retry an already public, detached lease.
-  /// This does not replay authentication, renew a deadline or acquire custody.
   private func retryEntryWaitingPresentationIfReady() {
-    guard let old = entryWaitingPresentation, old.isWaiting, old.nativeSettled,
-          let presenter = old.presenter,
-          let window = old.window, let scene = old.scene,
-          let waiting = old.waitingSurface, waiting.superview === window,
-          presenter.viewIfLoaded === old.sourceView,
-          presenter.viewIfLoaded?.window === window, window.windowScene === scene,
-          presenter.presentedViewController == nil,
-          lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
-          walletEntryPresentationEpoch < Int64.max else { return }
-    let entry = EntryWaitingPresentation(
-      controller: old.controller, childIdentity: old.childIdentity, presenter: presenter, window: window, scene: scene,
-      mutation: selectedAuthorizationMutationTicket(), originallyHidden: old.originallyHidden)
-    entry.waitingSurface = waiting
-    entry.isWaiting = true
-    entry.childDetached = old.childDetached
-    // Transfer the same public-only view before retiring the old epoch.
-    old.waitingSurface = nil
-    replaceEntryWaitingPresentation(with: entry)
-    if entry.childDetached { entry.lease.markSecretChildDetached() }
-    emitEntryWaitingPresentation(entry)
-    settleEntryWaitingPresentation(entry, opened: true, cleanupSafe: true)
+    // Same-engine resumed readiness, rather than an inspect or a timer, owns
+    // re-publication. No authentication, worker or deadline is replayed here.
   }
 
   private func retireEntryWaitingUnderPrivacyCover() {
     guard let entry = entryWaitingPresentation else { return }
-    // A destroyed old window has no remaining visible surface to conceal.
-    // Its presentation ownership must still retire before a new scene binds.
     if let window = entry.window { IOSScanPreviewHost.installPrivacyCover(in: window) }
-    entry.lease.retireUnderOpaqueSuccessor()
+    entryWaitingPresentation = nil
+    if let ticket = entry.ticket { credentialPublicSurface?.retireUnderOpaqueSuccessor(ticket) }
+  }
+
+  private func installCredentialCover() {
+    precondition(Thread.isMainThread)
+    if let window = recoveryPresentationSource()?.viewIfLoaded?.window {
+      IOSScanPreviewHost.installPrivacyCover(in: window)
+    }
+  }
+
+  private func credentialVaultContext() throws -> IOSCredentialVaultContext {
+    let selected = try multiWallet.selectedPresentation()
+    let summary = try multiWallet.selectedWalletSummary(session: selected.session)
+    let context = IOSCredentialVaultContext(name: selected.name, number: summary.number)
+    guard context.isValid else { throw IOSVaultFailure.storage }
+    return context
+  }
+
+  func selectedAuthorizationPresentCredential(_ prompt: IOSCredentialPrompt,
+    flow: IOSCredentialFlow, from presenter: UIViewController,
+    signing: [String: Any]?, current: @escaping () -> Bool) throws {
+    try presentCredential(prompt, flow: flow, from: presenter,
+      vault: flow == .signing ? nil : try credentialVaultContext(),
+      signing: signing, current: current)
+  }
+
+  private func credentialPresentationFailed() {
+    installCredentialCover()
+    multiWalletCleanupFault = true
+    NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
+  }
+
+  func presentCredential(_ prompt: IOSCredentialPrompt, flow: IOSCredentialFlow,
+                         from presenter: UIViewController,
+                         vault: IOSCredentialVaultContext? = nil,
+                         signing: [String: Any]? = nil,
+                         current: @escaping () -> Bool) throws {
+    precondition(Thread.isMainThread)
+    guard credentialPrompt == nil, let registry = credentialPresentations,
+          let publicSurface = credentialPublicSurface,
+          let root = recoveryPresentationSource(), let source = root.viewIfLoaded,
+          let window = source.window, let scene = window.windowScene,
+          current(), lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe else {
+      throw IOSVaultFailure.inactive
+    }
+    let sameRoot = { [weak self, weak root, weak window, weak scene] in
+      guard let self, let root, let window, let scene else { return false }
+      return self.recoveryPresentationSource() === root && root.viewIfLoaded === source &&
+        source.window === window && window.windowScene === scene
+    }
+    let nativeParent: IOSCredentialNativeSurface?
+    if presenter !== root {
+      let surface = try IOSCredentialNativeSurface(root: root, parent: presenter,
+        rootIsCurrent: sameRoot, cover: { [weak self] in self?.installCredentialCover() })
+      try surface.suspend(); nativeParent = surface
+      if let recovery = presenter as? IOSRecoveryViewController {
+        recovery.credentialPublicHandoff = { [weak surface] in surface?.retireForPublicSuccessor() == true }
+      }
+    } else {
+      guard root.presentedViewController == nil else { throw IOSVaultFailure.busy }
+      nativeParent = nil
+    }
+    var waiting: IOSCredentialPublicSurface.Ticket?
+    var retiredEngine = false
+    let entry = flow == .unlock ? entryWaitingPresentation : nil
+    try prompt.bind(registry: registry, flow: flow, vault: vault, signing: signing,
+      current: { sameRoot() && current() },
+      handoff: { [weak self, weak presenter] completed in
+        guard let self, sameRoot() else { completed(false); return }
+        if let entry, self.entryWaitingPresentation === entry, entry.ticket == nil,
+           self.lifecycleGate.ticketIfActive() != nil, !self.accountDisplayIsSafe {
+          self.retireEntryWaitingUnderPrivacyCover()
+        }
+        if let entry, self.entryWaitingPresentation !== entry {
+          // Background/capture already retired this exact entry beneath the
+          // scene's opaque native cover. That cover is its successor; inventing
+          // another waiting/Home owner would replay a revoked entry. Scene
+          // capture, native lock drain and retirement ACK remain independent.
+          self.installCredentialCover()
+          completed(true); return
+        }
+        // Word owners can supply an exact opaque native successor. A parent
+        // intentionally dismissed for a public setup choice uses waiting.
+        if let nativeParent, let presenter,
+           presenter.presentingViewController === root, !presenter.isBeingDismissed,
+           (presenter as? IOSCredentialNativeParent)?.credentialSuccessorIsCurrent == true,
+           flow != .setupCreate {
+          completed(nativeParent.restoreOpaqueSuccessor()); return
+        }
+        do {
+          if waiting == nil {
+            let mutation = self.selectedAuthorizationMutationTicket()
+            let selection = self.readEntrySelectionFence()
+            waiting = try publicSurface.begin(.waiting, current: { [weak self, weak entry] surface in
+              guard let self, sameRoot() else { return false }
+              if let entry { return self.entryWaitingIsCurrent(entry, surface: surface) }
+              return self.selectedAuthorizationMutationTicket() == mutation &&
+                selection != .unavailable && self.readEntrySelectionFence() == selection
+            })
+            entry?.ticket = waiting; entry?.isWaiting = true
+          }
+          guard let waiting else { completed(false); return }
+          publicSurface.awaitFrame(waiting) { [weak self, weak entry] rendered in
+            guard let self else { completed(false); return }
+            if let entry, self.entryWaitingPresentation !== entry {
+              self.installCredentialCover(); completed(true)
+            } else { completed(rendered) }
+          }
+        } catch { completed(false) }
+      }, notice: { [weak presenter] completion in
+        guard let presenter else { return }
+        let alert = UIAlertController(title: "Biometrics need to be turned on again",
+          message: "Your biometric enrollment changed. This action was completed using your PIN or password. You can turn biometrics on again in Settings.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completion() })
+        presenter.present(alert, animated: true)
+      })
+    credentialPrompt = prompt
+    retireCredentialBinding = { [weak self, weak prompt, weak root, weak window] successor in
+      guard let self, let prompt, let root, self.credentialPrompt === prompt,
+            root !== successor, successor?.viewIfLoaded !== source,
+            root.viewIfLoaded === source else { return false }
+      if let window { IOSScanPreviewHost.installPrivacyCover(in: window) }
+      if let nativeParent, !nativeParent.concealRetiredEngine() { return false }
+      source.endEditing(true)
+      source.isHidden = true
+      source.isUserInteractionEnabled = false
+      source.accessibilityElementsHidden = true
+      retiredEngine = source.isHidden && !source.isUserInteractionEnabled && source.accessibilityElementsHidden
+      return retiredEngine
+    }
+    prompt.afterCredentialRelease { [weak self, weak prompt, weak entry] released in
+      guard let self else { return }
+      guard released else { self.credentialPresentationFailed(); return }
+      if !retiredEngine { nativeParent?.completeRelease() }
+      if self.credentialPrompt === prompt {
+        self.credentialPrompt = nil; self.retireCredentialBinding = nil
+      }
+      if let entry {
+        entry.childDetached = true
+        self.finishEntryPublicSuccessorIfReady(entry)
+      } else if let waiting { publicSurface.retire(waiting) }
+      self.notifyPrivacyCoverMayBeRemovedIfSafe()
+    }
+  }
+
+  func awaitCredentialBiometrics(deadline: TimeInterval,
+                                current: @escaping () -> Bool) throws {
+    precondition(!Thread.isMainThread)
+    let prompt = DispatchQueue.main.sync { self.credentialPrompt }
+    guard let prompt else { throw IOSVaultFailure.cancelled }
+    try prompt.awaitBiometricConcealment(deadline: deadline, current: current)
   }
 
   private func beginWalletPasscodeChange(
@@ -1618,6 +1689,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   ) {
     precondition(Thread.isMainThread)
     guard walletAttempt == nil, walletPasscodeChange == nil,
+          credentialPresentations?.hasPresentation != true,
           lifecycleGate.ticketIfActive() != nil,
           presenter.viewIfLoaded?.window != nil,
           presenter.presentedViewController == nil, !presenter.isBeingDismissed else {
@@ -1639,12 +1711,17 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
     let flow = IOSWalletPasscodeChangeFlow(
       store: multiWallet, oldMethod: oldMethod, worker: rustQueue,
+      willPromptBiometrics: { current in
+        try self.awaitCredentialBiometrics(deadline: IOSMonotonicClock.now() + 10,
+          current: { use.isCurrent && current() })
+      },
       presenter: { controller in
         guard use.isCurrent, presenter.viewIfLoaded?.window != nil,
               presenter.presentedViewController == nil, !presenter.isBeingDismissed else {
           throw IOSVaultFailure.inactive
         }
-        presenter.present(controller, animated: false)
+        try self.presentCredential(controller, flow: .change, from: presenter,
+          vault: try self.credentialVaultContext(), current: { use.isCurrent })
       })
     walletPasscodeChange = flow
     walletPasscodeChangeRequestId = requestId
@@ -1717,6 +1794,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           #endif
           DispatchQueue.main.async {
             self.multiWalletBackgroundLockAttemptInFlight = false
+            if let ticket = self.lockGuidanceTicket {
+              self.lockGuidanceTicket = nil; self.lockGuidanceRendered = false
+              self.credentialPublicSurface?.retireUnderOpaqueSuccessor(ticket)
+            }
             self.multiWalletBackgroundLockPending = false
             self.multiWalletBackgroundLockFailed = false
             let resume = self.multiWalletForegroundResumePending &&
@@ -1736,7 +1817,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             self.multiWalletBackgroundLockAttemptInFlight = false
             if !retryableDrain {
               self.multiWalletBackgroundLockFailed = true
-              // Keep concealment and refresh its existing restart guidance.
+              self.publishWalletLockGuidanceIfNeeded()
               NotificationCenter.default.post(name: Self.accountDisplayRevoked, object: nil)
             }
             // Keep only the selection-admission fence. Foreground activation
@@ -1775,9 +1856,40 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   private func notifyPrivacyCoverMayBeRemovedIfSafe() {
     precondition(Thread.isMainThread)
+    publishWalletLockGuidanceIfNeeded()
     if !requiresPrivacyCover {
       NotificationCenter.default.post(name: Self.accountDisplayClosed, object: nil)
     }
+  }
+
+  private func publishWalletLockGuidanceIfNeeded() {
+    guard walletLockFailureRequiresGuidance, lockGuidanceTicket == nil,
+          credentialPresentations?.hasPresentation != true,
+          lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe,
+          let publicSurface = credentialPublicSurface,
+          let presenter = recoveryPresentationSource(),
+          presenter.presentedViewController == nil,
+          let window = presenter.viewIfLoaded?.window, let scene = window.windowScene else { return }
+    installCredentialCover()
+    retireEntryWaitingUnderPrivacyCover()
+    do {
+      let ticket = try publicSurface.begin(.lockFailure, current: { [weak self, weak presenter, weak window, weak scene] _ in
+        guard let self, let presenter, let window, let scene else { return false }
+        return self.walletLockFailureRequiresGuidance &&
+          self.recoveryPresentationSource() === presenter &&
+          presenter.viewIfLoaded?.window === window && window.windowScene === scene &&
+          presenter.presentedViewController == nil
+      })
+      lockGuidanceTicket = ticket
+      publicSurface.awaitFrame(ticket) { [weak self, weak ticket] rendered in
+        guard let self, self.lockGuidanceTicket === ticket else { return }
+        guard rendered else { self.installCredentialCover(); return }
+        // This releases only the native visual cover. The pending native lock
+        // fence continues to deny all custody and private presentation.
+        self.lockGuidanceRendered = true
+        self.notifyPrivacyCoverMayBeRemovedIfSafe()
+      }
+    } catch { credentialPresentationFailed() }
   }
 
   func submitScanFrame(
@@ -2142,6 +2254,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
 
   func selectedAuthorizationCanStart() -> Bool {
     walletAttempt == nil && walletPasscodeChange == nil &&
+      credentialPrompt == nil && credentialPresentations?.hasPresentation != true && !multiWalletCleanupFault &&
       lifecycleGate.ticketIfActive() != nil
   }
 
@@ -2177,10 +2290,61 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func configure(messenger: FlutterBinaryMessenger, presenter: @escaping () -> UIViewController?) {
+    precondition(Thread.isMainThread)
+    let successor = presenter()
+    if let current = credentialMessenger,
+       (current as AnyObject) === (messenger as AnyObject),
+       recoveryPresentationSource() === successor { return }
+    if let window = successor?.viewIfLoaded?.window { IOSScanPreviewHost.installPrivacyCover(in: window) }
+    if credentialPrompt != nil {
+      guard credentialPresentations?.retireBindingUnderNativeCover({
+        self.retireCredentialBinding?(successor) == true
+      }) == true else {
+        credentialPresentations?.revoke(.cancelled, reason: "replaced")
+        credentialPresentationFailed(); return
+      }
+    }
     retireEntryWaitingUnderPrivacyCover()
+    credentialChannel?.detach()
+    credentialPublicSurface?.detach()
+    channel?.setMethodCallHandler(nil)
+    credentialMessenger = messenger
+    lockGuidanceTicket = nil; lockGuidanceRendered = false
     _ = qrAutoClose.read()
     bootstrapOneTimeAddressVerification()
     recoveryPresentationSource = presenter
+    guard Self.credentialEngineGeneration < Int64.max else {
+      credentialPresentationFailed(); return
+    }
+    Self.credentialEngineGeneration += 1
+    let registry = IOSCredentialPresentationCoordinator(
+      generation: Self.credentialEngineGeneration,
+      safe: { [weak self] in
+        guard let self else { return false }
+        return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
+      }, cover: { [weak self] in self?.installCredentialCover() },
+      coverChanged: { [weak self] in self?.notifyPrivacyCoverMayBeRemovedIfSafe() },
+      fault: { [weak self] in self?.credentialPresentationFailed() },
+      send: { [weak self] method, fields, completion in
+        guard let channel = self?.credentialChannel else { completion(nil); return }
+        channel.invoke(method, fields: fields, completion: completion)
+      })
+    credentialPresentations = registry
+    credentialChannel = IOSCredentialChannel(messenger: messenger,
+      handler: { [weak registry] method, fields, packet in
+        registry?.handle(method, fields: fields, packet: packet) ?? .unavailable
+      }, didDetach: { [weak registry] in registry?.revoke(.cancelled, reason: "replaced") })
+    credentialPublicSurface = IOSCredentialPublicSurface(
+      safe: { [weak self] in
+        guard let self else { return false }
+        return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
+      }, cover: { [weak self] in self?.installCredentialCover() },
+      changed: { [weak self] in self?.notifyPrivacyCoverMayBeRemovedIfSafe() },
+      fault: { [weak self] in self?.credentialPresentationFailed() },
+      send: { [weak self] fields, completion in
+        guard let channel = self?.channel else { completion(nil); return }
+        channel.invokeMethod("walletEntryPresentation", arguments: fields, result: completion)
+      })
     vault.installSelectedReauthorization { [weak self] request, completion in
       guard let self else { completion(.failure(.cancelled)); return }
       self.selectedAuthorizationPresenter.authorize(request, completion: completion)
@@ -2222,6 +2386,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func resetSensitiveState() {
+    credentialPresentations?.revoke(.cancelled, reason: "background")
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()
     qrPreferenceEpoch &+= 1
@@ -2280,10 +2445,20 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func willResignActive() {
+    credentialPresentations?.willResignActive()
+    credentialPublicSurface?.willResignActive()
     connectionPath.didBecomeInactive()
     scanPreviewPresentation.clearAll()
     cameraPermission.willResignActive()
     lifecycleGate.didBecomeInactive()
+    lockGuidanceRendered = false
+    if let ticket = lockGuidanceTicket {
+      credentialPublicSurface?.awaitFrame(ticket) { [weak self, weak ticket] rendered in
+        guard let self, self.lockGuidanceTicket === ticket else { return }
+        self.lockGuidanceRendered = rendered
+        self.notifyPrivacyCoverMayBeRemovedIfSafe()
+      }
+    }
     multiWalletForegroundResumePending = false
     let qrRevoked = qrPresentation?.revokeAll() == true
     #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
@@ -2319,6 +2494,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private func resumeCustodyAfterBackgroundLock() {
     precondition(Thread.isMainThread)
     vault.didBecomeActive()
+    credentialPresentations?.didBecomeActive()
     biometricSettings?.resume()
     phrasePresenter?.didBecomeActive()
     cameraPermission.didBecomeActive()
@@ -2339,6 +2515,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func revokePrivatePresentation() {
+    if entryWaitingPresentation?.ticket == nil { retireEntryWaitingUnderPrivacyCover() }
+    credentialPresentations?.revoke(.screenCaptureActive, reason: "capture")
     if setupFlow?.isPublicChoice == true { setupFlow?.interrupt(.screenCaptureActive) }
     revokePrivatePresentation(closePhrase: true)
     biometricSettings?.revoke()
@@ -2347,7 +2525,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   /// A capture-trait transition may arrive during the exact phrase OS handoff.
   /// Every other private owner retains its existing strict interruption policy.
   func captureProtectionChanged() {
-    if !accountDisplayIsSafe { retireEntryWaitingUnderPrivacyCover() }
+    if !accountDisplayIsSafe { credentialPresentations?.revoke(.screenCaptureActive, reason: "capture") }
+    if !accountDisplayIsSafe, entryWaitingPresentation?.ticket == nil { retireEntryWaitingUnderPrivacyCover() }
     // Secret editors retain their own OS-prompt inactivity handling. Public
     // Lock still owns admission, and active capture revokes that exact owner.
     if setupFlow?.isPublicChoice == true,
@@ -2357,6 +2536,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     revokePrivatePresentation(closePhrase: false)
     phrasePresenter?.captureProtectionChanged()
     biometricSettings?.captureProtectionChanged()
+  }
+
+  func resumeCredentialVisualProtectionIfSafe() {
+    precondition(Thread.isMainThread)
+    guard accountDisplayIsSafe, lifecycleGate.ticketIfActive() != nil else { return }
+    credentialPublicSurface?.didBecomeSafe()
   }
 
   private func revokePrivatePresentation(closePhrase: Bool) {
@@ -2414,6 +2599,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private func handle(_ call: FlutterMethodCall, result originalResult: @escaping FlutterResult) {
     let result = securityLogObserver.wrap(call, original: originalResult)
     if securityLogObserver.handle(call, result: result) { return }
+
+    if call.method == "attachPublicPresentationClient" {
+      guard credentialPublicSurface?.attach(call.arguments) == true else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid public presentation readiness.")); return
+      }
+      result(["version": 2, "attached": true]); return
+    }
 
     if call.method == "notePresentationActivity" {
       guard IOSPresentationRequest.read(call.arguments) else {
@@ -2767,6 +2959,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           signingPolicyUpdate: policyUpdate,
           authorization: authorization,
           releaseAuthorization: { [multiWallet = self.multiWallet] in try multiWallet.releasePending($0) },
+          departingCredential: self.credentialPrompt,
+          presentCredential: { [weak self, weak presenter] prompt, current in
+            guard let self, let presenter else { throw IOSVaultFailure.cancelled }
+            try self.presentCredential(prompt, flow: .biometricRemoval, from: presenter,
+              vault: try self.credentialVaultContext(), current: current)
+          },
           fallbackAttempt: requestedPolicy == nil ? { [multiWallet = self.multiWallet] pin, current in
             try multiWallet.authorizeBiometricRemoval(pin: pin, identity: identity,
               selectedSession: selectedSession, current: { settingsUse.isCurrent && current() })
