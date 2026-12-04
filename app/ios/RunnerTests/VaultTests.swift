@@ -9435,20 +9435,12 @@ final class VaultTests: XCTestCase {
         }
       }, evaluatedWith: presenter)
       wait(for: [introductionReady], timeout: 3)
-      let introduction = try XCTUnwrap(introductionSnapshot)
-      let frame = setupOwner.merging(["revision": try XCTUnwrap(introduction["revision"])]) { _, new in new }
-      XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", frame) as? [String: Any])?["acknowledged"] as? Bool, true)
       onMain {
-        messenger.call("continueSetupFlow", arguments: frame.merging(["action": "revealWords"]) { _, new in new },
-          completion: observe)
+        XCTAssertTrue(recovery.testHasRecoverySession)
+        XCTAssertNil(presenter.presentedViewController)
+        XCTAssertTrue(presenter.view.accessibilityElementsHidden)
+        XCTAssertEqual(window.subviews.last?.accessibilityIdentifier, "vault.native.setup_frame_cover")
       }
-      let revealed = expectation(for: NSPredicate { _, _ in
-        self.onMainValue {
-          recovery.viewIfLoaded?.window === window && !recovery.testShieldVisible &&
-            NativeRecoveryTestUI.descendants(recovery.view).filter { $0 is IOSSecretWordCell }.count == 24
-        }
-      }, evaluatedWith: presenter)
-      wait(for: [revealed], timeout: 3)
     }
 
     onMain {

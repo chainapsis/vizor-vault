@@ -957,8 +957,8 @@ final class RecoveryTests: XCTestCase {
             assertPublicBackupDetached(ui)
           }
           if exhausted {
-            // The public cancel command retires the detached native owner;
-            // there is no native result sheet or external UIKit dismissal.
+            // The real public owner closes this detached controller. Exercise
+            // that native retirement without a fake result or UIKit sheet.
             if !closeWithButton { ui.controller.finishSetupFrameCover() }
             ui.controller.close()
           } else if closeWithButton {
