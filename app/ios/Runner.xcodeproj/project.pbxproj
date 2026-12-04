@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C9DFA08F68649CD57177F965 /* VaultLiquidMetalMarkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02ABDD2287F971C4CDAF380A /* VaultLiquidMetalMarkTests.swift */; };
+		DE4864D4C49C9BF2518BF13E /* LiquidMetal in Resources */ = {isa = PBXBuildFile; fileRef = 014F6C72381925736FFECDB2 /* LiquidMetal */; };
+		B4346303B906C10DC644DD3B /* VaultLiquidMetalMarkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42AF43D347A5340DF930B909 /* VaultLiquidMetalMarkView.swift */; };
 		F202612030000000100000002 /* SetupFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000002 /* SetupFlowTests.swift */; };
 		F202612030000000100000003 /* WalletEntryPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000003 /* WalletEntryPresentation.swift */; };
 		F202612030000000100000004 /* WalletEntryPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F202612030000000200000004 /* WalletEntryPresentationTests.swift */; };
@@ -126,6 +129,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		02ABDD2287F971C4CDAF380A /* VaultLiquidMetalMarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultLiquidMetalMarkTests.swift; sourceTree = "<group>"; };
+		014F6C72381925736FFECDB2 /* LiquidMetal */ = {isa = PBXFileReference; lastKnownFileType = folder; path = LiquidMetal; sourceTree = "<group>"; };
+		40C4F3A3944F2C95C8573EEE /* VaultLiquidMetalMark.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; name = VaultLiquidMetalMark.metal; path = LiquidMetal/VaultLiquidMetalMark.metal; sourceTree = "<group>"; };
+		42AF43D347A5340DF930B909 /* VaultLiquidMetalMarkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultLiquidMetalMarkView.swift; sourceTree = "<group>"; };
 		F202612030000000200000002 /* SetupFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlowTests.swift; sourceTree = "<group>"; };
 		F202612030000000200000003 /* WalletEntryPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletEntryPresentation.swift; sourceTree = "<group>"; };
 		F202612030000000200000004 /* WalletEntryPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletEntryPresentationTests.swift; sourceTree = "<group>"; };
@@ -251,6 +258,7 @@
 				7D5041535300000200000062 /* PassphraseTests.swift */,
 				7D5345414C00000200000042 /* PresentationPreferencesTests.swift */,
 				F20261201000000200000002 /* HomePresentationEffectsTests.swift */,
+				02ABDD2287F971C4CDAF380A /* VaultLiquidMetalMarkTests.swift */,
 				7D5345414C00000200000092 /* QrAutoClosePreferenceTransactionTests.swift */,
 				7D5345414C00000200000044 /* SharedSpendTests.swift */,
 				F10000000000000200000001 /* UnifiedScanTests.swift */,
@@ -362,6 +370,9 @@
 				A52500000000000200000001 /* ScanPreviewPresentation.swift */,
 				7D4D57414C00000200000001 /* MultiWallet.swift */,
 				7D4D57414C00000200000002 /* MultiWalletPinViewController.swift */,
+				014F6C72381925736FFECDB2 /* LiquidMetal */,
+				40C4F3A3944F2C95C8573EEE /* VaultLiquidMetalMark.metal */,
+				42AF43D347A5340DF930B909 /* VaultLiquidMetalMarkView.swift */,
 				7D42494F4D00000200000001 /* VaultBiometrics.swift */,
 				7D5345434C00000200000001 /* WalletSecurityLog.swift */,
 				7D5345414C00000200000003 /* VaultStore.swift */,
@@ -558,6 +569,7 @@
 				97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */,
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
+				DE4864D4C49C9BF2518BF13E /* LiquidMetal in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -645,6 +657,7 @@
 				7D5345414C00000100000004 /* VaultTests.swift in Sources */,
 				7D5345414C00000100000042 /* PresentationPreferencesTests.swift in Sources */,
 				F20261201000000100000002 /* HomePresentationEffectsTests.swift in Sources */,
+				C9DFA08F68649CD57177F965 /* VaultLiquidMetalMarkTests.swift in Sources */,
 				7D5345414C00000100000092 /* QrAutoClosePreferenceTransactionTests.swift in Sources */,
 				7D5345414C00000100000044 /* SharedSpendTests.swift in Sources */,
 				F10000000000000100000001 /* UnifiedScanTests.swift in Sources */,
@@ -683,6 +696,7 @@
 				A52500000000000100000001 /* ScanPreviewPresentation.swift in Sources */,
 				7D4D57414C00000100000001 /* MultiWallet.swift in Sources */,
 				7D4D57414C00000100000002 /* MultiWalletPinViewController.swift in Sources */,
+				B4346303B906C10DC644DD3B /* VaultLiquidMetalMarkView.swift in Sources */,
 				7D42494F4D00000100000001 /* VaultBiometrics.swift in Sources */,
 				7D5345434C00000100000001 /* WalletSecurityLog.swift in Sources */,
 				7D5345414C00000100000003 /* VaultStore.swift in Sources */,
