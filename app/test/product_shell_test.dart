@@ -804,6 +804,7 @@ void main() {
     expect(find.text('Create Wallet'), findsNothing);
     expect(find.text('Create wallet'), findsNothing);
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsOneWidget);
     expect(find.text('Vault'), findsOneWidget);
@@ -1279,6 +1280,7 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(find.text('Security'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Show secret passphrase'), 180);
@@ -1312,6 +1314,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     final title = find.text('Show secret passphrase');
     await tester.scrollUntilVisible(
@@ -1400,6 +1403,7 @@ void main() {
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         expect(app.section, AppSection.settings);
 
@@ -1544,6 +1548,7 @@ void main() {
             .widget<ProductShell>(find.byType(ProductShell))
             .controller;
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         final guidance = AppCopy.message(AppMessage.phraseInterrupted);
         app
@@ -1893,6 +1898,7 @@ void main() {
     ) async {
       await pumpLockedHome(tester);
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       expect(vaultControl('vault.settings.theme'), findsNothing);
       expect(find.text('Theme'), findsNothing);
@@ -1908,6 +1914,7 @@ void main() {
       try {
         await pumpLockedHome(tester);
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         for (final title in ['Vault', 'Security', 'Experimental', 'About']) {
           await tester.scrollUntilVisible(
@@ -1938,6 +1945,7 @@ void main() {
     ) async {
       await pumpLockedHome(tester);
       await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       final profile = vaultControl(VaultSemanticIds.settingsName);
       final about = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
@@ -2002,6 +2010,7 @@ void main() {
         });
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pump();
         await tester.scrollUntilVisible(
           vaultControl(VaultSemanticIds.settingsOneTimeAddressVerification),
@@ -2061,6 +2070,7 @@ void main() {
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         await pumpLockedHome(tester);
         await tester.tap(vaultControl(VaultSemanticIds.settingsEntry));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         final key = vaultControl(
           VaultSemanticIds.settingsOneTimeAddressVerification,

@@ -468,7 +468,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       controller.closeRequestReview,
     );
     if (!exitAccepted || !mounted || controller.stage != AppStage.shell) return;
-    controller.selectSection(AppSection.settings);
+    unawaited(controller.openSettings());
   }
 
   Future<void> _openRequestApplicationSettings() async {
@@ -1297,7 +1297,7 @@ class _HomeScreenState extends State<HomeScreen> {
         case RefusalAction.lock:
           unawaited(controller.lockWallet());
         case RefusalAction.settings:
-          controller.selectSection(AppSection.settings);
+          unawaited(controller.openSettings());
         case RefusalAction.update || null:
           break;
       }
@@ -1382,7 +1382,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final VoidCallback? onSettings =
             controller.busy || _attentionShowing || attention != null
             ? null
-            : () => controller.selectSection(AppSection.settings);
+            : () => unawaited(controller.openSettings());
         final VoidCallback? onConnect = enabled
             ? controller.openAccountReveal
             : null;
