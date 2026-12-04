@@ -270,6 +270,8 @@ class RecoveryInputPresentationTest {
     @Suppress("DEPRECATION")
     @Config(shadows = [LockTestDictionaryBridge::class])
     @Test fun openNativeSensitiveSurfacesFollowSystemAppearanceInPlace() {
+        LockTestDictionaryBridge.__staticInitializer__()
+        assertTrue(org.robolectric.shadow.api.Shadow.extract<Any>(NativeBridge) is LockTestDictionaryBridge)
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
         val fonts = repositoryFontAssets()

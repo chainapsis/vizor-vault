@@ -36,6 +36,12 @@ private class ReadyEntryInspectActivity : MainActivity() {
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [EntryWaitingTestBridge::class])
 class MainActivityWalletEntryPresentationTest {
+    @org.junit.Before fun bindCurrentNativeBridgeShadow() {
+        // A cached Kotlin singleton can retain a different test class's native shadow.
+        EntryWaitingTestBridge.__staticInitializer__()
+        assertTrue(org.robolectric.shadow.api.Shadow.extract<Any>(NativeBridge) is EntryWaitingTestBridge)
+    }
+
     private class Messenger : BinaryMessenger {
         val calls = mutableListOf<MethodCall>()
         var callback: BinaryMessenger.BinaryReply? = null

@@ -28,6 +28,12 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [LockTestDictionaryBridge::class])
 class MainActivitySecretLockTest {
+    @org.junit.Before fun bindCurrentNativeBridgeShadow() {
+        // A cached Kotlin singleton can retain a different test class's native shadow.
+        LockTestDictionaryBridge.__staticInitializer__()
+        assertTrue(org.robolectric.shadow.api.Shadow.extract<Any>(NativeBridge) is LockTestDictionaryBridge)
+    }
+
     private fun set(activity: MainActivity, field: String, value: Any) {
         MainActivity::class.java.getDeclaredField(field).apply { isAccessible = true }.set(activity, value)
     }

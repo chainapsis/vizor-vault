@@ -31,6 +31,12 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [BiometricSettingsNativeBridge::class])
 class MainActivityBiometricSettingsTest {
+    @org.junit.Before fun bindCurrentNativeBridgeShadow() {
+        // A cached Kotlin singleton can retain a different test class's native shadow.
+        BiometricSettingsNativeBridge.__staticInitializer__()
+        assertTrue(org.robolectric.shadow.api.Shadow.extract<Any>(NativeBridge) is BiometricSettingsNativeBridge)
+    }
+
     internal class SettingsActivity : MainActivity() {
         var configured = false
         var session: Byte = 1
