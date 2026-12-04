@@ -140,6 +140,142 @@ void main() {
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     testWidgets(
+      '${platform.name} deliberate Show/Hide preserves password input privacy',
+      (tester) async {
+        final input = VaultPasswordController();
+        final semantics = tester.ensureSemantics();
+        try {
+          await mount(
+            tester,
+            platform,
+            SelectionArea(
+              child: VaultSecretTextField(
+                label: 'Password',
+                controller: input,
+                enabled: true,
+              ),
+            ),
+          );
+          await type(tester);
+          expect(find.text(_fixture), findsNothing);
+          final show = tester.getSemantics(
+            find.bySemanticsLabel('Show password'),
+          );
+          tester
+              .renderObject(find.byType(Scaffold))
+              .owner!
+              .semanticsOwner!
+              .performAction(show.id, SemanticsAction.tap);
+          await tester.pump();
+          expect(find.text(_fixture), findsOneWidget);
+          expect(_semanticText(tester), isNot(contains(_fixture)));
+          expect(
+            SelectionContainer.maybeOf(tester.element(find.text(_fixture))),
+            isNull,
+          );
+          expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
+          await tester.tap(find.bySemanticsLabel('Hide password'));
+          await tester.pump();
+          expect(find.text(_fixture), findsNothing);
+          await tester.tap(find.bySemanticsLabel('Show password'));
+          await tester.pump();
+          final bytes = input.takeBytes();
+          bytes.fillRange(0, bytes.length, 0);
+          await tester.pump();
+          expect(find.text(_fixture), findsNothing);
+          expect(find.text('Show'), findsOneWidget);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          input.dispose();
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      '${platform.name} Next retains first field and transfers do not clear its successor',
+      (tester) async {
+        final first = VaultPasswordController();
+        final second = VaultPasswordController();
+        final firstFocus = FocusNode();
+        final secondFocus = FocusNode();
+        addTearDown(first.dispose);
+        addTearDown(second.dispose);
+        addTearDown(firstFocus.dispose);
+        addTearDown(secondFocus.dispose);
+        await mount(
+          tester,
+          platform,
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              VaultSecretTextField(
+                label: 'Password',
+                controller: first,
+                enabled: true,
+                focusNode: firstFocus,
+                textInputAction: TextInputAction.next,
+                onSubmitted: secondFocus.requestFocus,
+              ),
+              VaultSecretTextField(
+                label: 'Confirm password',
+                controller: second,
+                enabled: true,
+                focusNode: secondFocus,
+              ),
+            ],
+          ),
+        );
+        await tester.tap(find.byType(VaultSecretTextField).first);
+        await tester.pump();
+        tester.testTextInput.enterText(_fixture);
+        await tester.testTextInput.receiveAction(TextInputAction.next);
+        await tester.pump();
+        expect(secondFocus.hasFocus, isTrue);
+        expect(first.length, _fixture.length);
+        tester.testTextInput.enterText('PublicConfirm2!');
+        await tester.pump();
+        final firstBytes = first.takeBytes();
+        firstBytes.fillRange(0, firstBytes.length, 0);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        expect(tester.testTextInput.editingState!['text'], 'PublicConfirm2!');
+        expect(second.length, 15);
+        final secondBytes = second.takeBytes();
+        secondBytes.fillRange(0, secondBytes.length, 0);
+        await tester.pump();
+        expect(first.isEmpty && second.isEmpty, isTrue);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '${platform.name} Done without an admitted submission keeps editing',
+      (tester) async {
+        final input = VaultPasswordController();
+        addTearDown(input.dispose);
+        var actions = 0;
+        await mount(
+          tester,
+          platform,
+          VaultSecretTextField(
+            label: 'Password',
+            controller: input,
+            enabled: true,
+            onSubmitted: () => actions++,
+          ),
+        );
+        await type(tester, 'Short');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump();
+        expect(actions, 1);
+        expect(input.length, 5);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+      },
+    );
+
+    testWidgets(
       '${platform.name} password config has no history, autofill or prediction',
       (tester) async {
         final input = VaultPasswordController();
@@ -166,7 +302,12 @@ void main() {
         expect(config['autofill'], isNull);
         expect(
           config['inputType'],
-          containsPair('name', 'TextInputType.visiblePassword'),
+          containsPair(
+            'name',
+            platform == TargetPlatform.android
+                ? 'TextInputType.text'
+                : 'TextInputType.visiblePassword',
+          ),
         );
         expect(find.byType(EditableText), findsNothing);
         expect(
@@ -417,6 +558,67 @@ void main() {
         input.clear();
         await tester.pump();
         expect(input.isEmpty, isTrue);
+      },
+    );
+
+    testWidgets(
+      '${platform.name} platform close cannot reattach a retired client or close its successor',
+      (tester) async {
+        final first = VaultPasswordController();
+        final second = VaultPasswordController();
+        addTearDown(first.dispose);
+        addTearDown(second.dispose);
+        var current = first;
+        late StateSetter update;
+        await mount(
+          tester,
+          platform,
+          StatefulBuilder(
+            builder: (_, setState) {
+              update = setState;
+              return VaultSecretTextField(
+                label: 'Password',
+                controller: current,
+                enabled: true,
+              );
+            },
+          ),
+        );
+        await type(tester);
+        final oldClient =
+            (tester.testTextInput.log
+                    .lastWhere((call) => call.method == 'TextInput.setClient')
+                    .arguments
+                as List<dynamic>)[0];
+        tester.testTextInput.closeConnection();
+        await tester.pump();
+        expect(first.isEmpty, isTrue);
+        tester.testTextInput.log.clear();
+        await _platformTextCall(
+          tester,
+          'TextInputClient.requestExistingInputState',
+          null,
+        );
+        expect(
+          tester.testTextInput.log.where(
+            (call) => call.method == 'TextInput.setClient',
+          ),
+          isEmpty,
+        );
+        update(() => current = second);
+        await tester.pump();
+        await type(tester);
+        await _platformTextCall(tester, 'TextInputClient.onConnectionClosed', [
+          oldClient,
+        ]);
+        await _platformTextCall(tester, 'TextInputClient.updateEditingState', [
+          oldClient,
+          const TextEditingValue(text: 'LatePublic3!').toJSON(),
+        ]);
+        expect(second.length, _fixture.length);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+        expect(tester.testTextInput.editingState!['text'], _fixture);
+        expect(tester.takeException(), isNull);
       },
     );
 
@@ -718,3 +920,18 @@ void main() {
 
 void _ignoreDigit(int _) {}
 void _ignoreDelete() {}
+
+Future<void> _platformTextCall(
+  WidgetTester tester,
+  String method,
+  Object? arguments,
+) async {
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    SystemChannels.textInput.name,
+    SystemChannels.textInput.codec.encodeMethodCall(
+      MethodCall(method, arguments),
+    ),
+    (_) {},
+  );
+  await tester.pump();
+}

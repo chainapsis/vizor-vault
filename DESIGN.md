@@ -393,8 +393,11 @@ empty plate over stationary Home.
 The shared PIN/password components are staged without product route callers.
 They do not attach themselves to native operations. `VaultPinKeypad` emits
 digit indices with key feedback disabled and static, value-free semantics;
-it never opens system text input. `VaultSecretTextField` uses an always-obscured,
-bounded password input client with no EditableText/UndoHistory, autofill,
+it never opens system text input. `VaultSecretTextField` uses a bounded,
+default-obscured password input client with separate Show/Hide controls. Its
+platform keyboard configuration stays obscured during deliberate app reveal;
+fixed field semantics always exclude the value. It mounts no EditableText or
+UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Native admission, validation and cleanup remain
