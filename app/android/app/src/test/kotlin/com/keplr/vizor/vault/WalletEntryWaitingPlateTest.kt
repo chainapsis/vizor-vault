@@ -33,8 +33,11 @@ class WalletEntryWaitingPlateTest {
         root.layout(0, 0, 390, 844)
     }
 
-    @Test fun pinTerminalMovesOnlyPublicHeadingAndMarkAndDoesNotWaitForDart() = verify(password = false)
-    @Test fun passwordTerminalErasesFieldsAndMovesOnlyPublicHeadingAndMark() = verify(password = true)
+    @Test fun pinTerminalRetainsInertPublicUnlockChromeWithoutWaitingForDart() = verify(password = false)
+    @Test fun passwordTerminalErasesFieldsAndRetainsInertPublicChrome() = verify(password = true)
+
+    @Test fun pinBiometricSurfaceStaysThroughTerminalHandoff() = verify(password = false, biometric = true)
+    @Test fun passwordBiometricSurfaceStaysThroughTerminalHandoff() = verify(password = true, biometric = true)
 
     @Test fun reducedMotionDoesNotReleaseTheWaitingPlateBeforeTheRenderedReply() {
         val animator = android.animation.ValueAnimator::class.java
@@ -48,7 +51,7 @@ class WalletEntryWaitingPlateTest {
         } finally { write.invoke(null, previous) }
     }
 
-    private fun verify(password: Boolean) {
+    private fun verify(password: Boolean, biometric: Boolean = false) {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
         val root = FrameLayout(activity)
@@ -74,6 +77,8 @@ class WalletEntryWaitingPlateTest {
             attempt = { _, _ -> fail("Cancellation does not submit") }, cancelAccepted = { it(Result.success(Unit)) },
             completed = complete, retainEntryWaiting = retain).also { it.present(root) }
         try {
+            // Settle the real window's initial inset dispatch before recording public geometry.
+            shadowOf(Looper.getMainLooper()).idle()
             layout(root)
             val heading = descendants(overlay).filterIsInstance<TextView>().single { it.isAccessibilityHeading }
             val mark = overlay.javaClass.getDeclaredField("entryMark").apply { isAccessible = true }.get(overlay) as ImageView
@@ -81,6 +86,12 @@ class WalletEntryWaitingPlateTest {
             val markBefore = bounds(mark)
             val fields = descendants(overlay).filterIsInstance<EditText>()
             fields.forEach { it.setText("SyntheticPass1!") }
+            if (biometric) {
+                overlay.javaClass.getDeclaredField("running").apply { isAccessible = true }.set(overlay, true)
+                (overlay as WalletCredentialOverlay).showUnlockBiometrics()
+                layout(root)
+                assertNotNull(descendants(overlay).singleOrNull { it.tag == "vault.wallet.unlock.biometric" })
+            }
             (overlay as WalletCredentialOverlay).close()
             shadowOf(Looper.getMainLooper()).idle()
             layout(root)
@@ -89,13 +100,22 @@ class WalletEntryWaitingPlateTest {
             assertTrue(fields.all { it.text.isEmpty() })
             val waiting = checkNotNull(plate)
             assertSame(root, waiting.parent)
-            assertEquals(2, waiting.childCount)
-            assertSame(waiting, heading.parent)
-            assertSame(waiting, mark.parent)
-            assertEquals(headingBefore, bounds(heading))
-            assertEquals(markBefore, bounds(mark))
-            assertFalse(heading.isEnabled)
-            assertFalse(heading.hasOnClickListeners())
+            assertEquals(1, waiting.childCount)
+            val heldHeading = descendants(waiting).filterIsInstance<TextView>().single { it.isAccessibilityHeading }
+            if (biometric) {
+                assertTrue(heldHeading.text.toString().endsWith("to finish unlocking"))
+                assertNotNull(descendants(waiting).singleOrNull { it.tag == "vault.wallet.unlock.biometric" })
+                assertTrue(descendants(waiting).filterIsInstance<TextView>().none { it.text.toString() == "7" })
+            } else {
+            val heldMark = descendants(waiting).filterIsInstance<NativeWalletMetalMark>().single()
+            assertNotSame(heading, heldHeading)
+            assertEquals("sourcePad=${overlay.paddingTop}, heldPad=${waiting.paddingTop}, sourceShift=${(overlay as ViewGroup).getChildAt(0).translationY}, heldShift=${waiting.getChildAt(0).translationY}, sourceHeader=${(overlay.getChildAt(0) as ViewGroup).getChildAt(0).height}, heldHeader=${(waiting.getChildAt(0) as ViewGroup).getChildAt(0).height}", headingBefore, bounds(heldHeading))
+            assertEquals(markBefore, bounds(heldMark))
+            assertFalse(heldHeading.isEnabled)
+            assertFalse(heldHeading.hasOnClickListeners())
+            if (password) assertTrue(descendants(waiting).any { it.contentDescription == "Password" })
+            else assertTrue(descendants(waiting).filterIsInstance<TextView>().any { it.text.toString() == "7" })
+            }
             assertTrue(descendants(waiting).none { it is EditText || it is Button })
             assertTrue(descendants(waiting).none { it.hasOnClickListeners() })
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, underlay.importantForAccessibility)

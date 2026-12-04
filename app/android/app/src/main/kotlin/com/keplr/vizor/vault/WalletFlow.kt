@@ -134,6 +134,9 @@ internal class AndroidWalletFlow(
             coordinator.walletAction(submittedStep, credential, authorization,
                 concealExpired = { overlay?.interrupt(VaultFailure(VaultFailureCode.EXPIRED)) },
                 deadline = actionDeadline,
+                biometricPresented = {
+                    if (kind == 1 && !terminal && !closing) overlay?.showUnlockBiometrics()
+                },
             ) { result ->
                 val packet = result.getOrNull()
                 if (packet == null) {

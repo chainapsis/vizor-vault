@@ -740,6 +740,10 @@ internal class NativeVizorText(
     private var trackingScalesWithText: Boolean = true,
 ) : TextView(context) {
     private var logicalTracking: Float? = null
+    /** Typography metadata only; deliberately excludes text and callbacks. */
+    fun emptyStyleCopy() = NativeVizorText(context, sizeSp, lineBoxSp, wholeWordFloorSp, trackingScalesWithText).also {
+        logicalTracking?.let(it::setLogicalTracking)
+    }
     fun setLogicalTracking(points: Float) {
         trackingScalesWithText = false
         logicalTracking = points

@@ -498,6 +498,7 @@ internal class AndroidVaultCoordinator(
             val passcode: ByteArray,
             val authorization: ByteArray,
             val concealExpired: () -> Unit,
+            val biometricPresented: () -> Unit,
         ) : Intent
         class NetworkEntry(val token: ByteArray) : Intent
         class AccountExport(
@@ -909,6 +910,7 @@ internal class AndroidVaultCoordinator(
         authorization: ByteArray = ByteArray(0),
         concealExpired: () -> Unit = {},
         deadline: Long? = null,
+        biometricPresented: () -> Unit = {},
         completion: (Result<ByteArray?>) -> Unit,
     ): Boolean {
         scheduler.requireMain()
@@ -923,7 +925,7 @@ internal class AndroidVaultCoordinator(
             return false
         }
         return start(
-            Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf(),concealExpired),
+            Intent.Wallet(kind,passcode.copyOf(),authorization.copyOf(),concealExpired,biometricPresented),
             completion,
             deadline = deadline ?: now + 120_000,
         )
@@ -1992,6 +1994,10 @@ internal class AndroidVaultCoordinator(
                     return@main
                 }
                 current.phase = Phase.AUTHENTICATING
+                // Public presentation observer cannot affect authorization or settlement.
+                (current.intent as? Intent.Wallet)?.takeIf { it.kind == 1 }?.let {
+                    runCatching { it.biometricPresented() }
+                }
                 current.prompt = try {
                     biometricPresenter.present(binding) { outcome ->
                         scheduler.requireMain()

@@ -109,6 +109,7 @@ internal class WalletPasscodeOverlay(
     private var entryWaitingTransferred = false
     private var entryWaitingRetained = false
     private var entryMark: ImageView? = null
+    private var biometricChrome: View? = null
     private var switchButton: Button? = null
     private var purposeDetailUsesDanger = false
     private var messageUsesDanger = purpose != WalletPasscodePurpose.UNLOCK
@@ -258,14 +259,13 @@ internal class WalletPasscodeOverlay(
                 Gravity.CENTER_HORIZONTAL
             setPadding(dp(24), dp(if (compact) 4 else 16), dp(24), 0)
         }
-        val mark = ImageView(context).apply {
-            setImageResource(R.drawable.vault_credential_mark)
+        val mark = walletCredentialMark(context, purpose).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             isSaveEnabled = false
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         entryMark = mark
-        if (!compact) body.addView(mark, LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+        if (!compact || purpose == WalletPasscodePurpose.UNLOCK) body.addView(mark, LinearLayout.LayoutParams(dp(56), dp(56)).apply {
             bottomMargin = dp(28)
         }) else if (setupProgress == null) headerRow.addView(mark, LayoutParams(dp(32), dp(32), Gravity.CENTER))
         val titleSlot = FrameLayout(context).apply {
@@ -424,11 +424,7 @@ internal class WalletPasscodeOverlay(
         }
         body.addView(keypad, LinearLayout.LayoutParams(dp(3 * keySize + 2 * keyGap), -2))
         switchCredential?.let { switch ->
-            body.addView(Button(context).apply {
-                text = "Use a password"
-                isAllCaps = false
-                setTextColor(style.heading)
-                background = nativeRecoveryControl(Color.TRANSPARENT, style.secondary, dp(22).toFloat(), dp(1))
+            body.addView(WalletMethodSwitch(context, "Use a password", "\uF042").apply {
                 setOnClickListener {
                     if (active && !running) {
                         input.close()
@@ -437,7 +433,7 @@ internal class WalletPasscodeOverlay(
                         switch()
                     }
                 }
-            }.also { switchButton = it }, LinearLayout.LayoutParams(dp(276), dp(48)).apply { topMargin = dp(12) })
+            }.also { switchButton = it }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         }
         scroll.addView(body)
         column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -448,7 +444,7 @@ internal class WalletPasscodeOverlay(
                 bars.left,
                 bars.top,
                 bars.right,
-                bars.bottom
+                maxOf(bars.bottom, dp(16))
             )
             insets
         }
@@ -509,6 +505,7 @@ internal class WalletPasscodeOverlay(
             it.alpha = if (enabled) 1f else .45f
         }
         updateEraseButton()
+        switchButton?.apply { isEnabled = enabled && !running; alpha = if (isEnabled) 1f else .32f }
         val navigationEnabled = !running
         closeControl.isEnabled = navigationEnabled
     }
@@ -765,11 +762,20 @@ internal class WalletPasscodeOverlay(
             closeControl.elevation = 0f
         }
         switchButton?.let {
-            it.setTextColor(style.heading)
-            it.background = nativeRecoveryControl(Color.TRANSPARENT, style.secondary, dp(22).toFloat(), dp(1))
+            if (it is WalletMethodSwitch) it.refreshNativeAppearance()
+            else {
+                it.setTextColor(style.heading)
+                it.background = nativeRecoveryControl(Color.TRANSPARENT, style.secondary, dp(22).toFloat(), dp(1))
+            }
         }
         dots.invalidate()
         invalidate()
+    }
+
+    override fun showUnlockBiometrics() {
+        if (purpose != WalletPasscodePurpose.UNLOCK || !active || !running || biometricChrome != null) return
+        getChildAt(0).importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        biometricChrome = walletBiometricChrome(this, entryMark).also { addView(it, LayoutParams(-1, -1)) }
     }
 
     /** Conceal before terminal cleanup and erase the entered digits immediately. */
@@ -782,7 +788,8 @@ internal class WalletPasscodeOverlay(
         // ancestor's translation; the new plate has no animated/private parent.
         val waiting = if (!entryWaitingTransferred && purpose == WalletPasscodePurpose.UNLOCK && retainEntryWaiting != null) {
             entryWaitingTransferred = true
-            WalletEntryWaitingPlate.take(this, title, entryMark, padCanvas)
+            WalletEntryWaitingPlate.take(this, title, entryMark, padCanvas,
+                biometricChrome ?: heldWalletUnlockChrome(getChildAt(0), dots, presentedCount))
         } else null
         if (returnCover == null && !entryWaitingRetained) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
         visibility = INVISIBLE

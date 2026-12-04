@@ -68,6 +68,45 @@ internal class WalletPasswordOverlay(
     private var entryWaitingTransferred = false
     private var entryWaitingRetained = false
     private var entryMark: ImageView? = null
+    private var biometricChrome: View? = null
+    private var unlockScroll: android.widget.ScrollView? = null
+    private var unlockActions: View? = null
+    private val revealUnlockField = Runnable {
+        if (!active || running || purpose != WalletPasscodePurpose.UNLOCK || biometricChrome != null ||
+            !isAttachedToWindow || !activity.hasWindowFocus() || !input.hasFocus()) return@Runnable
+        val owner = parent as? ViewGroup ?: return@Runnable
+        if (owner.getChildAt(owner.childCount - 1) !== this) return@Runnable
+        val scroll = unlockScroll ?: return@Runnable
+        val actions = unlockActions ?: return@Runnable
+        if (!input.isLaidOut || scroll.height <= 0) return@Runnable
+        fun bounds(view: View): android.graphics.Rect {
+            val p = IntArray(2).also(view::getLocationInWindow)
+            return android.graphics.Rect(p[0], p[1], p[0] + view.width, p[1] + view.height)
+        }
+        val viewport = bounds(scroll)
+        val fade = if (scroll.isVerticalFadingEdgeEnabled) scroll.verticalFadingEdgeLength else 0
+        viewport.top += scroll.paddingTop + fade
+        viewport.bottom -= scroll.paddingBottom + fade
+        val line = bounds(input).apply {
+            val base = top + input.baseline
+            top = base + input.paint.fontMetricsInt.ascent
+            bottom = base + input.paint.fontMetricsInt.descent
+        }
+        val result = passphraseFocusReveal(bounds(input.parent as View), line, viewport, bounds(actions).top,
+            kotlin.math.ceil(12f * resources.displayMetrics.density).toInt())
+        if (result.scrollDelta != 0) scroll.scrollBy(0, result.scrollDelta)
+    }
+    private fun requestUnlockFieldReveal() {
+        removeCallbacks(revealUnlockField)
+        if (active && !running && isAttachedToWindow) postOnAnimation(revealUnlockField)
+    }
+    private val unlockSpinner = android.widget.ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
+        isIndeterminate = true
+        indeterminateTintList = nativeVizorPrimaryText(context)
+        visibility = GONE
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        isSaveEnabled = false
+    }
     private val compact = resources.configuration.screenWidthDp < 360
     private val contentWidth = dp(minOf(420, resources.configuration.screenWidthDp - 48))
     override val blocksUserBack get() = running
@@ -191,9 +230,8 @@ internal class WalletPasswordOverlay(
             setupProgress?.let { addView(it, LayoutParams(dp(148), dp(44), Gravity.CENTER)) }
         }
         if (purpose == WalletPasscodePurpose.UNLOCK) header.removeView(closeControl)
-        if (compact && !setupMode) header.addView(ImageView(context).apply {
+        if (compact && !setupMode && purpose != WalletPasscodePurpose.UNLOCK) header.addView(walletCredentialMark(context, purpose).apply {
             entryMark = this
-            setImageResource(R.drawable.vault_credential_mark)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LayoutParams(dp(32), dp(32), Gravity.CENTER))
         column.addView(header, LinearLayout.LayoutParams(-1, -2))
@@ -202,9 +240,8 @@ internal class WalletPasswordOverlay(
             gravity = Gravity.CENTER_HORIZONTAL
             if (compact) setPadding(0, dp(4), 0, 0)
         }
-        if (!setupMode && !compact) body.addView(ImageView(context).apply {
+        if (!setupMode && (!compact || purpose == WalletPasscodePurpose.UNLOCK)) body.addView(walletCredentialMark(context, purpose).apply {
             entryMark = this
-            setImageResource(R.drawable.vault_credential_mark)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(16); bottomMargin = dp(28) })
         body.addView(title, LinearLayout.LayoutParams(-1, -2).apply {
@@ -279,28 +316,40 @@ internal class WalletPasswordOverlay(
             setOnClickListener { submitPassword() }
         }
         switchCredential?.let { switch ->
-            body.addView(Button(context).apply {
-                text = "Use a 6-digit PIN"
-                isAllCaps = false
-                setTextColor(style.heading)
-                background = nativeRecoveryControl(Color.TRANSPARENT, style.secondary, dp(22).toFloat(), dp(1))
+            switchButton = WalletMethodSwitch(context, "Use a 6-digit PIN", "\uE0BC").apply {
                 setOnClickListener { if (!running) { eraseInput(); switch() } }
-            }.also { switchButton = it }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(12) })
+            }
         }
         val scroll = NativeEdgeFadeScrollView(context).apply {
             isFillViewport = true
             isSaveEnabled = false
             addView(body, LayoutParams(-1, -2))
         }
+        unlockScroll = scroll
         column.addView(scroll, LinearLayout.LayoutParams(contentWidth, 0, 1f))
-        column.addView(submit,
-            LinearLayout.LayoutParams(contentWidth, dp(54)).apply { topMargin = dp(12) })
+        val actions = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(FrameLayout(context).apply {
+                addView(submit, LayoutParams(-1, -1))
+                addView(unlockSpinner, LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(-1, dp(54)))
+            switchButton?.let { addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }) }
+        }
+        unlockActions = actions
+        column.addView(actions, LinearLayout.LayoutParams(contentWidth, -2).apply { topMargin = dp(12) })
+        if (purpose == WalletPasscodePurpose.UNLOCK) {
+            listOf(scroll, actions, input, body).forEach { view ->
+                view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> requestUnlockFieldReveal() }
+            }
+            input.onFocusChangeListener = View.OnFocusChangeListener { _, focused -> if (focused) requestUnlockFieldReveal() }
+        }
         addView(column, LayoutParams(-1, -1, Gravity.CENTER_HORIZONTAL))
         setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
                 android.view.WindowInsets.Type.ime())
-            setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, dp(16)))
             revealFeedback()
+            requestUnlockFieldReveal()
             insets
         }
         input.addTextChangedListener(object : TextWatcher {
@@ -514,11 +563,21 @@ internal class WalletPasswordOverlay(
         } }
     }
 
+    override fun showUnlockBiometrics() {
+        if (purpose != WalletPasscodePurpose.UNLOCK || !active || !running || biometricChrome != null) return
+        getChildAt(0).importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(input.windowToken, 0)
+        biometricChrome = walletBiometricChrome(this, entryMark).also { addView(it, LayoutParams(-1, -1)) }
+    }
+
     private fun conceal() {
+        removeCallbacks(revealUnlockField)
         eraseInput(); first?.fill(0); first = null
         val waiting = if (!entryWaitingTransferred && purpose == WalletPasscodePurpose.UNLOCK && retainEntryWaiting != null) {
             entryWaitingTransferred = true
-            WalletEntryWaitingPlate.take(this, title, entryMark, canvas)
+            WalletEntryWaitingPlate.take(this, title, entryMark, canvas,
+                biometricChrome ?: heldWalletUnlockChrome(getChildAt(0)))
         } else null
         if (returnCover == null && !entryWaitingRetained) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
         visibility = INVISIBLE
@@ -547,6 +606,13 @@ internal class WalletPasswordOverlay(
     private fun setControlsEnabled(value: Boolean) {
         input.isEnabled = value
         confirmation.isEnabled = value
+        visibilityButtons.forEach { it.isEnabled = value; it.alpha = if (value) 1f else .32f }
+        switchButton?.apply { isEnabled = value; alpha = if (value) 1f else .32f }
+        val busy = running && purpose == WalletPasscodePurpose.UNLOCK
+        unlockSpinner.visibility = if (busy) VISIBLE else GONE
+        submit.text = if (busy) "" else resources.getString(R.string.native_recovery_continue)
+        submit.contentDescription = if (busy) resources.getString(R.string.native_recovery_continue) else null
+        submit.stateDescription = if (busy) resources.getString(R.string.native_wallet_finishing_message) else null
         closeControl.isEnabled = value
         refreshSubmit(value)
     }
@@ -658,8 +724,11 @@ internal class WalletPasswordOverlay(
         submit.setTextColor(nativeVizorPrimaryText(context))
         submit.background = nativeVizorPrimaryBackground(context)
         switchButton?.let {
-            it.setTextColor(style.heading)
-            it.background = nativeRecoveryControl(Color.TRANSPARENT, style.secondary, dp(22).toFloat(), dp(1))
+            if (it is WalletMethodSwitch) it.refreshNativeAppearance()
+            else {
+                it.setTextColor(style.heading)
+                it.background = nativeRecoveryControl(Color.TRANSPARENT, style.secondary, dp(22).toFloat(), dp(1))
+            }
         }
         invalidate()
     }

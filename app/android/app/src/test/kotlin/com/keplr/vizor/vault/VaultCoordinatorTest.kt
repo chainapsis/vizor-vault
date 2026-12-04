@@ -597,7 +597,8 @@ class VaultCoordinatorTest {
             override fun close() = Unit
         }
 
-        assertTrue(f.coordinator.walletAction(3, "PublicFixture1!".encodeToByteArray()) {
+        assertTrue(f.coordinator.walletAction(3, "PublicFixture1!".encodeToByteArray(),
+            biometricPresented = { fail("Non-unlock operations cannot change unlock presentation") }) {
             f.results.add(it)
         })
         f.scheduler.drain()
@@ -609,6 +610,40 @@ class VaultCoordinatorTest {
         assertEquals(0, commits)
         assertTrue(f.storageGate.hasCleanupFault)
         assertEquals(VaultFailureCode.STORAGE, f.failure())
+    }
+
+    @Test fun unlockBiometricPresentationObserverCannotAuthorizeOrPreventCommit() {
+        val f = fixture()
+        var presented = 0
+        var commits = 0
+        f.walletCredentialAction = object : VaultCredentialAction {
+            override val cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            override fun prepareFirstFactor(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt = object : VaultCredentialAttempt {
+                override val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, ByteArray(16) { 3 })
+                override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                    commits++
+                    return ByteArray(44)
+                }
+                override fun close() = binding.close()
+            }
+            override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket): ByteArray = error("Prepared action only")
+            override fun close() = Unit
+        }
+        assertTrue(f.coordinator.walletAction(1, "PublicFixture1!".encodeToByteArray(),
+            biometricPresented = { presented++; error("Public fixture observer failure") }) { f.results.add(it) })
+        f.scheduler.drain()
+        assertEquals(1, presented)
+        assertEquals(0, commits)
+        assertTrue(f.biometricPresenter.pending)
+        assertTrue(f.results.isEmpty())
+        f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+        f.scheduler.drain()
+        assertEquals(1, commits)
+        assertTrue(f.results.single().isSuccess)
+        f.coordinator.cancel { }
+        f.scheduler.drain()
     }
 
     @Test fun passcodeChangeExpiryAfterPreparationCancelsExactAuthorizationWithoutCommit() {

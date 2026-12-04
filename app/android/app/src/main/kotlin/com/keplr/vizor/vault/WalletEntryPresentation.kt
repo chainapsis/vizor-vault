@@ -39,7 +39,7 @@ internal class WalletEntryPresentationGate(val epoch: Long) {
     fun wantsHome(): Boolean = surface == "home"
 }
 
-/** Contains only the original public heading and static mark, at their original bounds. */
+/** Callback-free public waiting chrome; owns neither credentials nor Home readiness. */
 internal class WalletEntryWaitingPlate private constructor(root: ViewGroup, canvas: Int) :
     FrameLayout(root.context), NativeAppearanceSurface {
     private var publicTitle: TextView? = null
@@ -54,6 +54,7 @@ internal class WalletEntryWaitingPlate private constructor(root: ViewGroup, canv
         importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         filterTouchesWhenObscured = true
     }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); requestApplyInsets() }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     fun adoptAccessibility(siblings: List<Pair<View, Int>>) {
         hiddenSiblings.addAll(siblings)
@@ -69,10 +70,26 @@ internal class WalletEntryWaitingPlate private constructor(root: ViewGroup, canv
     }
 
     companion object {
-        fun take(root: ViewGroup, title: TextView, mark: ImageView?, canvas: Int): WalletEntryWaitingPlate? {
+        fun take(root: ViewGroup, title: TextView, mark: ImageView?, canvas: Int, chrome: View? = null): WalletEntryWaitingPlate? {
             val parent = root.parent as? ViewGroup ?: return null
             val origin = IntArray(2).also(parent::getLocationOnScreen)
             val plate = WalletEntryWaitingPlate(root, canvas)
+            if (chrome != null) {
+                plate.setPadding(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
+                val followsIme = root is WalletPasswordOverlay
+                val floor = (16 * root.resources.displayMetrics.density + .5f).toInt()
+                plate.setOnApplyWindowInsetsListener { view, insets ->
+                    val types = android.view.WindowInsets.Type.systemBars() or
+                        if (followsIme) android.view.WindowInsets.Type.ime() else 0
+                    val edges = insets.getInsets(types)
+                    view.setPadding(edges.left, edges.top, edges.right, maxOf(edges.bottom, floor))
+                    insets
+                }
+                (chrome.parent as? ViewGroup)?.removeView(chrome)
+                plate.addView(chrome, LayoutParams(-1, -1))
+                plate.stateDescription = root.resources.getString(R.string.native_wallet_finishing_message)
+                return plate
+            }
             // Move only these callback-free public views. No old container, input,
             // accessibility observer, countdown, or credential owner is retained.
             for (view in listOfNotNull(mark, title)) {
