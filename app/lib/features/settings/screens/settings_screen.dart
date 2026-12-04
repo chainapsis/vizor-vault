@@ -1090,25 +1090,14 @@ class _BoolRow extends StatelessWidget {
       );
     }
     final c = context.colors;
-    void feel(bool next) {
-      if (iconColor != null && next) {
-        Haptics.warning();
-      } else {
-        Haptics.toggle(next);
-      }
-    }
-
     final changed = onChanged;
     final labelColor = changed == null ? c.inkSecondary : c.ink;
     final flip = changed == null
         ? null
         : (bool next) {
-            feel(next);
+            Haptics.toggle();
             changed(next);
           };
-    final switchFlip = Theme.of(context).platform == TargetPlatform.iOS
-        ? changed
-        : flip;
     return Semantics(
       identifier: identifier,
       label: title,
@@ -1149,7 +1138,7 @@ class _BoolRow extends StatelessWidget {
                     Switch.adaptive(
                       value: value,
                       activeTrackColor: c.ok,
-                      onChanged: switchFlip,
+                      onChanged: flip,
                     ),
                     if (changing)
                       const IgnorePointer(
@@ -1768,7 +1757,13 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final flip = onChanged;
+    final changed = onChanged;
+    final flip = changed == null
+        ? null
+        : (bool next) {
+            Haptics.toggle();
+            changed(next);
+          };
     return Semantics(
       identifier: identifier,
       label: title,
