@@ -8603,7 +8603,7 @@ final class VaultTests: XCTestCase {
       onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: root) }
       wait(for: [entered], timeout: 3)
       if let waiting { wait(for: [terminal, waiting], timeout: 3) }
-      onMain {
+      try onMain {
         bridge.willResignActive(); bridge.resetSensitiveState()
         XCTAssertTrue(bridge.requiresPrivacyCover)
         XCTAssertFalse(bridge.testCredentialInputIsActive)
