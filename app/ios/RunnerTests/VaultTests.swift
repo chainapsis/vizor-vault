@@ -6393,7 +6393,9 @@ final class VaultTests: XCTestCase {
       let activated = expectation(for: NSPredicate { _, _ in
         self.onMainValue { window.viewWithTag(IOSScanPreviewHost.privacyCoverTag) == nil }
       }, evaluatedWith: nil)
-      wait(for: [activated], timeout: 1)
+      // XCTest's predicate polling must outlive its first polling interval;
+      // the actual native fade duration is checked by the cover suite.
+      wait(for: [activated], timeout: 2)
       onMain {
         messenger.call("launchPhraseView", arguments: ["version": 1, "id": id]) { response in
           completions += 1
