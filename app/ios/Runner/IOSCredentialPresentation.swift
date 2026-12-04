@@ -250,11 +250,10 @@ final class IOSCredentialPresentationCoordinator {
     precondition(Thread.isMainThread)
     resumePendingVisual()
     guard readyForVisual, let entry, !entry.revoked, entry.current(), safe() else { return }
-    if entry.phase == .delayed { scheduleDelayEnd(entry) }
-    else if entry.phase == .visible {
+    if entry.phase == .visible || entry.phase == .delayed {
       // An interrupted editor is empty on return; it needs a new exact frame,
       // not replay of the old activation or partial Dart input.
-      replace(entry, frame: entry.frame)
+      replace(entry, frame: entry.frame, preservingDelay: true)
     } else if entry.phase == .queued { publish(entry) }
   }
 
@@ -337,11 +336,25 @@ final class IOSCredentialPresentationCoordinator {
         attached = false; readyForVisual = false
         revoke(.cancelled, reason: "replaced"); return .accepted
       }
+      let wasReady = readyForVisual
       attached = true
       readyForVisual = true
+      if !wasReady, let entry, !entry.revoked,
+         entry.phase == .visible || entry.phase == .delayed {
+        // Readiness itself cannot readmit the old revision while its fresh
+        // visual transition waits for the attach reply to leave this handler.
+        cover(); entry.delayTimer?.invalidate(); entry.delayTimer = nil
+        entry.phase = .awaitingReady
+        entry.resumeVisual = { [weak self, weak entry] in
+          guard let self, let entry, self.entry === entry, !entry.revoked else { return }
+          entry.phase = .queued
+          self.replace(entry, frame: entry.frame, preservingDelay: true)
+        }
+      }
       // Attachment acknowledgement must not wait for a Flutter frame.
       DispatchQueue.main.async { [weak self] in
-        self?.resumePendingVisual()
+        if wasReady { self?.resumePendingVisual() }
+        else { self?.didBecomeActive() }
       }
       return .accepted
     }

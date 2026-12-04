@@ -146,6 +146,48 @@ final class CredentialChannelTests: XCTestCase {
     XCTAssertEqual(harness.submissions, 0)
   }
 
+  func testResumedReadinessRearmsVisibleAndDelayedFramesWithoutReplayingNativeWork() throws {
+    for delayed in [false, true] {
+      let harness = CredentialPresentationHarness()
+      _ = harness.call("attach", ["version": 1])
+      _ = try harness.admit(feedback: delayed ? .delayed(milliseconds: 60_000) : .none)
+      let original = try XCTUnwrap(harness.calls.last)
+      harness.render(original, "pin")
+      if !delayed { harness.activate(try XCTUnwrap(harness.calls.last)) }
+      let sent = harness.calls.count
+      harness.coordinator.willResignActive()
+      harness.coordinator.didBecomeActive()
+      XCTAssertEqual(harness.calls.count, sent, "Native foreground cannot precede actual Dart readiness")
+      harness.clock = 110
+      XCTAssertEqual(harness.call("attach", ["version": 1]), .accepted)
+      XCTAssertTrue(harness.coordinator.requiresCover)
+      XCTAssertEqual(harness.call("submitCredential", harness.input(for: original)), .busy,
+        "Readiness alone cannot accept input on the pre-inactive frame")
+      harness.drainAcknowledgementQueue()
+      let concealed = try XCTUnwrap(harness.calls.last)
+      XCTAssertEqual(concealed.method, "concealCredential")
+      XCTAssertTrue(harness.coordinator.requiresCover)
+      harness.render(concealed, "hidden")
+      let resumed = try XCTUnwrap(harness.calls.last)
+      XCTAssertEqual(resumed.method, "presentCredential")
+      XCTAssertGreaterThan(resumed.fields["revision"] as? Int64 ?? 0,
+        original.fields["revision"] as? Int64 ?? 0)
+      XCTAssertEqual(harness.call("submitCredential", harness.input(for: original)), .staleRoute)
+      harness.render(resumed, "pin")
+      if delayed {
+        XCTAssertEqual(resumed.fields["remainingMs"] as? Int, 50_000)
+        XCTAssertEqual(harness.calls.last?.method, "presentCredential", "Cooldown cannot activate input")
+        XCTAssertEqual(harness.call("submitCredential", harness.input(for: resumed)), .busy)
+      } else { harness.activate(try XCTUnwrap(harness.calls.last)) }
+      let stable = harness.calls.count
+      _ = harness.call("attach", ["version": 1]); harness.drainAcknowledgementQueue()
+      XCTAssertEqual(harness.calls.count, stable, "Already-ready attach is idempotent")
+      XCTAssertEqual(harness.submissions, 0)
+      XCTAssertEqual(harness.actions, 0)
+      XCTAssertEqual(harness.faults, 0)
+    }
+  }
+
   func testHiddenAndSuccessorACKPrecedeReleaseAndWrongReleaseKeepsCover() throws {
     let harness = CredentialPresentationHarness()
     _ = harness.call("attach", ["version": 1])
