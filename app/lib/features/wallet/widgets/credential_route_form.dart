@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/motion/shaker.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/secret_text_field.dart';
@@ -464,7 +465,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_feedbackAnimated &&
+    if (_enabled &&
+        !_feedbackAnimated &&
         frame.feedback != CredentialFeedback.none &&
         frame.feedback != CredentialFeedback.delayed) {
       _feedbackAnimated = true;
@@ -486,6 +488,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         ? CredentialAction.cancel
         : null;
     final pin = frame.method == CredentialMethod.pin;
+    final confirmationError =
+        frame.combinedPassword &&
+        frame.feedback == CredentialFeedback.confirmationMismatch;
+    final passwordError =
+        !confirmationError && frame.feedback != CredentialFeedback.none;
     final body = pin
         ? LayoutBuilder(builder: _pinBody)
         : LayoutBuilder(
@@ -505,49 +512,77 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                           _heading(context),
                           const SizedBox(height: 28),
                           if (_enabled) ...[
-                            VaultSecretTextField(
-                              label: 'Password',
-                              controller: _password,
-                              enabled: _enabled,
-                              focusNode: _primaryFocus,
-                              textInputAction: frame.combinedPassword
-                                  ? TextInputAction.next
-                                  : TextInputAction.done,
-                              onChanged: () => setState(() {}),
-                              onSubmitted: frame.combinedPassword
-                                  ? () {
-                                      if (_enabled) {
-                                        _confirmationFocus.requestFocus();
+                            Shaker(
+                              key: confirmationError ? null : _shake,
+                              child: VaultSecretTextField(
+                                label: 'Password',
+                                controller: _password,
+                                identifier:
+                                    VaultSemanticIds.credentialPasswordPrimary,
+                                enabled: _enabled,
+                                error: passwordError,
+                                focusNode: _primaryFocus,
+                                textInputAction: frame.combinedPassword
+                                    ? TextInputAction.next
+                                    : TextInputAction.done,
+                                onChanged: () => setState(() {}),
+                                onSubmitted: frame.combinedPassword
+                                    ? () {
+                                        if (_enabled) {
+                                          _confirmationFocus.requestFocus();
+                                        }
                                       }
-                                    }
-                                  : _submitPassword,
+                                    : _submitPassword,
+                              ),
                             ),
                             if (frame.combinedPassword) ...[
                               const SizedBox(height: 16),
-                              VaultSecretTextField(
-                                label: 'Confirm password',
-                                controller: _confirmation,
-                                enabled: _enabled,
-                                focusNode: _confirmationFocus,
-                                onChanged: () => setState(() {}),
-                                onSubmitted: _submitPassword,
+                              Shaker(
+                                key: confirmationError ? _shake : null,
+                                child: VaultSecretTextField(
+                                  label: 'Confirm password',
+                                  controller: _confirmation,
+                                  identifier: VaultSemanticIds
+                                      .credentialPasswordConfirmation,
+                                  enabled: _enabled,
+                                  error: confirmationError,
+                                  focusNode: _confirmationFocus,
+                                  onChanged: () => setState(() {}),
+                                  onSubmitted: _submitPassword,
+                                ),
                               ),
                             ],
                           ] else ...[
-                            const _RetiredPasswordField(label: 'Password'),
+                            _RetiredPasswordField(
+                              label: 'Password',
+                              error: passwordError,
+                            ),
                             if (frame.combinedPassword) ...[
                               const SizedBox(height: 16),
-                              const _RetiredPasswordField(
+                              _RetiredPasswordField(
                                 label: 'Confirm password',
+                                error: confirmationError,
                               ),
                             ],
+                          ],
+                          if (confirmationError) ...[
+                            const SizedBox(height: 8),
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                _feedback!,
+                                style: context.type.footnote.copyWith(
+                                  color: context.colors.danger,
+                                ),
+                              ),
+                            ),
                           ],
                           if (frame.combinedPassword) ...[
                             const SizedBox(height: 16),
                             _rules(context),
                           ],
                           const SizedBox(height: 16),
-                          _status(context),
+                          if (!confirmationError) _status(context),
                         ],
                       ),
                     ),
@@ -556,45 +591,57 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
               ),
             ),
           );
-    return PopScope<void>(
-      canPop: false,
-      child: StepScaffold(
-        progress: frame.isSetup
-            ? SetupStage.lock.at(
-                pin
-                    ? frame.purpose == CredentialPurpose.confirm
-                          ? SetupLockProgress.confirmPin
-                          : SetupLockProgress.setPin
-                    : SetupLockProgress.setPassword,
-              )
-            : null,
-        showBack: back != null,
-        onBack: back == null
-            ? null
-            : () => unawaited(widget.controller.perform(back)),
-        close: back == CredentialAction.cancel,
-        onClose: back == CredentialAction.cancel
-            ? () => unawaited(widget.controller.perform(back!))
-            : null,
-        backFenced: !_enabled,
-        body: body,
-        actions: pin
-            ? const []
-            : [
-                VaultButton(
-                  label: frame.purpose == CredentialPurpose.unlock
-                      ? 'Open'
-                      : 'Continue',
-                  icon: _checking
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : null,
-                  onPressed: _canSubmitPassword ? _submitPassword : null,
-                ),
-                ..._switches(context),
-              ],
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      identifier: VaultSemanticIds.screenCredential,
+      child: PopScope<void>(
+        canPop: false,
+        child: StepScaffold(
+          progress: frame.isSetup
+              ? SetupStage.lock.at(
+                  pin
+                      ? frame.purpose == CredentialPurpose.confirm
+                            ? SetupLockProgress.confirmPin
+                            : SetupLockProgress.setPin
+                      : SetupLockProgress.setPassword,
+                )
+              : null,
+          showBack: back != null,
+          onBack: back == null
+              ? null
+              : () => unawaited(widget.controller.perform(back)),
+          close: back == CredentialAction.cancel,
+          closeIdentifier: back == CredentialAction.cancel
+              ? VaultSemanticIds.actionCancel
+              : null,
+          onClose: back == CredentialAction.cancel
+              ? () => unawaited(widget.controller.perform(back!))
+              : null,
+          backFenced: !_enabled,
+          body: body,
+          actions: pin
+              ? const []
+              : [
+                  VaultButton(
+                    identifier: VaultSemanticIds.credentialSubmit,
+                    label: frame.purpose == CredentialPurpose.unlock
+                        ? 'Open'
+                        : 'Continue',
+                    icon: _checking
+                        ? TickerMode(
+                            enabled: !MediaQuery.disableAnimationsOf(context),
+                            child: const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        : null,
+                    onPressed: _canSubmitPassword ? _submitPassword : null,
+                  ),
+                  ..._switches(context),
+                ],
+        ),
       ),
     );
   }
@@ -617,8 +664,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
 
 /// Submitted values and editing widgets have already been removed.
 class _RetiredPasswordField extends StatelessWidget {
-  const _RetiredPasswordField({required this.label});
+  const _RetiredPasswordField({required this.label, this.error = false});
   final String label;
+  final bool error;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -634,7 +682,15 @@ class _RetiredPasswordField extends StatelessWidget {
               decoration: BoxDecoration(
                 color: context.colors.surface,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: context.colors.inkTertiary),
+              ),
+              foregroundDecoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: error
+                      ? context.colors.danger
+                      : context.colors.inkTertiary,
+                  width: error ? 3 : 1,
+                ),
               ),
               child: Text('\u200b', style: context.type.body),
             ),
