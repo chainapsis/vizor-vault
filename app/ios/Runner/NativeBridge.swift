@@ -1386,6 +1386,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     let revokedSuccessCleanup: (() throws -> Void)? = kind == .unlock
       ? { try store.lock() }
       : nil
+    weak var unlockController: IOSWalletPINViewController?
     let flow = IOSWalletPINAttemptFlow(
       purpose: purpose,
       walletName: walletName,
@@ -1397,6 +1398,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
               presenter.presentedViewController == nil,
               !presenter.isBeingDismissed else { throw IOSVaultFailure.inactive }
         try entryPresentation?(controller)
+        if kind == .unlock { unlockController = controller }
         presenter.present(controller, animated: false) { [weak self, weak controller] in
           guard let self, let controller,
                 let entry = self.entryWaitingPresentation,
@@ -1412,6 +1414,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         credentialAttemptStarted?()
         return try store.perform(
           kind: kind, pin: pin,
+          willPromptBiometrics: kind == .unlock ? { presentation in
+            try DispatchQueue.main.sync {
+              guard use.isCurrent, current(),
+                    let controller = unlockController else { throw IOSVaultFailure.cancelled }
+              try controller.beginUnlockBiometricPrompt(presentation)
+            }
+          } : nil,
           current: { use.isCurrent && current() })
       },
       revokedSuccessCleanup: revokedSuccessCleanup)
