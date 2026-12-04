@@ -327,7 +327,9 @@ class MainActivitySecretLockTest {
         set(f.activity, "recoveryOverlay", overlay)
         f.activity.onBackPressed()
         assertEquals(0, RecoveryFlutterBackShadow.forwarded)
-        assertEquals(1, native.aborts)
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
+        assertEquals(0, native.creates)
+        assertEquals("An empty restore editor has no custody token to abort", 0, native.aborts)
         assertNull(overlay.parent)
     }
 
