@@ -3,6 +3,20 @@ import XCTest
 @testable import Runner
 
 final class PassphraseTests: XCTestCase {
+  func testConfirmationAvailabilityMatchesBIP39NFKDWithoutTrimmingOrCaseFolding() {
+    XCTAssertFalse(IOSPassphraseConfirmation.matches("", ""))
+    XCTAssertFalse(IOSPassphraseConfirmation.matches("public", ""))
+    XCTAssertFalse(IOSPassphraseConfirmation.matches("public", "different"))
+    XCTAssertFalse(IOSPassphraseConfirmation.matches("public", "Public"))
+    XCTAssertFalse(IOSPassphraseConfirmation.matches(" public ", "public"))
+    XCTAssertTrue(IOSPassphraseConfirmation.matches(" ", " "))
+    XCTAssertTrue(IOSPassphraseConfirmation.matches("Caf\u{00e9}", "Cafe\u{0301}"))
+    XCTAssertTrue(IOSPassphraseConfirmation.matches("\u{fb03}", "ffi"))
+    XCTAssertTrue(IOSPassphraseConfirmation.matches("\u{ff21}", "A"))
+    XCTAssertFalse(IOSPassphraseConfirmation.matches(String(repeating: "x", count: 1025),
+      String(repeating: "x", count: 1025)))
+  }
+
   private func submit(
     _ owner: IOSPassphraseContextOwner, _ first: IOSPassphraseUTF8, _ confirmation: IOSPassphraseUTF8,
     _ body: (VaultNativeToken, UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> UInt32
