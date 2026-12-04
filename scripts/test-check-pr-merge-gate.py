@@ -151,6 +151,17 @@ class SourceTests(unittest.TestCase):
         with patch.object(GATE, "run_json", side_effect=GATE.EvidenceError("unavailable")):
             self.assertFalse(GATE.verify_provenance([{}])["ok"])
 
+    def test_orca_cli_honors_host_selection_and_avoids_linux_screen_reader(self):
+        cases = [({"ORCA_CLI_COMMAND": "/opt/Orca CLI/orca"}, "linux", "/opt/Orca CLI/orca"),
+                 ({"ORCA_DEV_REPO_ROOT": "/dev"}, "darwin", "orca-dev"),
+                 ({}, "linux", "orca-ide"),
+                 ({"ORCA_TERMINAL_HANDLE": "term_owned"}, "linux", "orca"),
+                 ({}, "darwin", "orca")]
+        for env, platform, expected in cases:
+            with self.subTest(env=env, platform=platform), patch.dict(GATE.os.environ, env, clear=True), \
+                    patch.object(GATE.sys, "platform", platform):
+                self.assertEqual(GATE.orca_cli(), expected)
+
     def test_subprocess_uses_argument_array_and_redacts_errors(self):
         with patch.object(GATE.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "gh", stderr="PRIVATE DATA")) as run:
             with self.assertRaises(GATE.EvidenceError) as error:

@@ -14,6 +14,7 @@ expected base for explicit historical audits; it does not infer a merge target.
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -179,10 +180,20 @@ def lane_check(comments, body, head):
                  "missing independent exact-head clean receipt (author prose, stale or self-review do not qualify)"), clean
 
 
+def orca_cli():
+    if os.environ.get("ORCA_CLI_COMMAND"):
+        return os.environ["ORCA_CLI_COMMAND"]
+    if os.environ.get("ORCA_DEV_REPO_ROOT"):
+        return "orca-dev"
+    if sys.platform.startswith("linux") and not os.environ.get("ORCA_TERMINAL_HANDLE"):
+        return "orca-ide"
+    return "orca"
+
+
 def verify_provenance(receipts):
     """Match the same receipt against Orca's original sender, never body labels alone."""
     try:
-        data = run_json(["orca", "orchestration", "inbox", "--full", "--limit", "1000", "--json"])
+        data = run_json([orca_cli(), "orchestration", "inbox", "--full", "--limit", "1000", "--json"])
         require(isinstance(data, dict) and data.get("ok") is True, "Orca inbox unavailable")
         messages = data["result"]["messages"]
         require(isinstance(messages, list), "missing Orca messages")
