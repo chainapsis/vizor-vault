@@ -372,7 +372,7 @@ Keep Home still and fully opaque when Scan opens and closes. Fade the scrim and
 card together using ease-in-out on entry and Flutter easeOut on remaining
 progress during return. Rebuilding the shell after concealment must not replay
 a Home fade; actual Home/Settings section switches retain their entrance.
-Request scanner chrome shares one 800 ms entry clock: brackets settle from
+Request and address scanner chrome share one 800 ms entry clock: brackets settle from
 1.15 scale over 80–576 ms, the prompt fades and rises 6 points over 260–640 ms,
 and safety/Cancel fades and rises 12 points over 320–720 ms. Looking brackets
 breathe by 2 percent over 1800 ms each direction; actual reading settles the
@@ -759,22 +759,20 @@ even when every personal checkbox is checked.
   The native AddressScreen verification card is distinct from the full-screen
   scanner checking state. Keep its 16-point gutter, 68-point header slots and
   reserved action-dock height, with cancellation in the header.
-- Address scanner brackets settle1.08→1 in360ms,breathe by2percent over1800ms
-  each way,and close to.94 over260ms on actual reading. Geometry and native
-  admission stay fixed. Designed address verdict badges are72pt; only a fully-proven
+- Request and address scanners use the same full-screen viewfinder, entry and
+  bottom Cancel actions. This supersedes the prototype address scanner's top
+  Close and separate chrome. Keep address-specific prompt, QR-only caption,
+  checking/progress copy and native decoder purpose. Geometry and native
+  admission stay fixed through reading. Designed address verdict badges are72pt; only a fully-proven
   foreign result uses the purple exclusion verdict. Orchard-only non-matches
   remain unconfirmed with their existing verification limits. Designed results
   retain32pt body entry,24pt badge-to-title,and28pt title-to-facts spacing;
   the owned Type row uses the pool sign and17pt body facts. Address result
   cards retain24pt page sides on tablets,without a680pt content cap. Fully-proven
   foreign guidance uses the lead role in primary ink with20pt title gap.
-  The address scanner balances its22pt heading,uses a.68-width viewfinder
-  capped at300pt and.55 of the available height,and keeps28pt between heading,
-  frame and caption. Its chrome scrolls as one source column on short/large
-  layouts over a fixed camera surface. Reading changes only content inside
-  the frame and the brackets' decorative scale; it never shifts the frame.
   Keep native progress/parts and the full checking copy in a readable inner
-  viewport. Its Close has a40pt dark surface inside the48pt accessible target.
+  viewport over the fixed camera. The bottom action remains reachable at full
+  system text scale on short screens and tablets.
 
 ### Scan, review and response
 

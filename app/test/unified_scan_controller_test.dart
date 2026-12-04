@@ -577,12 +577,16 @@ void main() {
       final window = find.byKey(const ValueKey('scan-viewport-square'));
       expect(close.hitTestable(), findsOneWidget);
       expect(
-        tester.getBottomLeft(close).dy,
-        lessThan(tester.getTopLeft(heading).dy),
+        tester.getTopLeft(close).dy,
+        greaterThan(tester.getBottomLeft(window).dy),
       );
       expect(
-        tester.getBottomLeft(heading).dy,
-        lessThan(tester.getTopLeft(window).dy),
+        tester.getCenter(heading).dy,
+        closeTo(tester.getCenter(window).dy, .01),
+      );
+      expect(
+        find.descendant(of: close, matching: find.text(ScreenCopy.cancel)),
+        findsOneWidget,
       );
       final semantics = tester.ensureSemantics();
       try {
