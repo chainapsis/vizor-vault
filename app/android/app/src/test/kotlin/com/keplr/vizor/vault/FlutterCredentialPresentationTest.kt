@@ -1,0 +1,214 @@
+package com.keplr.vizor.vault
+
+import android.app.Activity
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.StandardMethodCodec
+import java.nio.ByteBuffer
+import java.time.Duration
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class FlutterCredentialPresentationTest {
+    private val codec = StandardMethodCodec.INSTANCE
+    private class Wire(val call: MethodCall, val reply: BinaryMessenger.BinaryReply?) {
+        val fields get() = call.arguments as Map<*, *>
+        val identity get() = checkNotNull(SecretCredentialProtocol.identity(fields))
+        fun rendered(surface: String) = reply!!.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(
+            identity.fields() + mapOf("surface" to surface, "rendered" to true)).apply { flip() })
+        fun activated() = reply!!.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(
+            identity.fields() + ("accepted" to true)).apply { flip() })
+    }
+    private class Messenger : BinaryMessenger {
+        val calls = mutableListOf<Wire>()
+        var handler: BinaryMessenger.BinaryMessageHandler? = null
+        override fun send(channel: String, message: ByteBuffer?) = send(channel, message, null)
+        override fun send(channel: String, message: ByteBuffer?, callback: BinaryMessenger.BinaryReply?) {
+            calls += Wire(StandardMethodCodec.INSTANCE.decodeMethodCall(message!!.duplicate().apply { flip() }), callback)
+        }
+        override fun setMessageHandler(channel: String, value: BinaryMessenger.BinaryMessageHandler?) { handler = value }
+        fun request(method: String, fields: Map<String, Any?>): SecretCredentialStatus {
+            var result: ByteArray? = null
+            handler!!.onMessage(StandardMethodCodec.INSTANCE.encodeMethodCall(MethodCall(method, fields)).apply { flip() }) {
+                val packet = it!!.duplicate().apply { flip() }
+                result = ByteArray(packet.remaining()).also(packet::get)
+            }
+            return SecretCredentialStatus.entries.single { it.envelope().contentEquals(result) }
+        }
+        fun last(method: String) = calls.last { it.call.method == method }
+    }
+    private inner class Fixture(val purpose: WalletPasscodePurpose = WalletPasscodePurpose.UNLOCK) {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val parent: ViewGroup = activity.findViewById(android.R.id.content)
+        val underlay = FrameLayout(activity).apply { setBackgroundColor(0xffeeeeee.toInt()) }
+        val messenger = Messenger()
+        val cover = CredentialNativeCover(activity)
+        var foreground = true
+        var ownerCurrent = true
+        var cancelled = 0
+        var completions = 0
+        var nativeCallback: ((Result<ByteArray?>) -> Unit)? = null
+        var nativeBorrow: ByteArray? = null
+        var forwarded: ByteArray? = null
+        var deadline: Long? = null
+        val host = FlutterCredentialHost(activity, messenger, { foreground }, cover)
+        lateinit var route: FlutterCredentialHost.Presentation
+        init { parent.addView(underlay, ViewGroup.LayoutParams(-1, -1)) }
+        fun begin() {
+            route = host.present(FlutterCredentialRequest(
+                if (purpose == WalletPasscodePurpose.SET) CredentialFlow.CREATE else CredentialFlow.UNLOCK,
+                purpose, WalletCredentialMethod.PIN, setOf(CredentialAction.BACK, CredentialAction.CANCEL),
+                deadline = deadline, current = { ownerCurrent },
+                attempt = { bytes, reply ->
+                    forwarded = bytes
+                    nativeBorrow = bytes.copyOf()
+                    nativeCallback = reply
+                }, cancel = { done -> cancelled++; done(Result.success(Unit)) },
+                completed = { completions++; it.getOrNull()?.fill(0) },
+            ))
+            assertEquals(SecretCredentialStatus.ACCEPTED, messenger.request("attach", mapOf("version" to 1)))
+            idle()
+        }
+        fun activate() {
+            messenger.last("presentCredential").rendered("pin")
+            messenger.last("activateCredential").activated()
+        }
+        fun submit(): SecretCredentialStatus = messenger.request("submitCredential",
+            messenger.last("presentCredential").identity.fields() + mapOf(
+                "primary" to byteArrayOf(49, 50, 51, 52, 53, 54), "confirmation" to null))
+        fun result() {
+            nativeBorrow?.fill(0)
+            nativeCallback!!.invoke(Result.success(ByteArray(0)))
+            idle()
+        }
+        fun stop() { host.close(); idle(); controller.pause().stop().destroy() }
+    }
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    @Test fun realTransportAdoptsOnceAndNativeCompletionDoesNotWaitForHiddenAck() {
+        val f = Fixture()
+        try {
+            f.begin()
+            assertEquals(2, f.parent.childCount)
+            assertEquals(SecretCredentialStatus.INACTIVE, f.submit())
+            f.activate()
+            assertEquals(1, f.parent.childCount)
+            assertEquals(SecretCredentialStatus.ACCEPTED, f.submit())
+            assertNull(f.nativeBorrow)
+            assertEquals(SecretCredentialStatus.INACTIVE, f.submit())
+            idle()
+            assertTrue(f.forwarded!!.all { it == 0.toByte() })
+            assertTrue(f.nativeBorrow!!.any { it != 0.toByte() })
+            f.result()
+            assertEquals(1, f.completions)
+            assertEquals(2, f.parent.childCount)
+            var publicPublished = false
+            f.route.afterSecretHidden { publicPublished = true }
+            f.route.nativeHandoffCompleted()
+            assertFalse(publicPublished)
+            assertTrue(f.messenger.calls.none { it.call.method == "releaseCredential" })
+            f.messenger.last("concealCredential").rendered("hidden")
+            assertTrue(publicPublished)
+            assertTrue(f.messenger.calls.none { it.call.method == "releaseCredential" })
+            f.route.publicOpaqueFrameAccepted()
+            f.messenger.last("releaseCredential").rendered("released")
+            assertEquals(1, f.parent.childCount)
+        } finally { f.stop() }
+    }
+
+    @Test fun pinSetConfirmationCannotSkipHiddenFrameOrCallNativeComparisonTwice() {
+        val f = Fixture(WalletPasscodePurpose.SET)
+        try {
+            f.begin(); f.activate()
+            val old = f.messenger.last("presentCredential").identity
+            assertEquals(SecretCredentialStatus.ACCEPTED, f.submit())
+            idle()
+            assertNull(f.nativeBorrow)
+            assertEquals(1, f.messenger.calls.count { it.call.method == "presentCredential" })
+            f.messenger.last("concealCredential").rendered("hidden")
+            assertEquals("confirm", f.messenger.last("presentCredential").fields["purpose"])
+            assertTrue(f.messenger.last("presentCredential").identity.revision > old.revision)
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.messenger.request("submitCredential", old.fields() + mapOf(
+                "primary" to byteArrayOf(49, 50, 51, 52, 53, 54), "confirmation" to null)))
+            f.activate()
+            assertEquals(SecretCredentialStatus.ACCEPTED, f.submit())
+            idle()
+            assertNotNull(f.nativeBorrow)
+            f.result()
+            assertEquals(1, f.completions)
+        } finally { f.stop() }
+    }
+
+    @Test fun backgroundBeforeActivationRevokesInputAndLateAckCannotUncover() {
+        val f = Fixture()
+        try {
+            f.begin()
+            f.messenger.last("presentCredential").rendered("pin")
+            val activation = f.messenger.last("activateCredential")
+            f.foreground = false
+            f.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+            activation.activated()
+            idle()
+            assertEquals(1, f.cancelled)
+            assertEquals(1, f.completions)
+            assertEquals(2, f.parent.childCount)
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.submit())
+            assertNull(f.nativeBorrow)
+        } finally { f.stop() }
+    }
+
+    @Test fun originalDeadlineCancelsWithoutAnyDartInputOrRenewal() {
+        val f = Fixture()
+        try {
+            f.deadline = SystemClock.elapsedRealtime() + 1000
+            f.begin(); f.activate()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1001))
+            assertEquals(1, f.cancelled)
+            assertEquals(1, f.completions)
+            assertEquals(2, f.parent.childCount)
+            assertNull(f.nativeBorrow)
+        } finally { f.stop() }
+    }
+
+    @Test fun nativeSurfaceCannotRestoreAnotherOwnerAndOldEngineCannotRemoveSuccessorCover() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val parent = activity.findViewById<ViewGroup>(android.R.id.content)
+        val flutter = FrameLayout(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
+        val native = FrameLayout(activity).apply { setBackgroundColor(0xffeeeeee.toInt()) }
+        parent.addView(flutter); parent.addView(native)
+        var current = true
+        val surface = CredentialNativeSurface(native, listOf(flutter to View.IMPORTANT_FOR_ACCESSIBILITY_YES)) { current }
+        val cover = CredentialNativeCover(activity)
+        cover.hold(1)
+        assertTrue(surface.suspend())
+        cover.release(1)
+        assertEquals(View.INVISIBLE, native.visibility)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, flutter.importantForAccessibility)
+        cover.hold(2)
+        cover.release(1)
+        assertEquals(3, parent.childCount)
+        current = false
+        assertNull(surface.resume())
+        assertEquals(View.INVISIBLE, native.visibility)
+        cover.release(2)
+        assertEquals(3, parent.childCount)
+        cover.nativeDrained(1)
+        cover.release(2)
+        assertEquals(2, parent.childCount)
+        controller.pause().stop().destroy()
+    }
+}

@@ -60,8 +60,6 @@ internal class WalletPasscode : AutoCloseable {
     }
 }
 
-internal enum class WalletPasscodePurpose { UNLOCK, SET, DELETE, OLD_PASSCODE, REAUTHORIZE }
-
 /**
  * The owner conceals synchronously before cancelling accepted work. Only the callback
  * receives six native bytes; neither digit values nor entered dots are accessibility text.

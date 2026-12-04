@@ -76,7 +76,7 @@ internal class AndroidSigningRoundAdapter(
         val id: String, val handle: ByteArray, val retire: ByteArray,
         val binding: ByteArray, val prior: Boolean, var lifetime: AndroidQrLifetime, val roundIndex: Long,
         val prefix: String, val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
-        val pinPayment: VerifiedRoundPinPayment?,
+        val signingHeader: CredentialSigningHeader?,
     ) {
         fun erase() { handle.fill(0); retire.fill(0); binding.fill(0) }
     }
@@ -385,7 +385,7 @@ internal class AndroidSigningRoundAdapter(
                                     ((facts.third["end_ordinal"] as Number).toLong() - (facts.third["first_ordinal"] as Number).toLong()).toInt(),
                                     ((facts.third["projected_response_geometry"] as Map<*, *>)["canonical_bytes"] as Number).toInt(),
                                     ((facts.third["projected_response_geometry"] as Map<*, *>)["fragment_count"] as Number).toInt(),
-                                    verifiedRoundPinPayment(facts.third),
+                                    verifiedRoundCredentialHeader(facts.third) ?: fail(VaultFailureCode.NATIVE),
                                 )
                                 current.review = review
                                 current.phase = Phase.REVIEW
@@ -441,7 +441,7 @@ internal class AndroidSigningRoundAdapter(
         val actionDeadline = signingLifetime.protectedActionDeadline(scheduler.now())
             ?: return completion(failure(VaultFailureCode.EXPIRED))
         current.lease = lease; current.phase = Phase.AUTH
-        protected.finishRound(id, lease, review.retire, current.terminal!!, actionDeadline, review.pinPayment) { result ->
+        protected.finishRound(id, lease, review.retire, current.terminal!!, actionDeadline, review.signingHeader) { result ->
             scheduler.requireMain()
             synchronized(this) {
                 if (operation !== current || current.phase != Phase.AUTH || current.review !== review) {
@@ -1075,55 +1075,33 @@ internal class SelectedScanHintDelivery(callback: (Map<String, Any?>) -> Unit,
 }
 
 
-internal data class VerifiedRoundPinPayment(val amount: String, val shortAddress: String)
-
-/** Project the bound Rust review for display only. Linked outputs are not recipients. */
-internal fun verifiedRoundPinPayment(root: Map<*, *>): VerifiedRoundPinPayment? {
+/** Display projection of an already bound/validated native review, never a new total. */
+internal fun verifiedRoundCredentialHeader(root: Map<*, *>): CredentialSigningHeader? {
+    if (root["purpose"] == "voting_delegation") return CredentialSigningHeader.Vote
     if (root["purpose"] != "payment") return null
     val content = root["content"] as? Map<*, *> ?: return null
+    fun zat(value: Any?): Long? = when (value) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> null
+    }?.takeIf { it in 0..2_100_000_000_000_000L }
+    val total = zat(content["total_leaving_zat"]) ?: return null
+    val pools = content["pools"] as? List<*> ?: return null
+    if (pools.isEmpty() || pools.size > 4) return null
+    val external = pools.map { zat((it as? Map<*, *>)?.get("external_output_zat")) ?: return null }
+    // A fee-only internal transfer has no external output. Do not describe its
+    // fee as a payment amount. Rust's pool projection already excludes owned
+    // and verified linked outputs; neither recipient count nor address is used.
+    if (external.none { it > 0 }) return CredentialSigningHeader.Request
     val members = content["members"] as? List<*> ?: return null
-    val intermediates = content["verified_intermediates"] as? List<*> ?: return null
-    var recipient: String? = null
-    var recipientUnit: String? = null
-    var total = 0L
-    for (value in members) {
-        val member = value as? Map<*, *> ?: return null
-        val ordinal = (member["global_ordinal"] as? Number)?.toLong() ?: return null
-        val facts = member["review"] as? Map<*, *> ?: return null
-        val unit = when (facts["network"]) {
-            "mainnet" -> "ZEC"
-            "testnet" -> "TAZ"
-            else -> return null
-        }
-        val outputs = facts["outputs"] as? List<*> ?: return null
-        for (item in outputs) {
-            val output = item as? Map<*, *> ?: return null
-            val role = output["role"]
-            if (role != "external_payment" && role != "owned_external_payment") continue
-            val pool = output["pool"] as? String ?: return null
-            val index = (output["action_index"] as? Number)?.toLong() ?: return null
-            if (intermediates.any {
-                    val intermediate = it as? Map<*, *>
-                    (intermediate?.get("parent_ordinal") as? Number)?.toLong() == ordinal &&
-                        intermediate?.get("pool") == pool &&
-                        (intermediate["action_index"] as? Number)?.toLong() == index
-                }) continue
-            val address = (output["address"] as? String)?.takeIf { address ->
-                address.length in 1..512 && address.all { it in '!'..'~' }
-            } ?: return null
-            val zat = (output["amount_zat"] as? Number)?.toLong()
-                ?.takeIf { it in 0..2_100_000_000_000_000L } ?: return null
-            if (recipient != null && (recipient != address || recipientUnit != unit)) return null
-            if (zat > 2_100_000_000_000_000L - total) return null
-            recipient = address
-            recipientUnit = unit
-            total += zat
-        }
-    }
-    val address = recipient ?: return null
+    if (members.isEmpty() || members.size > MAX_SIGNING_ROUND_MEMBERS) return null
+    val networks = members.map {
+        ((it as? Map<*, *>)?.get("review") as? Map<*, *>)?.get("network") as? String ?: return null
+    }.toSet()
+    val network = networks.singleOrNull() ?: return null
+    val unit = when (network) { "mainnet" -> "ZEC"; "testnet" -> "TAZ"; else -> return null }
     val fraction = (total % 100_000_000).toString().padStart(8, '0').trimEnd('0')
     val whole = total / 100_000_000
-    val amount = if (fraction.isEmpty()) "$whole $recipientUnit" else "$whole.$fraction $recipientUnit"
-    val shortAddress = if (address.length <= 14) address else address.take(7) + "…" + address.takeLast(7)
-    return VerifiedRoundPinPayment(amount, shortAddress)
+    val amount = if (fraction.isEmpty()) "$whole $unit" else "$whole.$fraction $unit"
+    return CredentialSigningHeader.Amount(amount, fixtureTestnet = network == "testnet")
 }

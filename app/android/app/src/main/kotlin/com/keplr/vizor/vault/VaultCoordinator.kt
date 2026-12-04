@@ -12,7 +12,7 @@ import javax.crypto.Cipher
 
 internal sealed interface WalletPinAuthorizationDetail {
     data class Phrase(val walletName: String?, val walletNumber: Int?) : WalletPinAuthorizationDetail
-    data class Sign(val payment: VerifiedRoundPinPayment?) : WalletPinAuthorizationDetail
+    data class Sign(val payment: CredentialSigningHeader?) : WalletPinAuthorizationDetail
     data object Account : WalletPinAuthorizationDetail
 
     fun text(context: android.content.Context): String = when (this) {
@@ -22,9 +22,11 @@ internal sealed interface WalletPinAuthorizationDetail {
                 ?: context.getString(R.string.native_wallet_pin_phrase_detail)
         }
         Account -> "Enter your vault PIN or password to show the account QR."
-        is Sign -> payment?.let {
-            context.getString(R.string.native_wallet_pin_sign_payment_detail, it.amount, it.shortAddress)
-        } ?: context.getString(R.string.native_wallet_pin_sign_detail)
+        is Sign -> when (payment) {
+            is CredentialSigningHeader.Amount -> "To sign ${payment.fields()["display"]}"
+            CredentialSigningHeader.Vote -> "To sign the vote"
+            else -> "To sign this request"
+        }
     }
 }
 
@@ -510,7 +512,7 @@ internal class AndroidVaultCoordinator(
         ) : Intent
         class RoundSign(
             val id: String, val lease: ByteArray, val requestRetire: ByteArray,
-            val terminal: ByteArray, val pinPayment: VerifiedRoundPinPayment?,
+            val terminal: ByteArray, val signingHeader: CredentialSigningHeader?,
         ) : Intent {
             val published = AtomicBoolean(false)
         }
@@ -693,7 +695,7 @@ internal class AndroidVaultCoordinator(
 
     override fun finishRound(
         id: String, lease: ByteArray, requestRetire: ByteArray, terminal: ByteArray, deadline: Long,
-        pinPayment: VerifiedRoundPinPayment?,
+        signingHeader: CredentialSigningHeader?,
         completion: (Result<ByteArray>) -> Unit,
     ) {
         scheduler.requireMain()
@@ -703,7 +705,7 @@ internal class AndroidVaultCoordinator(
             terminal.size != 32 || terminal.all { it == 0.toByte() }) {
             completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE))); return
         }
-        start(Intent.RoundSign(id, lease.copyOf(), requestRetire.copyOf(), terminal.copyOf(), pinPayment), { result ->
+        start(Intent.RoundSign(id, lease.copyOf(), requestRetire.copyOf(), terminal.copyOf(), signingHeader), { result ->
             completion(result.mapCatching { it ?: throw VaultFailure(VaultFailureCode.NATIVE) })
         }, deadline = deadline)
     }
@@ -1822,7 +1824,7 @@ internal class AndroidVaultCoordinator(
                     }
                     WalletPinAuthorizationDetail.Phrase(presentation?.name, number)
                 }
-                is Intent.RoundSign -> WalletPinAuthorizationDetail.Sign(intent.pinPayment)
+                is Intent.RoundSign -> WalletPinAuthorizationDetail.Sign(intent.signingHeader)
                 is Intent.AccountExport -> WalletPinAuthorizationDetail.Account
                 else -> throw VaultFailure(VaultFailureCode.NATIVE)
             }
