@@ -165,6 +165,81 @@ final class WalletEntryPresentationTests: XCTestCase {
     XCTAssertEqual(peer.faults, 0)
   }
 
+  func testPublicACKInterruptionMatrixFencesOldAttemptsBeforeAttach() throws {
+    enum Interruption: CaseIterable { case inactive, repeated, resumed, background }
+    enum ReplyOrder: CaseIterable { case beforeAttach, queuedAcrossAttach, afterAttach }
+    var exercised = 0
+    for surface: IOSCredentialPublicSurface.Surface in [.waiting, .home, .entryFailure, .lockFailure] {
+      for interruption in Interruption.allCases {
+        for order in ReplyOrder.allCases {
+          for accepted in [false, true] {
+            let peer = PublicCredentialTestPeer()
+            XCTAssertTrue(peer.surface.attach(["version": 2])); drain()
+            let ticket = try peer.surface.begin(surface, current: { $0 == surface })
+            var results: [Bool] = []
+            peer.surface.awaitFrame(ticket) { results.append($0) }
+            peer.safe = false; peer.surface.willResignActive()
+            if interruption == .background { peer.surface.retireUnderOpaqueSuccessor(ticket) }
+            if interruption == .resumed {
+              peer.safe = true; peer.surface.didBecomeSafe()
+              XCTAssertTrue(peer.surface.requiresCover, "Foreground safety is not Dart readiness")
+            }
+            func resume(delivering old: Int) {
+              if order == .beforeAttach {
+                peer.render(old, rendered: accepted); drain()
+                if interruption != .background {
+                  XCTAssertTrue(peer.surface.requiresCover)
+                  XCTAssertTrue(results.isEmpty, "An inactive old ACK cannot release a waiter")
+                }
+              } else if order == .queuedAcrossAttach {
+                // The reply handler is queued before attach's publish block,
+                // but executes after attach synchronously reports readiness.
+                peer.render(old, rendered: accepted)
+              }
+              peer.safe = true
+              let sent = peer.calls.count
+              XCTAssertTrue(peer.surface.attach(["version": 2]))
+              XCTAssertEqual(peer.calls.count, sent, "Attach returns before publishing")
+              drain()
+              if order == .afterAttach { peer.render(old, rendered: accepted); drain() }
+            }
+            resume(delivering: 0)
+            if interruption == .repeated {
+              let old = peer.calls.count - 1
+              peer.safe = false; peer.surface.willResignActive()
+              resume(delivering: old)
+            }
+            XCTAssertEqual(peer.faults, 0)
+            if interruption == .background {
+              XCTAssertEqual(results, [false])
+              XCTAssertNil(peer.surface.ticket)
+              XCTAssertEqual(peer.calls.count, 1, "A retired public ticket cannot rearm")
+            } else {
+              XCTAssertTrue(results.isEmpty)
+              XCTAssertTrue(peer.surface.requiresCover, "Only the fresh frame can release its waiter")
+              XCTAssertEqual(peer.calls.count, interruption == .repeated ? 3 : 2)
+              let fresh = try XCTUnwrap(peer.calls.last)
+              XCTAssertEqual(fresh.fields["surface"] as? String, surface.rawValue)
+              XCTAssertEqual(fresh.fields["epoch"] as? Int64, peer.calls[0].fields["epoch"] as? Int64)
+              XCTAssertGreaterThan(fresh.fields["revision"] as? Int64 ?? 0,
+                peer.calls[0].fields["revision"] as? Int64 ?? 0)
+              peer.render(peer.calls.count - 1); drain()
+              XCTAssertEqual(results, [true])
+              XCTAssertFalse(peer.surface.requiresCover)
+              peer.render(0, rendered: accepted); drain()
+              XCTAssertEqual(results, [true], "Late old replies cannot settle twice or cancel readiness")
+              XCTAssertFalse(peer.surface.requiresCover)
+              peer.surface.retire(ticket)
+              XCTAssertNil(peer.surface.ticket)
+            }
+            exercised += 1
+          }
+        }
+      }
+    }
+    XCTAssertEqual(exercised, 96, "Four surfaces x four interruptions x three reply orders x true/false")
+  }
+
   private func drain() {
     let done = expectation(description: "main queue protocol continuation")
     DispatchQueue.main.async { done.fulfill() }

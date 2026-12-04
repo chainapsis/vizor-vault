@@ -97,7 +97,7 @@ final class IOSCredentialPublicSurface {
   func willResignActive() {
     precondition(Thread.isMainThread)
     cover(); ready = false
-    ticket?.rendered = false; ticket?.renderedSurface = nil
+    if let ticket { fenceAttempt(ticket) }
   }
 
   func attach(_ arguments: Any?) -> Bool {
@@ -105,19 +105,26 @@ final class IOSCredentialPublicSurface {
     guard let map = arguments as? [String: Any], Set(map.keys) == ["version"],
           Self.integer(map["version"]) == 2 else { return false }
     let wasReady = ready
-    ready = true
     guard !wasReady else { return true }
+    // Fence queued old replies before readiness becomes observable. Only the
+    // publication waits until after the attach result has been returned.
+    if let ticket { fenceAttempt(ticket) }
+    ready = true
     // Never hold the attach result hostage to a Flutter frame.
     DispatchQueue.main.async { [weak self] in
       guard let self, let ticket = self.ticket else { return }
-      if ticket.attempted {
-        guard ticket.revision < Int64.max else { self.fail(); return }
-        ticket.revision += 1; ticket.sending = false; ticket.rendered = false
-        ticket.renderedSurface = nil
-      }
       self.publish(ticket)
     }
     return true
+  }
+
+  private func fenceAttempt(_ ticket: Ticket) {
+    if ticket.attempted {
+      guard ticket.revision < Int64.max else { fail(); return }
+      ticket.revision += 1
+    }
+    ticket.sending = false; ticket.attempted = false
+    ticket.rendered = false; ticket.renderedSurface = nil
   }
 
   /// Capture safety may return without a Dart lifecycle transition. Only this
