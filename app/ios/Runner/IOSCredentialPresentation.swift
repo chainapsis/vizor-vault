@@ -514,14 +514,12 @@ final class IOSCredentialPresentationCoordinator {
 
   private func deferPresentation(_ entry: Entry) {
     waitForReadiness(entry) { [weak self, weak entry] in
-      guard let self, let entry else { return }
-      entry.hiddenWaiters.append { [weak self, weak entry] in
-        guard let self, let entry, self.entry === entry, !entry.revoked,
-              !entry.nativeSettled, entry.phase == .hidden,
-              entry.current(), self.safe(), self.advance(entry) else { return }
-        entry.phase = .queued; self.publish(entry)
-      }
-      self.sendConceal(entry, reason: "replaced")
+      guard let self, let entry, self.entry === entry,
+            !entry.revoked, !entry.nativeSettled else { return }
+      entry.phase = .queued
+      // Replacement retains its pending empty frame if another inactivity
+      // crosses the hidden ACK; readiness must never drop that continuation.
+      self.replace(entry, frame: entry.frame, preservingDelay: true)
     }
   }
 

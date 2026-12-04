@@ -282,6 +282,110 @@ final class CredentialChannelTests: XCTestCase {
     }
   }
 
+  func testPendingACKInterruptionMatrixPreservesRearmAndTerminalDrain() throws {
+    enum Pending: CaseIterable { case present, activate, conceal, release }
+    enum Interruption: CaseIterable { case inactive, repeated, resumed, background }
+    var exercised = 0
+    for pending in Pending.allCases {
+      for interruption in Interruption.allCases {
+        for accepted in [false, true] {
+          let harness = CredentialPresentationHarness()
+          _ = harness.call("attach", ["version": 1])
+          let entry = try harness.admit(deadline: 160)
+          var replied = Set<Int>()
+          func reply(_ index: Int, accepted: Bool) {
+            guard replied.insert(index).inserted else { return }
+            let call = harness.calls[index]
+            switch call.method {
+            case "presentCredential": harness.render(call, "pin", rendered: accepted)
+            case "activateCredential": harness.activate(call, accepted: accepted)
+            case "concealCredential": harness.render(call, "hidden", rendered: accepted)
+            case "releaseCredential": harness.render(call, "released", rendered: accepted)
+            default: XCTFail("Unexpected matrix method")
+            }
+          }
+          func resume() {
+            harness.safe = true
+            harness.coordinator.didBecomeActive()
+            _ = harness.call("attach", ["version": 1])
+            harness.drainAcknowledgementQueue()
+          }
+          if pending != .present { reply(0, accepted: true) }
+          if pending == .conceal || pending == .release { reply(1, accepted: true) }
+          var completions = 0
+          let finish = {
+            harness.coordinator.finish(entry, handoff: { $0(true) }) {
+              XCTAssertTrue($0); completions += 1
+            }
+          }
+          if pending == .conceal { harness.coordinator.replace(entry, frame: harness.frame(feedback: .mismatch)) }
+          if pending == .release {
+            XCTAssertEqual(harness.call("submitCredential", harness.input(for: harness.calls[0])), .accepted)
+            finish()
+            reply(harness.calls.count - 1, accepted: true)
+          }
+          let old = harness.calls.count - 1
+          let originalWork = harness.submissions
+          harness.clock = 110
+          harness.safe = false
+          harness.coordinator.willResignActive()
+          if interruption == .background {
+            harness.coordinator.revoke(.cancelled, reason: "background")
+            if pending != .release { finish() }
+          }
+          if interruption == .resumed { resume() }
+          reply(old, accepted: accepted)
+          if interruption == .repeated {
+            resume()
+            let fresh = harness.calls.indices.first { !replied.contains($0) }
+            harness.safe = false
+            harness.coordinator.willResignActive()
+            if let fresh { reply(fresh, accepted: accepted) }
+          }
+          XCTAssertEqual(harness.submissions, originalWork, "Interruption cannot replay native work")
+          resume()
+          for _ in 0..<12 {
+            guard let index = harness.calls.indices.first(where: { !replied.contains($0) }) else { break }
+            if harness.calls[index].method == "activateCredential" {
+              XCTAssertTrue(harness.coordinator.requiresCover, "Fresh activation still needs its own ACK")
+            }
+            reply(index, accepted: true)
+          }
+          let terminal = pending == .release || interruption == .background
+          XCTAssertEqual(harness.submissions, originalWork)
+          XCTAssertEqual(harness.actions, 0)
+          XCTAssertEqual(harness.faults, 0)
+          if terminal {
+            XCTAssertFalse(harness.coordinator.hasPresentation)
+            XCTAssertEqual(completions, 1)
+            XCTAssertFalse(harness.calls.dropFirst(old + 1).contains {
+              $0.method == "presentCredential" || $0.method == "activateCredential"
+            }, "Terminal cleanup cannot rearm the revoked operation")
+            harness.clock = 161
+            XCTAssertEqual(harness.call("submitCredential", harness.input(for: harness.calls[0])), .staleRoute)
+          } else {
+            XCTAssertTrue(harness.coordinator.hasPresentation)
+            XCTAssertFalse(harness.coordinator.requiresCover)
+            let current = try XCTUnwrap(harness.calls.last(where: { $0.method == "presentCredential" }))
+            harness.clock = 161
+            XCTAssertEqual(harness.call("submitCredential", harness.input(for: current)), .inactive,
+              "Repeated presentation cannot renew the original native deadline")
+            XCTAssertEqual(harness.submissions, originalWork)
+            finish()
+            for _ in 0..<4 {
+              guard let index = harness.calls.indices.first(where: { !replied.contains($0) }) else { break }
+              reply(index, accepted: true)
+            }
+            XCTAssertEqual(completions, 1)
+            XCTAssertFalse(harness.coordinator.hasPresentation)
+          }
+          exercised += 1
+        }
+      }
+    }
+    XCTAssertEqual(exercised, 32, "Every ACK/interruption cell requires both exact true and false replies")
+  }
+
   func testHiddenAndSuccessorACKPrecedeReleaseAndWrongReleaseKeepsCover() throws {
     let harness = CredentialPresentationHarness()
     _ = harness.call("attach", ["version": 1])
@@ -729,8 +833,11 @@ private final class CredentialPresentationHarness {
           actions: [.switchToPassword], signing: nil)
   }
 
-  func admit(feedback: IOSWalletPINFeedback = .none) throws -> IOSCredentialPresentationCoordinator.Entry {
-    try coordinator.admit(frame: frame(feedback: feedback), current: { true },
+  func admit(feedback: IOSWalletPINFeedback = .none, deadline: TimeInterval? = nil) throws -> IOSCredentialPresentationCoordinator.Entry {
+    try coordinator.admit(frame: frame(feedback: feedback), current: { [weak self] in
+      guard let self else { return false }
+      return deadline.map { self.clock < $0 } ?? true
+    },
       submit: { [weak self] owned in self?.submissions += 1; owned.erase() },
       action: { [weak self] _ in self?.actions += 1 }, revoke: { _ in })
   }
