@@ -62,22 +62,21 @@ internal class CheckedRecoverySetup : AutoCloseable {
 
     fun present(overlay: AndroidRecoveryOverlay, parent: ViewGroup) {
         val before = checks
+        val activity = AndroidRecoveryOverlay::class.java.getDeclaredField("activity").apply { isAccessible = true }
+            .get(overlay) as android.app.Activity
+        val renderer = CredentialTestRenderer.forActivity(activity)
         overlay.present(parent)
         paint(parent)
         repeat(2) {
-            val credential = descendants(parent).filterIsInstance<WalletPasscodeOverlay>().single()
-            for (digit in "123456") {
-                assertTrue(descendants(credential).filterIsInstance<Button>().single {
-                    it.isEnabled && it.text.toString() == digit.toString()
-                }.performClick())
-                shadowOf(Looper.getMainLooper()).idle()
-            }
-            // Set/Confirm advances only after the submitted sixth dot is drawn.
+            assertTrue(renderer.inputActive)
+            assertEquals(if (it == 0) "set" else "confirm", renderer.frame?.get("purpose"))
+            assertEquals(SecretCredentialStatus.ACCEPTED, renderer.submit())
+            renderer.idle()
             paint(parent)
         }
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(before + 1, checks)
-        assertTrue(descendants(parent).none { it is WalletPasscodeOverlay })
+        assertFalse(renderer.inputActive)
     }
     private fun paint(parent: ViewGroup) {
         parent.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY),

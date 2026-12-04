@@ -43,13 +43,10 @@ internal class RecoverySaveBusyFixture(private val actor: Instrumentation) {
             await { owned.hasWindowFocus() && owned.lastInventoryState == VaultInventoryState.EMPTY }
             main { if (restore) owned.beginRestore() else owned.beginCreate() }
             SetupLockUi(actor).select()
-            for (title in listOf("Set a PIN", "Confirm PIN")) {
-                await { views().filterIsInstance<TextView>().any { it.isShown && it.text.toString() == title } }
-                main {
-                    val pad = views().filterIsInstance<WalletPasscodeOverlay>().single()
-                    for (digit in 1..6) check(descendants(pad).filterIsInstance<Button>()
-                        .single { it.text.toString() == digit.toString() }.performClick())
-                }
+            val credential = CredentialUi(actor)
+            for (title in listOf("Set a PIN", "Confirm your PIN")) {
+                credential.awaitPrompt(title)
+                credential.enterPin()
             }
             stage = "confirmed input"
             if (restore) {

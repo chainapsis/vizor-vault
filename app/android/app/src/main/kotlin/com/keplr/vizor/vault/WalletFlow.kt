@@ -86,12 +86,17 @@ internal class AndroidWalletFlow(
     private val worker: Executor,
     private val purpose: Int,
     private val walletName: String? = null,
-    private val entryPresented: (() -> Unit)? = null,
-    private val retainEntryWaiting: ((WalletEntryWaitingPlate) -> Boolean)? = null,
+    private val entryPresented: ((FlutterCredentialHost.Presentation) -> Unit)? = null,
+    private val ownerCurrent: () -> Boolean = { !activity.isDestroyed },
+    private val presentCredential: (FlutterCredentialRequest) -> FlutterCredentialHost.Presentation = {
+        (activity as? MainActivity)?.presentFlutterCredential(it)
+            ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+    },
     private val completion: (Result<Unit>) -> Unit,
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
-    private var overlay: WalletCredentialOverlay? = null
+    private var overlay: FlutterCredentialHost.Presentation? = null
+    private var credentialPresentation: FlutterCredentialHost.Presentation? = null
     private var authorization = ByteArray(0)
     private var authorizationDeadline: Long? = null
     private var terminal = false
@@ -105,13 +110,12 @@ internal class AndroidWalletFlow(
 
     private fun show(kind: Int) {
         if (terminal || closing) return
-        if (kind == 1) {
-            showCredential(kind, WalletCredentialMethod.PIN)
-            return
+        try {
+            val method = if (kind == 1) WalletCredentialMethod.PIN else selectedCredentialMethod()
+            showCredential(kind, method)
+        } catch (failure: Exception) {
+            finish(Result.failure(failure))
         }
-        val method = try { selectedCredentialMethod() }
-        catch (failure: Exception) { finish(Result.failure(failure)); return }
-        showCredential(kind, method)
     }
 
     private fun showCredential(kind: Int, method: WalletCredentialMethod) {
@@ -134,8 +138,9 @@ internal class AndroidWalletFlow(
             coordinator.walletAction(submittedStep, credential, authorization,
                 concealExpired = { overlay?.interrupt(VaultFailure(VaultFailureCode.EXPIRED)) },
                 deadline = actionDeadline,
-                biometricPresented = {
-                    if (kind == 1 && !terminal && !closing) overlay?.showUnlockBiometrics()
+                biometricPresented = { ready ->
+                    if (!terminal && !closing) overlay?.concealForBiometrics(ready) ?: ready(false)
+                    else ready(false)
                 },
             ) { result ->
                 val packet = result.getOrNull()
@@ -185,48 +190,36 @@ internal class AndroidWalletFlow(
                 }
             }
         }
-        var switchingCredential = false
-        lateinit var next: WalletCredentialOverlay
-        val switchCredential: (() -> Unit)? = if (kind == 1) {
-            {
-                if (overlay === next && !next.blocksUserBack && !terminal && !closing) {
-                    switchingCredential = true
-                    next.close()
-                }
-            }
-        } else null
         val completion: (Result<ByteArray?>) -> Unit = { result ->
             overlay = null
             result.getOrNull()?.fill(0)
-            if (!terminal) {
-                if (switchingCredential && !closing &&
-                    (result.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.CANCELLED) {
-                    showCredential(kind, if (method == WalletCredentialMethod.PIN)
-                        WalletCredentialMethod.PASSWORD else WalletCredentialMethod.PIN)
-                } else finish(result.map { Unit })
-            }
+            if (!terminal) finish(result.map { Unit })
         }
-        val retainWaiting: ((WalletEntryWaitingPlate) -> Boolean)? = if (kind == 1) {
-            { plate -> !switchingCredential && !closing && !terminal && retainEntryWaiting?.invoke(plate) == true }
-        } else null
-        next = when (method) {
-            WalletCredentialMethod.PIN -> WalletPasscodeOverlay(
-                activity, screen, attempt, { done -> cancelWork(done) }, completion, walletName,
-                oldPasscodeAccepted = if (kind == 3) { { step = 4 } } else null,
-                switchCredential = switchCredential, retainEntryWaiting = retainWaiting)
-            WalletCredentialMethod.PASSWORD -> WalletPasswordOverlay(
-                activity, screen, attempt, { done -> cancelWork(done) }, completion, walletName,
-                oldPasswordAccepted = if (kind == 3) { { step = 4 } } else null,
-                switchCredential = switchCredential, retainEntryWaiting = retainWaiting)
+        val label = if (kind == 1) null else selectedVaultLabel()
+        val actions = mutableSetOf(CredentialAction.BACK)
+        if (kind == 1) {
+            actions += CredentialAction.SWITCH_PIN
+            actions += CredentialAction.SWITCH_PASSWORD
         }
+        val next = presentCredential(FlutterCredentialRequest(
+            flow = when (kind) { 1 -> CredentialFlow.UNLOCK; 5 -> CredentialFlow.REMOVAL; else -> CredentialFlow.CHANGE },
+            purpose = screen, method = method, actions = actions, vault = label,
+            deadline = { authorizationDeadline }, current = { !terminal && !closing && !finalizing && ownerCurrent() },
+            attempt = attempt, cancel = ::cancelWork,
+            currentAccepted = if (kind == 3) { { step = 4 } } else null,
+            completed = completion,
+        ))
         overlay = next
-        when (next) {
-            is WalletPasscodeOverlay -> next.present(activity.findViewById<ViewGroup>(android.R.id.content))
-            is WalletPasswordOverlay -> next.present(activity.findViewById<ViewGroup>(android.R.id.content))
-        }
-        // The opaque native root is installed before the event allows Flutter's
-        // first frame. The reply never participates in authentication or cleanup.
-        if (kind == 1) entryPresented?.invoke()
+        credentialPresentation = next
+        if (kind == 1) entryPresented?.invoke(next)
+    }
+
+    private fun selectedVaultLabel(): CredentialVaultLabel {
+        val presentation = WalletPresentation.read()
+        val session = presentation.copySessionBytes()
+        return try {
+            CredentialVaultLabel(walletName ?: presentation.name.orEmpty(), WalletPresentation.selectedWalletSummary(session).first)
+        } finally { session.fill(0) }
     }
 
     private fun selectedCredentialMethod(): WalletCredentialMethod = readSelectedCredentialBinding().let { binding ->
@@ -293,7 +286,8 @@ internal class AndroidWalletFlow(
                         Result.success(Unit)
                     else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
                 publishWalletFlowBootstrapOutcome(purpose, outcome)
-                completion(outcome)
+                try { completion(outcome) }
+                finally { if (cleared.isSuccess) credentialPresentation?.nativeHandoffCompleted() }
                 val callbacks = waiters.toList()
                 waiters.clear()
                 callbacks.forEach { it(checkNotNull(cleanupReceipt)) }

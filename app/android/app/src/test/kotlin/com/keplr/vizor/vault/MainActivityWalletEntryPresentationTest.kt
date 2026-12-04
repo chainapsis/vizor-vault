@@ -1,27 +1,22 @@
 package com.keplr.vizor.vault
 
+import android.os.Looper
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.ExecutorService
-import org.robolectric.Shadows.shadowOf
-import android.os.Looper
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.TextView
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.util.ReflectionHelpers
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 private class ReadyEntryInspectActivity : MainActivity() {
@@ -33,160 +28,165 @@ private class ReadyEntryInspectActivity : MainActivity() {
     }
 }
 
+/** Native public-v2/context fences. A simulated renderer is not device evidence. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [EntryWaitingTestBridge::class])
 class MainActivityWalletEntryPresentationTest {
     @org.junit.Before fun bindCurrentNativeBridgeShadow() {
-        // A cached Kotlin singleton can retain a different test class's native shadow.
         EntryWaitingTestBridge.__staticInitializer__()
         assertTrue(org.robolectric.shadow.api.Shadow.extract<Any>(NativeBridge) is EntryWaitingTestBridge)
     }
-
     private class Messenger : BinaryMessenger {
         val calls = mutableListOf<MethodCall>()
         var callback: BinaryMessenger.BinaryReply? = null
         override fun send(channel: String, message: ByteBuffer?) = send(channel, message, null)
         override fun send(channel: String, message: ByteBuffer?, reply: BinaryMessenger.BinaryReply?) {
-            val packet = checkNotNull(message).duplicate().apply { flip() }
-            calls += StandardMethodCodec.INSTANCE.decodeMethodCall(packet)
+            calls += StandardMethodCodec.INSTANCE.decodeMethodCall(message!!.duplicate().apply { flip() })
             callback = reply
         }
         override fun setMessageHandler(channel: String, handler: BinaryMessenger.BinaryMessageHandler?) = Unit
-        fun reply(value: Any?) {
-            callback?.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(value).apply { flip() })
+        fun reply(value: Any?) = callback!!.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(value).apply { flip() })
+        fun replySurface(surface: String = (calls.last().arguments as Map<*, *>)["surface"] as String) {
+            reply((calls.last().arguments as Map<*, *>) + mapOf("surface" to surface, "rendered" to true))
         }
     }
-    private class Fixture(messenger: Messenger? = null) {
+    private class Fixture(val messenger: Messenger? = null) {
         val controller = Robolectric.buildActivity(ReadyEntryInspectActivity::class.java)
         val activity = controller.get()
         val type = MainActivity::class.java.declaredClasses.single { it.simpleName == "EntryWaitingLease" }
         val lease = type.declaredConstructors.single().apply { isAccessible = true }.newInstance(1L, activity.window)
         val gate = type.getDeclaredField("gate").apply { isAccessible = true }.get(lease) as WalletEntryPresentationGate
         val parent: ViewGroup
-        val plate: WalletEntryWaitingPlate
-        val underlay = TextView(activity).apply { importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES }
+        val renderer: CredentialTestRenderer
+        val waiting get() = get("walletEntryWaiting")
         init {
             EntryWaitingTestBridge.opened = true
             EntryWaitingTestBridge.selected = true
             activity.setContentView(FrameLayout(activity))
             controller.visible()
             parent = activity.findViewById(android.R.id.content)
-            parent.addView(underlay)
             set("isForeground", true)
             set("vaultInspectEpoch", 1L)
-            if (messenger != null) set("accountChannel", MethodChannel(messenger, "com.keplr.vizor.vault/native"))
+            renderer = CredentialTestRenderer.forActivity(activity)
+            if (messenger == null) set("walletPublicPresentationHost", null)
+            else {
+                val public = WalletPublicPresentationHost(MethodChannel(messenger, "com.keplr.vizor.vault/native")) { true }
+                set("walletPublicPresentationHost", public)
+                public.attach(mapOf("version" to 2), Reply())
+                shadowOf(Looper.getMainLooper()).idle()
+            }
             call("publishWalletEntryWaiting", lease)
-            val credential = FrameLayout(activity)
-            val heading = TextView(activity).apply { text = "Enter PIN" }
-            val mark = ImageView(activity)
-            credential.addView(heading, FrameLayout.LayoutParams(200, 40))
-            credential.addView(mark, FrameLayout.LayoutParams(56, 56))
-            parent.addView(credential)
-            credential.measure(android.view.View.MeasureSpec.makeMeasureSpec(390, 1073741824),
-                android.view.View.MeasureSpec.makeMeasureSpec(844, 1073741824))
-            credential.layout(0, 0, 390, 844)
-            plate = checkNotNull(WalletEntryWaitingPlate.take(credential, heading, mark, 0xff000000.toInt()))
-            plate.adoptAccessibility(listOf(underlay to android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES))
-            assertEquals(true, call("retainWalletEntryWaiting", lease, plate))
-            parent.removeView(credential)
+            gate.concealed() // Credential hidden/release ordering is covered by the real channel driver tests.
+            type.getDeclaredField("credentialReleased").apply { isAccessible = true }.setBoolean(lease, true)
+            if (messenger == null) gate.waitingRendered()
+            else {
+                call("emitWalletEntryWaiting", lease)
+                assertEquals("waiting", (messenger.calls.single().arguments as Map<*, *>)["surface"])
+                messenger.replySurface()
+                messenger.calls.clear()
+            }
         }
-        fun set(name: String, value: Any) = MainActivity::class.java.getDeclaredField(name)
-            .apply { isAccessible = true }.set(activity, value)
+        fun get(name: String): Any? = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity)
+        fun set(name: String, value: Any?) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
         fun call(name: String, vararg args: Any?): Any? = MainActivity::class.java.declaredMethods
             .single { it.name == name }.apply { isAccessible = true }.invoke(activity, *args)
-        fun reply(surface: String) { gate.rendered(mapOf("version" to 1, "epoch" to gate.epoch, "surface" to surface)) }
         fun completed(opened: Boolean) = call("completeWalletEntryWaiting", lease, opened,
             if (opened) AndroidVaultStorageGate.process.observationTicket() else null)
-        fun release() = call("releaseWalletEntryWaitingIfReady", lease)
+        fun acceptVerifiedSurface(surface: String) { gate.rendered(surface); call("releaseWalletEntryWaitingIfReady", lease) }
+        fun close() { (get("probeExecutor") as ExecutorService).shutdown() }
     }
-
-    private class InspectReply : MethodChannel.Result {
+    private class Reply : MethodChannel.Result {
         val done = CountDownLatch(1)
         var value: Any? = null
         var error: String? = null
         override fun success(result: Any?) { value = result; done.countDown() }
         override fun error(code: String, message: String?, details: Any?) { error = code; done.countDown() }
-        override fun notImplemented() { error = "not_implemented"; done.countDown() }
+        override fun notImplemented() = fail("Expected native handler")
     }
-    private fun inspect(f: Fixture): InspectReply {
-        val reply = InspectReply()
-        f.call("inspectVaultWithViewing", reply)
-        await(reply)
-        return reply
-    }
-    private fun await(reply: InspectReply) {
+    private fun await(reply: Reply) {
         repeat(200) {
             shadowOf(Looper.getMainLooper()).idle()
             if (reply.done.await(10, TimeUnit.MILLISECONDS)) return
         }
-        fail("Actual inspect completion did not settle")
+        fail("Native observation did not settle")
     }
-    private fun stopWorker(f: Fixture) {
-        (MainActivity::class.java.getDeclaredField("probeExecutor").apply { isAccessible = true }
-            .get(f.activity) as ExecutorService).shutdown()
+    private fun inspect(f: Fixture): Reply = Reply().also { f.call("inspectVaultWithViewing", it); await(it) }
+    private fun context(f: Fixture) {
+        val reply = Reply()
+        f.activity.handlePassphraseWalletStatus(mapOf("version" to 1), reply)
+        assertNull(reply.error)
+        assertEquals(mapOf("version" to 1, "kind" to "base"), reply.value)
     }
 
-    @Test fun explicitReadyInspectReplacesFailedRenderEpochWithoutRemovingOrUnhidingItsPlate() {
-        for (failed in listOf("error", "notImplemented", "null", "nack", "lost")) for (surface in listOf("home", "entryFailure")) {
+    @Test fun waitingAndFinalUseDistinctV2RevisionsWithoutAnyNativeWaitingView() {
+        val messenger = Messenger()
+        val f = Fixture(messenger)
+        try {
+            assertTrue(f.gate.hasWaitingFrame())
+            assertNotNull(f.waiting)
+            assertEquals(1, f.parent.childCount)
+            f.completed(true)
+            val fields = messenger.calls.single().arguments as Map<*, *>
+            assertEquals(setOf("version", "epoch", "revision", "surface"), fields.keys)
+            assertEquals(2, fields["version"])
+            assertEquals("home", fields["surface"])
+            assertEquals(2L, (fields["revision"] as Number).toLong())
+            messenger.replySurface()
+            assertNull(f.waiting)
+        } finally { f.close() }
+    }
+
+    @Test fun missingBadAndLostFinalRepliesNeedFreshNativeObservationBeforeReplacement() {
+        for (failure in listOf("error", "notImplemented", "null", "nack", "lost")) {
             val messenger = Messenger()
             val f = Fixture(messenger)
             try {
                 f.completed(true)
-                val oldReply = checkNotNull(messenger.callback)
-                when (failed) {
-                    "error" -> oldReply.reply(StandardMethodCodec.INSTANCE.encodeErrorEnvelope("fixture_render", "Public fixture", null).apply { flip() })
-                    "notImplemented" -> oldReply.reply(null)
+                val old = checkNotNull(messenger.callback)
+                val oldFields = messenger.calls.single().arguments as Map<*, *>
+                when (failure) {
+                    "error" -> old.reply(StandardMethodCodec.INSTANCE.encodeErrorEnvelope("fixture", null, null).apply { flip() })
+                    "notImplemented" -> old.reply(null)
                     "null" -> messenger.reply(null)
-                    "nack" -> messenger.reply(mapOf("version" to 1, "epoch" to f.gate.epoch, "surface" to null))
+                    "nack" -> messenger.reply(oldFields + ("rendered" to false))
                 }
-                assertSame(f.parent, f.plate.parent)
-                val result = inspect(f)
-                assertNull(result.error)
-                assertEquals("opened", (result.value as Map<*, *>)["status"])
-                assertEquals("Explicit native-ready inspect must publish a replacement event", 2, messenger.calls.size)
-                val epoch = ((messenger.calls.last().arguments as Map<*, *>)["epoch"] as Number).toLong()
-                assertTrue(epoch > f.gate.epoch)
-                assertSame("Same public view transfers without detach", f.parent, f.plate.parent)
-                assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, f.underlay.importantForAccessibility)
-                oldReply.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(
-                    mapOf("version" to 1, "epoch" to f.gate.epoch, "surface" to "home")).apply { flip() })
-                assertSame(f.parent, f.plate.parent)
-                messenger.reply(mapOf("version" to 1, "epoch" to epoch, "surface" to surface))
-                assertNull(f.plate.parent)
-                assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES, f.underlay.importantForAccessibility)
-            } finally { stopWorker(f) }
+                assertNotNull(f.waiting)
+                assertEquals("opened", (inspect(f).value as Map<*, *>)["status"])
+                assertEquals(2, messenger.calls.size)
+                val replacement = f.waiting
+                val nextFields = messenger.calls.last().arguments as Map<*, *>
+                assertTrue((nextFields["epoch"] as Number).toLong() > (oldFields["epoch"] as Number).toLong())
+                old.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(oldFields + ("rendered" to true)).apply { flip() })
+                assertSame(replacement, f.waiting)
+                messenger.replySurface()
+                assertNull(f.waiting)
+            } finally { f.close() }
         }
     }
 
-    @Test fun freshInspectTransferStillRejectsMutationBackgroundRequestStorageAndWindowChanges() {
+    @Test fun freshObservationRejectsEveryChangedNativeWindowOwnerAndGeneration() {
         for (change in listOf("rust", "background", "request", "mutation", "storage", "window")) {
             val messenger = Messenger()
             val f = Fixture(messenger)
             try {
                 f.completed(true)
                 assertNull(inspect(f).error)
-                assertEquals(2, messenger.calls.size)
-                val epoch = (messenger.calls.last().arguments as Map<*, *>)["epoch"]
                 when (change) {
-                    "rust" -> (MainActivity::class.java.getDeclaredField("rustAdmission").apply { isAccessible = true }
-                        .get(f.activity) as AndroidRustAdmission).transition { Unit }
+                    "rust" -> (f.get("rustAdmission") as AndroidRustAdmission).transition { Unit }
                     "background" -> f.set("isForeground", false)
                     "request" -> f.set("vaultInspectEpoch", 3L)
                     "mutation" -> f.set("walletEntryMutationGeneration", 1L)
                     "storage" -> AndroidVaultStorageGate.process.reserveOwner().close()
-                    "window" -> {
-                        val next = MainActivity::class.java.getDeclaredField("walletEntryWaiting").apply { isAccessible = true }.get(f.activity)
-                        f.type.getDeclaredField("window").apply { isAccessible = true }
-                            .set(next, Robolectric.buildActivity(MainActivity::class.java).get().window)
-                    }
+                    "window" -> f.type.getDeclaredField("window").apply { isAccessible = true }
+                        .set(f.waiting, Robolectric.buildActivity(MainActivity::class.java).get().window)
                 }
-                messenger.reply(mapOf("version" to 1, "epoch" to epoch, "surface" to "home"))
-                assertSame("Changed $change cannot uncover", f.parent, f.plate.parent)
-            } finally { stopWorker(f) }
+                messenger.replySurface()
+                assertNotNull("Changed $change cannot retire the native visual owner", f.waiting)
+            } finally { f.close() }
         }
     }
 
-    @Test fun backgroundOrStorageChangeDuringFreshObservationCannotPublishAReplacement() {
+    @Test fun mutationDuringObservationCannotPublishFreshReadiness() {
         for (change in listOf("background", "storage")) {
             val messenger = Messenger()
             val f = Fixture(messenger)
@@ -198,277 +198,121 @@ class MainActivityWalletEntryPresentationTest {
                 }
                 assertEquals("vault_inactive", inspect(f).error)
                 assertEquals(1, messenger.calls.size)
-                assertSame(f.parent, f.plate.parent)
-            } finally { stopWorker(f) }
+                assertNotNull(f.waiting)
+            } finally { f.close() }
         }
     }
 
-    @Test fun missingNativeSelectionUsesRealUnlockInsteadOfAdoptingTheOldOpenedProof() {
+    @Test fun mandatoryContextObservationPreservesBothExactSafeFinalSurfaces() {
+        for (surface in listOf("home", "entryFailure")) {
+            val messenger = Messenger()
+            val f = Fixture(messenger)
+            try {
+                f.completed(true)
+                context(f)
+                messenger.replySurface(surface)
+                assertNull(f.waiting)
+            } finally { f.close() }
+        }
+    }
+
+    @Test fun mutationAfterContextObservationRejectsHomeAndSafeFailureReplies() {
+        for (surface in listOf("home", "entryFailure")) {
+            val messenger = Messenger()
+            val f = Fixture(messenger)
+            try {
+                f.completed(true)
+                context(f)
+                (f.get("rustAdmission") as AndroidRustAdmission).transition { Unit }
+                messenger.replySurface(surface)
+                assertNotNull(f.waiting)
+            } finally { f.close() }
+        }
+    }
+
+    @Test fun nativeResultAndVerifiedFinalFrameAreIndependentAndCannotGrantHomeOnFailure() {
+        for (opened in listOf(true, false)) for (frameFirst in listOf(true, false)) {
+            val f = Fixture()
+            try {
+                val surface = if (opened) "home" else "entryFailure"
+                if (frameFirst) f.acceptVerifiedSurface(surface) else f.completed(opened)
+                assertNotNull(f.waiting)
+                if (frameFirst) f.completed(opened) else f.acceptVerifiedSurface(surface)
+                assertNull(f.waiting)
+            } finally { f.close() }
+        }
+        val f = Fixture()
+        try { f.completed(false); f.acceptVerifiedSurface("home"); assertNotNull(f.waiting) }
+        finally { f.close() }
+    }
+
+    @Test fun failureMayReplaceAnOpenedAttemptWithoutClearingItsNativeCustodyFault() {
+        val f = Fixture()
+        try {
+            f.completed(true)
+            f.set("recoveryFault", true)
+            f.acceptVerifiedSurface("home")
+            assertNotNull(f.waiting)
+            f.acceptVerifiedSurface("entryFailure")
+            assertNull(f.waiting)
+            assertEquals(true, f.get("recoveryFault"))
+        } finally { f.close() }
+    }
+
+    @Test fun lifecycleInstallsAnOpaqueSuccessorBeforeRetiringTheOldPublicTicket() {
+        val f = Fixture()
+        try {
+            f.call("beginWalletRetirementCover", 100L)
+            assertNull(f.waiting)
+            val successor = f.parent.getChildAt(f.parent.childCount - 1)
+            assertTrue(successor.isOpaque)
+            assertTrue(successor.isClickable)
+            f.completed(false)
+            f.acceptVerifiedSurface("entryFailure")
+            assertSame(f.parent, successor.parent)
+        } finally { f.close() }
+    }
+
+    @Test fun openInspectionWithoutOldLeaseDoesNotInventAFrameAndNonReadyInventoryCannotAdoptOne() {
         val messenger = Messenger()
         val f = Fixture(messenger)
-        var reply: InspectReply? = null
+        try {
+            f.call("retireWalletEntryWaiting")
+            assertEquals("opened", (inspect(f).value as Map<*, *>)["status"])
+            assertTrue(messenger.calls.isEmpty())
+        } finally { f.close() }
+        val other = Fixture(Messenger())
+        try {
+            other.completed(true)
+            other.activity.inventory = AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
+            assertEquals("observed", (inspect(other).value as Map<*, *>)["status"])
+            assertNotNull(other.waiting)
+            assertEquals(1, other.messenger!!.calls.size)
+        } finally { other.close() }
+    }
+
+    @Test fun missingSelectionStartsFreshCredentialInputInsteadOfAdoptingOldHomeProof() {
+        val f = Fixture(Messenger())
+        val reply = Reply()
         try {
             f.completed(true)
             EntryWaitingTestBridge.opened = false
             EntryWaitingTestBridge.selected = false
-            reply = InspectReply()
             f.call("inspectVaultWithViewing", reply)
             repeat(200) {
-                shadowOf(Looper.getMainLooper()).idle()
-                if (MainActivity::class.java.getDeclaredField("walletFlowKind").apply { isAccessible = true }.get(f.activity) == 1)
-                    return@repeat
+                f.renderer.idle()
+                if (f.renderer.inputActive) return@repeat
                 Thread.sleep(5)
             }
-            assertEquals(1, MainActivity::class.java.getDeclaredField("walletFlowKind").apply { isAccessible = true }.get(f.activity))
-            fun descendants(view: android.view.View): List<android.view.View> = listOf(view) + if (view is ViewGroup)
-                (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
-            assertTrue(descendants(f.parent).any { it is WalletPasscodeOverlay && it.isShown })
-            assertNull("The old plate retires beneath actual credential presentation", f.plate.parent)
-            assertNull(reply.value)
+            assertEquals(1, f.get("walletFlowKind"))
+            assertTrue(f.renderer.inputActive)
+            assertEquals("pin", f.renderer.frame?.get("method"))
+            assertNotSame(f.lease, f.waiting)
             assertEquals(1L, reply.done.count)
         } finally {
-            val flow = MainActivity::class.java.getDeclaredField("walletFlow").apply { isAccessible = true }.get(f.activity) as? AndroidWalletFlow
-            flow?.close()
-            reply?.let(::await)
-            stopWorker(f)
-        }
-    }
-
-    @Test fun alreadyOpenInspectWithoutAnOldRenderLeaseStillReturnsWithoutAnEvent() {
-        val messenger = Messenger()
-        val f = Fixture(messenger)
-        try {
-            f.call("retireWalletEntryWaiting", false)
-            messenger.calls.clear()
-            val result = inspect(f)
-            assertNull(result.error)
-            assertEquals("opened", (result.value as Map<*, *>)["status"])
-            assertTrue(messenger.calls.isEmpty())
-            assertNull(f.plate.parent)
-        } finally { stopWorker(f) }
-    }
-
-    @Test fun nonReadyInventoryUsesTheOriginalObservedPathWithoutAdoptingTheOldPlate() {
-        val messenger = Messenger()
-        val f = Fixture(messenger)
-        try {
-            f.completed(true)
-            f.activity.inventory = AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
-            val result = inspect(f)
-            assertEquals("observed", (result.value as Map<*, *>)["status"])
-            assertEquals(1, messenger.calls.size)
-            assertSame(f.parent, f.plate.parent)
-        } finally { stopWorker(f) }
-    }
-
-    private class StatusReply : MethodChannel.Result {
-        var value: Any? = null
-        var error: String? = null
-        override fun success(result: Any?) { value = result }
-        override fun error(code: String, message: String?, details: Any?) { error = code }
-        override fun notImplemented() = fail("Expected actual context status handler")
-    }
-    private fun context(f: Fixture) {
-        val reply = StatusReply()
-        f.activity.handlePassphraseWalletStatus(mapOf("version" to 1), reply)
-        assertNull(reply.error)
-        assertEquals(mapOf("version" to 1, "kind" to "base"), reply.value)
-    }
-
-    @Test fun mandatoryContextReadAfterOpenedCompletionPreservesExactHomeFrameAdmission() {
-        for (surface in listOf("home", "entryFailure")) {
-            val messenger = Messenger()
-            val f = Fixture(messenger)
-            f.completed(true)
-            context(f) // The actual handler Dart always calls before final presentation readiness.
-            messenger.reply(mapOf("version" to 1, "epoch" to f.gate.epoch, "surface" to surface))
-            assertNull("A mandatory context observation must not permanently retain the waiting plate", f.plate.parent)
-        }
-    }
-
-    @Test fun actualRustMutationAfterContextObservationStillRejectsBothFinalSurfaceReplies() {
-        for (surface in listOf("home", "entryFailure")) {
-            val messenger = Messenger()
-            val f = Fixture(messenger)
-            f.completed(true)
-            context(f)
-            val admission = MainActivity::class.java.getDeclaredField("rustAdmission")
-                .apply { isAccessible = true }.get(f.activity) as AndroidRustAdmission
-            admission.transition { Unit }
-            messenger.reply(mapOf("version" to 1, "epoch" to f.gate.epoch, "surface" to surface))
-            assertSame(f.parent, f.plate.parent)
-        }
-    }
-
-    @Test fun lateFrameAfterContextReadCannotUncoverSuccessorRequestOrItsPlate() {
-        val messenger = Messenger()
-        val f = Fixture(messenger)
-        f.completed(true)
-        context(f)
-        val oldReply = checkNotNull(messenger.callback)
-        val credential = FrameLayout(f.activity)
-        val heading = TextView(f.activity).apply { text = "Enter PIN" }
-        val mark = ImageView(f.activity)
-        credential.addView(heading, FrameLayout.LayoutParams(200, 40))
-        credential.addView(mark, FrameLayout.LayoutParams(56, 56))
-        f.parent.addView(credential, ViewGroup.LayoutParams(-1, -1))
-        val next = f.type.declaredConstructors.single().apply { isAccessible = true }.newInstance(2L, f.activity.window)
-        val nextGate = f.type.getDeclaredField("gate").apply { isAccessible = true }.get(next) as WalletEntryPresentationGate
-        f.set("vaultInspectEpoch", 2L)
-        f.call("publishWalletEntryWaiting", next)
-        val plate = checkNotNull(WalletEntryWaitingPlate.take(credential, heading, mark, 0xff000000.toInt()))
-        assertEquals(true, f.call("retainWalletEntryWaiting", next, plate))
-        f.parent.removeView(credential)
-        f.call("completeWalletEntryWaiting", next, true, AndroidVaultStorageGate.process.observationTicket())
-        oldReply.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(
-            mapOf("version" to 1, "epoch" to f.gate.epoch, "surface" to "home")).apply { flip() })
-        assertSame(f.parent, plate.parent)
-        messenger.reply(mapOf("version" to 1, "epoch" to nextGate.epoch, "surface" to "home"))
-        assertNull(plate.parent)
-    }
-
-    @Test fun eventUsesTheExistingChannelExactPublicSchemaAndDoesNotWaitForReply() {
-        val messenger = Messenger()
-        val f = Fixture(messenger)
-        assertEquals(1, messenger.calls.size)
-        val call = messenger.calls.single()
-        assertEquals("walletEntryPresentation", call.method)
-        assertEquals(mapOf("version" to 1, "epoch" to f.gate.epoch), call.arguments)
-        f.completed(false)
-        assertSame(f.parent, f.plate.parent)
-        f.call("publishWalletEntryWaiting", f.lease)
-        assertEquals(1, messenger.calls.size)
-        messenger.reply(mapOf("version" to 1, "epoch" to f.gate.epoch, "surface" to "entryFailure"))
-        assertNull(f.plate.parent)
-        messenger.reply(mapOf("version" to 1, "epoch" to f.gate.epoch, "surface" to "entryFailure"))
-        assertNull(f.plate.parent)
-    }
-
-    @Test fun failureFrameReleasesOnlyAfterNativeCompletionInEitherOrder() {
-        for (replyFirst in listOf(true, false)) {
-            val f = Fixture()
-            assertTrue(f.plate.isAttachedToWindow)
-            if (replyFirst) f.reply("entryFailure") else f.completed(false)
-            f.release()
-            assertSame(f.parent, f.plate.parent)
-            if (replyFirst) f.completed(false) else f.reply("entryFailure")
-            f.release()
-            assertNull(f.plate.parent)
-            f.release()
-            assertNull(f.plate.parent)
-        }
-    }
-
-    @Test fun openedProofAndHomeFrameReleaseInEitherOrderWithoutWaitingOnAVisualTimer() {
-        for (replyFirst in listOf(true, false)) {
-            val f = Fixture()
-            if (replyFirst) f.reply("home") else f.completed(true)
-            f.release()
-            assertSame(f.parent, f.plate.parent)
-            if (replyFirst) f.completed(true) else f.reply("home")
-            f.release()
-            assertNull(f.plate.parent)
-        }
-    }
-
-    @Test fun storageMutationAfterOpenedProofPreventsHomeRelease() {
-        val f = Fixture()
-        f.completed(true)
-        val owner = AndroidVaultStorageGate.process.reserveOwner()
-        owner.close()
-        f.reply("home")
-        f.release()
-        assertSame(f.parent, f.plate.parent)
-        f.reply("entryFailure")
-        f.release()
-        assertSame("A stale attempt cannot uncover a newer storage generation", f.parent, f.plate.parent)
-    }
-
-    @Test fun nativeCleanupUncertaintyNeverGrantsHomeButCanShowTheActualFailureRoute() {
-        val f = Fixture()
-        f.completed(false)
-        f.set("recoveryFault", true)
-        f.reply("home")
-        f.release()
-        assertSame(f.parent, f.plate.parent)
-        f.reply("entryFailure")
-        f.release()
-        assertNull(f.plate.parent)
-    }
-
-    @Test fun anotherActivityCannotPublishTheOriginalWindowsLease() {
-        val f = Fixture()
-        val other = Robolectric.buildActivity(MainActivity::class.java).get()
-        val wrong = f.type.declaredConstructors.single().apply { isAccessible = true }.newInstance(1L, other.window)
-        f.call("publishWalletEntryWaiting", wrong)
-        f.completed(false)
-        f.reply("entryFailure")
-        f.release()
-        assertNull(f.plate.parent)
-    }
-
-    @Test fun homeReplyCannotReleaseAFailedNativeAttempt() {
-        val f = Fixture()
-        f.completed(false)
-        f.reply("home")
-        f.release()
-        assertSame(f.parent, f.plate.parent)
-    }
-
-    @Test fun backgroundNewRequestAndNewMutationRejectEvenAnExactFailureFrame() {
-        for (change in listOf("isForeground" to false, "vaultInspectEpoch" to 2L,
-            "walletEntryMutationGeneration" to 1L)) {
-            val f = Fixture()
-            f.completed(false)
-            f.reply("entryFailure")
-            f.set(change.first, change.second)
-            f.release()
-            assertSame(f.parent, f.plate.parent)
-        }
-    }
-
-    @Test fun lifecycleRetiresOldPlateOnlyAfterAnOpaquePrivacySuccessorIsInstalled() {
-        val f = Fixture()
-        f.call("beginWalletRetirementCover", 100L)
-        assertNull(f.plate.parent)
-        assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, f.underlay.importantForAccessibility)
-        assertTrue(f.parent.childCount > 0)
-        val successor = f.parent.getChildAt(f.parent.childCount - 1)
-        f.reply("entryFailure")
-        f.completed(false)
-        f.release()
-        assertSame(f.parent, successor.parent)
-        assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, f.underlay.importantForAccessibility)
-        f.call("releaseWalletRetirementCoverIfReady", true)
-        assertEquals(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES, f.underlay.importantForAccessibility)
-    }
-
-    @Test fun currentOpenedAttemptMayReleaseToActualPostOpenFailureWithoutHomeAuthority() {
-        val f = Fixture()
-        f.completed(true)
-        f.reply("entryFailure")
-        f.release()
-        assertNull(f.plate.parent)
-    }
-}
-
-/** UI-only tests never execute JNI. Preserve the object for native method references. */
-@Implements(value = NativeBridge::class, isInAndroidSdk = false)
-class EntryWaitingTestBridge {
-    @Implementation fun viewingStatus(): Int = if (opened) 0 else 14
-    @Implementation fun walletCall(command: Int, input: ByteBuffer, length: Int): ByteArray {
-        check(command in setOf(6, 10, 13))
-        val extra = if (command == 13 && selected) ByteArray(32) { 1 } else ByteArray(0)
-        return ByteBuffer.allocate(60 + extra.size).putInt(0).putInt(0).putLong(0).put(ByteArray(32))
-            .putInt(0).putInt(0).putInt(extra.size).put(extra).array()
-    }
-    @Implementation fun passphraseStatus(): ByteArray = ByteBuffer.allocate(8).putInt(0).putInt(1).array()
-    companion object {
-        @Volatile var opened = true
-        @Volatile var selected = true
-        @JvmStatic @Implementation fun __staticInitializer__() {
-            val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }
-            ReflectionHelpers.setStaticField(NativeBridge::class.java, "INSTANCE", constructor.newInstance())
+            (f.get("walletFlow") as? AndroidWalletFlow)?.close()
+            await(reply)
+            f.close()
         }
     }
 }

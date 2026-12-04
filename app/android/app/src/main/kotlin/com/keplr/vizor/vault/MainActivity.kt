@@ -369,21 +369,17 @@ open class MainActivity : FlutterActivity() {
     private var walletLockTicket: WalletLockAdmission.Ticket? = null
     private val walletRetirementCoverGate = WalletRetirementCoverGate()
     private var walletEntryPrivacyCover: android.view.View? = null
-    private var walletEntryLockFailureGuidance: android.view.View? = null
-    private val walletEntryRetirementAccessibility = mutableListOf<Pair<android.view.View, Int>>()
-    private fun restoreWalletEntryRetirementAccessibility() {
-        walletEntryRetirementAccessibility.forEach { (view, previous) -> view.importantForAccessibility = previous }
-        walletEntryRetirementAccessibility.clear()
-    }
-
+    private var walletEntryLockFailureGuidance: WalletPublicFrame? = null
+    private var walletLockGuidanceGeneration = 0L
     private fun beginWalletRetirementCover(epoch: Long) {
         walletRetirementCoverGate.begin(epoch)
-        walletEntryLockFailureGuidance?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        walletEntryLockFailureGuidance?.retire()
         walletEntryLockFailureGuidance = null
+        walletLockGuidanceGeneration = Math.addExact(walletLockGuidanceGeneration, 1)
         (walletEntryPrivacyCover as? android.widget.FrameLayout)?.let { cover ->
             if (cover.childCount == 0) addNativeVizorCoverMark(cover)
             cover.bringToFront()
-            retireWalletEntryWaiting(keepAccessibility = true)
+            retireWalletEntryWaiting()
             return
         }
         val parent = findViewById<ViewGroup>(android.R.id.content)
@@ -397,41 +393,43 @@ open class MainActivity : FlutterActivity() {
         )
         walletEntryPrivacyCover = cover
         addNativeVizorCoverMark(cover)
-        retireWalletEntryWaiting(keepAccessibility = true)
+        retireWalletEntryWaiting()
     }
 
     private fun showWalletLockFailureGuidance() {
-        if (walletEntryLockFailureGuidance != null) return
-        val cover = walletEntryPrivacyCover as? android.widget.FrameLayout ?: return
-        cover.removeAllViews()
-        val style = NativeVizorStyle(this)
-        val guidance = NativeVizorText(this, 16f, 24f).apply {
-            setText(R.string.native_wallet_lock_unconfirmed)
-            setTextColor(style.heading)
-            gravity = android.view.Gravity.CENTER
-            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        }
-        val padding = (32 * resources.displayMetrics.density).toInt()
-        cover.addView(
-            guidance,
-            android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.CENTER,
-            ).apply {
-                leftMargin = padding
-                rightMargin = padding
-            },
-        )
-        walletEntryLockFailureGuidance = guidance
+        val publish = { publishWalletLockFailureGuidance() }
+        flutterCredentialHost?.afterRevokedHidden(publish) ?: publish()
+    }
+
+    private fun publishWalletLockFailureGuidance() {
+        val cover = walletEntryPrivacyCover
+        val currentWindow = window
+        val generation = Math.addExact(walletLockGuidanceGeneration, 1).also { walletLockGuidanceGeneration = it }
+        walletEntryLockFailureGuidance?.retire()
+        walletEntryLockFailureGuidance = walletPublicPresentationHost?.publish(WalletPublicSurface.LOCK_FAILURE,
+            current = { generation == walletLockGuidanceGeneration && isForeground && !isDestroyed &&
+                window === currentWindow && (custodyFault || walletLockDraining.get()) &&
+                flutterCredentialHost?.canPublishPublicOpaque() != false },
+            accepted = {
+                if (generation == walletLockGuidanceGeneration && isForeground && window === currentWindow) {
+                    // The custody fault and retirement gate remain native. This
+                    // removes only our cover above the exact opaque guidance.
+                    if (walletEntryPrivacyCover === cover) {
+                        cover?.let { view -> (view.parent as? ViewGroup)?.removeView(view) }
+                        walletEntryPrivacyCover = null
+                    }
+                    flutterCredentialHost?.publicGuidanceAccepted()
+                }
+            })
     }
 
     private fun releaseWalletRetirementCoverIfReady(ready: Boolean) {
         if (!ready) return
-        restoreWalletEntryRetirementAccessibility()
         walletEntryPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
         walletEntryPrivacyCover = null
+        walletEntryLockFailureGuidance?.retire()
         walletEntryLockFailureGuidance = null
+        walletLockGuidanceGeneration = Math.addExact(walletLockGuidanceGeneration, 1)
     }
 
     private fun walletRetirementRendered(reply: Any?) {
@@ -538,6 +536,7 @@ open class MainActivity : FlutterActivity() {
     private fun screenIsInteractive(): Boolean =
         (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive == true
     private fun cancelCredentialForScreenOff() {
+        flutterCredentialHost?.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
         isForeground = false
         cameraPermission.background()
         vaultInspectEpoch += 1
@@ -776,7 +775,8 @@ open class MainActivity : FlutterActivity() {
         var policyCommitted = false
         var authorizationExpiry: Runnable? = null
         val attemptState = BiometricConfigurationAttemptState()
-        var credentialOverlay: WalletCredentialOverlay? = null
+        var credentialOverlay: FlutterCredentialHost.Presentation? = null
+        var credentialPresentation: FlutterCredentialHost.Presentation? = null
         var prompt: AutoCloseable? = null
         var promptGeneration = 0L
         var scope: NativeScope? = null
@@ -1271,7 +1271,9 @@ open class MainActivity : FlutterActivity() {
 
     private class EntryWaitingLease(val requestEpoch: Long, val window: android.view.Window) {
         val gate = WalletEntryPresentationGate(nextWalletEntryPresentationEpoch())
-        var plate: WalletEntryWaitingPlate? = null
+        var credential: FlutterCredentialHost.Presentation? = null
+        var credentialReleased = false
+        var frame: WalletPublicFrame? = null
         var mutationGeneration = 0L
         var storageGeneration = 0L
         var completedRustTicket: Long? = null
@@ -1281,16 +1283,11 @@ open class MainActivity : FlutterActivity() {
     private var walletEntryWaiting: EntryWaitingLease? = null
     private var walletEntryMutationGeneration = 0L
 
-    private fun retireWalletEntryWaiting(keepAccessibility: Boolean = false) {
+    private fun retireWalletEntryWaiting() {
         val previous = walletEntryWaiting ?: return
         walletEntryWaiting = null
         previous.gate.retire()
-        previous.plate?.let { plate ->
-            if (keepAccessibility) walletEntryRetirementAccessibility.addAll(plate.takeAccessibility())
-            else plate.restoreAccessibility()
-            (plate.parent as? ViewGroup)?.removeView(plate)
-        }
-        previous.plate = null
+        previous.frame?.retire()
     }
 
     private fun publishWalletEntryWaiting(lease: EntryWaitingLease) {
@@ -1302,61 +1299,63 @@ open class MainActivity : FlutterActivity() {
         lease.mutationGeneration = walletEntryMutationGeneration
         lease.storageGeneration = AndroidVaultStorageGate.process.presentationGeneration()
         lease.published = true
-        emitWalletEntryWaiting(lease)
     }
 
     private fun emitWalletEntryWaiting(lease: EntryWaitingLease) {
-        runCatching {
-            accountChannel?.invokeMethod("walletEntryPresentation",
-                mapOf("version" to 1, "epoch" to lease.gate.epoch), object : MethodChannel.Result {
-                    override fun success(result: Any?) {
-                        if (walletEntryWaiting !== lease) return
-                        lease.gate.rendered(result)
+        if (walletEntryWaiting !== lease) return
+        lease.frame = walletPublicPresentationHost?.publish(WalletPublicSurface.WAITING,
+            current = { walletEntryWaiting === lease && isForeground && !isDestroyed &&
+                window === lease.window && lease.requestEpoch == vaultInspectEpoch &&
+                lease.mutationGeneration == walletEntryMutationGeneration },
+            accepted = { surface ->
+                if (walletEntryWaiting === lease) {
+                    if (surface == WalletPublicSurface.WAITING) {
+                        lease.gate.waitingRendered()
+                        lease.credential?.publicOpaqueFrameAccepted()
+                        emitWalletEntryFinal(lease)
+                    } else {
+                        lease.gate.rendered(surface.wire)
                         releaseWalletEntryWaitingIfReady(lease)
                     }
-                    override fun error(code: String, message: String?, details: Any?) = Unit
-                    override fun notImplemented() = Unit
-                })
-        }
+                }
+            })
+    }
+
+    private fun emitWalletEntryFinal(lease: EntryWaitingLease) {
+        if (walletEntryWaiting !== lease || !lease.credentialReleased || !lease.gate.hasWaitingFrame()) return
+        val opened = lease.gate.nativeOpened() ?: return
+        val surface = if (opened) WalletPublicSurface.HOME else WalletPublicSurface.ENTRY_FAILURE
+        lease.frame?.takeIf { it.surface == WalletPublicSurface.WAITING }
+            ?.let { walletPublicPresentationHost?.replace(it, surface) }
     }
 
     /** Only a fresh native-ready inspect can replace a lost public render reply. */
     private fun retryReadyWalletEntryWaiting(requestEpoch: Long, ticket: Long, storageTicket: Long) {
         val previous = walletEntryWaiting ?: return
-        val plate = previous.plate ?: return
-        if (!previous.published || previous.completedRustTicket == null || !isForeground || isDestroyed ||
+        if (!previous.published || !previous.credentialReleased || previous.completedRustTicket == null || !isForeground || isDestroyed ||
             requestEpoch != vaultInspectEpoch || window !== previous.window || nativeScope != null || walletFlow != null ||
             custodyBusy || custodyFault || !rustAdmission.isCurrent(ticket) ||
-            !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) ||
-            plate.parent !== findViewById<ViewGroup>(android.R.id.content) || !plate.isAttachedToWindow ||
-            !plate.isShown || plate.alpha != 1f || !plate.isOpaque) return
+            !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket)) return
         val next = EntryWaitingLease(requestEpoch, window)
-        next.plate = plate
+        next.credentialReleased = true
         next.mutationGeneration = walletEntryMutationGeneration
         next.storageGeneration = storageTicket
         next.completedRustTicket = ticket
         next.homeStorageTicket = storageTicket
         next.gate.concealed()
         next.gate.completed(true)
-        // Keep the same opaque public view and its accessibility exclusion in
-        // place. Retiring the old epoch must neither detach nor restore it.
-        previous.plate = null
         retireWalletEntryWaiting()
         walletEntryWaiting = next
         next.published = true
-        emitWalletEntryWaiting(next)
-    }
-
-    private fun retainWalletEntryWaiting(lease: EntryWaitingLease, plate: WalletEntryWaitingPlate): Boolean {
-        if (walletEntryWaiting !== lease || !isForeground || lease.requestEpoch != vaultInspectEpoch ||
-            lease.mutationGeneration != walletEntryMutationGeneration ||
-            lease.storageGeneration != AndroidVaultStorageGate.process.presentationGeneration() || window !== lease.window) return false
-        val parent = findViewById<ViewGroup>(android.R.id.content)
-        parent.addView(plate, ViewGroup.LayoutParams(-1, -1))
-        lease.plate = plate
-        lease.gate.concealed()
-        releaseWalletEntryWaitingIfReady(lease)
-        return true
+        next.frame = walletPublicPresentationHost?.publish(WalletPublicSurface.HOME,
+            current = { walletEntryWaiting === next && isForeground && !isDestroyed && window === next.window &&
+                requestEpoch == vaultInspectEpoch && rustAdmission.isCurrent(ticket) &&
+                AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) },
+            accepted = { surface ->
+                next.gate.rendered(surface.wire)
+                releaseWalletEntryWaitingIfReady(next)
+                flutterCredentialHost?.publicSuccessorAccepted()
+            })
     }
 
     private fun completeWalletEntryWaiting(lease: EntryWaitingLease, opened: Boolean, storageTicket: Long? = null) {
@@ -1364,6 +1363,7 @@ open class MainActivity : FlutterActivity() {
         lease.completedRustTicket = rustAdmission.ticket()
         lease.homeStorageTicket = storageTicket
         lease.gate.completed(opened)
+        emitWalletEntryFinal(lease)
         releaseWalletEntryWaitingIfReady(lease)
     }
 
@@ -1372,8 +1372,6 @@ open class MainActivity : FlutterActivity() {
             lease.requestEpoch != vaultInspectEpoch || lease.mutationGeneration != walletEntryMutationGeneration ||
             lease.storageGeneration != AndroidVaultStorageGate.process.presentationGeneration() ||
             window !== lease.window || lease.completedRustTicket?.let(rustAdmission::isCurrent) != true) return
-        val plate = lease.plate ?: return
-        if (plate.parent !== findViewById<ViewGroup>(android.R.id.content) || !plate.isAttachedToWindow) return
         if (lease.gate.wantsHome() && (custodyFault || custodyBusy ||
             lease.homeStorageTicket?.let(AndroidVaultStorageGate.process::isObservationCurrent) != true)) return
         // The exact final Flutter frame is already rendered. This removes only
@@ -1387,18 +1385,20 @@ open class MainActivity : FlutterActivity() {
         val scope=try{reserveScope(ScopeKind.WALLET,id)}catch(error:Exception){completion(Result.failure(error));return}
         // Restore the previous lease's accessibility baseline beneath an opaque
         // successor before the new credential presenter records its own baseline.
-        val successorCover = if (entryWaiting != null &&
-            (walletEntryWaiting != null || walletEntryRetirementAccessibility.isNotEmpty())) {
+        val successorCover = if (entryWaiting != null && walletEntryWaiting != null) {
             nativeVizorPrivacyCover(this).also { cover ->
                 findViewById<ViewGroup>(android.R.id.content).addView(cover, ViewGroup.LayoutParams(-1, -1))
                 retireWalletEntryWaiting()
-                restoreWalletEntryRetirementAccessibility()
             }
         } else null
         lateinit var flow:AndroidWalletFlow
         flow=AndroidWalletFlow(this,nativeVault,probeExecutor,kind,walletName,
-            entryPresented = entryWaiting?.let { lease -> { publishWalletEntryWaiting(lease) } },
-            retainEntryWaiting = entryWaiting?.let { lease -> { plate -> retainWalletEntryWaiting(lease, plate) } }){outcome->
+            entryPresented = entryWaiting?.let { lease -> { presentation ->
+                lease.credential = presentation
+                publishWalletEntryWaiting(lease)
+                presentation.afterReleased { lease.credentialReleased = true; emitWalletEntryFinal(lease) }
+            } },
+            ownerCurrent = { nativeScope === scope && scope.owner.isCurrent && isForeground }){outcome->
             if(walletFlow===flow){walletFlow=null;walletFlowId=null;walletFlowKind=null;retirementBack?.close();retirementBack=null}
             finishScope(scope,verifiedCustodyCleanup(outcome,nativeVault.hasCleanupFault)){completion(outcome)}
         }
@@ -1941,14 +1941,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     private fun passcodeAttemptBlocksBack(): Boolean {
-        val root = findViewById<ViewGroup>(android.R.id.content) ?: return false
-        return (0 until root.childCount).any { index ->
-            when (val child = root.getChildAt(index)) {
-                is WalletPasscodeOverlay -> child.blocksUserBack
-                is WalletPasswordOverlay -> child.blocksUserBack
-                else -> false
-            }
-        }
+        return flutterCredentialHost?.blocksUserBack == true
     }
 
     private object RecoveryBack {
@@ -1969,17 +1962,62 @@ open class MainActivity : FlutterActivity() {
     ): Boolean = false
 
     private var homePresentationEffects: HomePresentationEffects? = null
+    private val credentialNativeCover by lazy { CredentialNativeCover(this) }
+    private var flutterCredentialHost: FlutterCredentialHost? = null
+    private var credentialFlutterEngine: FlutterEngine? = null
+    private var walletPublicPresentationHost: WalletPublicPresentationHost? = null
+
+    internal fun presentFlutterCredential(request: FlutterCredentialRequest): FlutterCredentialHost.Presentation =
+        flutterCredentialHost?.present(request) ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+
+    internal fun phraseCredentialSurface(): CredentialNativeSurface =
+        phraseOverlay?.credentialSurface() ?: throw VaultFailure(VaultFailureCode.UNAVAILABLE)
+
+    internal fun resumeNativeCredentialSuccessor(flow: CredentialFlow): Boolean =
+        flutterCredentialHost?.resumeNativeSuccessor(flow) == true
+
+    private fun publishCredentialWaiting(presentation: FlutterCredentialHost.Presentation) {
+        if (custodyFault || walletLockDraining.get()) {
+            publishWalletLockFailureGuidance()
+            return
+        }
+        val waiting = walletEntryWaiting?.takeIf { it.credential === presentation }
+        if (waiting != null) {
+            waiting.gate.concealed()
+            emitWalletEntryWaiting(waiting)
+        } else {
+            val currentWindow = window
+            walletPublicPresentationHost?.publish(WalletPublicSurface.WAITING,
+                current = { isForeground && !isDestroyed && window === currentWindow && presentation.isReadyForPublicOpaque() },
+                accepted = { if (it == WalletPublicSurface.WAITING) presentation.publicOpaqueFrameAccepted() })
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterCredentialHost?.close()
+        walletPublicPresentationHost?.close()
+        credentialFlutterEngine = flutterEngine
+        flutterCredentialHost = FlutterCredentialHost(this, flutterEngine.dartExecutor.binaryMessenger,
+            { isForeground }, credentialNativeCover, ::publishCredentialWaiting)
         homePresentationEffects?.dispose()
         homePresentationEffects = HomePresentationEffects(this, flutterEngine.dartExecutor.binaryMessenger)
         qrAutoClose.read()
         oneTimeVerification.bootstrap()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
-            .also { accountChannel = it }
+            .also {
+                accountChannel = it
+                walletPublicPresentationHost = WalletPublicPresentationHost(it) {
+                    credentialFlutterEngine === flutterEngine && isForeground && !isDestroyed
+                }
+            }
             .setMethodCallHandler { call, originalResult ->
                 val result = securityLogObserver.wrap(call, originalResult)
+                if (call.method == "attachPublicPresentationClient") {
+                    walletPublicPresentationHost?.attach(call.arguments, result)
+                        ?: result.error("vault_unavailable", "Public presentation is unavailable.", null)
+                    return@setMethodCallHandler
+                }
                 if (securityLogObserver.handle(call, result)) return@setMethodCallHandler
                 if (ConnectionSettings.handle(this, call, result)) return@setMethodCallHandler
                 if (call.method == "recommendedToastTimeout") {
@@ -2551,6 +2589,17 @@ open class MainActivity : FlutterActivity() {
         )
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        if (credentialFlutterEngine === flutterEngine) {
+            flutterCredentialHost?.close()
+            walletPublicPresentationHost?.close()
+            walletPublicPresentationHost = null
+            flutterCredentialHost = null
+            credentialFlutterEngine = null
+        }
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val obscured =
             event.flags and
@@ -2681,6 +2730,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        flutterCredentialHost?.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
         homePresentationEffects?.pause()
         frozenPreview.clearAll()
         isForeground = false
@@ -2712,6 +2762,7 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
+        flutterCredentialHost?.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
         frozenPreview.clearAll()
         isForeground = false
         cancelBiometricConfigurationForLifecycle()
@@ -2740,6 +2791,7 @@ open class MainActivity : FlutterActivity() {
             super.onUserLeaveHint()
             return
         }
+        flutterCredentialHost?.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
         isForeground = false
         interruptSetupFlow()
         cameraPermission.background()
@@ -2753,6 +2805,11 @@ open class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        flutterCredentialHost?.close()
+        flutterCredentialHost = null
+        walletPublicPresentationHost?.close()
+        walletPublicPresentationHost = null
+        credentialFlutterEngine = null
         homePresentationEffects?.dispose()
         homePresentationEffects = null
         isForeground = false
@@ -2962,7 +3019,7 @@ open class MainActivity : FlutterActivity() {
 
     private fun presentBiometricConfigurationCredential(owner: BiometricConfigurationOwner) {
         val binding = owner.binding
-        lateinit var overlay: WalletCredentialOverlay
+        lateinit var overlay: FlutterCredentialHost.Presentation
         val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
             val attemptDeadline = owner.authorizationDeadline
                 ?: walletAuthorizationDeadline(SystemClock.elapsedRealtime())
@@ -3011,7 +3068,9 @@ open class MainActivity : FlutterActivity() {
                 val fallback = owner.removalFallback
                 if (fallback != null) nativeVault.authorizeBiometricRemovalFallback(
                     owner.binding, fallback, credential, attemptDeadline, received)
-                else nativeVault.walletAction(3, credential, deadline = attemptDeadline, completion = received)
+                else nativeVault.walletAction(3, credential, deadline = attemptDeadline,
+                    biometricPresented = { ready -> owner.credentialOverlay?.concealForBiometrics(ready) ?: ready(false) },
+                    completion = received)
             } catch (failure: Exception) {
                 val deferredStatus = owner.attemptState.finish()
                 try { reply(Result.failure(failure)) }
@@ -3031,19 +3090,20 @@ open class MainActivity : FlutterActivity() {
                 settleBiometricConfiguration(owner, "configured")
             } else settleBiometricConfiguration(owner, "cancelled")
         }
-        overlay = when (binding.method) {
-            WalletCredentialMethod.PIN -> WalletPasscodeOverlay(
-                this, WalletPasscodePurpose.REAUTHORIZE, attempt,
-                { done -> nativeVault.cancel(done) }, completed)
-            WalletCredentialMethod.PASSWORD -> WalletPasswordOverlay(
-                this, WalletPasscodePurpose.REAUTHORIZE, attempt,
-                { done -> nativeVault.cancel(done) }, completed)
-        }
+        overlay = presentFlutterCredential(FlutterCredentialRequest(
+            if (owner.signingPolicy != null) CredentialFlow.SIGNING_POLICY else CredentialFlow.BIOMETRIC_REMOVAL,
+            WalletPasscodePurpose.REAUTHORIZE, binding.method, setOf(CredentialAction.BACK),
+            deadline = { owner.authorizationDeadline },
+            current = {
+                biometricConfiguration === owner && !owner.settled.get() && !owner.revoked && isForeground &&
+                    owner.scope?.let { nativeScope === it && it.owner.isCurrent } == true &&
+                    runCatching { readSelectedCredentialBinding().use { selected ->
+                        selected.method == binding.method && selected.walletId.contentEquals(binding.walletId)
+                    } }.getOrDefault(false)
+            }, attempt = attempt, cancel = nativeVault::cancel, completed = completed,
+        ))
         owner.credentialOverlay = overlay
-        when (overlay) {
-            is WalletPasscodeOverlay -> overlay.present(findViewById(android.R.id.content))
-            is WalletPasswordOverlay -> overlay.present(findViewById(android.R.id.content))
-        }
+        owner.credentialPresentation = overlay
     }
 
     private fun beginBiometricSettingsPrompt(owner: BiometricConfigurationOwner) {
@@ -3231,8 +3291,12 @@ open class MainActivity : FlutterActivity() {
 
     private fun finishBiometricConfigurationScope(owner: BiometricConfigurationOwner, delivery: () -> Unit) {
         val scope = owner.scope.also { owner.scope = null }
-        if (scope == null) delivery()
-        else finishScope(scope, !AndroidVaultStorageGate.process.hasCleanupFault, delivery)
+        val finish = {
+            try { delivery() }
+            finally { if (!AndroidVaultStorageGate.process.hasCleanupFault) owner.credentialPresentation?.nativeHandoffCompleted() }
+        }
+        if (scope == null) finish()
+        else finishScope(scope, !AndroidVaultStorageGate.process.hasCleanupFault, finish)
     }
 
     private fun disableBiometricConfiguration(owner: BiometricConfigurationOwner) {

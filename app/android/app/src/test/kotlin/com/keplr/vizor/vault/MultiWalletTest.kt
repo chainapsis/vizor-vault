@@ -219,32 +219,6 @@ class MultiWalletTest {
     }
 
     @Test
-    fun pinBufferBoundsErasureAndExactConfirmation() {
-        val pin =
-            WalletPasscode()
-        assertFalse(pin.append(10))
-        repeat(6) { assertTrue(pin.append(it)) }
-        assertFalse(
-            pin.append(0)
-        )
-        val bytes = pin.copyComplete()
-        assertTrue(pin.matches(bytes))
-        assertFalse(
-            pin.matches(
-                byteArrayOf(48)
-            )
-        )
-        pin.erase()
-        assertEquals(5, pin.count)
-        pin.append(9)
-        assertFalse(pin.matches(bytes))
-        pin.close()
-        assertEquals(0, pin.count)
-        bytes.fill(0)
-        expect(VaultFailureCode.INVALID_INPUT) { pin.copyComplete() }
-    }
-
-    @Test
     fun rootEnvelopeCannotBeConfusedWithSeedEnvelope() {
         val envelope =
             WalletRootEnvelope(AndroidVaultProfile.TEE, ByteArray(12) { 1 }, ByteArray(80) { 2 })

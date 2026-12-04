@@ -77,6 +77,8 @@ class SecretCredentialLeaseTest {
         assertNull(lease.beginRelease())
         lease.conceal()
         assertTrue(lease.hidden(rendered(lease, "hidden")))
+        assertNull(lease.beginRelease())
+        lease.nativeOpaqueSuccessorInstalled()
         assertNotNull(lease.beginRelease())
     }
 

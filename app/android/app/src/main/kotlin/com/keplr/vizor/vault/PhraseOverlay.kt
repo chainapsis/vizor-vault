@@ -48,6 +48,10 @@ internal class AndroidPhraseOverlay(
     }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
+    private var credentialSurface: CredentialNativeSurface? = null
+    fun credentialSurface(): CredentialNativeSurface = credentialSurface
+        ?: CredentialNativeSurface(this, hiddenSiblings.toList()) { !closing && finished == null }
+            .also { credentialSurface = it }
     private val wordPrivacyNotice = NativeWordPrivacyNotice()
     private val scroll = NativeEdgeFadeScrollView(context)
     private var words: AndroidPhraseWords? = null
@@ -118,6 +122,7 @@ internal class AndroidPhraseOverlay(
                 if (!foreground()) throw VaultFailure(VaultFailureCode.INACTIVE)
                 words = AndroidPhraseWords(result.getOrThrow() ?: throw VaultFailure(VaultFailureCode.NATIVE))
                 render()
+                (activity as? MainActivity)?.resumeNativeCredentialSuccessor(CredentialFlow.PHRASE)
                 requestAccessibilityFocus(phraseHeading)
             } catch (error: Exception) { finish(Result.failure(error as? VaultFailure ?: VaultFailure(VaultFailureCode.NATIVE))) }
         }

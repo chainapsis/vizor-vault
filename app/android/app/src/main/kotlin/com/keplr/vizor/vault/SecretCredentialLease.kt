@@ -43,6 +43,8 @@ internal class SecretCredentialLease(id: Long, generation: Long) {
     fun conceal(): SecretCredentialIdentity? {
         if (phase == Phase.RETIRED || phase == Phase.RELEASED) return null
         advance()
+        opaquePublicReady = false
+        opaqueNativeSuccessor = false
         phase = Phase.CONCEALING
         return identity
     }

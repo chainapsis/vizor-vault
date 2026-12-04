@@ -258,10 +258,10 @@ internal class E2EVaultKeys(
     }
 }
 
-/** Test-only presenter for the production PIN overlay. It observes only lifecycle
- * events; the public fixture PIN is entered by instrumentation through real keys. */
+/** Observes native authorization lifecycle while the production Flutter host
+ * receives public fixture input through actual accessible controls. */
 internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity) : WalletPasscodePresenter {
-    var overlay: WalletPasscodeOverlay? = null
+    var presentation: WalletCredentialPresentation? = null
         private set
     private var sequence = 0
     private val events = mutableListOf<org.json.JSONObject>()
@@ -275,21 +275,20 @@ internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity)
     }
     override fun present(
         authorizationDetail: WalletPinAuthorizationDetail,
+        presentationOwner: WalletPasscodePresentationOwner,
         attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit,
         completed: (Result<ByteArray?>) -> Unit,
-    ): AutoCloseable {
+    ): WalletCredentialPresentation {
         val current = synchronized(this) { ++sequence }
         record(current, "presented")
-        lateinit var exact: WalletPasscodeOverlay
-        exact = WalletPasscodeOverlay(
-            activity = activity,
-            purpose = WalletPasscodePurpose.REAUTHORIZE,
-            authorizationDetail = authorizationDetail.text(activity),
+        lateinit var exact: WalletCredentialPresentation
+        exact = AndroidWalletPasscodePresenter(activity).present(
+            authorizationDetail = authorizationDetail,
+            presentationOwner = presentationOwner,
             attempt = attempt,
-            cancelAccepted = { done -> done(Result.success(Unit)) },
             completed = { result ->
                 record(current, "resolved", if (result.isSuccess) "passcode" else "cancel")
-                if (overlay === exact) overlay = null
+                if (presentation === exact) presentation = null
                 val deliver = { completed(result) }
                 if (result.isSuccess &&
                     activity.signingFaultScenario == SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION) {
@@ -300,12 +299,8 @@ internal class E2EWalletPasscodePresenter(private val activity: E2EMainActivity)
                 } else deliver()
             },
         )
-        overlay = exact
-        exact.present(activity.findViewById(android.R.id.content))
-        return AutoCloseable {
-            exact.close()
-            if (overlay === exact && !exact.isShown) overlay = null
-        }
+        presentation = exact
+        return exact
     }
 
     fun dispatchSavedSigningSuccess(): Boolean {
@@ -825,7 +820,7 @@ class E2EMainActivity : MainActivity() {
         val auth = if (authDelegate.isInitialized()) authDelegate.value as E2EWalletPasscodePresenter else null
         val state = org.json.JSONObject().put("overlayCount", overlays.size)
             .put("syntheticAuthInitialized", auth != null)
-            .put("passcodeOverlayShowing", auth?.overlay?.isShown == true)
+            .put("nativeCredentialPresentationOwned", auth?.presentation != null)
             .put("processCleanupFault", AndroidVaultStorageGate.process.hasCleanupFault)
             .put("activityRecoveryFault", walkthroughField(this, MainActivity::class.java, "recoveryFault") as Boolean)
             .put("activityWindowFocus", hasWindowFocus())

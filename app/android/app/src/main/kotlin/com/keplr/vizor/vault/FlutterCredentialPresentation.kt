@@ -23,6 +23,14 @@ internal class CredentialNativeCover(private val activity: Activity) {
     private var cover: View? = null
     private val hiddenSiblings = mutableListOf<Pair<View, Int>>()
     private val pendingNativeDrains = mutableSetOf<Long>()
+    private var afterDrain: (() -> Unit)? = null
+
+    fun bindEngine(generation: Long, reconsider: () -> Unit) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        check(generation > owner)
+        owner = generation
+        afterDrain = reconsider
+    }
 
     fun hold(generation: Long) {
         check(Looper.myLooper() == Looper.getMainLooper())
@@ -38,7 +46,7 @@ internal class CredentialNativeCover(private val activity: Activity) {
                 child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             }
         }
-        cover = FrameLayout(activity).apply {
+        cover = nativeVizorPrivacyCover(activity).apply {
             setBackgroundColor(NativeVizorStyle(activity).ground)
             isClickable = true
             isFocusableInTouchMode = true
@@ -67,12 +75,13 @@ internal class CredentialNativeCover(private val activity: Activity) {
     fun nativeDrained(generation: Long) {
         check(Looper.myLooper() == Looper.getMainLooper())
         pendingNativeDrains.remove(generation)
+        afterDrain?.invoke()
     }
 }
 
 /** The same native parent stays owned while Flutter temporarily renders its credential. */
 internal class CredentialNativeSurface(
-    private val view: View,
+    private val view: ViewGroup,
     private val siblings: List<Pair<View, Int>>,
     private val current: () -> Boolean,
 ) {
@@ -93,6 +102,9 @@ internal class CredentialNativeSurface(
         siblings.forEach { (sibling, _) ->
             sibling.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
+        NativeEntryMotion.cancel(view)
+        view.alpha = 1f
+        view.translationY = 0f
         view.visibility = View.VISIBLE
         view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         suspended = false
@@ -108,7 +120,7 @@ internal class FlutterCredentialRequest(
     val vault: CredentialVaultLabel? = null,
     val signing: CredentialSigningHeader? = null,
     /** Original native authorization deadline; presentation never renews it. */
-    val deadline: Long?,
+    val deadline: () -> Long?,
     /** Exact operation, selection/mutation and native admission check. */
     val current: () -> Boolean,
     val nativeSurface: CredentialNativeSurface? = null,
@@ -125,14 +137,30 @@ internal class FlutterCredentialHost(
     messenger: BinaryMessenger,
     private val foreground: () -> Boolean,
     private val nativeCover: CredentialNativeCover,
+    private val publicWaiting: (Presentation) -> Unit = {},
 ) : SecretCredentialEndpoint, AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private val window = activity.window
     private val generation = nextCredentialPresentationSequence()
-    private val channel = SecretCredentialChannel(messenger, this) { main.post(it) }
+    private val channel = SecretCredentialChannel(messenger, this) {
+        check(main.post(it)) { "Credential dispatch was not queued" }
+    }
     private var attached = false
     private var closed = false
     private var route: Presentation? = null
+    private var safePublicSuccessor = false
+    private var readiness = 0L
+    val blocksUserBack: Boolean get() = route?.blocksUserBack == true
+
+    init {
+        nativeCover.bindEngine(generation) {
+            if (currentWindow()) {
+                val current = route
+                if (current == null && safePublicSuccessor) removeOwnCover()
+                else current?.reconsiderCover()
+            }
+        }
+    }
 
     private fun requireMain() { check(Looper.myLooper() == Looper.getMainLooper()) }
     private fun currentWindow(): Boolean = !closed && activity.window === window &&
@@ -143,6 +171,7 @@ internal class FlutterCredentialHost(
         if (!currentWindow() || !request.current()) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (route != null) throw VaultFailure(VaultFailureCode.BUSY)
         installCover()
+        safePublicSuccessor = false
         return Presentation(request).also {
             route = it
             it.scheduleOriginalExpiry()
@@ -155,11 +184,9 @@ internal class FlutterCredentialHost(
         if (closed) return SecretCredentialDispatch(SecretCredentialStatus.UNAVAILABLE)
         return when (request) {
             SecretCredentialRequest.Attach -> {
-                if (attached) SecretCredentialDispatch(SecretCredentialStatus.DENIED)
-                else {
-                    attached = true
-                    SecretCredentialDispatch(SecretCredentialStatus.ACCEPTED) { route?.publish() }
-                }
+                attached = true
+                readiness = Math.addExact(readiness, 1)
+                SecretCredentialDispatch(SecretCredentialStatus.ACCEPTED) { route?.clientReady() }
             }
             SecretCredentialRequest.Detach -> {
                 attached = false
@@ -196,6 +223,37 @@ internal class FlutterCredentialHost(
         route?.interrupt(failure)
     }
 
+    /** For a fresh exact public frame after an engine has no credential route. */
+    fun publicSuccessorAccepted() {
+        requireMain()
+        if (route == null && currentWindow()) {
+            safePublicSuccessor = true
+            removeOwnCover()
+        }
+    }
+
+    fun resumeNativeSuccessor(flow: CredentialFlow): Boolean {
+        requireMain()
+        return route?.resumeNativeSuccessor(flow) == true
+    }
+
+    fun afterRevokedHidden(callback: () -> Unit) {
+        requireMain()
+        val current = route
+        if (current == null) callback()
+        else {
+            current.interrupt(VaultFailure(VaultFailureCode.STORAGE))
+            current.afterSecretHidden(callback)
+        }
+    }
+
+    fun publicGuidanceAccepted() {
+        requireMain()
+        route?.publicOpaqueFrameAccepted() ?: publicSuccessorAccepted()
+    }
+
+    fun canPublishPublicOpaque(): Boolean = route?.isReadyForPublicOpaque() ?: true
+
     override fun close() { requireMain(); channel.close() }
 
     private fun installCover() {
@@ -206,11 +264,14 @@ internal class FlutterCredentialHost(
         nativeCover.release(generation)
     }
 
-    inner class Presentation internal constructor(private val request: FlutterCredentialRequest) : WalletCredentialOverlay {
+    inner class Presentation internal constructor(private val request: FlutterCredentialRequest) : WalletCredentialOverlay, WalletCredentialPresentation {
         private val lease = SecretCredentialLease(nextCredentialPresentationSequence(), generation)
         private val input = WalletCredentialEntry(request.purpose, request.method)
+        private var originalDeadline = request.deadline()
+        private var deadlineScheduled = false
         private var feedback = CredentialFeedback.NONE
         private var waitUntil = 0L
+        private var waitWake: Runnable? = null
         private var ending = false
         private var delivered = false
         private var cancellationRunning = false
@@ -219,6 +280,15 @@ internal class FlutterCredentialHost(
         private var nativeSuccessor: View? = null
         private var publicOpaque = false
         private var handoff = false
+        private var waitingRequested = false
+        private var credentialFrameAccepted = false
+        private var visualPending = false
+        private var visualFault = false
+        private var concealReason = CredentialConcealReason.REPLACED
+        private var published = false
+        private var pendingBiometric: ((Boolean) -> Unit)? = null
+        private var biometricWasPresented = false
+        private val releasedWaiters = mutableListOf<() -> Unit>()
         private val hiddenWaiters = mutableListOf<() -> Unit>()
         private val expire = Runnable {
             if (route === this && !ending) interrupt(VaultFailure(VaultFailureCode.EXPIRED))
@@ -226,16 +296,37 @@ internal class FlutterCredentialHost(
         override val blocksUserBack: Boolean get() = input.isPending || ending
 
         private fun live(): Boolean = route === this && currentWindow() && request.current() &&
-            (request.deadline == null || SystemClock.elapsedRealtime() < request.deadline)
+            retainOriginalDeadline() &&
+            (originalDeadline == null || SystemClock.elapsedRealtime() < checkNotNull(originalDeadline))
+
+        private fun retainOriginalDeadline(): Boolean {
+            val candidate = request.deadline()
+            if (originalDeadline != null && candidate != originalDeadline) return false
+            if (originalDeadline == null && candidate != null) originalDeadline = candidate
+            scheduleOriginalExpiry()
+            return true
+        }
 
         internal fun scheduleOriginalExpiry() {
-            request.deadline?.let { main.postDelayed(expire, (it - SystemClock.elapsedRealtime()).coerceAtLeast(0)) }
+            if (deadlineScheduled) return
+            originalDeadline?.let {
+                deadlineScheduled = true
+                main.postDelayed(expire, (it - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            }
         }
 
         private fun allowedActions(): Set<CredentialAction> = if (input.method == WalletCredentialMethod.PIN)
             request.actions - CredentialAction.SWITCH_PIN else request.actions - CredentialAction.SWITCH_PASSWORD
 
-        private fun metadata(): SecretCredentialFrame = SecretCredentialFrame(
+        private fun metadata(): SecretCredentialFrame {
+            val remaining = (waitUntil - SystemClock.elapsedRealtime()).coerceIn(0L, 3_600_000L)
+            if (feedback == CredentialFeedback.DELAYED && remaining == 0L) {
+                // This is already a fresh armed revision under a checked
+                // native owner. Publish readiness, never delayed-zero input.
+                feedback = CredentialFeedback.NONE
+                waitUntil = 0
+            }
+            return SecretCredentialFrame(
             request.flow,
             when (input.purpose) {
                 WalletPasscodePurpose.UNLOCK -> CredentialPurpose.UNLOCK
@@ -244,8 +335,9 @@ internal class FlutterCredentialHost(
                 WalletPasscodePurpose.REAUTHORIZE -> CredentialPurpose.AUTHORIZE
                 WalletPasscodePurpose.SET -> if (input.confirmingPin) CredentialPurpose.CONFIRM else CredentialPurpose.SET
             }, input.method, allowedActions(), feedback,
-            (waitUntil - SystemClock.elapsedRealtime()).coerceIn(0L, 3_600_000L), request.vault, request.signing,
-        )
+                remaining, request.vault, request.signing,
+            )
+        }
 
         internal fun publish() {
             requireMain()
@@ -253,20 +345,34 @@ internal class FlutterCredentialHost(
             if (!live()) { interrupt(VaultFailure(VaultFailureCode.INACTIVE)); return }
             val current = metadata()
             val identity = lease.identity
+            val ready = readiness
+            published = true
             channel.present(identity, current) { reply ->
                 if (route !== this || lease.identity != identity || ending) return@present
-                if (!lease.presented(reply, if (input.method == WalletCredentialMethod.PIN) "pin" else "password")) {
+                val surface = if (input.method == WalletCredentialMethod.PIN) "pin" else "password"
+                if (SecretCredentialProtocol.renderedReply(reply, identity, surface) == false) {
+                    pendingVisual(ready); return@present
+                }
+                if (!lease.presented(reply, surface)) {
+                    visualFault = true
                     interrupt(VaultFailure(VaultFailureCode.UNAVAILABLE)); return@present
                 }
                 if (!live()) { interrupt(VaultFailure(VaultFailureCode.INACTIVE)); return@present }
-                if (waitUntil > SystemClock.elapsedRealtime()) {
+                if (current.feedback == CredentialFeedback.DELAYED) {
+                    if (waitUntil <= SystemClock.elapsedRealtime()) {
+                        feedback = CredentialFeedback.NONE
+                        waitUntil = 0
+                        replace(CredentialConcealReason.REPLACED)
+                        return@present
+                    }
                     if (request.nativeSurface?.suspend() == false) {
                         interrupt(VaultFailure(VaultFailureCode.INACTIVE)); return@present
                     }
                     // Delayed input stays disabled. Its acknowledged opaque
                     // frame may be visible without granting input admission.
                     removeOwnCover()
-                    main.postDelayed({
+                    credentialFrameAccepted = true
+                    val wake = Runnable {
                         if (!ending && route === this && lease.identity == identity) {
                             if (!live()) interrupt(VaultFailure(VaultFailureCode.EXPIRED))
                             else if (SystemClock.elapsedRealtime() >= waitUntil) {
@@ -275,19 +381,44 @@ internal class FlutterCredentialHost(
                                 replace(CredentialConcealReason.REPLACED)
                             }
                         }
-                    }, waitUntil - SystemClock.elapsedRealtime())
+                    }.also { waitWake = it }
+                    main.postDelayed(wake, waitUntil - SystemClock.elapsedRealtime())
                     return@present
                 }
                 if (!lease.beginActivation()) return@present
                 channel.activate(identity) { accepted ->
                     if (route !== this || lease.identity != identity || ending) return@activate
+                    if (SecretCredentialProtocol.activationReply(accepted, identity) == false) {
+                        pendingVisual(ready); return@activate
+                    }
                     if (!lease.activated(accepted) || !live() ||
                         request.nativeSurface?.suspend() == false) {
                         interrupt(VaultFailure(VaultFailureCode.INACTIVE)); return@activate
                     }
                     removeOwnCover()
+                    credentialFrameAccepted = true
                 }
             }
+        }
+
+        private fun pendingVisual(sentAtReadiness: Long) {
+            visualPending = true
+            installCover()
+            // The explicit mounted/resumed handshake may have crossed this
+            // old reply. Reconcile that newer receipt once, without polling.
+            if (readiness > sentAtReadiness) main.post { clientReady() }
+        }
+
+        internal fun clientReady() {
+            if (route !== this || !attached || !currentWindow() || visualFault) return
+            if (!published && !ending) { publish(); return }
+            if (!visualPending) return
+            visualPending = false
+            if (ending || input.isPending || lease.phase == SecretCredentialLease.Phase.CONCEALING) {
+                val continuation = hiddenContinuation
+                hide(concealReason, continuation)
+            } else if (live()) replace(CredentialConcealReason.REPLACED)
+            else interrupt(VaultFailure(VaultFailureCode.INACTIVE))
         }
 
         internal fun submit(value: SecretCredentialRequest.Submit): SecretCredentialDispatch {
@@ -317,7 +448,10 @@ internal class FlutterCredentialHost(
 
         internal fun action(value: SecretCredentialRequest.Action): SecretCredentialDispatch {
             if (ending || value.identity != lease.identity) return SecretCredentialDispatch(SecretCredentialStatus.STALE_ROUTE)
-            if (!live()) return SecretCredentialDispatch(SecretCredentialStatus.INACTIVE)
+            if (!live()) {
+                interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+                return SecretCredentialDispatch(SecretCredentialStatus.INACTIVE)
+            }
             val action = allowedActions().firstOrNull { it.wire == value.action }
                 ?: return SecretCredentialDispatch(SecretCredentialStatus.DENIED)
             if (!lease.adopt(value.identity)) return SecretCredentialDispatch(SecretCredentialStatus.INACTIVE)
@@ -350,33 +484,52 @@ internal class FlutterCredentialHost(
                         outcome.getOrNull()?.fill(0)
                         return@attempt
                     }
-                    main.post {
-                    if (ending || route !== this) { outcome.getOrNull()?.fill(0); return@post }
-                    val failure = outcome.exceptionOrNull() as? VaultFailure
-                    val advance = input.settled(outcome.isSuccess)
-                    when {
-                        !live() -> {
-                            outcome.getOrNull()?.fill(0)
-                            interrupt(VaultFailure(VaultFailureCode.EXPIRED))
+                    val queued = main.post {
+                        if (ending || route !== this) { outcome.getOrNull()?.fill(0); return@post }
+                        val failure = outcome.exceptionOrNull() as? VaultFailure
+                        val unlockBiometricRetry = biometricWasPresented && request.flow == CredentialFlow.UNLOCK &&
+                            failure?.code in setOf(VaultFailureCode.CANCELLED, VaultFailureCode.UNAVAILABLE)
+                        biometricWasPresented = false
+                        val advance = input.settled(outcome.isSuccess)
+                        when {
+                            !live() -> {
+                                outcome.getOrNull()?.fill(0)
+                                interrupt(VaultFailure(VaultFailureCode.EXPIRED))
+                            }
+                            unlockBiometricRetry -> {
+                                outcome.getOrNull()?.fill(0)
+                                feedback = CredentialFeedback.NONE
+                                waitUntil = 0
+                                replace(CredentialConcealReason.REPLACED)
+                            }
+                            advance -> {
+                                outcome.getOrNull()?.fill(0)
+                                request.currentAccepted?.invoke()
+                                feedback = CredentialFeedback.NONE
+                                replace(CredentialConcealReason.REPLACED)
+                            }
+                            failure?.code in setOf(VaultFailureCode.PASSCODE_MISMATCH,
+                                    VaultFailureCode.PASSCODE_UNAVAILABLE, VaultFailureCode.PASSCODE_DELAYED) -> {
+                                outcome.getOrNull()?.fill(0)
+                                // The durable Rust budget's largest delay is one
+                                // hour. Reject malformed native feedback instead
+                                // of wrapping its clock or inventing a new budget.
+                                if (failure!!.waitMs !in 0..3_600_000L) {
+                                    interrupt(VaultFailure(VaultFailureCode.INVALID_INPUT))
+                                    return@post
+                                }
+                                feedback = if (failure.waitMs > 0) CredentialFeedback.DELAYED
+                                    else if (failure.code == VaultFailureCode.PASSCODE_UNAVAILABLE) CredentialFeedback.DUPLICATE
+                                    else CredentialFeedback.MISMATCH
+                                waitUntil = if (failure.waitMs > 0) Math.addExact(SystemClock.elapsedRealtime(), failure.waitMs) else 0
+                                replace(CredentialConcealReason.REPLACED)
+                            }
+                            else -> finish(outcome)
                         }
-                        advance -> {
-                            outcome.getOrNull()?.fill(0)
-                            request.currentAccepted?.invoke()
-                            feedback = CredentialFeedback.NONE
-                            replace(CredentialConcealReason.REPLACED)
-                        }
-                        failure?.code in setOf(VaultFailureCode.PASSCODE_MISMATCH,
-                                VaultFailureCode.PASSCODE_UNAVAILABLE, VaultFailureCode.PASSCODE_DELAYED) -> {
-                            outcome.getOrNull()?.fill(0)
-                            feedback = if (failure!!.waitMs > 0) CredentialFeedback.DELAYED
-                                else if (failure.code == VaultFailureCode.PASSCODE_UNAVAILABLE) CredentialFeedback.DUPLICATE
-                                else CredentialFeedback.MISMATCH
-                            waitUntil = if (failure.waitMs > 0) Math.addExact(SystemClock.elapsedRealtime(), failure.waitMs) else 0
-                            replace(CredentialConcealReason.REPLACED)
-                        }
-                        else -> finish(outcome)
                     }
-                    }
+                    // A terminating main looper never borrows the result. The
+                    // native worker still owns its separate drain resources.
+                    if (!queued) outcome.getOrNull()?.fill(0)
                 }
             } catch (_: Exception) {
                 interrupt(VaultFailure(VaultFailureCode.NATIVE))
@@ -384,19 +537,36 @@ internal class FlutterCredentialHost(
                 // Every existing ingress copies/adopts synchronously. The real
                 // worker allocation remains owned by that native coordinator.
                 bytes.fill(0)
+                if (!ending && !retainOriginalDeadline()) interrupt(VaultFailure(VaultFailureCode.EXPIRED))
             }
         }
 
         private fun hide(reason: CredentialConcealReason, afterHidden: (() -> Unit)? = null) {
+            waitWake?.let(main::removeCallbacks)
+            waitWake = null
+            credentialFrameAccepted = false
+            publicOpaque = false
+            waitingRequested = false
             installCover()
             hiddenContinuation = afterHidden
+            concealReason = reason
             val identity = lease.conceal() ?: return
             if (!attached) return
+            val ready = readiness
             channel.conceal(identity, reason) { reply ->
-                if (route !== this || lease.identity != identity || !lease.hidden(reply)) return@conceal
+                if (route !== this || lease.identity != identity) return@conceal
+                if (SecretCredentialProtocol.renderedReply(reply, identity, "hidden") == false) {
+                    pendingVisual(ready); return@conceal
+                }
+                if (!lease.hidden(reply)) {
+                    visualFault = true
+                    if (!ending) interrupt(VaultFailure(VaultFailureCode.UNAVAILABLE))
+                    return@conceal
+                }
                 val next = hiddenContinuation.also { hiddenContinuation = null }
                 next?.invoke()
                 if (ending) hiddenWaiters.toList().also { hiddenWaiters.clear() }.forEach { it() }
+                ensurePublicWaiting()
                 releaseIfReady()
             }
         }
@@ -405,7 +575,17 @@ internal class FlutterCredentialHost(
             if (!ending && live() && lease.presentNext() != null) publish()
         }
 
-        override fun showUnlockBiometrics() { requireMain(); if (!ending) hide(CredentialConcealReason.BIOMETRIC) }
+        override fun concealForBiometrics(ready: (Boolean) -> Unit) {
+            requireMain()
+            if (ending || !live() || !input.isPending || pendingBiometric != null) { ready(false); return }
+            pendingBiometric = ready
+            hide(CredentialConcealReason.BIOMETRIC) {
+                val callback = pendingBiometric.also { pendingBiometric = null }
+                val accepted = !ending && live() && input.isPending
+                if (accepted) biometricWasPresented = true
+                callback?.invoke(accepted)
+            }
+        }
         override fun handleBack(): Boolean {
             requireMain()
             if (blocksUserBack || CredentialAction.BACK !in allowedActions()) return true
@@ -419,6 +599,7 @@ internal class FlutterCredentialHost(
             if (ending) return
             ending = true
             main.removeCallbacks(expire)
+            pendingBiometric?.also { pendingBiometric = null }?.invoke(false)
             input.close()
             queuedInput?.fill(0); queuedInput = null
             hide(when (failure.code) {
@@ -458,15 +639,39 @@ internal class FlutterCredentialHost(
             else hiddenWaiters += callback
         }
 
+        fun afterReleased(callback: () -> Unit) {
+            requireMain()
+            if (lease.phase == SecretCredentialLease.Phase.RELEASED) callback()
+            else if (route === this) releasedWaiters += callback
+        }
+
         /** Called only after the caller's actual native drain/handoff receipt. */
-        fun nativeHandoffCompleted() {
+        override fun nativeHandoffCompleted() {
             requireMain()
             if (route === this && ending) {
                 handoff = true
                 nativeCover.nativeDrained(generation)
                 releaseIfReady()
+                ensurePublicWaiting()
             }
         }
+
+        private fun ensurePublicWaiting() {
+            if (!ending || !handoff || route !== this || lease.phase != SecretCredentialLease.Phase.HIDDEN || waitingRequested) return
+            if (nativeSuccessor?.let { it.isAttachedToWindow && it.isShown && it.alpha == 1f && it.isOpaque } == true) return
+            waitingRequested = true
+            publicWaiting(this)
+        }
+
+        internal fun reconsiderCover() {
+            if (!ending && credentialFrameAccepted && live() &&
+                (lease.phase == SecretCredentialLease.Phase.ACTIVE ||
+                    lease.phase == SecretCredentialLease.Phase.FRAME_READY && waitUntil > SystemClock.elapsedRealtime()))
+                removeOwnCover()
+        }
+
+        fun isCurrentPresentation(): Boolean = route === this && !closed
+        fun isReadyForPublicOpaque(): Boolean = isCurrentPresentation() && ending && lease.phase == SecretCredentialLease.Phase.HIDDEN
 
         /** Exact v2 opaque waiting/guidance ACK; it grants no native authority. */
         fun publicOpaqueFrameAccepted() { requireMain(); if (route === this && ending) { publicOpaque = true; releaseIfReady() } }
@@ -480,6 +685,13 @@ internal class FlutterCredentialHost(
             }
         }
 
+        internal fun resumeNativeSuccessor(flow: CredentialFlow): Boolean {
+            if (route !== this || !ending || request.flow != flow || !currentWindow()) return false
+            val successor = request.nativeSurface?.resume() ?: return false
+            nativeOpaqueSuccessorInstalled(successor)
+            return true
+        }
+
         private fun releaseIfReady() {
             if (!ending || route !== this || !currentWindow()) return
             if (handoff) lease.nativeHandoffCompleted()
@@ -487,10 +699,17 @@ internal class FlutterCredentialHost(
             nativeSuccessor?.takeIf { it.isAttachedToWindow && it.isShown && it.alpha == 1f && it.isOpaque }
                 ?.let { lease.nativeOpaqueSuccessorInstalled() }
             val identity = lease.beginRelease() ?: return
+            val ready = readiness
             channel.release(identity) { reply ->
-                if (route !== this || lease.identity != identity || !lease.released(reply) || !currentWindow()) return@release
+                if (route !== this || lease.identity != identity) return@release
+                if (SecretCredentialProtocol.renderedReply(reply, identity, "released") == false) {
+                    pendingVisual(ready); return@release
+                }
+                if (!lease.released(reply) || !currentWindow()) { visualFault = true; return@release }
                 route = null
+                safePublicSuccessor = true
                 removeOwnCover()
+                releasedWaiters.toList().also { releasedWaiters.clear() }.forEach { it() }
             }
         }
     }

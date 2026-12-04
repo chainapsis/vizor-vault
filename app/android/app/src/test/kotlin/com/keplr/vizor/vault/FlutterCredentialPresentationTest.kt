@@ -26,8 +26,8 @@ class FlutterCredentialPresentationTest {
     private class Wire(val call: MethodCall, val reply: BinaryMessenger.BinaryReply?) {
         val fields get() = call.arguments as Map<*, *>
         val identity get() = checkNotNull(SecretCredentialProtocol.identity(fields))
-        fun rendered(surface: String) = reply!!.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(
-            identity.fields() + mapOf("surface" to surface, "rendered" to true)).apply { flip() })
+        fun rendered(surface: String, rendered: Boolean = true) = reply!!.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(
+            identity.fields() + mapOf("surface" to surface, "rendered" to rendered)).apply { flip() })
         fun activated() = reply!!.reply(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(
             identity.fields() + ("accepted" to true)).apply { flip() })
     }
@@ -71,7 +71,7 @@ class FlutterCredentialPresentationTest {
             route = host.present(FlutterCredentialRequest(
                 if (purpose == WalletPasscodePurpose.SET) CredentialFlow.CREATE else CredentialFlow.UNLOCK,
                 purpose, WalletCredentialMethod.PIN, setOf(CredentialAction.BACK, CredentialAction.CANCEL),
-                deadline = deadline, current = { ownerCurrent },
+                deadline = { deadline }, current = { ownerCurrent },
                 attempt = { bytes, reply ->
                     forwarded = bytes
                     nativeBorrow = bytes.copyOf()
@@ -180,6 +180,117 @@ class FlutterCredentialPresentationTest {
             assertEquals(1, f.completions)
             assertEquals(2, f.parent.childCount)
             assertNull(f.nativeBorrow)
+        } finally { f.stop() }
+    }
+
+    @Test fun negativeFrameAckRequiresMountedReadinessAndFreshHiddenBarrier() {
+        val f = Fixture()
+        try {
+            f.deadline = SystemClock.elapsedRealtime() + 1000
+            f.begin()
+            val old = f.messenger.last("presentCredential")
+            old.rendered("pin", false)
+            assertEquals(SecretCredentialStatus.INACTIVE, f.submit())
+            assertEquals(2, f.parent.childCount)
+            assertEquals(SecretCredentialStatus.ACCEPTED, f.messenger.request("attach", mapOf("version" to 1)))
+            idle()
+            val hidden = f.messenger.last("concealCredential")
+            assertTrue(hidden.identity.revision > old.identity.revision)
+            old.rendered("pin")
+            assertTrue(f.messenger.calls.none { it.call.method == "activateCredential" })
+            hidden.rendered("hidden")
+            assertTrue(f.messenger.last("presentCredential").identity.revision > hidden.identity.revision)
+            f.activate()
+            assertEquals(1, f.parent.childCount)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1001))
+            assertEquals(1, f.cancelled)
+            assertEquals(2, f.parent.childCount)
+        } finally { f.stop() }
+    }
+
+    @Test fun biometricProviderReceivesReadinessOnlyAfterExactHiddenAck() {
+        val f = Fixture()
+        try {
+            f.begin(); f.activate()
+            f.submit(); idle()
+            var ready: Boolean? = null
+            f.route.concealForBiometrics { ready = it }
+            assertNull(ready)
+            assertEquals(2, f.parent.childCount)
+            val hidden = f.messenger.last("concealCredential")
+            hidden.rendered("hidden", false)
+            assertNull(ready)
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.submit())
+            assertEquals(SecretCredentialStatus.ACCEPTED, f.messenger.request("attach", mapOf("version" to 1)))
+            idle()
+            val fresh = f.messenger.last("concealCredential")
+            assertTrue(fresh.identity.revision > hidden.identity.revision)
+            hidden.rendered("hidden")
+            assertNull(ready)
+            fresh.rendered("hidden")
+            assertEquals(true, ready)
+        } finally { f.stop() }
+    }
+
+    @Test fun backgroundRevokesPendingBiometricAndResumeCannotRearmOriginalTicket() {
+        val f = Fixture()
+        try {
+            f.begin(); f.activate(); f.submit(); idle()
+            var ready: Boolean? = null
+            f.route.concealForBiometrics { ready = it }
+            val hidden = f.messenger.last("concealCredential")
+            f.foreground = false
+            f.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+            assertEquals(false, ready)
+            f.foreground = true
+            assertEquals(SecretCredentialStatus.ACCEPTED, f.messenger.request("attach", mapOf("version" to 1)))
+            idle()
+            hidden.rendered("hidden")
+            assertEquals(1, f.messenger.calls.count { it.call.method == "presentCredential" })
+            assertEquals(SecretCredentialStatus.STALE_ROUTE, f.submit())
+            assertEquals(2, f.parent.childCount)
+        } finally { f.stop() }
+    }
+
+    @Test fun staleOwnerActionImmediatelyCoversAndRevokesThePresentation() {
+        val f = Fixture()
+        try {
+            f.begin(); f.activate()
+            f.ownerCurrent = false
+            assertEquals(SecretCredentialStatus.INACTIVE, f.messenger.request("credentialAction",
+                f.messenger.last("presentCredential").identity.fields() + ("action" to "cancel")))
+            idle()
+            assertEquals(2, f.parent.childCount)
+            assertEquals(1, f.cancelled)
+            assertNull(f.nativeBorrow)
+        } finally { f.stop() }
+    }
+
+    @Test fun delayedFrameAckAfterNativeWaitExpiresRequiresFreshReadyRevision() {
+        val f = Fixture()
+        try {
+            f.deadline = SystemClock.elapsedRealtime() + 120_000
+            f.begin(); f.activate(); f.submit(); idle()
+            f.nativeBorrow?.fill(0)
+            f.nativeCallback!!.invoke(Result.failure(VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = 60_000)))
+            idle()
+            f.messenger.last("concealCredential").rendered("hidden")
+            val delayed = f.messenger.last("presentCredential")
+            assertEquals("delayed", delayed.fields["feedback"])
+            val activations = f.messenger.calls.count { it.call.method == "activateCredential" }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60_001))
+            delayed.rendered("pin")
+            assertEquals(activations, f.messenger.calls.count { it.call.method == "activateCredential" })
+            val hidden = f.messenger.last("concealCredential")
+            assertTrue(hidden.identity.revision > delayed.identity.revision)
+            assertEquals(2, f.parent.childCount)
+            hidden.rendered("hidden")
+            val ready = f.messenger.last("presentCredential")
+            assertTrue(ready.identity.revision > hidden.identity.revision)
+            assertEquals("none", ready.fields["feedback"])
+            assertEquals(0L, ready.fields["remainingMs"])
+            f.activate()
+            assertEquals(1, f.parent.childCount)
         } finally { f.stop() }
     }
 

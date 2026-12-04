@@ -74,7 +74,6 @@ class RecoveryInstrumentation : Instrumentation() {
     private var polishCaptureIds: Set<String>? = null
     private var polishFg13 = false
     private var polishFg14 = false
-    private var polishFg15 = false
     private var polishChangedWords = false
     private var polishAppearance: SystemAppearance? = null
     private var unlockCaptureAppearance: SystemAppearance? = null
@@ -135,7 +134,6 @@ class RecoveryInstrumentation : Instrumentation() {
     private var currentPairedImmediateNoteCount: Int? = null
     private var accountQrFailureDiagnostic: String? = null
     private var nativeSetupDesignArguments: Bundle? = null
-    private var nativeCredentialDesignArguments: Bundle? = null
     private var saveBusyArguments: Bundle? = null
 
     override fun onCreate(arguments: Bundle?) {
@@ -148,11 +146,6 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         if (lane == "security-log") {
             securityLogAppearance = checkNotNull(SystemAppearance.parse(arguments.getString("appearance")))
-        }
-        if (lane == "native-credential-design") {
-            nativeCredentialDesignArguments = Bundle(arguments)
-            start()
-            return
         }
         if (lane == "native-setup-design") {
             nativeSetupDesignArguments = Bundle(arguments)
@@ -197,8 +190,7 @@ class RecoveryInstrumentation : Instrumentation() {
             polishCaptureIds = arguments.getString("polishCaptureIds")?.split(',')?.toSet()
             polishFg13 = arguments.getString("polishFg13") == "true"
             polishFg14 = arguments.getString("polishFg14") == "true"
-            polishFg15 = arguments.getString("polishFg15") == "true"
-            val boardCaptures = listOf(polishFg13, polishFg14, polishFg15).count { it }
+            val boardCaptures = listOf(polishFg13, polishFg14).count { it }
             check(boardCaptures <= 1)
             check(boardCaptures == 0 || (polishReleased2075 && polishNativeFollowup))
             check(polishCaptureIds == null || polishNativeFollowup)
@@ -358,7 +350,6 @@ class RecoveryInstrumentation : Instrumentation() {
 
     override fun onStart() {
         saveBusyArguments?.let { RecoverySaveBusyFixture(this).run(it); return }
-        nativeCredentialDesignArguments?.let { NativeCredentialDesignFixture(this).run(it); return }
         nativeSetupDesignArguments?.let { NativeSetupDesignFixture(this).run(it); return }
         val report = Bundle()
         check(!byteBoundaryPath && !intakeBudgetPath && !sharedSpendPath && currentPairedNamespace == null) {
@@ -649,7 +640,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
             }
             if (activity.multiWalletStoreMode) {
-                await { activity.testAuth.overlay?.isShown == true || accountFailure != null }
+                await { CredentialUi(this).isVisible() || accountFailure != null }
                 check(accountFailure == null && account == null)
                 enterPublicTestWalletPasscode(activity, setPasscode = false)
                 await { account != null }
@@ -701,10 +692,10 @@ class RecoveryInstrumentation : Instrumentation() {
                 activity.beginRestore()
             }
             enterAndRestore(activity)
-            await { activity.testAuth.overlay?.isShown == true }
+            await { CredentialUi(this).isVisible() }
             mainNow {
                 activity.testKeys.cleanupNoop = true
-                activity.testAuth.overlay!!.close()
+                activity.testAuth.presentation!!.close()
             }
             await { activity.recoveryResult != null }
             mainNow {
@@ -1547,7 +1538,7 @@ class RecoveryInstrumentation : Instrumentation() {
             mainNow { activity.setSigningFaultStage(E2EProtectedStage.REVIEW) }
             scrollFlutterToTop()
             clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-            await { activity.testAuth.overlay?.isShown == true }
+            await { CredentialUi(this).isVisible() }
 
             if (scenario == SigningFaultScenario.REVIEW_AUTH_DENIED) {
                 deny(activity)
@@ -1575,7 +1566,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
             when (scenario) {
                 SigningFaultScenario.SIGN_AUTH_DENIED -> {
-                    await { activity.testAuth.overlay?.isShown == true }
+                    await { CredentialUi(this).isVisible() }
                     deny(activity)
                     val message = "Signing was not approved. Scan a new request when you are ready."
                     awaitFlutter(message)
@@ -1595,7 +1586,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.CUSTODY_CORRUPT_AT_SIGN -> {
-                    await { activity.testAuth.overlay?.isShown == true }
+                    await { CredentialUi(this).isVisible() }
                     allow(activity)
                     val message = "Your wallet data didn't pass its check"
                     awaitFlutter(message)
@@ -1606,7 +1597,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.RESPONSE_RENDER_REJECTED -> {
-                    await { activity.testAuth.overlay?.isShown == true }
+                    await { CredentialUi(this).isVisible() }
                     allow(activity)
                     val message = "Signed response unavailable. Check your wallet app before signing again."
                     awaitFlutter(message)
@@ -1617,7 +1608,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.CONSUMED_LEASE_REPLAY -> {
-                    await { activity.testAuth.overlay?.isShown == true }
+                    await { CredentialUi(this).isVisible() }
                     allow(activity)
                     awaitFlutterScreenText(FlutterScreenId.RESPONSE, "Show to your wallet app")
                     completeResponseToUsableHome()
@@ -1629,7 +1620,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.BACKGROUND_HELD_SIGN_COMPLETION -> {
-                    await { activity.testAuth.overlay?.isShown == true }
+                    await { CredentialUi(this).isVisible() }
                     allow(activity)
                     await { activity.signingFaultControl.finishResponsesHeld.get() == 1 }
                     signingFaultStoppedActivity.set(null)
@@ -1669,13 +1660,13 @@ class RecoveryInstrumentation : Instrumentation() {
                     mainNow { activity.setSigningFaultStage(E2EProtectedStage.REVIEW) }
                     scrollFlutterToTop()
                     clickFlutter(FlutterControlId.ACTION_SCAN_REQUEST)
-                    await { activity.testAuth.overlay?.isShown == true }
+                    await { CredentialUi(this).isVisible() }
                     val replacementBefore = activity.signingFaultRuntimeDiagnostic()
                     check(mainNowResult { original.testAuth.dispatchSavedSigningSuccess() })
                     waitForIdleSync()
                     val replacementAfter = activity.signingFaultRuntimeDiagnostic()
                     val oldCompletionAffectedReplacement =
-                        activity.testAuth.overlay?.isShown != true ||
+                        !CredentialUi(this).isVisible() ||
                             replacementAfter.getInt("requestOwnersAfter") != replacementBefore.getInt("requestOwnersAfter") ||
                             replacementAfter.getString("ownerPhase") != replacementBefore.getString("ownerPhase")
                     check(!oldCompletionAffectedReplacement)
@@ -1695,7 +1686,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     ))
                 }
                 SigningFaultScenario.EXPIRED_HELD_SIGN_COMPLETION -> {
-                    await { activity.testAuth.overlay?.isShown == true }
+                    await { CredentialUi(this).isVisible() }
                     allow(activity)
                     await { activity.signingFaultControl.finishResponsesHeld.get() == 1 }
                     val heldAt = checkNotNull(activity.signingFaultControl.heldAtElapsedMs)
@@ -3246,7 +3237,7 @@ class RecoveryInstrumentation : Instrumentation() {
             .put("activityDestroyed", activity.isDestroyed).put("activityFinishing", activity.isFinishing)
             .put("inventoryStatus", activity.lastInventoryState?.name ?: "not_observed")
             .put("nativeBusy", activity.nativeVault.isBusy).put("cleanupFault", activity.nativeVault.hasCleanupFault)
-            .put("syntheticPasscodeOverlay", activity.testAuth.overlay?.isShown == true)
+            .put("syntheticPasscodeOverlay", CredentialUi(this).isVisible())
         val activePackage = uiAutomation.rootInActiveWindow?.packageName?.toString() ?: "none"
         state.put("activePackage", activePackage)
         val screens = JSONObject()
@@ -3289,7 +3280,7 @@ class RecoveryInstrumentation : Instrumentation() {
         repeat(300) {
             // Wait for our foreground window, without querying another app's roles.
             if (uiAutomation.rootInActiveWindow?.packageName?.toString() == targetContext.packageName) {
-                if (mainValue { activity.testAuth.overlay?.isShown == true }) {
+                if (mainValue { CredentialUi(this).isVisible() }) {
                     check(normalUnlock && !unlockAttempted)
                     unlockAttempted = true
                     walkthroughCheckpoint("synthetic_entry_prompt_presented")
@@ -3637,7 +3628,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
             ))
             await { activity.hasWindowFocus() }
-            await { descendants(activity.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
+            await { CredentialUi(this).isPin() }
             assertNativeOwnerAbsent()
             check(activity.selectedPayloadReads.get() == selectedReads)
             enterPublicTestWalletPasscode(activity, setPasscode = false, unlock = true)
@@ -3742,7 +3733,7 @@ class RecoveryInstrumentation : Instrumentation() {
         waitForIdleSync()
 
         stage = "cold entry current wallet PIN"
-        await { descendants(activity.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
+        await { CredentialUi(this).isPin() }
         val readsAtPrompt = E2EVaultKeys.protectedReads.get()
         check(NativeBridge.viewingStatus() != 0)
         enterPublicTestWalletPasscode(activity, setPasscode = false, unlock = true)
@@ -3761,7 +3752,7 @@ class RecoveryInstrumentation : Instrumentation() {
             Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
         ))
         await { activity.hasWindowFocus() }
-        await { descendants(activity.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
+        await { CredentialUi(this).isPin() }
         check(flutterNode(FlutterControlId.ACTION_SCAN_REQUEST, action = true) == null)
         enterPublicTestWalletPasscode(activity, setPasscode = false, unlock = true)
         awaitSharedSpendHome()
@@ -3833,8 +3824,8 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.lastInventoryState == VaultInventoryState.EMPTY)
             check(!activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault)
             check(!AndroidVaultStorageGate.process.hasForeignOwner(null))
-            check(activity.testAuth.overlay?.isShown != true)
-            check(descendants(activity.window.decorView).none { it is WalletPasscodeOverlay })
+            check(!CredentialUi(this).isVisible())
+            check(!CredentialUi(this).isVisible())
         }
 
         stage = "background clears accepted and partially typed recovery input"
@@ -3866,8 +3857,8 @@ class RecoveryInstrumentation : Instrumentation() {
             check(activity.lastInventoryState == VaultInventoryState.EMPTY)
             check(!activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault)
             check(!AndroidVaultStorageGate.process.hasForeignOwner(null))
-            check(activity.testAuth.overlay?.isShown != true)
-            check(descendants(activity.window.decorView).none { it is WalletPasscodeOverlay })
+            check(!CredentialUi(this).isVisible())
+            check(!CredentialUi(this).isVisible())
         }
         check(!Files.exists(root.resolve("vault/vault.bin")))
         check(!Files.exists(root.resolve("vault/vault.expected")))
@@ -3879,7 +3870,7 @@ class RecoveryInstrumentation : Instrumentation() {
         verifyAtomicRestoreWordInput(activity, report)
         enterAndRestore(activity, acceptedWords = 3, report = report)
         // Restore has already committed after the current setup controls.
-        mainNow { check(activity.testAuth.overlay?.isShown != true) }
+        mainNow { check(!CredentialUi(this).isVisible()) }
         awaitSharedSpendHome()
         mainNow {
             check(activity.lastInventoryState == VaultInventoryState.LOCKED)
@@ -4034,6 +4025,14 @@ class RecoveryInstrumentation : Instrumentation() {
                 await { SetupLockUi(this).isVisible() }
                 return
             }
+            if (label == "Step 2 of 3: Lock") {
+                CredentialUi(this).awaitPrompt(when (fraction) {
+                    0.5f -> "Set a PIN"
+                    0.75f -> "Confirm your PIN"
+                    else -> "Set a password"
+                })
+                return
+            }
             await {
                 descendants(window).filterIsInstance<NativeSetupProgress>().any {
                     it.isShown && it.contentDescription == label &&
@@ -4043,6 +4042,11 @@ class RecoveryInstrumentation : Instrumentation() {
         }
         fun capture(name: String) {
             if (entryWaitingCapture || publicPresentationOnly) return
+            if (CredentialUi(this).isVisible()) {
+                check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+                report.putString("${name}NotCaptured", "Protected Flutter credential; visual fidelity uses shared gallery")
+                return
+            }
             val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
             val hadProtection = mainNowResult {
                 val active = activity.window.attributes.flags and secure != 0
@@ -4063,19 +4067,9 @@ class RecoveryInstrumentation : Instrumentation() {
             }
         }
         fun enterPassword(candidate: String) {
-            await { descendants(window).filterIsInstance<WalletPasswordOverlay>().any { it.isShown } }
-            mainNow {
-                val overlay = descendants(window).filterIsInstance<WalletPasswordOverlay>().single { it.isShown }
-                check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
-                val fields = descendants(overlay).filterIsInstance<EditText>().filter { it.isShown }.toList()
-                check(fields.size in 1..2)
-                fields.forEach { it.setText(candidate) }
-                val submit = descendants(overlay).filterIsInstance<Button>().first {
-                    it.isShown && it.isEnabled && it.text.toString() == "Continue"
-                }
-                check(submit.performClick())
-                check(fields.all { it.text.isEmpty() })
-            }
+            await { CredentialUi(this).isPassword() }
+            check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            CredentialUi(this).enterPassword(candidate)
         }
 
         val setup = if (creating) FlutterControlId.SETUP_CREATE else FlutterControlId.SETUP_RESTORE
@@ -4090,7 +4084,7 @@ class RecoveryInstrumentation : Instrumentation() {
         capture("unlock-method")
         if (usePIN) {
             enterPublicTestWalletPasscode(activity,
-                selectSetupBiometrics = !entryWaitingCapture && !publicPresentationOnly, captureSetupPage = { title, _ ->
+                selectSetupBiometrics = !entryWaitingCapture && !publicPresentationOnly, captureSetupPage = { title ->
                 val setting = title == R.string.native_wallet_set
                 progress(lock, if (setting) 0.5f else 0.75f)
                 capture(if (setting) "set-pin" else "confirm-pin")
@@ -4193,10 +4187,10 @@ class RecoveryInstrumentation : Instrumentation() {
             window = activity.window.decorView
             waitForIdleSync()
             await {
-                descendants(window).any { it is WalletPasscodeOverlay && it.isShown } ||
+                CredentialUi(this).isPin() ||
                     flutterScreenNode(FlutterScreenId.HOME)?.isVisibleToUser == true
             }
-            if (descendants(window).any { it is WalletPasscodeOverlay && it.isShown }) {
+            if (CredentialUi(this).isPin()) {
                 selectWalletCredential(window, "Password")
                 enterPassword(password)
             }
@@ -4222,32 +4216,20 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.ACTION_BACK)
         awaitFlutterScreenText(FlutterScreenId.SETTINGS, "Settings")
         clickFlutter(FlutterControlId.SETTINGS_LOCK_WALLET)
-        await { descendants(window).filterIsInstance<WalletPasscodeOverlay>().any { it.isShown } }
+        await { CredentialUi(this).isPin() }
         capture("locked-method")
         selectWalletCredential(window, "Password")
-        await { descendants(window).filterIsInstance<WalletPasswordOverlay>().any { it.isShown } }
+        await { CredentialUi(this).isPassword() }
         if (malformedExpectedEnabled != null) {
-            mainNow {
-                val overlay = descendants(window).filterIsInstance<WalletPasswordOverlay>().single { it.isShown }
-                val input = descendants(overlay).filterIsInstance<EditText>().single { it.isShown }
-                input.setText("abcdefgh!")
-                val submit = descendants(overlay).filterIsInstance<Button>().single {
-                    it.isShown && it.text.toString() == "Continue"
-                }
-                check(submit.isEnabled == malformedExpectedEnabled) {
-                    "Malformed existing password Continue enabled=${submit.isEnabled}, expected=$malformedExpectedEnabled"
-                }
-            }
-            capture("unlock-password-malformed")
-            report.putString("stream",
-                "Public malformed existing password rendered with Continue enabled=$malformedExpectedEnabled.\n")
+            val ui = CredentialUi(this)
+            ui.fillPassword("abcdefgh!")
+            check(ui.submitEnabled() == malformedExpectedEnabled)
+            report.putString("stream", "Public malformed existing password Continue eligibility checked through Flutter semantics.\n")
             return
         }
         capture("unlock-password")
         enterPassword("WrongFixture2!")
-        await { descendants(window).filterIsInstance<TextView>().any {
-            it.isShown && it.text.toString() == "That password didn’t open a vault."
-        } }
+        await { CredentialUi(this).hasLabel("That password didn’t open a vault.") }
         enterPassword(password)
         awaitSharedSpendHome()
 
@@ -4256,10 +4238,8 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.PHRASE_ENTRY)
         awaitFlutterActions(FlutterControlId.PHRASE_APPROVE)
         activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
-        await { descendants(window).filterIsInstance<WalletPasswordOverlay>().any { it.isShown } }
-        check(descendants(window).filterIsInstance<TextView>().any {
-            it.isShown && it.text.toString() == "Enter your password"
-        })
+        await { CredentialUi(this).isPassword() }
+        check(CredentialUi(this).hasLabel("Enter your password"))
         capture("reauthorize")
         enterPassword(password)
         await { descendants(window).filterIsInstance<AndroidPhraseOverlay>().any { it.isShown } }
@@ -4278,32 +4258,19 @@ class RecoveryInstrumentation : Instrumentation() {
             visible(FlutterControlId.SETTINGS_ENTRY)
         fun removed() = flutterNode("Vault removed")?.isVisibleToUser == true
         fun submit(purpose: WalletPasscodePurpose) {
-            await { views().any { it.isShown && if (usePIN) it is WalletPasscodeOverlay else it is WalletPasswordOverlay } }
-            mainNow {
-                val overlay = if (usePIN) views().filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }
-                    else views().filterIsInstance<WalletPasswordOverlay>().single { it.isShown }
-                check(EntryWaitingCapture.field(overlay, "purpose") == purpose)
-                if (usePIN) {
-                    for (digit in publicTestWalletPasscode) check(descendants(overlay).filterIsInstance<Button>()
-                        .single { it.isShown && it.isEnabled && it.text.toString() == digit.toString() }.performClick())
-                } else {
-                    val fields = descendants(overlay).filterIsInstance<EditText>().filter { it.isShown }.toList()
-                    check(fields.size == 1 && fields.single().text.isEmpty())
-                    fields.single().setText(password)
-                    check(descendants(overlay).filterIsInstance<Button>().single {
-                        it.isShown && it.isEnabled && it.text.toString() == "Continue" }.performClick())
-                    check(fields.single().text.isEmpty())
-                }
-            }
+            val ui = CredentialUi(this)
+            ui.awaitPrompt(if (purpose == WalletPasscodePurpose.DELETE)
+                "Enter this vault’s ${if (usePIN) "PIN" else "password"}" else "Vizor Vault")
+            if (usePIN) ui.enterPin(publicTestWalletPasscode.toIntArray()) else ui.enterPassword(password)
         }
         try {
             capture.requiredPublicStill("restored-home", ::home)
             openFlutterSettings()
             awaitFlutterScreen(FlutterScreenId.SETTINGS)
             clickFlutter(FlutterControlId.SETTINGS_LOCK_WALLET)
-            await { views().filterIsInstance<WalletPasscodeOverlay>().any { it.isShown } }
+            await { CredentialUi(this).isPin() }
             if (!usePIN) selectWalletCredential(activity.window.decorView, "Password")
-            capture.requiredCredentialStill("before-entry", WalletPasscodePurpose.UNLOCK)
+            capture.observeProtectedCredential("before-entry", WalletPasscodePurpose.UNLOCK)
             capture.event("entry-submission")
             submit(WalletPasscodePurpose.UNLOCK)
             capture.observeTransition("entry-waiting", ::home, waiting = true,
@@ -4325,7 +4292,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 visible(FlutterControlId.RETIREMENT_APPROVE) && flutterNode("Remove this vault?")?.isVisibleToUser == true
             }
             activateFlutterAssistive(FlutterControlId.RETIREMENT_APPROVE)
-            capture.requiredCredentialStill("removal-credential", WalletPasscodePurpose.DELETE)
+            capture.observeProtectedCredential("removal-credential", WalletPasscodePurpose.DELETE)
             capture.event("removal-credential-submission")
             submit(WalletPasscodePurpose.DELETE)
             capture.observeTransition("removal-pending", ::removed, waiting = false) {
@@ -4646,7 +4613,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun authorizeAccountDisclosure(activity: E2EMainActivity) {
         check(activity.multiWalletStoreMode)
-        await { activity.testAuth.overlay?.isShown == true }
+        await { CredentialUi(this).isVisible() }
         check(activity.pairingContextExport == null)
         val protectedReadsBefore = E2EVaultKeys.protectedReads.get()
         val selectedReadsBefore = activity.selectedPayloadReads.get()
@@ -5185,7 +5152,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.overlay?.isShown != true)
+        check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
             "native-vault-producer/$profile/account-export.cbor",
@@ -5220,7 +5187,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.overlay?.isShown != true)
+        check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val expected = targetContext.assets.open(
             "native-producer-roundtrip/$case/account-export.cbor",
@@ -5298,7 +5265,7 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
-        check(activity.testAuth.overlay?.isShown != true)
+        check(!CredentialUi(this).isVisible())
         awaitFlutterScreenText(FlutterScreenId.ACCOUNT_QR, "Scan with Vizor Wallet")
         val root = "native-immediate-producer/$case"
         val expected = targetContext.assets.open("$root/account-export.cbor").use { it.readBytes() }
@@ -5897,7 +5864,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activity.startAddressScan("68".repeat(32), result)
         }
         await { callbacks.get() == 1 && !activity.nativeVault.isBusy && !AndroidVaultStorageGate.process.hasForeignOwner(null) }
-        check(activity.testAuth.overlay?.isShown != true)
+        check(!CredentialUi(this).isVisible())
         check(activity.testAuth.snapshot().toString() == authentication)
         check(E2EVaultKeys.protectedReads.get() == reads)
         mainNow {
@@ -6035,7 +6002,7 @@ class RecoveryInstrumentation : Instrumentation() {
             clickFlutter(FlutterControlId.PHRASE_ENTRY)
             awaitFlutterActions(FlutterControlId.PHRASE_APPROVE)
             activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
-            await { descendants(activity.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
+            await { CredentialUi(this).isPin() }
             captureNativeFile(activity, report, "settingsPhrasePIN")
             enterPublicTestWalletPasscode(activity, setPasscode = false)
             await { descendants(activity.window.decorView).filterIsInstance<NativeSecretWordCell>().count() == 24 }
@@ -6323,12 +6290,12 @@ class RecoveryInstrumentation : Instrumentation() {
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitAccountExportReady()
         startAccountDisclosure(activity)
-        await { activity.testAuth.overlay?.isShown == true }
+        await { CredentialUi(this).isVisible() }
         check(activity.pairingContextExport == null)
         val readsBeforeCancellation = E2EVaultKeys.protectedReads.get()
         val selectedReadsBeforeCancellation = activity.selectedPayloadReads.get()
-        mainNow { activity.testAuth.overlay!!.close() }
-        await { !activity.nativeVault.isBusy && activity.testAuth.overlay == null }
+        mainNow { activity.testAuth.presentation!!.close() }
+        await { !activity.nativeVault.isBusy && activity.testAuth.presentation == null }
         check(activity.pairingContextExport == null)
         check(E2EVaultKeys.protectedReads.get() == readsBeforeCancellation)
         check(activity.selectedPayloadReads.get() == selectedReadsBeforeCancellation)
@@ -6800,7 +6767,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     } finally { screen.recycle() }
                 } finally { mainNow { activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
             }
-            check(activity.testAuth.overlay?.isShown != true)
+            check(!CredentialUi(this).isVisible())
             check(activity.testAuth.snapshot().toString() == authentication)
             check(E2EVaultKeys.protectedReads.get() == reads)
             clickFlutter(FlutterControlId.RESPONSE_HIDE_HOME)
@@ -7229,16 +7196,7 @@ class RecoveryInstrumentation : Instrumentation() {
         }
 
         stage = "public creation PIN before words"
-        enterPublicTestWalletPasscode(activity, captureSetupPage = { title, pad ->
-            val confirming = title == R.string.native_wallet_confirm
-            mainNow {
-                val progress = pad.findViewById<NativeSetupProgress>(R.id.vault_native_setup_progress)
-                check(progress.contentDescription == "Step 2 of 3: Lock")
-                check(progress.fraction == if (confirming) 0.75f else 0.5f)
-                check(descendants(pad).filterIsInstance<TextView>().none { it.text.toString() == "New vault" })
-            }
-            capturePage(if (confirming) "native-confirm-pin" else "native-set-pin") { pad }
-        })
+        enterPublicTestWalletPasscode(activity)
         stage = "public fixture word-free backup introduction"
         await { SetupBackupUi(this).introductionVisible() }
         mainNow { check(descendants(activity.window.decorView).none { it is NativeSecretWordCell }) }
@@ -7372,28 +7330,12 @@ class RecoveryInstrumentation : Instrumentation() {
         val walletName = mainNowResult { checkNotNull(WalletPresentation.read().name) }
         var removal: Result<VaultRetirementOutcome>? = null
         mainNow { activity.presentRetirement("99".repeat(32)) { removal = it } }
+        val credential = CredentialUi(this)
+        credential.awaitPrompt("Enter this vault’s PIN")
+        check(credential.hasLabel("To remove $walletName from this phone."))
+        credential.back()
         await {
-            descendants(activity.window.decorView).filterIsInstance<WalletPasscodeOverlay>()
-                .singleOrNull()?.isShown == true
-        }
-        capture(activity, report, "removeAccessibilityPng")
-        mainNow {
-            val overlay = descendants(activity.window.decorView).filterIsInstance<WalletPasscodeOverlay>().single()
-            val headings = descendants(overlay).filterIsInstance<TextView>()
-                .filter { it.isShown && it.isAccessibilityHeading }.map { it.text.toString() }.toSet()
-            check(headings == setOf("Enter this vault’s PIN"))
-            check(descendants(overlay).filterIsInstance<TextView>().any {
-                it.text.toString() == activity.getString(
-                    R.string.native_wallet_remove_body,
-                    walletName,
-                )
-            })
-            val back = descendants(overlay).filterIsInstance<android.widget.ImageButton>()
-                .single { it.contentDescription == activity.getString(R.string.native_wallet_back) }
-            check(back.isShown && back.isEnabled && back.performClick())
-        }
-        await {
-            removal != null && descendants(activity.window.decorView).none { it is WalletPasscodeOverlay }
+            removal != null && !CredentialUi(this).isVisible()
         }
         check(removal!!.getOrThrow() == VaultRetirementOutcome.CANCELLED)
         check(mainNowResult { activity.inspectNativeInventory() } == inventoryBefore)
@@ -7482,7 +7424,7 @@ class RecoveryInstrumentation : Instrumentation() {
         awaitFlutter("View in private")
         mainNow {
             check(descendants(activity.window.decorView).none { it is AndroidPhraseOverlay })
-            check(activity.testAuth.overlay == null)
+            check(activity.testAuth.presentation == null)
         }
         fun launch() {
             if (flutterScreenNode(FlutterScreenId.SETTINGS)?.isVisibleToUser == true) {
@@ -7493,7 +7435,7 @@ class RecoveryInstrumentation : Instrumentation() {
             activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
         }
         launch()
-        await { activity.testAuth.overlay?.isShown == true }
+        await { CredentialUi(this).isVisible() }
         deny(activity)
         awaitFlutter("Device authentication was denied. Your recovery words were not shown.")
         mainNow { check(!activity.nativeVault.isBusy && descendants(activity.window.decorView).none { it is AndroidPhraseOverlay }) }
@@ -8417,7 +8359,7 @@ class RecoveryInstrumentation : Instrumentation() {
             waitForIdleSync()
             await {
                 descendants(activity.window.decorView).filter {
-                    it is AndroidRecoveryOverlay || it is AndroidPassphraseOverlay || it is AndroidPhraseOverlay || it is WalletPasscodeOverlay
+                    it is AndroidRecoveryOverlay || it is AndroidPassphraseOverlay || it is AndroidPhraseOverlay
                 }.all { (it as ViewGroup).getChildAt(0)?.alpha == 1f }
             }
             Thread.sleep(100)
@@ -8432,7 +8374,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 if (appearance != null) {
                     check(secureBefore)
                     val overlays = descendants(view).filter { it is AndroidRecoveryOverlay || it is AndroidPassphraseOverlay ||
-                        it is AndroidPhraseOverlay || it is WalletPasscodeOverlay }.toList()
+                        it is AndroidPhraseOverlay }.toList()
                     check(overlays.isNotEmpty())
                     val osMode = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
                     check(osMode == if (appearance.dark) android.content.res.Configuration.UI_MODE_NIGHT_YES else
@@ -8529,21 +8471,6 @@ class RecoveryInstrumentation : Instrumentation() {
                             layout.getLineEnd(layout.lineCount - 1) == title.text.length)
                     }
                     if (layout != null) repeat(layout.lineCount) { line -> check(layout.getEllipsisCount(line) == 0) }
-                    if (polishFg15 && title.isShown && title is NativeVizorText &&
-                        title.lineBoxSp == VaultFoundationTokens.title.lineHeightSp) {
-                        val promptLayout = checkNotNull(layout)
-                        val copy = title.text.toString()
-                        val floor = android.util.TypedValue.applyDimension(
-                            android.util.TypedValue.COMPLEX_UNIT_SP, 16f, title.resources.displayMetrics,
-                        )
-                        check(title.textSize >= floor - 0.5f) { "Passcode heading below the reading floor" }
-                        for (line in 1 until promptLayout.lineCount) {
-                            val offset = promptLayout.getLineStart(line)
-                            check(copy[offset - 1].isWhitespace() || copy[offset].isWhitespace()) {
-                                "Passcode heading breaks inside a word"
-                            }
-                        }
-                    }
                     val location = IntArray(2).also(title::getLocationInWindow)
                     headers.put(JSONObject().put("title", title.text.toString())
                         .put("window_x_px", location[0]).put("window_y_px", location[1])
@@ -8582,139 +8509,6 @@ class RecoveryInstrumentation : Instrumentation() {
             if (backup.introductionVisible() || backup.confirmedVisible() || backup.exhaustedVisible()) backup.exit()
             else mainNow { recovery()?.close() }
             await { recovery() == null && !activity.nativeVault.isBusy }
-        }
-        if (polishFg15) {
-            fun open(
-                purpose: WalletPasscodePurpose,
-                failure: VaultFailure? = null,
-                name: String? = null,
-                authorizationDetail: String? = null,
-            ) = mainNowResult {
-                val parent = activity.findViewById<ViewGroup>(android.R.id.content)
-                WalletPasscodeOverlay(activity, purpose, { digits, reply ->
-                    // Only public fixture digits enter this capture-only owner.
-                    digits.fill(0)
-                    if (failure != null) reply(Result.failure(failure))
-                }, { done -> done(Result.success(Unit)) }, {}, name,
-                    showsSetupProgress = purpose == WalletPasscodePurpose.SET,
-                    authorizationDetail = authorizationDetail).also { it.present(parent) }
-            }
-            fun enter(overlay: WalletPasscodeOverlay, count: Int) = mainNow {
-                val digit = descendants(overlay).filterIsInstance<Button>().single { it.text.toString() == "1" }
-                repeat(count) { check(digit.isEnabled); check(digit.performClick()) }
-            }
-            fun close(overlay: WalletPasscodeOverlay) {
-                mainNow { overlay.close() }
-                await { overlay.parent == null }
-            }
-            fun hasLabel(overlay: WalletPasscodeOverlay, label: Int) =
-                descendants(overlay).filterIsInstance<TextView>().any {
-                    it.isShown && it.text.toString() == activity.getString(label)
-                }
-
-            fun verifyPINBodyVisible(overlay: WalletPasscodeOverlay) = mainNow {
-                if (!profile.startsWith("dense")) return@mainNow
-                val views = descendants(overlay)
-                val keys = views.filterIsInstance<Button>()
-                    .filter { it.text.toString().singleOrNull()?.isDigit() == true }.toList()
-                check(keys.size == 10)
-                val scroll = views.filterIsInstance<android.widget.ScrollView>().single()
-                val scrollBounds = android.graphics.Rect()
-                check(scroll.getGlobalVisibleRect(scrollBounds))
-                for (key in keys) {
-                    val keyBounds = android.graphics.Rect()
-                    check(key.getGlobalVisibleRect(keyBounds) &&
-                        keyBounds.top >= scrollBounds.bottom && keyBounds.height() == key.height) {
-                        "A public keypad target is clipped or intrudes into the prompt"
-                    }
-                }
-                descendants(scroll).filter {
-                    it.isShown && (it is TextView && it.text.isNotBlank() ||
-                        it.contentDescription?.toString()?.endsWith("digits entered") == true)
-                }.forEach { item ->
-                    val visible = android.graphics.Rect()
-                    check(item.getGlobalVisibleRect(visible) && visible.height() == item.height) {
-                        "Clipped public PIN ${item.javaClass.simpleName}: scroll=$scrollBounds view=${item.height} visible=$visible"
-                    }
-                }
-            }
-            fun eraseKey(overlay: WalletPasscodeOverlay) = descendants(overlay)
-                .filterIsInstance<Button>().single {
-                    it.contentDescription.toString() == activity.getString(R.string.native_wallet_erase)
-                }
-
-            val setup = open(WalletPasscodePurpose.SET, VaultFailure(VaultFailureCode.PASSCODE_UNAVAILABLE))
-            verifyPINBodyVisible(setup)
-            check(mainNowResult { !eraseKey(setup).isShown })
-            record("passcode-set-after-restore")
-            enter(setup, 6)
-            await { hasLabel(setup, R.string.native_wallet_confirm) }
-            record("passcode-confirm")
-            verifyPINBodyVisible(setup)
-            enter(setup, 6)
-            await { hasLabel(setup, R.string.native_wallet_different) }
-            record("passcode-duplicate")
-            verifyPINBodyVisible(setup)
-            close(setup)
-
-            val unlock = open(WalletPasscodePurpose.UNLOCK, VaultFailure(VaultFailureCode.PASSCODE_MISMATCH))
-            record("passcode-unlock")
-            verifyPINBodyVisible(unlock)
-            enter(unlock, 1)
-            check(mainNowResult { eraseKey(unlock).isShown && eraseKey(unlock).compoundDrawables[1] != null })
-            record("passcode-unlock-input-one")
-            enter(unlock, 4)
-            record("passcode-unlock-input-five")
-            enter(unlock, 1)
-            await { hasLabel(unlock, R.string.native_wallet_no_match) }
-            record("passcode-no-match")
-            close(unlock)
-
-            val waiting = open(WalletPasscodePurpose.UNLOCK,
-                VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = 30_000))
-            enter(waiting, 6)
-            await {
-                descendants(waiting).filterIsInstance<TextView>().any {
-                    it.isShown && it.text.toString().startsWith("Try again in ")
-                }
-            }
-            verifyPINBodyVisible(waiting)
-            check(mainNowResult {
-                descendants(waiting).filterIsInstance<Button>()
-                    .filter { it.text.toString() in ('0'..'9').map(Char::toString) }
-                    .let { digits -> digits.count() == 10 && digits.all { !it.isEnabled && it.alpha < .6f } }
-            })
-            record("passcode-wait")
-            close(waiting)
-
-            val remove = open(WalletPasscodePurpose.DELETE, name = "A long public fixture wallet name for this display test")
-            record("passcode-delete")
-            close(remove)
-
-            if (polishCaptureIds?.contains("passcode-old") == true) {
-                val previous = open(WalletPasscodePurpose.OLD_PASSCODE)
-                record("passcode-old")
-                close(previous)
-            }
-
-            val phrase = open(WalletPasscodePurpose.REAUTHORIZE,
-                authorizationDetail = targetContext.getString(R.string.native_wallet_pin_named_phrase_detail, "Vault 1"))
-            record("passcode-authorize-phrase")
-            verifyPINBodyVisible(phrase)
-            close(phrase)
-            val authorization = open(WalletPasscodePurpose.REAUTHORIZE,
-                authorizationDetail = targetContext.getString(R.string.native_wallet_pin_sign_payment_detail, "1.25 ZEC", "u1qz7f3…kc2m9p8"))
-            record("passcode-authorize-signing")
-            verifyPINBodyVisible(authorization)
-            enter(authorization, 6)
-            check(mainNowResult { descendants(authorization).filterIsInstance<Button>().none { it.isEnabled } })
-            record("passcode-authorize-submitting")
-            close(authorization)
-            java.io.File(directory, "metrics-$fileProfile.json").writeText(metrics.toString(2))
-            report.putString("polishCatalogDirectory", directory.absolutePath)
-            report.putBoolean("publicFixtureOnly", true)
-            finish(Activity.RESULT_OK, report)
-            return
         }
         if (polishNativeCoverOnly) {
             mainNow { MainActivity::class.java.getDeclaredMethod("coverReviewDisplay").apply { isAccessible = true }.invoke(activity) }
@@ -8854,7 +8648,7 @@ class RecoveryInstrumentation : Instrumentation() {
                             it.text.toString() == activity.getString(R.string.native_wallet_lock_unconfirmed)
                         })
                         check(!activity.nativeVault.isBusy && activity.testAuth.snapshot().length() == 0)
-                        check(activity.testAuth.overlay?.isShown != true)
+                        check(!CredentialUi(this).isVisible())
                     }
                     record("create-authentication-locked")
                     check(metrics.length() == 1)
@@ -9016,7 +8810,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 val original = activity.recoveryResult?.exceptionOrNull()
                 report.putString("catalogRestoreFailure", JSONObject()
                     .put("schema", "vizor.native-catalog-public-restore-diagnostic.v1")
-                    .put("passcodeOverlayShowing", activity.testAuth.overlay?.isShown == true)
+                    .put("flutterCredentialVisible", CredentialUi(this).isVisible())
                     .put("vaultBusy", activity.nativeVault.isBusy)
                     .put("completionCode", (original as? VaultFailure)?.code?.name)
                     .put("completionOrigin", JSONArray(original?.stackTrace?.take(8)?.map {
@@ -9036,7 +8830,7 @@ class RecoveryInstrumentation : Instrumentation() {
             awaitFlutterActions(FlutterControlId.PHRASE_APPROVE)
             activateFlutterAssistive(FlutterControlId.PHRASE_APPROVE)
             if (activity.multiWalletStoreMode) {
-                await { descendants(activity.window.decorView).any { it is WalletPasscodeOverlay && it.isShown } }
+                await { CredentialUi(this).isPin() }
                 if (polishNativeFollowup && !publicPhraseReshow) record("phrase-unlock")
                 enterPublicTestWalletPasscode(activity, setPasscode = false)
             } else {
@@ -9087,7 +8881,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 }
                 record("passphrase-space")
                 click(activity, R.id.vault_native_passphrase_open)
-                await { activity.testAuth.overlay?.isShown == true }
+                await { CredentialUi(this).isVisible() }
                 mainNow {
                     val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
                     check(overlay.findViewWithTag<View>(R.string.native_passphrase_space_warning).visibility == View.GONE)
@@ -9668,7 +9462,7 @@ class RecoveryInstrumentation : Instrumentation() {
             }
             click(activity, R.id.vault_native_recovery_primary)
             await { descendants(activity.window.decorView).filterIsInstance<Button>().any { it.text.toString() == "Start over" && it.isEnabled } }
-            mainNow { check(activity.testAuth.overlay == null) }
+            mainNow { check(activity.testAuth.presentation == null) }
             captureNativeFile(activity, checkNotNull(report), "restoreChecksumErrorPng")
             click(activity, R.id.vault_native_recovery_primary)
             mainNow {
@@ -9704,76 +9498,34 @@ class RecoveryInstrumentation : Instrumentation() {
         setPasscode: Boolean = true,
         unlock: Boolean = false,
         selectSetupBiometrics: Boolean = false,
-        captureSetupPage: ((Int, WalletPasscodeOverlay) -> Unit)? = null,
+        captureSetupPage: ((Int) -> Unit)? = null,
     ) {
         check(captureSetupPage == null || setPasscode)
-        await {
-            descendants(activity.window.decorView)
-                .any { it.isShown && it is WalletPasscodeOverlay } || SetupLockUi(this).isVisible()
-        }
-        if (SetupLockUi(this).isVisible()) {
-            selectWalletCredential(activity.window.decorView, "6-digit PIN", selectSetupBiometrics)
-        }
-        val titles = if (setPasscode) {
-            listOf(R.string.native_wallet_set, R.string.native_wallet_confirm)
+        val ui = CredentialUi(this)
+        val lock = SetupLockUi(this)
+        await { ui.isVisible() || lock.isVisible() }
+        if (lock.isVisible()) lock.select(biometrics = selectSetupBiometrics)
+        if (setPasscode) {
+            ui.awaitPrompt("Set a PIN")
+            captureSetupPage?.invoke(R.string.native_wallet_set)
+            ui.enterPin(publicTestWalletPasscode.toIntArray())
+            ui.awaitPrompt("Confirm your PIN")
+            captureSetupPage?.invoke(R.string.native_wallet_confirm)
+            ui.enterPin(publicTestWalletPasscode.toIntArray())
         } else {
-            listOf(if (unlock) R.string.native_wallet_enter else R.string.native_wallet_reauthorize)
+            if (unlock) ui.awaitPrompt("Vizor Vault")
+            ui.enterPin(publicTestWalletPasscode.toIntArray())
         }
-        titles.forEach { title ->
-            await {
-                descendants(activity.window.decorView).filterIsInstance<WalletPasscodeOverlay>()
-                    .singleOrNull { it.isShown }?.let { overlay ->
-                        descendants(overlay).filterIsInstance<TextView>()
-                            .any { it.text.toString() == activity.getString(title) } &&
-                            descendants(overlay).filterIsInstance<Button>()
-                                .count { it.text.toString().matches(Regex("[0-9]")) && it.isEnabled } == 10
-                    } == true
-            }
-            captureSetupPage?.invoke(title, mainNowResult {
-                descendants(activity.window.decorView).filterIsInstance<WalletPasscodeOverlay>().single { it.isShown }
-            })
-            mainNow {
-                val overlay = descendants(activity.window.decorView)
-                    .filterIsInstance<WalletPasscodeOverlay>()
-                    .single { it.isShown }
-                check(descendants(overlay).filterIsInstance<TextView>().any {
-                    it.text.toString() == activity.getString(title)
-                })
-                val keys = descendants(overlay).filterIsInstance<Button>()
-                    .filter { it.isShown && it.isEnabled }
-                    .toList()
-                publicTestWalletPasscode.forEach { digit ->
-                    val key = keys.single { it.text.toString() == digit.toString() }
-                    check(key.performClick())
-                }
-            }
-            waitForIdleSync()
-        }
-        await {
-            descendants(activity.window.decorView).none {
-                it is WalletPasscodeOverlay && it.isShown
-            }
-        }
+        await { !ui.isVisible() }
     }
 
     private fun selectWalletCredential(window: View, title: String, biometrics: Boolean = false) {
         val lock = SetupLockUi(this)
-        if (lock.isVisible()) {
-            lock.select(password = title == "Password", biometrics = biometrics)
-            return
-        }
-        mainNow {
+        if (lock.isVisible()) lock.select(password = title == "Password", biometrics = biometrics)
+        else {
             check(!biometrics)
-            val pin = descendants(window).filterIsInstance<WalletPasscodeOverlay>().singleOrNull { it.isShown }
-            val password = descendants(window).filterIsInstance<WalletPasswordOverlay>().singleOrNull { it.isShown }
-            val current: View = when (title) {
-                "Password" -> { if (password != null) return@mainNow; checkNotNull(pin) }
-                "6-digit PIN" -> { if (pin != null) return@mainNow; checkNotNull(password) }
-                else -> error("Unknown public credential fixture method")
-            }
-            check(descendants(current).filterIsInstance<Button>().single {
-                it.isShown && it.text.toString() == (if (title == "Password") "Use a password" else "Use a 6-digit PIN")
-            }.performClick())
+            require(title in setOf("Password", "6-digit PIN"))
+            CredentialUi(this).switchMethod(password = title == "Password")
         }
     }
 
@@ -9848,11 +9600,16 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun capture(activity: Activity, report: Bundle, key: String) {
+        if (CredentialUi(this).isVisible()) {
+            check(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+            report.putString("${key}NotCaptured", "Protected Flutter credential; native Canvas capture does not prove this surface")
+            return
+        }
         mainNow {
             val view = activity.window.decorView
             descendants(view).filter {
                 it is AndroidRecoveryOverlay || it is AndroidPhraseOverlay ||
-                    it is AndroidPassphraseOverlay || it is WalletPasscodeOverlay
+                    it is AndroidPassphraseOverlay
             }.filter { modal ->
                 // A retiring modal may remain mounted under its replacement.
                 // Only the current owner isolates every older sibling.
@@ -9864,14 +9621,7 @@ class RecoveryInstrumentation : Instrumentation() {
                     val sibling = parent.getChildAt(index)
                     if (sibling !== modal) check(sibling.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
                 }
-                if (modal is WalletPasscodeOverlay) {
-                    // PIN exposes its current prompt as the visible heading landmark.
-                    val headings = descendants(modal).filterIsInstance<TextView>().filter {
-                        it.isShown && it.isAccessibilityHeading && !it.text.isNullOrEmpty()
-                    }.toList()
-                    check(headings.size == 1)
-                    check(headings.map { it.text.toString() }.distinct().size == headings.size)
-                } else check(!modal.accessibilityPaneTitle.isNullOrEmpty())
+                check(!modal.accessibilityPaneTitle.isNullOrEmpty())
                 descendants(modal).filterIsInstance<Button>().forEach { button ->
                     val background = button.background
                     val ripple = when (background) {
@@ -10070,7 +9820,7 @@ class RecoveryInstrumentation : Instrumentation() {
 
     private fun currentNativeOverlay(activity: E2EMainActivity): View =
         descendants(activity.window.decorView).filter {
-            it.isShown && (it is AndroidRecoveryOverlay || it is WalletPasscodeOverlay ||
+            it.isShown && (it is AndroidRecoveryOverlay ||
                 it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay)
         }.single()
 
@@ -10091,9 +9841,7 @@ class RecoveryInstrumentation : Instrumentation() {
         var showingPasscode = false
         var failure: VaultFailureCode? = null
         await {
-            showingPasscode = descendants(activity.window.decorView).any {
-                it.isShown && it is WalletPasscodeOverlay
-            } || SetupLockUi(this).isVisible()
+            showingPasscode = CredentialUi(this).isVisible() || SetupLockUi(this).isVisible()
             failure = (activity.recoveryResult?.exceptionOrNull() as? VaultFailure)?.code
             showingPasscode || failure != null
         }
@@ -10105,8 +9853,8 @@ class RecoveryInstrumentation : Instrumentation() {
     }
 
     private fun deny(activity: E2EMainActivity) {
-        await { activity.testAuth.overlay?.isShown == true }
-        mainNow { activity.testAuth.overlay!!.close() }
+        await { CredentialUi(this).isVisible() }
+        mainNow { activity.testAuth.presentation!!.close() }
     }
 
     private fun await(predicate: () -> Boolean) {

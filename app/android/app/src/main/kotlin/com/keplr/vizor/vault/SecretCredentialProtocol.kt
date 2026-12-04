@@ -48,6 +48,20 @@ internal object SecretCredentialProtocol {
         )
     }
 
+    /** Null is malformed; false is the exact covered readiness NACK. */
+    fun renderedReply(value: Any?, identity: SecretCredentialIdentity, surface: String): Boolean? {
+        val fields = value as? Map<*, *> ?: return null
+        if (fields.keys != identityKeys + setOf("surface", "rendered") ||
+            this.identity(fields) != identity || fields["surface"] != surface) return null
+        return fields["rendered"] as? Boolean
+    }
+
+    fun activationReply(value: Any?, identity: SecretCredentialIdentity): Boolean? {
+        val fields = value as? Map<*, *> ?: return null
+        if (fields.keys != identityKeys + "accepted" || this.identity(fields) != identity) return null
+        return fields["accepted"] as? Boolean
+    }
+
     fun parse(method: String, arguments: Any?): SecretCredentialRequest? {
         val fields = arguments as? Map<*, *> ?: return null
         if (method == "attach" || method == "detach") {
