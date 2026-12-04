@@ -343,11 +343,11 @@ final class NativeRecoveryTestUI {
             DispatchQueue.main.async {
               do {
                 try self.resumePublicBackup(.revealWords)
-                try self.waitForNativeWords()
+                self.notifyWhenNativeWordsAreReady(completion: notifyShown)
               } catch {
                 if !controller.testIsClosed { XCTFail("Public backup fixture could not reveal: \(error)") }
+                notifyShown()
               }
-              notifyShown()
             }
           } else { notifyShown() }
         }
@@ -391,13 +391,25 @@ final class NativeRecoveryTestUI {
   func waitForNativeWords(waitForUnmask: Bool = true) throws {
     let deadline = Date().addingTimeInterval(1.5)
     repeat {
-      controller.view.layoutIfNeeded()
-      let cells = Self.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
-      if presenter.presentedViewController === controller, controller.view.window === window,
-         cells.count == 24, !waitForUnmask || cells.allSatisfy({ $0.accessibilityValue != nil }) { return }
+      if nativeWordsAreReady(waitForUnmask: waitForUnmask) { return }
       RunLoop.main.run(until: Date().addingTimeInterval(0.005))
     } while Date() < deadline
     throw IOSVaultFailure.unavailable
+  }
+  private func nativeWordsAreReady(waitForUnmask: Bool) -> Bool {
+    controller.view.layoutIfNeeded()
+    let cells = Self.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
+    return presenter.presentedViewController === controller && controller.view.window === window &&
+      cells.count == 24 && (!waitForUnmask || cells.allSatisfy { $0.accessibilityValue != nil })
+  }
+  private func notifyWhenNativeWordsAreReady(deadline: Date = Date().addingTimeInterval(1.5),
+                                            completion: @escaping () -> Void) {
+    if controller.testIsClosed || nativeWordsAreReady(waitForUnmask: true) { completion(); return }
+    guard Date() < deadline else { XCTFail("Native word reveal did not settle"); completion(); return }
+    // Dispatch timers cannot fire while a main-queue callback spins a nested RunLoop.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) {
+      self.notifyWhenNativeWordsAreReady(deadline: deadline, completion: completion)
+    }
   }
   func showSetupWordsIfNeeded(waitForUnmask: Bool = true) throws {
     if publicBackupPhase == .backupIntroduction {
@@ -1479,9 +1491,11 @@ final class RecoveryTests: XCTestCase {
       window.rootViewController = parent; window.makeKeyAndVisible()
       defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
       parent.addChild(host); parent.view.addSubview(host.view); host.didMove(toParent: parent)
+      host.view.frame = window.bounds
       if #available(iOS 17.0, *) {
         host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
       }
+      host.view.setNeedsLayout(); host.view.layoutIfNeeded()
       let title = IOSNativeTitleLabel(size: 28)
       title.text = IOSNativeCopy.recoveryContinue
       let body = IOSNativeTextLabel()
@@ -1489,8 +1503,11 @@ final class RecoveryTests: XCTestCase {
       for label in [title, body] {
         host.view.addSubview(label)
         label.frame = CGRect(x: 0, y: 0, width: 1000, height: 400)
+        label.setNeedsLayout()
         label.layoutIfNeeded()
       }
+      XCTAssertEqual(title.traitCollection.preferredContentSizeCategory, .accessibilityExtraExtraExtraLarge)
+      XCTAssertEqual(body.traitCollection.preferredContentSizeCategory, .accessibilityExtraExtraExtraLarge)
       XCTAssertEqual(title.font.pointSize,
         IOSRecoveryStyle.serif(28, compatibleWith: title.traitCollection).pointSize, accuracy: 0.01)
       XCTAssertGreaterThan(title.font.pointSize, 42)
