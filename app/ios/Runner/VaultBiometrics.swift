@@ -94,6 +94,37 @@ final class IOSVaultBiometrics {
     case cancelled, unavailable, storage
   }
 
+  enum RemovalAuthorization: Equatable {
+    case authorized, credentialRequired
+  }
+
+  static func removalAvailability(_ error: NSError?, current: Bool) throws -> RemovalAuthorization {
+    guard current else { throw IOSVaultFailure.cancelled }
+    guard let error, error.domain == LAError.errorDomain,
+          let code = LAError.Code(rawValue: error.code) else { throw IOSVaultFailure.storage }
+    switch code {
+    case .biometryNotAvailable, .biometryNotEnrolled, .biometryLockout, .passcodeNotSet:
+      return .credentialRequired
+    case .appCancel, .systemCancel, .userCancel, .userFallback, .authenticationFailed, .notInteractive:
+      throw IOSVaultFailure.cancelled
+    default: throw IOSVaultFailure.storage
+    }
+  }
+
+  static func removalStatus(_ status: OSStatus, policyError: NSError?, current: Bool) throws -> RemovalAuthorization {
+    guard current else { throw IOSVaultFailure.cancelled }
+    switch status {
+    case errSecSuccess: return .authorized
+    case errSecItemNotFound: return .credentialRequired
+    case errSecAuthFailed:
+      if policyError?.domain == LAError.errorDomain,
+         policyError?.code == LAError.biometryLockout.rawValue { return .credentialRequired }
+      throw IOSVaultFailure.cancelled
+    case errSecUserCanceled, errSecInteractionNotAllowed: throw IOSVaultFailure.cancelled
+    default: throw IOSVaultFailure.storage
+    }
+  }
+
   private let addItem: (CFDictionary) -> OSStatus
   private let deleteItem: (CFDictionary) -> OSStatus
   private let copyItem: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
@@ -359,6 +390,45 @@ final class IOSVaultBiometrics {
     default:
       throw IOSVaultFailure.storage
     }
+  }
+
+  /// Proves the enrolled factor before its explicit removal. Unlike ordinary
+  /// second-factor checks, invalidation does not retire it before a credential
+  /// fallback has been verified for the same open vault.
+  func authorizeRemoval(_ identity: IOSWalletCredentialIdentity,
+                        current: @escaping () -> Bool) throws -> RemovalAuthorization {
+    guard current() else { throw IOSVaultFailure.cancelled }
+    guard let enrollment = try marker(identity) else { throw IOSVaultFailure.storage }
+    let context = LAContext()
+    let watch = ContextWatch()
+    watch.start(context, current: current)
+    defer { watch.finish() }
+    context.localizedFallbackTitle = ""
+    context.localizedReason = "Turn off biometric confirmation for this vault"
+    context.touchIDAuthenticationAllowableReuseDuration = 0
+    var policyError: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError) else {
+      return try Self.removalAvailability(policyError, current: current())
+    }
+    let state = try Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState)
+    guard current() else { throw IOSVaultFailure.cancelled }
+    guard state == enrollment.domainState else { return .credentialRequired }
+    var attributes = query(service: protectedService, account: try account(identity.walletID))
+    attributes[kSecMatchLimit as String] = kSecMatchLimitOne
+    attributes[kSecReturnData as String] = true
+    attributes[kSecUseAuthenticationContext as String] = context
+    var result: CFTypeRef?
+    let status = copyItem(attributes as CFDictionary, &result)
+    guard current() else { throw IOSVaultFailure.cancelled }
+    if status == errSecSuccess {
+      guard let data = result as? Data, data.count == 32 else { throw IOSVaultFailure.storage }
+    } else if status == errSecAuthFailed {
+      // A failed match is not fallback authority. Only a confirmed OS lockout
+      // may convert this failure into the explicit vault-credential path.
+      policyError = nil
+      _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError)
+    }
+    return try Self.removalStatus(status, policyError: policyError, current: current())
   }
 
   func prepareEnrollment(

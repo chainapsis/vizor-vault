@@ -456,10 +456,14 @@ unavailable, continue without enrollment and explain that it can be enabled
 later in Settings. Keep storage and cleanup failures blocked. Put
 an **Unlock method** row with the selected credential in Settings. Its page offers a change of that credential and biometric control.
 Settings biometric changes have no additional confirmation page: enabling
-proceeds from the selected-vault credential directly to the OS enrollment
-prompt; disabling completes immediately after the existing credential and
-any enrolled-biometric authorization. Keep the same freshness, enrollment,
-cancellation and cleanup owner.
+proceeds directly to the OS biometric prompt while the vault is open, without
+asking for its PIN or password again. Disabling first asks the enrolled OS
+factor to authorize its own removal. Only confirmed biometric unavailability,
+invalidation or lockout offers that vault's PIN or password instead; cancellation
+or a failed match does not. Keep the original deadline and exact selected-vault
+owner through fallback and cleanup, and update the switch only after native
+readback. Other actions, including changing **Ask before signing** directly,
+retain their fresh-credential requirements.
 Keep interactive content centered at a readable width on iPad and scroll it
 when the keyboard or a narrow window reduces space.
 Show Delete when there is a digit to remove, keep all six dots while a

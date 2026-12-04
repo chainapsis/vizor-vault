@@ -92,13 +92,16 @@ credentials; unauthenticated addition reports only `locked` or `full`.
 
 ## Authorization and shared attempt budget
 
-Unlock, duplicate checks, credential changes, deletion, biometric
-configuration, signing, account-QR disclosure and recovery-phrase viewing share
+Unlock, duplicate checks, credential changes, deletion, credential fallback for
+biometric removal, signing, account-QR disclosure and recovery-phrase viewing share
 one durable attempt budget. Opening or dismissing a prompt costs nothing.
 Native code durably reserves and reads back an attempt before Rust compares a
 submitted credential.
 A valid credential refunds only its reservation. Duplicate probes and
 interrupted reservations stay charged.
+The direct OS-biometric Settings paths do not submit a vault credential or
+reserve a credential attempt. Their narrowly scoped authorization is specified
+below; it never authorizes signing, account disclosure or phrase access.
 
 Failures one through five add no wait; the sixth adds 60 seconds, the seventh
 five minutes, the eighth fifteen minutes and every later failure one hour. One
@@ -150,6 +153,9 @@ choice for future actions before acknowledging the change. Confirmed biometric
 invalidation retains the retirement rule below. Cancellation, temporary
 lockout and provider errors do not change the persisted choice or downgrade an
 admitted action.
+This dependent policy reset belongs to the explicit biometric-removal action
+below. A direct **Ask before signing** policy change still requires the fresh
+vault credential and any enrolled factor.
 
 If an admitted signing or account-reveal action captured credential then
 biometric and discovers confirmed enrollment invalidation, retire the factor
@@ -167,13 +173,14 @@ intent-bound one-use signing read grant remain mandatory.
 
 ### Biometric second factor
 
-Biometrics are optional and OFF by default. They verify a separate per-vault
+Biometrics are optional and OFF by default. Outside their Settings toggle they verify a separate per-vault
 challenge after the vault credential succeeds whenever that operation requires
 the second factor, on the same native operation and deadline. Cancellation,
 temporary lockout or provider error ends the operation without removing
 enrollment. Confirmed invalidation retires the second factor,
 allowing the already verified first factor to continue. Re-enrollment requires
-a fresh first factor and successful OS prompt.
+a successful OS prompt after the required vault credential in setup. Settings
+enrollment while that exact vault is open follows the exception below.
 
 Android accepts only Class 3 (`BIOMETRIC_STRONG`) with a per-use Keystore
 `CryptoObject` and enrollment invalidation enabled. The key is separate from
@@ -181,6 +188,33 @@ the custody key. Removal of one of several enrolled biometrics may not
 invalidate it. iOS/iPadOS use a separate device-only item bound to
 `.biometryCurrentSet`, exclude device-passcode fallback and create a fresh
 context for every check.
+
+### Settings biometric authorization
+
+While the exact selected vault is open, turning biometrics on goes directly to
+a fresh OS biometric prompt. It does not ask for the vault PIN/password or a
+separate confirmation. Turning biometrics off first verifies its existing
+enrolled factor against the current binding, without automatically retiring an
+invalid binding during that check.
+
+Only confirmed biometric unavailability, invalidation or lockout permits a
+fresh selected-vault credential instead. User/system/app cancellation, a failed
+match and noninteractive-context errors do not permit fallback. Unknown or
+malformed storage state fails closed. The fallback retains the shared durable
+attempt budget and exact selected-identity comparison; it skips only the
+unavailable biometric check for this removal, returns no signing/read/export
+authority and drains its native continuation before removal.
+
+Capture the native storage owner, vault identity, selection/mutation, window and
+one 120-second deadline at toggle admission. Fallback and foreground return do
+not renew it. Revalidate these bindings before removal and native readback;
+hold the owner until every accepted OS/worker/token cleanup has drained.
+Cancellation, background, expiry or replacement revokes further work. A late
+successful enable retires its exact newly owned enrollment before completion;
+uncertain release, retirement or readback blocks storage. Only authoritative
+native readback may update the Settings switch. Signing, account QR, phrase
+viewing, credential changes, deletion and direct signing-policy changes keep
+their existing fresh-credential and enrolled-factor rules.
 
 The Prepare screen-lock check is advisory only: Android
 `KeyguardManager.isDeviceSecure`; iOS

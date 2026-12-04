@@ -11157,14 +11157,15 @@ final class VaultTests: XCTestCase {
           postAuthorizationCalls += 1
           XCTFail("Policy save must not start enrollment after biometric cancellation")
         },
+        authorizeRemoval: { _, _ in
+          postAuthorizationCalls += 1
+          XCTFail("Signing policy cancellation must not authorize biometric removal")
+          throw IOSVaultFailure.storage
+        },
         retire: { _ in
           postAuthorizationCalls += 1
           XCTFail("Biometric cancellation must preserve enrollment")
         })
-      context.bridge.testConfirmBiometricSettings = { _, _, _ in
-        postAuthorizationCalls += 1
-        XCTFail("Biometric cancellation must end Save before any settings confirmation")
-      }
       context.messenger.call("configureVaultSigningSettings", arguments: [
         "version": 1, "policy": "credential",
       ]) {
@@ -11205,6 +11206,100 @@ final class VaultTests: XCTestCase {
     nextOwner.close()
   }
 
+  func testSettingsBiometricDisableUsesOnlyItsEnrolledFactorWithoutCredentialOrAlert() throws {
+    let context = try preparedBridgePhrase()
+    defer { closeBridgePhrase(context) }
+    let identity = try context.store.selectedCredentialIdentity()
+    let checkpoint = try context.store.files.snapshot().counter
+    var enabled = true
+    var factorChecks = 0
+    var retired = 0
+    var response: Any?
+    let replied = expectation(description: "direct OS-authorized removal")
+    context.bridge.testBiometricSettingsProvider = IOSBiometricSettingsProvider(
+      isEnabled: { captured in XCTAssertEqual(captured, identity); return enabled },
+      configure: { _, _, _, _ in XCTFail("Disable must not enroll") },
+      authorizeRemoval: { captured, current in
+        XCTAssertEqual(captured, identity)
+        XCTAssertTrue(current())
+        self.onMain { XCTAssertNil(context.presenter.presentedViewController,
+          "The enrolled OS factor must be requested without a vault credential or confirmation") }
+        factorChecks += 1
+        return .authorized
+      },
+      retire: { captured in XCTAssertEqual(captured, identity); retired += 1; enabled = false })
+    onMain {
+      context.messenger.call("configureVaultBiometrics", arguments: nil) {
+        response = $0
+        replied.fulfill()
+      }
+    }
+    wait(for: [replied], timeout: 8)
+    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "configured")
+    XCTAssertEqual(factorChecks, 1)
+    XCTAssertEqual(retired, 1)
+    XCTAssertFalse(enabled)
+    XCTAssertNil(context.presenter.presentedViewController)
+    XCTAssertEqual(try context.store.files.snapshot().counter, checkpoint,
+      "Available-factor removal must not reserve a credential attempt")
+    let next = try context.coordinator.storageGate.reserveOwner(); next.close()
+  }
+
+  func testSettingsUnavailableRemovalFallbackChargesWrongCredentialAndRequiresTheSelectedVault() throws {
+    let context = try preparedBridgePhrase(authenticateBiometricEnrollment: { _, _ in
+      XCTFail("The removal fallback must not ask the unavailable factor again")
+      throw IOSVaultFailure.unavailable
+    })
+    defer { closeBridgePhrase(context) }
+    let identity = try context.store.selectedCredentialIdentity()
+    let checkpoint = try context.store.files.snapshot().counter
+    var enabled = true
+    var response: Any?
+    var retired = 0
+    let replied = expectation(description: "fallback removal after fresh selected credential")
+    context.bridge.testBiometricSettingsProvider = IOSBiometricSettingsProvider(
+      isEnabled: { captured in XCTAssertEqual(captured, identity); return enabled },
+      configure: { _, _, _, _ in XCTFail("Fallback removal must not enroll") },
+      authorizeRemoval: { _, _ in .credentialRequired },
+      retire: { captured in XCTAssertEqual(captured, identity); enabled = false; retired += 1 })
+    onMain {
+      context.messenger.call("configureVaultBiometrics", arguments: nil) {
+        response = $0
+        replied.fulfill()
+      }
+    }
+    waitForWalletPIN(in: context.presenter)
+    let ready = expectation(for: NSPredicate { _, _ in
+      self.onMainValue {
+        guard let pin = self.presentedWalletPIN(in: context.presenter), !pin.testShieldVisible else { return false }
+        return NativeRecoveryTestUI.descendants(pin.view).compactMap { $0 as? UIButton }
+          .contains { $0.title(for: .normal) == "1" && $0.isEnabled }
+      }
+    }, evaluatedWith: nil)
+    wait(for: [ready], timeout: 8)
+    onMain { enterWalletPIN([6, 5, 4, 3, 2, 1], in: context.presenter) }
+    let mismatched = expectation(for: NSPredicate { _, _ in
+      self.onMainValue {
+        guard let pin = self.presentedWalletPIN(in: context.presenter) else { return false }
+        return pin.testPhaseFeedback == .mismatch && pin.testPresentedPINCount == 0
+      }
+    }, evaluatedWith: nil)
+    wait(for: [mismatched], timeout: 8)
+    XCTAssertNil(response)
+    XCTAssertEqual(retired, 0)
+    XCTAssertTrue(enabled)
+    XCTAssertNotEqual(try context.store.files.snapshot().counter, checkpoint,
+      "The wrong fallback credential must use the durable attempt budget")
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter) }
+    wait(for: [replied], timeout: 8)
+    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "configured")
+    XCTAssertEqual(retired, 1)
+    XCTAssertFalse(enabled)
+    XCTAssertEqual(try context.store.selectedCredentialIdentity(), identity)
+    XCTAssertFalse(context.coordinator.hasCleanupFault)
+    let next = try context.coordinator.storageGate.reserveOwner(); next.close()
+  }
+
   func testSettingsBiometricEnableSurvivesOSPromptInactivity() throws {
     let context = try preparedBridgePhrase(
       authenticateBiometricEnrollment: { _, current in
@@ -11224,22 +11319,24 @@ final class VaultTests: XCTestCase {
     var providerCompletion: ((Result<Void, IOSVaultFailure>) -> Void)?
     var retiredIdentity: IOSWalletCredentialIdentity?
     var response: Any?
+    var enabledState = false
+    let attemptCheckpoint = try context.store.files.snapshot().counter
 
     context.bridge.testBiometricSettingsProvider = IOSBiometricSettingsProvider(
-      isEnabled: { _ in false },
+      isEnabled: { _ in enabledState },
       configure: { _, enabled, current, completion in
         XCTAssertTrue(enabled)
+        XCTAssertNil(context.presenter.presentedViewController,
+          "Enable must reach OS biometrics without a credential or confirmation presentation")
         providerCurrent = current
-        providerCompletion = completion
+        providerCompletion = { result in
+          if case .success = result { enabledState = true }
+          completion(result)
+        }
         configured.fulfill()
       },
-      retire: { identity in retiredIdentity = identity })
-    context.bridge.testConfirmBiometricSettings = { enabled, confirm, _ in
-      XCTAssertFalse(enabled)
-      XCTAssertNil(context.presenter.presentedViewController,
-        "Settings confirmation must wait for the credential presentation to dismiss")
-      confirm()
-    }
+      authorizeRemoval: { _, _ in XCTFail("Enable must not authorize removal"); throw IOSVaultFailure.storage },
+      retire: { identity in retiredIdentity = identity; enabledState = false })
 
     onMain {
       context.messenger.call("configureVaultBiometrics", arguments: nil) {
@@ -11248,19 +11345,6 @@ final class VaultTests: XCTestCase {
         replied.fulfill()
       }
     }
-    waitForWalletPIN(in: context.presenter)
-    let pinReady = expectation(for: NSPredicate { _, _ in
-      self.onMainValue {
-        guard let controller = self.presentedWalletPIN(in: context.presenter),
-              controller.testCredentialMethod == .pin,
-              !controller.testShieldVisible else { return false }
-        return NativeRecoveryTestUI.descendants(controller.view)
-          .compactMap { $0 as? UIButton }
-          .contains { $0.title(for: .normal) == "1" && $0.isEnabled }
-      }
-    }, evaluatedWith: context.presenter)
-    wait(for: [pinReady], timeout: 8)
-    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: context.presenter) }
     wait(for: [configured], timeout: 8)
     guard providerCurrent != nil else {
       XCTFail("Settings terminated before its OS enrollment provider began")
@@ -11281,6 +11365,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(payload["status"] as? String, "configured")
     XCTAssertNil(retiredIdentity,
       "Successful enrollment after foreground return must not be rolled back")
+    XCTAssertTrue(enabledState)
+    XCTAssertEqual(try context.store.files.snapshot().counter, attemptCheckpoint,
+      "Direct OS enrollment must not reserve or compare a vault credential")
+    XCTAssertNil(context.presenter.presentedViewController)
   }
 
   func testBridgePhrasePINActualBackgroundClosesPresentationAndOwnerTogether() throws {

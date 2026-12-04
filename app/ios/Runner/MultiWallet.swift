@@ -1366,6 +1366,33 @@ final class IOSMultiWalletStore {
     willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)? = nil,
     current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
+    try performCredentialAttempt(kind: kind, pin: pin, material: material,
+      continuation: continuation, willPromptBiometrics: willPromptBiometrics,
+      biometricRemovalIdentity: nil, current: current)
+  }
+
+  /// Credential-only fallback for an explicit unavailable-factor removal.
+  /// It retains Rust's selected-vault comparison and durable attempt budget;
+  /// the continuation permits no signing/read/export and must be released.
+  func authorizeBiometricRemoval(
+    pin: IOSWalletPIN, identity: IOSWalletCredentialIdentity,
+    selectedSession: IOSWalletSelectionSession, current: @escaping () -> Bool
+  ) throws -> IOSWalletAttemptResult {
+    let selectedCurrent = {
+      current() && (try? self.selectionSession()) == selectedSession &&
+        (try? self.selectedCredentialIdentity()) == identity
+    }
+    guard selectedCurrent() else { throw IOSVaultFailure.cancelled }
+    return try performCredentialAttempt(kind: .oldPasscode, pin: pin,
+      material: .init(start: nil, count: 0), continuation: Data(),
+      willPromptBiometrics: nil, biometricRemovalIdentity: identity, current: selectedCurrent)
+  }
+
+  private func performCredentialAttempt(
+    kind: IOSWalletAttemptKind, pin: IOSWalletPIN, material: UnsafeBufferPointer<UInt8>,
+    continuation: Data, willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)?,
+    biometricRemovalIdentity: IOSWalletCredentialIdentity?, current: @escaping () -> Bool
+  ) throws -> IOSWalletAttemptResult {
     guard pin.isComplete, current() else { throw IOSVaultFailure.cancelled }
     let observed = try files.operationSnapshot()
     guard let document = observed.snapshot.document else { throw IOSVaultFailure.custodyMissing }
@@ -1425,8 +1452,12 @@ final class IOSMultiWalletStore {
         let identity = try prepared.withExtra(IOSWalletCredentialIdentity.init)
         commitSnapshot = try files.checkpoint(
           reservedSnapshot, bytes: prepared.counter, current: operationCurrent)
-        biometricEnrollmentRetired = try authenticateBiometricEnrollment(
-          identity, operationCurrent, willPromptBiometrics)
+        if let removalIdentity = biometricRemovalIdentity {
+          guard kind == .oldPasscode, identity == removalIdentity else { throw IOSVaultFailure.storage }
+        } else {
+          biometricEnrollmentRetired = try authenticateBiometricEnrollment(
+            identity, operationCurrent, willPromptBiometrics)
+        }
         authenticatedIdentity = identity
       }
       if kind == .delete, prepared.document != reservedSnapshot.document,

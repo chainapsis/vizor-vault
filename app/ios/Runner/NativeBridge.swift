@@ -215,9 +215,8 @@ struct IOSAppE2ERuntimeSnapshot {
 #endif
 
 final class NativeBridge: IOSSelectedWalletAuthorizationHost {
-  /// Mirrors Rust's 120-second change authorization without extending it at
-  /// the confirmation alert or biometric prompt. Native starts slightly
-  /// earlier, immediately before the credential submission enters the store.
+  /// Keeps one 120-second authorization deadline. Credential operations start
+  /// before submission; Settings biometric toggles start at native admission.
   final class WalletAuthorizationDeadline {
     static let duration: TimeInterval = 120
 
@@ -231,6 +230,14 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
 
     func beginCredentialAttempt() {
+      begin()
+    }
+
+    func beginBiometricSettings() {
+      begin()
+    }
+
+    private func begin() {
       lock.lock(); defer { lock.unlock() }
       guard !terminal else { return }
       candidate = now() + Self.duration
@@ -334,7 +341,6 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private var biometricSettings: IOSBiometricSettingsOperation?
   #if DEBUG
   var testBiometricSettingsProvider: IOSBiometricSettingsProvider?
-  var testConfirmBiometricSettings: ((Bool, @escaping () -> Void, @escaping () -> Void) -> Void)?
   #endif
   private var biometricSettingsProvider: IOSBiometricSettingsProvider {
     #if DEBUG
@@ -2730,35 +2736,34 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
             presenter.presentedViewController == nil else {
         result(Self.flutterError(code: "vault_busy", message: "Biometric settings are unavailable now.")); return
       }
+      var directOwner: IOSVaultStorageGate.Owner?
+      var directUse: IOSVaultStorageGate.Use?
+      let authorizationLifetime = WalletAuthorizationDeadline()
+      if requestedPolicy == nil {
+        do {
+          let owner = try storageGate.reserveOwner()
+          directOwner = owner
+          directUse = try owner.acquireUse()
+          authorizationLifetime.beginBiometricSettings()
+        } catch {
+          directOwner?.close()
+          result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
+            message: "Biometric settings are unavailable now.")); return
+        }
+      }
       let identity: IOSWalletCredentialIdentity
       let selectedSession: IOSWalletSelectionSession
       do {
         identity = try multiWallet.selectedCredentialIdentity()
         selectedSession = try multiWallet.selectionSession()
       } catch {
+        directUse?.close(); directOwner?.close()
         result(Self.flutterError(code: "vault_storage", message: "The selected vault is unavailable.")); return
       }
       let mutation = selectedAuthorizationMutationTicket()
-      let authorizationLifetime = WalletAuthorizationDeadline()
       let provider = biometricSettingsProvider
-      beginWalletAttempt(
-        kind: .oldPasscode, purpose: .authorize, from: presenter,
-        credentialAttemptStarted: authorizationLifetime.beginCredentialAttempt,
-        retainOwnershipWhen: { $0.outcome == .ok && $0.continuation.count == 32 }
-      ) { outcome, settingsOwner, settingsUse in
-        guard case .success(let attempt) = outcome, attempt.outcome == .ok,
-              attempt.continuation.count == 32,
-              let settingsOwner, let settingsUse else {
-          switch outcome {
-          case .failure(let failure): result(Self.biometricSettingsResponse(.failure(failure)))
-          default: result(["version": 1, "status": "cancelled"])
-          }
-          return
-        }
-        guard let deadline = authorizationLifetime.successfulAttemptDeadline else {
-          authorizationLifetime.close(); settingsUse.close(); settingsOwner.close()
-          result(["version": 1, "status": "cancelled"]); return
-        }
+      let startSettings: (IOSVaultStorageGate.Owner, IOSVaultStorageGate.Use, Data?, TimeInterval) -> Void = {
+        settingsOwner, settingsUse, authorization, deadline in
         let policyUpdate: ((@escaping () -> Bool) throws -> Void)?
         if let requestedPolicy {
           policyUpdate = { current in
@@ -2777,12 +2782,13 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           },
           foregroundAdmission: { [weak self] in self?.lifecycleGate.ticketIfActive() != nil },
           signingPolicyUpdate: policyUpdate,
-          authorization: attempt.continuation,
-          releaseAuthorization: { [multiWallet = self.multiWallet] in try multiWallet.releasePending($0) })
+          authorization: authorization,
+          releaseAuthorization: { [multiWallet = self.multiWallet] in try multiWallet.releasePending($0) },
+          fallbackAttempt: requestedPolicy == nil ? { [multiWallet = self.multiWallet] pin, current in
+            try multiWallet.authorizeBiometricRemoval(pin: pin, identity: identity,
+              selectedSession: selectedSession, current: { settingsUse.isCurrent && current() })
+          } : nil)
         self.biometricSettings = operation
-        #if DEBUG
-        operation.testConfirmation = self.testConfirmBiometricSettings
-        #endif
         operation.start { [weak self, weak operation] configured in
           guard let self else {
             result(Self.biometricSettingsResponse(.failure(.storage))); return
@@ -2791,6 +2797,36 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
           result(Self.biometricSettingsResponse(configured))
           NotificationCenter.default.post(name: self.requiresPrivacyCover
             ? Self.accountDisplayRevoked : Self.accountDisplayClosed, object: nil)
+        }
+      }
+      if requestedPolicy == nil {
+        guard let directOwner, let directUse,
+              let deadline = authorizationLifetime.successfulAttemptDeadline else {
+          directUse?.block(); directUse?.close(); directOwner?.close()
+          result(Self.biometricSettingsResponse(.failure(.storage))); return
+        }
+        startSettings(directOwner, directUse, nil, deadline)
+      } else {
+        // Signing-policy changes retain fresh credential + enrolled factor.
+        beginWalletAttempt(
+          kind: .oldPasscode, purpose: .authorize, from: presenter,
+          credentialAttemptStarted: authorizationLifetime.beginCredentialAttempt,
+          retainOwnershipWhen: { $0.outcome == .ok && $0.continuation.count == 32 }
+        ) { outcome, settingsOwner, settingsUse in
+          guard case .success(let attempt) = outcome, attempt.outcome == .ok,
+                attempt.continuation.count == 32,
+                let settingsOwner, let settingsUse else {
+            switch outcome {
+            case .failure(let failure): result(Self.biometricSettingsResponse(.failure(failure)))
+            default: result(["version": 1, "status": "cancelled"])
+            }
+            return
+          }
+          guard let deadline = authorizationLifetime.successfulAttemptDeadline else {
+            authorizationLifetime.close(); settingsUse.close(); settingsOwner.close()
+            result(["version": 1, "status": "cancelled"]); return
+          }
+          startSettings(settingsOwner, settingsUse, attempt.continuation, deadline)
         }
       }
     case "launchVaultRetirement", "cancelVaultRetirement":
