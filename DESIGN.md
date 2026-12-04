@@ -390,8 +390,15 @@ empty plate over stationary Home.
 
 ### Native secret screens
 
-The shared PIN/password components are staged without product route callers.
-They do not attach themselves to native operations. `VaultPinKeypad` emits
+PIN and app-password entry may render in Flutter only under the
+[credential-entry security contract](docs/SECURITY.md#flutter-credential-entry),
+including its own numeric keypad, obscured password fields and input disposal.
+Keep all 24 words, backup quiz, recovery-word entry and extra-word screens native
+pending that contract's second-phase decision. Privacy cover/capture handling,
+the camera viewport and OS biometric prompts remain native.
+
+The shared PIN/password components render through the global credential route;
+native code owns admission and authorization. `VaultPinKeypad` emits
 digit indices with key feedback disabled and static, value-free semantics;
 it never opens system text input. Empty dots use `surfacePressed`; digit keys
 retain the shared raised shadow in light mode. `VaultSecretTextField` uses a
@@ -414,14 +421,13 @@ use `vault.credential.pin.key.0` through `.9`, and Delete uses
 only its value-excluded control node. Never derive these roles from an input,
 wallet, flow or native operation identity. The route owns its role registry.
 
-Keep PINs, passwords, all 24 words and extra words in the native views.
 The setup method and Extra security choices use the shared Flutter Lock page,
 with the existing StepScaffold, three-segment progress, fixed Continue dock and
 520 pt content maximum. The native setup owner remains admitted while this
 public page is visible. Enable Continue after its exact rendered-frame ACK;
-conceal Flutter input and semantics before native credential entry. On iOS,
-Set Back erases native fields and returns to the same owner's Flutter Lock;
-Confirm Back returns to native Set. Android Set/password Back cancels setup,
+conceal the preceding input and semantics before credential entry. On iOS,
+Set Back erases input and returns to the same owner's Flutter Lock;
+Confirm Back returns to Set. Android Set/password Back cancels setup,
 while PIN Confirm Back clears the first PIN and returns to Set. A phase handoff
 uses opaque ground, never a captured secret image. Creation's covered-word
 introduction, Check your paper and Backup confirmed use the shared Flutter
