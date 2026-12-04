@@ -50,7 +50,7 @@ internal class NativeVizorStyle(context: Context) {
     }
 }
 
-internal enum class NativeVizorGlyph { LOCK, SHIELD, WARNING, PRIORITY_HIGH, CHECK }
+internal enum class NativeVizorGlyph { LOCK, SHIELD, WARNING }
 
 /** Approved public fill geometry; no secret text, image acquisition or retained snapshots. */
 internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int, circled: Boolean = false): ImageView {
@@ -60,8 +60,6 @@ internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int
         NativeVizorGlyph.LOCK -> R.drawable.vault_icon_lock
         NativeVizorGlyph.SHIELD -> R.drawable.vault_icon_shield
         NativeVizorGlyph.WARNING -> R.drawable.vault_icon_warning
-        NativeVizorGlyph.PRIORITY_HIGH -> R.drawable.vault_icon_priority_high
-        NativeVizorGlyph.CHECK -> R.drawable.vault_icon_check
     }
     return ImageView(context).apply {
         isSaveEnabled = false

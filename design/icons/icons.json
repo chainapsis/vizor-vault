@@ -83,9 +83,6 @@
   "pool_transparent": [
     "flutter"
   ],
-  "priority_high": [
-    "native"
-  ],
   "qr": [
     "flutter"
   ],
