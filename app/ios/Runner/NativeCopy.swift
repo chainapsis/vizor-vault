@@ -20,15 +20,6 @@ enum IOSNativeCopy {
   static var passphraseTooLongRetry: String { text("native_passphrase_too_long_retry") }
   static var biometricSetupLater: String { text("native_biometric_setup_later") }
   static var backupBiometricReminder: String { text("native_recovery_setup_biometric_reminder") }
-  static func biometricSetupUnavailable(_ name: String) -> String {
-    format("native_biometric_setup_unavailable", name)
-  }
-  static func biometricSetupNotEnrolled(_ name: String) -> String {
-    format("native_biometric_setup_not_enrolled", name)
-  }
-  static func biometricSetupLockedOut(_ name: String) -> String {
-    format("native_biometric_setup_locked_out", name)
-  }
 
   private static func text(_ key: String) -> String {
     Bundle.main.localizedString(forKey: key, value: nil, table: "Localizable")
