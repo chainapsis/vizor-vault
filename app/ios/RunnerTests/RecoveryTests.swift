@@ -3031,7 +3031,7 @@ final class RecoveryTests: XCTestCase {
     for state in [IOSRecoveryViewController.CaptureState.captured, .unknown] {
       let done = expectation(description: "unsafe display rejected")
       let shown = expectation(description: "native presentation completed")
-      let native = RecoveryFaultNative()
+      let native = RecoveryFaultNative(); native.publicDisplay = true
       var ui: NativeRecoveryTestUI?
       try onMain {
         let controller = IOSRecoveryViewController(testMode: .create, native: native,
@@ -3191,7 +3191,7 @@ final class RecoveryTests: XCTestCase {
 
   func testCaptureStartingDuringInitialRenderNeverRevealsSecretControls() throws {
     let scene = try waitForForegroundScene()
-    let native = RecoveryFaultNative()
+    let native = RecoveryFaultNative(); native.publicDisplay = true
     let shown = expectation(description: "native presentation completed")
     let done = expectation(description: "unsafe render retired")
     var reads = 0
@@ -3253,9 +3253,10 @@ final class RecoveryTests: XCTestCase {
     var suppressFocus = false
     var hasFocusedInitial = false
     var announcements: [String] = []
+    let native = RecoveryFaultNative(); native.publicDisplay = true
     var ui: NativeRecoveryTestUI?
     try onMain {
-      let controller = IOSRecoveryViewController(testMode: .create,
+      let controller = IOSRecoveryViewController(testMode: .create, native: native,
         committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
           self.assertFailure(result, .cancelled)
           done.fulfill()
@@ -3308,12 +3309,13 @@ final class RecoveryTests: XCTestCase {
   func testRecoveryKeepsVisibleSetupAwakeWithoutCountdownAndRestoresPriorPolicy() throws {
     let shown = expectation(description: "native create shown")
     let done = expectation(description: "native create cancelled")
+    let native = RecoveryFaultNative(); native.publicDisplay = true
     var ui: NativeRecoveryTestUI?
     var previousIdleTimerDisabled = false
     try onMain {
       previousIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
       UIApplication.shared.isIdleTimerDisabled = false
-      let controller = IOSRecoveryViewController(testMode: .create,
+      let controller = IOSRecoveryViewController(testMode: .create, native: native,
         committer: ManualRecoveryCommitter(), capture: { .safe }) { result in
           self.assertFailure(result, .cancelled)
           done.fulfill()
@@ -3890,7 +3892,7 @@ final class RecoveryTests: XCTestCase {
 
   func testCancelledExternalDisappearanceKeepsSecretsHiddenAndCompletesOnce() throws {
     let scene = try waitForForegroundScene()
-    let native = RecoveryFaultNative()
+    let native = RecoveryFaultNative(); native.publicDisplay = true
     let shown = expectation(description: "native presentation completed")
     let done = expectation(description: "cancelled transition retired")
     var callbacks = 0
