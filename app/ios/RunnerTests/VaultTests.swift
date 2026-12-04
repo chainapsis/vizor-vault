@@ -2477,20 +2477,50 @@ final class VaultTests: XCTestCase {
     let owner = try gate.reserveOwner()
     let worker = DispatchQueue(label: "recovery-biometric-cleanup-failure")
     let entered = expectation(description: "draft addition entered")
+    let shown = expectation(description: "credential-first Set presented")
+    let confirmed = expectation(description: "credential-first Confirm presented")
     let release = DispatchSemaphore(value: 0)
     let terminal = expectation(description: "terminal storage failure")
     let cancelled = expectation(description: "cancel cleanup storage failure")
     var retirements: [IOSWalletCredentialIdentity] = []
+    var pad: IOSWalletPINViewController!
+    var window: UIWindow!
+    var previous: UIWindow?
+    let presenter = UIViewController()
+    onMain {
+      let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }!
+      previous = scene.windows.first { $0.isKeyWindow }
+      window = UIWindow(windowScene: scene)
+      window.rootViewController = presenter
+      window.makeKeyAndVisible()
+    }
+    defer { onMain { window.isHidden = true; previous?.makeKey() } }
     let committer = IOSMultiWalletRecoveryCommitter(
       storageOwner: owner,
       worker: worker,
-      presentPIN: { _, _, _, _ in throw IOSVaultFailure.inactive },
-      prepareStore: {
+      presentPIN: { purpose, feedback, method, completion in
+        pad = IOSWalletPINViewController(purpose: purpose, feedback: feedback,
+          credentialMethod: method, completion: completion)
+        pad.testDisplaySafety = { true }
+        pad.testPhaseChanged = { phase, _ in if phase == .confirm { confirmed.fulfill() } }
+        presenter.present(pad, animated: false) { shown.fulfill() }
+        return pad
+      },
+      authorizePIN: { pin, current in
+        XCTAssertTrue(current())
+        try pin.withBytes { XCTAssertEqual($0.count, 6) }
+        return IOSWalletAttemptResult(outcome: .ok, delayMilliseconds: 0,
+          continuation: Data(repeating: 7, count: 32))
+      },
+      prepareStore: {},
+      commitAuthorized: { authorization, _, _, _, current in
+        XCTAssertEqual(authorization, Data(repeating: 7, count: 32))
         entered.fulfill()
         XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+        XCTAssertFalse(current())
         throw IOSVaultFailure.cancelled
       },
-      addDraft: { _, _, _, _ in throw IOSVaultFailure.invalidInput },
       cleanupLock: {},
       stagedBiometricIdentity: identity,
       retireBiometricEnrollment: {
@@ -2501,13 +2531,21 @@ final class VaultTests: XCTestCase {
     withUnsafeMutableBytes(of: &token) { $0[0] = 1 }
 
     onMain {
-      XCTAssertTrue(committer.completeRestoredDraft(
-        token: token, deadline: IOSMonotonicClock.now() + 30
-      ) { result in
-        XCTAssertEqual(result.failure, .storage)
-        terminal.fulfill()
-      })
+      committer.beginSetup { result in
+        if case .failure(let failure) = result { XCTFail("Unexpected setup failure: \(failure)"); return }
+        XCTAssertNil(pad.viewIfLoaded?.window)
+        XCTAssertTrue(committer.completeRestoredDraft(
+          token: token, deadline: IOSMonotonicClock.now() + 30
+        ) { result in
+          XCTAssertEqual(result.failure, .storage)
+          terminal.fulfill()
+        })
+      }
     }
+    wait(for: [shown], timeout: 2)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
+    wait(for: [confirmed], timeout: 2)
+    onMain { enterWalletPIN([1, 2, 3, 4, 5, 6], in: presenter) }
     wait(for: [entered], timeout: 8)
     onMain {
       committer.cancelRecovery { result in

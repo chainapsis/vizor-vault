@@ -1104,10 +1104,6 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
     IOSSetupBusyCaptureE2E.release()
     original.cancelRecovery(completion: completion)
   }
-  func setPasscodeBackHandler(_ handler: @escaping () -> Void) {
-    original.setPasscodeBackHandler(handler)
-  }
-  func resumePasscodeEntry() -> Bool { original.resumePasscodeEntry() }
 
 }
 

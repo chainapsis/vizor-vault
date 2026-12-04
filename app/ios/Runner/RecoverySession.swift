@@ -214,16 +214,6 @@ final class IOSRecoverySession {
     return indices.index(at: position)
   }
 
-  /// Read-only access for the exact draft shown after Back from passcode setup.
-  /// Ordinary committing state remains unreadable so no other persistence path
-  /// can treat transferred draft indices as generally visible.
-  func passcodeBackWordIndex(at position: Int) throws -> Int? {
-    try requireLive()
-    guard phase == .committing, selectedCount == 24,
-          (0..<selectedCount).contains(position) else { return nil }
-    return indices.index(at: position)
-  }
-
   var readyForConfirmation: Bool {
     phase == .entering && selectedCount == 24 &&
       prefixLength == 0
