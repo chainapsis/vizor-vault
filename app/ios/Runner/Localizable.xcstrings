@@ -383,6 +383,16 @@
         }
       }
     },
+    "native_recovery_setup_biometric_reminder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can turn this on later in Settings › Unlock method."
+          }
+        }
+      }
+    },
     "native_recovery_setup_phrase_title": {
       "localizations": {
         "en": {

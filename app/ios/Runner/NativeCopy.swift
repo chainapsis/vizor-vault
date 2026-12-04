@@ -19,6 +19,7 @@ enum IOSNativeCopy {
   static var passphraseSpaceWarning: String { text("native_passphrase_space_warning") }
   static var passphraseTooLongRetry: String { text("native_passphrase_too_long_retry") }
   static var biometricSetupLater: String { text("native_biometric_setup_later") }
+  static var backupBiometricReminder: String { text("native_recovery_setup_biometric_reminder") }
   static func biometricSetupUnavailable(_ name: String) -> String {
     format("native_biometric_setup_unavailable", name)
   }
