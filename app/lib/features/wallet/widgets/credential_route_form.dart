@@ -178,15 +178,15 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     setState(() => _pin![--_count] = 0);
   }
 
+  bool _passwordReady(VaultPasswordController input) {
+    final rules = input.rules;
+    return rules.length && rules.letter && rules.digit && rules.symbol;
+  }
+
   bool get _canSubmitPassword =>
       _enabled &&
-      _password.length >= 8 &&
-      (!frame.combinedPassword ||
-          (_confirmation.length >= 8 &&
-              _password.rules.length &&
-              _password.rules.letter &&
-              _password.rules.digit &&
-              _password.rules.symbol));
+      _passwordReady(_password) &&
+      (!frame.combinedPassword || _passwordReady(_confirmation));
 
   void _submitPassword() {
     if (!_canSubmitPassword) return;

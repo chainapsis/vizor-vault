@@ -415,6 +415,9 @@ ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
 Platform replacement edits and focused Backspace/Delete share the same bounded
 current value and selection; key repeats never add editing history.
+For every purpose, enable password submission only when each submitted field
+meets the native password format. Native still compares confirmation and
+credentials under the existing attempt policy.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Its read-only `rules` record exposes live boolean
 format guidance without a credential value. Native admission, validation and
