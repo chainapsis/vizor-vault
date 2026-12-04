@@ -308,8 +308,11 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
       setupChoiceSuspended = false
       view.accessibilityElementsHidden = false
       disappearanceStarted = false; disappeared = false
-      do { try committer.resumeSetupCredential() }
-      catch { finish(.failure((error as? IOSVaultFailure) ?? .native)) }
+      afterCredentialPresentationCompletes { [weak self] in
+        guard let self else { return }
+        do { try self.committer.resumeSetupCredential() }
+        catch { self.finish(.failure((error as? IOSVaultFailure) ?? .native)) }
+      }
       return
     }
     guard !started else { return }
@@ -322,14 +325,36 @@ final class IOSRecoveryViewController: UIViewController, IOSCredentialNativePare
     guard captureState() == .safe else { finish(.failure(captureFailure)); return }
     guard UIApplication.shared.applicationState == .active else { finish(.failure(.inactive)); return }
     started = true
-    committer.beginSetup { [weak self] result in
-      guard let self, !self.closed else { return }
-      switch result {
-      case .success:
-        self.setupReadyForRecovery = true
-        self.resumeSetupWhenForeground()
-      case .failure(let failure): self.finish(.failure(failure))
+    afterCredentialPresentationCompletes { [weak self] in
+      guard let self else { return }
+      self.committer.beginSetup { [weak self] result in
+        guard let self, !self.closed else { return }
+        switch result {
+        case .success:
+          self.setupReadyForRecovery = true
+          self.resumeSetupWhenForeground()
+        case .failure(let failure): self.finish(.failure(failure))
+        }
       }
+    }
+  }
+
+  /// UIKit still marks a controller as being presented inside viewDidAppear.
+  /// Keep its shield/owner intact until that exact transition completes; the
+  /// shared input surface requires a stable native hierarchy before admission.
+  private func afterCredentialPresentationCompletes(_ action: @escaping () -> Void) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.closed else { return }
+      let complete = { [weak self] in
+        guard let self, !self.closed else { return }
+        guard self.credentialSuccessorIsCurrent, !self.isBeingPresented,
+              !self.isBeingDismissed, self.captureState() == .safe,
+              self.foregroundIsActive else { self.finish(.failure(.inactive)); return }
+        action()
+      }
+      if self.isBeingPresented, let transition = self.transitionCoordinator {
+        transition.animate(alongsideTransition: nil) { _ in complete() }
+      } else { complete() }
     }
   }
 
