@@ -52,7 +52,12 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-typedef _ProfileSummary = ({String name, String detail, AccountAvatar? avatar});
+typedef _ProfileSummary = ({
+  String name,
+  String detail,
+  AccountAvatar? avatar,
+  bool nameIsNotice,
+});
 
 class _SettingsScreenState extends State<SettingsScreen> {
   static const _avatarSize = 56.0;
@@ -218,6 +223,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ? ShellCopy.imageUnavailableTapToRetry
           : 'Name and picture',
       avatar: controller.hasPassphraseWallet ? null : controller.accountAvatar,
+      nameIsNotice:
+          unavailable &&
+          !controller.accountNames.busy &&
+          !controller.accountNameAvailable &&
+          controller.settingsAccountNamePresentation?.customLabel == null,
     );
   }
 
@@ -431,6 +441,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 detail: profile.detail,
                 avatar: profile.avatar,
                 avatarSize: _avatarSize,
+                nameIsNotice: profile.nameIsNotice,
                 onPressed:
                     controller.canManageWallet &&
                         controller.hasViewingContext &&
@@ -768,11 +779,13 @@ class _ProfileCard extends StatelessWidget {
     required this.detail,
     required this.avatar,
     required this.avatarSize,
+    required this.nameIsNotice,
     required this.onPressed,
   });
   final String name, detail;
   final AccountAvatar? avatar;
   final double avatarSize;
+  final bool nameIsNotice;
   final VoidCallback? onPressed;
 
   @override
@@ -809,8 +822,8 @@ class _ProfileCard extends StatelessWidget {
                 children: [
                   Text(
                     name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: nameIsNotice ? null : 2,
+                    overflow: nameIsNotice ? null : TextOverflow.ellipsis,
                     style: t.title2.copyWith(color: c.ink),
                   ),
                   const SizedBox(height: 2),

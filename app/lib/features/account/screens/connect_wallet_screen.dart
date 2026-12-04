@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../app/app_controller.dart';
 import '../../../core/copy/app_copy.dart';
-import '../../../core/copy/app_messages.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
@@ -31,6 +30,18 @@ class ConnectWalletPage extends StatelessWidget {
         text: "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
       ),
     );
+    final message = controller.accountMessage;
+    final notice = message != null && !isVaultToastCode(message)
+        ? Semantics(
+            liveRegion: true,
+            child: BadgeNote(
+              icon: VaultIcons.warnLine,
+              color: context.colors.warnInk,
+              balanceText: false,
+              text: AppCopy.message(message),
+            ),
+          )
+        : null;
     return Semantics(
       identifier: VaultSemanticIds.screenAccountExport,
       container: true,
@@ -41,6 +52,10 @@ class ConnectWalletPage extends StatelessWidget {
         onBack: controller.closeAccountReveal,
         handlesSystemBack: false,
         content: [
+          if (disclosureInScroll && notice != null) ...[
+            notice,
+            const SizedBox(height: VaultSpace.lg),
+          ],
           const _ConnectStep(
             1,
             'Vizor Wallet · 2nd phone',
@@ -63,17 +78,7 @@ class ConnectWalletPage extends StatelessWidget {
         ],
         actions: [
           if (!disclosureInScroll) disclosure,
-          if (controller.accountMessage case final AppMessage message
-              when !isVaultToastCode(message))
-            Semantics(
-              liveRegion: true,
-              child: BadgeNote(
-                icon: VaultIcons.warnLine,
-                color: context.colors.warnInk,
-                balanceText: false,
-                text: AppCopy.message(message),
-              ),
-            ),
+          if (!disclosureInScroll && notice != null) notice,
           VaultButton(
             label: 'Show account QR',
             identifier: VaultSemanticIds.accountExportApprove,
