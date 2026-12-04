@@ -13,9 +13,14 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 /// Platform-specific instructions. This screen never leaves Vault or
 /// performs an update.
 class OfflineUpdateScreen extends StatelessWidget {
-  const OfflineUpdateScreen({super.key, required this.onDone});
+  const OfflineUpdateScreen({
+    super.key,
+    required this.onDone,
+    this.handlesSystemBack = false,
+  });
 
   final VoidCallback onDone;
+  final bool handlesSystemBack;
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +32,7 @@ class OfflineUpdateScreen extends StatelessWidget {
       identifier: VaultSemanticIds.screenOfflineUpdate,
       child: StepScaffold(
         onBack: onDone,
-        handlesSystemBack: false,
+        handlesSystemBack: handlesSystemBack,
         content: [
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

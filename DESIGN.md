@@ -107,6 +107,9 @@ theme.
 
 ## Themes
 
+The app follows the system appearance in Flutter and native screens. It has no
+app-specific theme preference or Settings theme control.
+
 Front matter gives the light values. The table gives the corresponding dark
 values. Match system bar content to the displayed surface, including native
 overlays and pages without an app bar.
@@ -174,9 +177,11 @@ system text scale. Use a single
 navigation action. A chevron goes back and an X cancels a task. Android Back
 and the iOS edge gesture use the screen's same action and availability.
 
-Let the body scroll beneath the floating top bar with the prototype's smooth,
-weighted fade; its resting content begins 16 points below the bar. The action
-dock reserves its controls, 12 points between actions and the greater of the
+Clip the body viewport below the measured top bar, including the status-bar
+inset, so scrolling content never paints behind its pinned title or controls.
+Use a smooth 12-point fade inside that viewport; resting content begins
+16 points below the bar. Preserve overflow scrolling at full text scale. The
+action dock reserves its controls, 12 points between actions and the greater of the
 bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
 actions remain legible and reachable while content or the keyboard moves.
 Use the compact layout where needed and preserve the reading order when
@@ -201,7 +206,11 @@ radius and a 3-point stroke.
 
 - **Toast (C25).** Use the single wallet-owned `VaultToastHost` and
   `showVaultToast` entry point for the approved fixed catalog of completed
-  actions and simple save failures. A new notice replaces the current one;
+  changes, unexpected interruptions and actionable failures. A deliberate
+  cancellation with no result returns quietly after its existing native cleanup
+  and context checks; do not replace the removed toast with an inline warning.
+  Explicit hidden-vault close is also quiet. A new notice replaces the current
+  one;
   there is no queue, action or Close button. Tapping the notice dismisses it.
   Keep safety, exposure, uncertain cleanup and retry guidance on their page.
   The content-sized solid capsule is at most viewport minus 32 points or
@@ -228,6 +237,11 @@ radius and a 3-point stroke.
   the sunken surface and secondary ink, with activation removed. Fill, text
   and icon colors share one 120 ms ease-out interpolation on press and
   release; preserve the palette endpoints.
+  Give each Pressable its own semantics boundary so its label and action do
+  not become a page or sheet action. Preserve the visible name, identifier,
+  enabled/tap state, checked/selected role and enclosing MergeSemantics group.
+  Pass checkbox identifiers into ConfirmRow so its name, checked state and
+  action share the identified node; preserve separate screen/content owners.
 - **Grouped rows.** Use a leading section label, a grouped card and dividers
   between rows. Settings rows are at least 60 points tall. Separate the
   label, value and trailing navigation or status control. Use an ink check
@@ -263,10 +277,11 @@ radius and a 3-point stroke.
   shielded payments need no type chip. Pool signs use the approved shield-Z
   and dashed-circle-Z geometry. Collection rows place the pool below the amount.
   Transaction details is a clear, centered text-and-chevron target of at least
-  44 points. Keep disclosure rows and a fixed approval area. Slide to confirm is a
-  deliberate action and has an accessible alternative. Its normal track and
-  metal knob are 64 points high, edge aligned, with the caption centered on
-  the full track. Keep native approval admission and one-use binding intact.
+  44 points. Keep disclosure rows and a fixed approval area. The shared
+  `SlideToApprove` control is a deliberate action and has an accessible
+  alternative. Its normal track and metal knob are 64 points high, edge
+  aligned, with the caption centered on the full track. Keep native approval
+  admission and one-use binding intact.
   Preserve full captions at large text by growing the track around the 64-point
   knob. Keep the resting fill covered and restrict the contrasting caption to
   the painted bar. Use the shared 24-point page gutter and safe-area Dock for
@@ -321,6 +336,30 @@ changes, PhaseSlide for changes within a flow, Shaker for feedback, Pressable
 for press states, and ResultBadge for result animation. Flutter haptics use
 the platform HapticFeedback API.
 
+iOS edge Back follows the source's cut-based navigation without a sliding
+previous page. Start within the leading 20 pt and commit the existing Back
+action on release after 64 pt travel, or a 500 pt/s forward flick with at least
+16 pt travel. Releasing toward the edge faster than 100 pt/s cancels. Apply
+the same directional rules in RTL and preserve route, input and native cleanup
+guards. Gestures never grant readiness or retain an outgoing private surface.
+
+Keep the current waiting surface through native entry and data preparation.
+Cold entry keeps the platform launch ground until its native or public
+successor is available. Native unlock completion retains callback-free public
+chrome after private input and authentication ownership are gone: disabled PIN
+dots/keypad or an empty password card with activity inside its disabled primary
+button. An admitted biometric step shows the existing opaque privacy cover with
+its large centered logo under the real OS prompt and retains that cover through
+success and vault loading. Do not show a separate biometric page or return to
+credential entry between success and Home. Cancellation or temporary biometric
+failure returns to normal credential entry after native cleanup. Reveal Home or
+the public failure only after its matching rendered frame and existing native
+readiness proof. Public replicas never retain editors, secret buffers, keyboard
+or authentication callbacks. Do not insert an Opening your wallet page. First My address
+entry waits on Home until its native receive result exists; QR visibility still
+waits for its own presentation lease. Rotation and close conceal private pixels
+immediately while retaining geometry, then show the actual result.
+
 Cut between pages. Reveal the new content with a fade and upward movement.
 When a retained route returns after an opaque page, replay Reveal from above.
 Closing a sheet or dialog does not replay it.
@@ -333,7 +372,7 @@ Keep Home still and fully opaque when Scan opens and closes. Fade the scrim and
 card together using ease-in-out on entry and Flutter easeOut on remaining
 progress during return. Rebuilding the shell after concealment must not replay
 a Home fade; actual Home/Settings section switches retain their entrance.
-Request scanner chrome shares one 800 ms entry clock: brackets settle from
+Request and address scanner chrome share one 800 ms entry clock: brackets settle from
 1.15 scale over 80–576 ms, the prompt fades and rises 6 points over 260–640 ms,
 and safety/Cancel fades and rises 12 points over 320–720 ms. Looking brackets
 breathe by 2 percent over 1800 ms each direction; actual reading settles the
@@ -347,6 +386,20 @@ empty plate over stationary Home.
 ### Native secret screens
 
 Keep PINs, passwords, all 24 words and extra words in the native views.
+The setup method and Extra security choices use the shared Flutter Lock page,
+with the existing StepScaffold, three-segment progress, fixed Continue dock and
+520 pt content maximum. The native setup owner remains admitted while this
+public page is visible. Enable Continue after its exact rendered-frame ACK;
+conceal Flutter input and semantics before native credential entry. On iOS,
+Set Back erases native fields and returns to the same owner's Flutter Lock;
+Confirm Back returns to native Set. Android Set/password Back cancels setup,
+while PIN Confirm Back clears the first PIN and returns to Set. A phase handoff
+uses opaque ground, never a captured secret image. Creation's covered-word
+introduction, Check your paper and Backup confirmed use the shared Flutter
+scaffold under the same native owner. Render only fixed decorative placeholders
+before Show words; all actual words, quiz choices, draft and proof stay native.
+Each public action waits for its exact rendered-frame ACK. Restore keeps its
+native word-24/checksum/Continue form through its covered-word busy state.
 Match the shared roles, palette, scale and progress. For creation and restore,
 use three segments: **Prepare**, **Lock**, and **Back up**. Inside **Lock**, fill
 25% when choosing a method, 50% when setting a PIN and 75% when confirming it,
@@ -360,7 +413,29 @@ external enrollment or settings from setup: leaving the app cancels setup.
 Outside setup, an external settings action is allowed only when returning loses
 nothing beyond needing to unlock again; otherwise keep the same text-only treatment.
 
-Place a static Vault mark above the PIN prompt. Render the PIN as six dots over
+Setup and approval keep their static Vault mark. Standalone native unlock uses
+the shared Liquid Metal material in a 56-point square with its baked internal
+margins and a 28-point heading gap. Vault, Face ID and fingerprint shapes use
+the same preprocessed masks and shader parameters as Flutter. Lift dark-page
+RGB 12% toward white; shade light-page RGB by 12%, preserving alpha. On iOS,
+an independent Metal view caches the pipeline/textures and compiles bundled
+MSL once off the main thread. Draw the original bundled light/dark frame zero
+synchronously before the renderer is ready. On iOS, retain that poster until
+the matching current material drawable has actually presented. Android prepares
+AGSL off the main thread on API33+ and uses the same frame-zero material on
+API30-32. Reduce Motion holds frame zero; detached, background or covered marks
+stop ticking. A public replica shares the animation epoch rather
+than replaying an entrance. Renderer preparation never admits or delays Home.
+The operating system retains ownership of its biometric dialog.
+
+Native unlock method switches are centered ghost actions that hug their label.
+Use a 36-point visual row with a minimum 44-point touch target, a 96-point minimum
+width, 12-point side padding, a 16-point leading icon and 4-point label gaps.
+Use a 14/16 medium label in ghost ink, or disabled text ink while busy, without
+a background or capsule. At enlarged text sizes, wrap and grow vertically
+within the screen margins.
+
+Render the PIN as six dots over
 a round keypad. Show a back arrow on setup screens. The password setup screen
 has two tall native inputs with persistent labels, a show or hide control on
 each, and live password rules. Use the system sans face and a strong ink
@@ -383,10 +458,14 @@ unavailable, continue without enrollment and explain that it can be enabled
 later in Settings. Keep storage and cleanup failures blocked. Put
 an **Unlock method** row with the selected credential in Settings. Its page offers a change of that credential and biometric control.
 Settings biometric changes have no additional confirmation page: enabling
-proceeds from the selected-vault credential directly to the OS enrollment
-prompt; disabling completes immediately after the existing credential and
-any enrolled-biometric authorization. Keep the same freshness, enrollment,
-cancellation and cleanup owner.
+proceeds directly to the OS biometric prompt while the vault is open, without
+asking for its PIN or password again. Disabling first asks the enrolled OS
+factor to authorize its own removal. Only confirmed biometric unavailability,
+invalidation or lockout offers that vault's PIN or password instead; cancellation
+or a failed match does not. Keep the original deadline and exact selected-vault
+owner through fallback and cleanup, and update the switch only after native
+readback. Other actions, including changing **Ask before signing** directly,
+retain their fresh-credential requirements.
 Keep interactive content centered at a readable width on iPad and scroll it
 when the keyboard or a narrow window reduces space.
 Show Delete when there is a digit to remove, keep all six dots while a
@@ -397,7 +476,9 @@ Waits start after the sixth incorrect attempt with tiers of 1, 5, 15 and
 60 minutes.
 
 Show **Your secret passphrase** with the words covered until **Show words**.
-Show all 24 numbered words in one scrolling grid, in row order. In Settings,
+Show all 24 numbered words in one scrolling grid, in row order.
+The covered public preview mirrors the native grid using constant masks; reveal
+keeps its card geometry while the words remain entirely native. In Settings,
 place **Your Secret Passphrase** in the navigation bar using headline 17/22
 semibold, with the selected vault name as a centered 16/21 semibold body eyebrow.
 Show no additional paper instruction. Keep the shield note **Anyone who sees
@@ -416,8 +497,11 @@ fresh authorization for the selected vault.
 Keep the Back up progress during the setup quiz. Each **Select word N**
 prompt offers five rows with chevrons and shows the remaining wrong picks.
 After backup confirmation, keep that page visible while Save publishes the
-vault. Show an indeterminate spinner inside the disabled Save button, announce
-**Protecting your vault**, and disable page navigation until settlement. Keep
+vault. Keep the Save vault caption in its disabled 54 pt minimum capsule,
+with an 18 pt leading spinner and 8 pt gap; grow with large text. Announce
+**Protecting your vault** as its busy value and disable page navigation from
+the Save tap until settlement. Presentation ACKs grant no persistence or Home
+authority; native accepted work and exact cleanup determine the result. Keep
 the completed restore page with the same in-button busy treatment on Continue.
 Successful storage and native cleanup return directly to Home; keep existing
 failure and retry states without a separate full-page committing screen.
@@ -520,7 +604,7 @@ design and keep their recovery presentation.
   **My address** in a two-column row. The faint ASCII field is decorative.
   The first Home turns, swells and lands over 2820 ms, revealing the layout
   with a soft ring. Consume that arrival only after visible completion;
-  concealment pauses it and native lock or retirement takes priority. At 393 × 852 and normal text, both tiles
+  concealment pauses it and native lock or retirement takes priority. At 375 × 812 and normal text, both tiles
   and their labels fit with the connection notice. Keep current event
   guidance. Disabled shortcuts use secondary ink on a sunken surface with at
   least 4.5:1 contrast.
@@ -549,7 +633,11 @@ design and keep their recovery presentation.
   blocking action slot at 54 pt during first Home, with no strip,
   hit target or accessibility action until that arrival has visibly completed.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
-  occupies Scan's place; an admitted warning sits beneath it.
+  occupies Scan's place. **Ignore until Vizor Vault locks** restores Scan and
+  hides the Online badge for that opened-vault session; Lock resets the choice.
+  Do not add a receipt strip or status note that repeats this choice on Home,
+  scanners or subsequent tasks. Preserve blocking connection facts, corrective
+  actions and security-log history.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
   on transaction and account QR screens where it identifies what is reviewed
@@ -674,22 +762,20 @@ even when every personal checkbox is checked.
   The native AddressScreen verification card is distinct from the full-screen
   scanner checking state. Keep its 16-point gutter, 68-point header slots and
   reserved action-dock height, with cancellation in the header.
-- Address scanner brackets settle1.08→1 in360ms,breathe by2percent over1800ms
-  each way,and close to.94 over260ms on actual reading. Geometry and native
-  admission stay fixed. Designed address verdict badges are72pt; only a fully-proven
+- Request and address scanners use the same full-screen viewfinder, entry and
+  bottom Cancel actions. This supersedes the prototype address scanner's top
+  Close and separate chrome. Keep address-specific prompt, QR-only caption,
+  checking/progress copy and native decoder purpose. Geometry and native
+  admission stay fixed through reading. Designed address verdict badges are72pt; only a fully-proven
   foreign result uses the purple exclusion verdict. Orchard-only non-matches
   remain unconfirmed with their existing verification limits. Designed results
   retain32pt body entry,24pt badge-to-title,and28pt title-to-facts spacing;
   the owned Type row uses the pool sign and17pt body facts. Address result
   cards retain24pt page sides on tablets,without a680pt content cap. Fully-proven
   foreign guidance uses the lead role in primary ink with20pt title gap.
-  The address scanner balances its22pt heading,uses a.68-width viewfinder
-  capped at300pt and.55 of the available height,and keeps28pt between heading,
-  frame and caption. Its chrome scrolls as one source column on short/large
-  layouts over a fixed camera surface. Reading changes only content inside
-  the frame and the brackets' decorative scale; it never shifts the frame.
   Keep native progress/parts and the full checking copy in a readable inner
-  viewport. Its Close has a40pt dark surface inside the48pt accessible target.
+  viewport over the fixed camera. The bottom action remains reachable at full
+  system text scale on short screens and tablets.
 
 ### Scan, review and response
 
@@ -787,6 +873,13 @@ columns, place the value below the title. Observed Online/Offline use source
 the verified pressed contrast roles. When complete switch-row words need
 more room than the trailing adaptive control leaves, place the switch below
 the full-width label and detail. Preserve the whole native preference explanation.
+Known settings keep the same opaque switch, label and Back presentation while
+an operation temporarily fences input. Disable semantics and focus admission
+and ignore pointer input; only genuinely unavailable settings use disabled
+paint. The thumb follows native commit/readback, never a pending request or
+drag preview. Show progress after 300 ms without changing row geometry, and
+retain the biometric fence through its native readback. Settings opts into the
+shared header's Back fence; other task cancellation keeps its existing rules.
 
 Name and picture keeps the 72 pt avatar in a .9 scale Swap, quick 3 pt selection
 ring, raised grid and one pick haptic when selection actually changes. Use Vault
@@ -803,10 +896,12 @@ decorative clocks when inactive, concealed or reduced. Ignore until Vizor Vault
 locks retains the captured wallet epoch; unknown never becomes observed-off.
 The source check-result notice swaps in after the actual native refresh.
 
-Designed Settings switches preserve adaptive platform controls and native preference
-commit/readback. Row taps and Android flips use source directional toggle
-feedback, or a warning when enabling Experimental. iOS switch taps and drag steps
-already emit SDK feedback; do not add a second haptic in that callback. Initial removal confirmation
+Switch and checkbox changes use one light impact on either platform, equally on
+and off and wherever the person taps the row or control. Preserve adaptive
+controls and native preference commit/readback. A control that emits its own
+light feedback, such as CupertinoSwitch, owns that effect; add no second impact.
+The pinned Material UI adaptive switch emits no haptic, so its row and control
+callbacks share the app's light toggle feedback. Initial removal confirmation
 uses top-aligned source hero/title spacing of 24 pt, subtitle gap of 10 pt,
 card gap of 28 pt, a raised 24 pt selected-vault card and full 24 pt page sides.
 Its existing exact selected-PIN and attempt-bound slider remain unchanged.

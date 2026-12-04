@@ -35,16 +35,16 @@ class CreationModeInstrumentation : Instrumentation() {
     private var activity: E2EMainActivity? = null
     private var backupChallengePositions = emptyList<Int>()
     private var accountQrFrameCount = 0
-    private var setupCaptureTheme: AppAppearance.Theme? = null
+    private var setupCaptureAppearance: SystemAppearance? = null
     private var activeWalletName: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         phase = arguments?.getString("phase") ?: error("Missing creation-mode phase")
         check(phase in setOf("create", "relaunch", "restore"))
-        setupCaptureTheme = arguments?.getString("setupCaptureAppearance")?.let { appearance ->
+        setupCaptureAppearance = arguments?.getString("setupCaptureAppearance")?.let { appearance ->
             check(phase != "relaunch" && appearance in setOf("light", "dark"))
-            checkNotNull(AppAppearance.Theme.parse(appearance))
+            checkNotNull(SystemAppearance.parse(appearance))
         }
         start()
     }
@@ -53,7 +53,7 @@ class CreationModeInstrumentation : Instrumentation() {
         val result = Bundle()
         try {
             check(targetContext.packageName == "com.keplr.vizor.vault.e2e")
-            setupCaptureTheme?.let { AppAppearance.write(targetContext, it) }
+            setupCaptureAppearance?.apply(this)
             // Attach the accessibility service before the first Flutter frame.
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
@@ -160,15 +160,13 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitOverlay(owned)
         enterPIN(owned, setup = true)
 
-        stage = "unfunded generated word grid"
+        stage = "unfunded public backup introduction"
+        await { SetupBackupUi(this).introductionVisible() }
+        mainValue { check(descendants(owned.window.decorView).none { it is NativeSecretWordCell }) }
+        captureSetupSurface(owned, "create-backup-introduction")
+        SetupBackupUi(this).revealWords()
         awaitNativeText(owned, R.id.vault_native_recovery_title, "Your secret passphrase")
         assertNativeFocusTarget(owned, R.id.vault_native_recovery_title, "Your secret passphrase")
-        mainValue {
-            assertMaskedRecoveryGrid(currentNativeOverlay(owned))
-        }
-        assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
-        captureSetupSurface(owned, "create-words-hidden")
-        click(owned, R.id.vault_native_recovery_show_words)
         mainValue {
             val cells = descendants(owned.window.decorView).filterIsInstance<NativeSecretWordCell>().toList()
             assertNativeWordGridLabels(cells)
@@ -209,7 +207,7 @@ class CreationModeInstrumentation : Instrumentation() {
         awaitNativeText(owned, R.id.vault_native_recovery_title, "Enter your secret passphrase")
         assertNativeProgress(owned, "Step 3 of 3: Back up", 0.08f)
         captureSetupSurface(owned, "restore-entry")
-        if (setupCaptureTheme != null) {
+        if (setupCaptureAppearance != null) {
             repeat(24) { enterWord(owned, "abandon") }
             click(owned, R.id.vault_native_recovery_primary)
             awaitRestoreStatus(owned, "These words don't form a valid secret passphrase.")
@@ -263,7 +261,7 @@ class CreationModeInstrumentation : Instrumentation() {
 
     // Capture public restore words and non-secret creation screens only.
     private fun captureSetupSurface(owned: E2EMainActivity, name: String) {
-        if (setupCaptureTheme == null) return
+        if (setupCaptureAppearance == null) return
         val secure = android.view.WindowManager.LayoutParams.FLAG_SECURE
         mainNow { owned.window.clearFlags(secure) }
         try {
@@ -316,15 +314,15 @@ class CreationModeInstrumentation : Instrumentation() {
             positions += position
             waitForIdleSync()
         }
-        awaitNativeText(owned, R.id.vault_native_recovery_title, "Backup confirmed")
+        await { SetupBackupUi(this).confirmedVisible() }
         return positions.toList()
     }
 
     private fun commit(owned: E2EMainActivity) {
         stage = "$phase protect vault"
-        assertNativeProgress(owned, "Step 3 of 3: Back up", 1f)
+        await { SetupBackupUi(this).confirmedVisible() }
         captureSetupSurface(owned, "create-backup-confirmed")
-        click(owned, R.id.vault_native_recovery_primary)
+        SetupBackupUi(this).save()
         mainNow { owned.clearGeneratedWords() }
         openCompletedVault(owned)
         awaitLockedHome(owned, captureSetupHome = true)
@@ -453,7 +451,7 @@ class CreationModeInstrumentation : Instrumentation() {
     }
 
     private fun awaitOverlay(owned: E2EMainActivity) =
-        await { descendants(owned.window.decorView).any { it is AndroidRecoveryOverlay } }
+        await { SetupLockUi(this).isVisible() || descendants(owned.window.decorView).any { it is AndroidRecoveryOverlay } }
 
     private fun awaitLockedHome(owned: E2EMainActivity, captureSetupHome: Boolean = false) {
         await {
@@ -485,7 +483,7 @@ class CreationModeInstrumentation : Instrumentation() {
         if (captureSetupHome) {
             awaitFlutter(checkNotNull(activeWalletName))
             captureSetupSurface(owned, "$phase-home")
-            if (phase == "restore" && setupCaptureTheme != null) {
+            if (phase == "restore" && setupCaptureAppearance != null) {
                 check(NativeBridge.signerNetwork() == 1)
                 check(flutterTextNode("Testnet") == null)
                 clickFlutter(FlutterControlId.SETTINGS_ENTRY)
@@ -547,20 +545,9 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun enterPIN(owned: E2EMainActivity, setup: Boolean = false) {
         val window = owned.window.decorView
-        await { descendants(window).any {
-            it.isShown && (it is WalletCredentialChoiceOverlay || it is WalletPasscodeOverlay)
-        } }
-        mainNow {
-            descendants(window).filterIsInstance<WalletCredentialChoiceOverlay>()
-                .singleOrNull { it.isShown }?.let { chooser ->
-                    check(descendants(chooser).single {
-                        it.isShown && it.isClickable &&
-                            it.contentDescription?.toString()?.startsWith("6-digit PIN.") == true
-                    }.performClick())
-                    check(descendants(chooser).filterIsInstance<Button>()
-                        .single { it.isShown && it.text.toString() == "Continue" }.performClick())
-                }
-        }
+        val setupLock = SetupLockUi(this)
+        await { setupLock.isVisible() || descendants(window).any { it.isShown && it is WalletPasscodeOverlay } }
+        if (setupLock.isVisible()) setupLock.select()
         for (title in if (setup) listOf("Set a PIN", "Confirm PIN") else listOf<String?>(null)) {
             await { descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>().any { overlay ->
                 overlay.isShown && (title == null || descendants(overlay).filterIsInstance<TextView>().any {

@@ -17,8 +17,7 @@ import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/vault_components.dart'
     show VaultPage, vaultAppBar;
-import '../../../core/design/widgets/step_scaffold.dart'
-    show BackChevron, StepScaffold;
+import '../../../core/design/widgets/step_scaffold.dart' show BackChevron;
 import '../../../core/design/widgets/slide_to_approve.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultListRow;
 import '../../../core/design/widgets/vault_button.dart' as foundation;
@@ -42,7 +41,22 @@ class RetirementScreen extends StatefulWidget {
 
 class _RetirementScreenState extends State<RetirementScreen> {
   int _attempt = 0;
+  // Only public result copy is retained while the exact native receipt is pending.
+  ({bool outcome, bool canCheck, AppMessage? message}) _presentation = (
+    outcome: false,
+    canCheck: false,
+    message: null,
+  );
   AppController get controller => widget.controller;
+
+  @override
+  void didUpdateWidget(RetirementScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, controller)) {
+      _attempt = 0;
+      _presentation = (outcome: false, canCheck: false, message: null);
+    }
+  }
 
   Future<void> _approve() async {
     await controller.launchRetirement();
@@ -59,64 +73,70 @@ class _RetirementScreenState extends State<RetirementScreen> {
         : VaultProblemDetails.content(
             VaultProblem.cleanup(retirementDiagnostic: diagnostic),
           );
-    final message = controller.retirementMessage;
-    final outcome =
-        controller.canCheckRetirement ||
-        (message != null && !isVaultToastCode(message)) ||
-        (diagnostic != null && message != AppMessage.removalCancelled);
+    final busy = controller.retirementBusy;
+    if (!busy) {
+      final message = controller.retirementMessage;
+      _presentation = (
+        outcome:
+            controller.canCheckRetirement ||
+            (message != null &&
+                message != AppMessage.removalCancelled &&
+                !isVaultToastCode(message)) ||
+            (diagnostic != null && message != AppMessage.removalCancelled),
+        canCheck: controller.canCheckRetirement,
+        message: message,
+      );
+    }
+    final message = _presentation.message;
     return Semantics(
       identifier: VaultSemanticIds.screenRetirement,
       container: true,
-      child: controller.retirementBusy
-          ? StepScaffold(
-              showBack: false,
-              handlesSystemBack: false,
-              centered: true,
-              hero: const SizedBox.square(
-                dimension: 72,
-                child: Center(child: CircularProgressIndicator()),
-              ),
-              title: ScreenCopy.removingWallet,
-              subtitle: ScreenCopy.removingWalletDescription(walletName),
-            )
-          : outcome
-          ? ResultScaffold(
-              hero: const ResultBadge(tone: ResultTone.warn),
-              title: controller.canCheckRetirement
-                  ? ScreenCopy.checkWalletRemoval
-                  : ScreenCopy.removalNeedsAttention,
-              detail: message == null
-                  ? ScreenCopy.removalUnconfirmed
-                  : AppCopy.message(message),
-              handlesSystemBack: false,
-              supplement: _accountCard(
-                context,
-                walletName,
-                confirmation: false,
-              ),
-              actions: [
-                if (support != null) ResultSupportAction(support: support),
-                if (controller.canCheckRetirement)
-                  foundation.VaultButton(
-                    label: ScreenCopy.checkRemovalAgain,
-                    identifier: VaultSemanticIds.retirementRecheck,
-                    onPressed: controller.checkRetirementAgain,
+      child: ExcludeFocus(
+        excluding: busy,
+        child: AbsorbPointer(
+          absorbing: busy,
+          child: _presentation.outcome
+              ? ResultScaffold(
+                  hero: const ResultBadge(tone: ResultTone.warn),
+                  title: _presentation.canCheck
+                      ? ScreenCopy.checkWalletRemoval
+                      : ScreenCopy.removalNeedsAttention,
+                  detail: message == null
+                      ? ScreenCopy.removalUnconfirmed
+                      : AppCopy.message(message),
+                  handlesSystemBack: false,
+                  supplement: _accountCard(
+                    context,
+                    walletName,
+                    confirmation: false,
                   ),
-                if (controller.canCheckRetirement)
-                  ResultAction(
-                    label: ScreenCopy.close,
-                    identifier: VaultSemanticIds.actionClose,
-                    onPressed: controller.closeRetirement,
-                  )
-                else
-                  foundation.VaultButton(
-                    label: ScreenCopy.close,
-                    identifier: VaultSemanticIds.actionClose,
-                    onPressed: controller.closeRetirement,
-                  ),
-              ],
-            )
-          : _confirmation(context, walletName, support),
+                  actions: [
+                    if (support != null) ResultSupportAction(support: support),
+                    if (_presentation.canCheck)
+                      foundation.VaultButton(
+                        label: ScreenCopy.checkRemovalAgain,
+                        identifier: VaultSemanticIds.retirementRecheck,
+                        onPressed: busy
+                            ? null
+                            : controller.checkRetirementAgain,
+                      ),
+                    if (_presentation.canCheck)
+                      ResultAction(
+                        label: ScreenCopy.close,
+                        identifier: VaultSemanticIds.actionClose,
+                        onPressed: busy ? null : controller.closeRetirement,
+                      )
+                    else
+                      foundation.VaultButton(
+                        label: ScreenCopy.close,
+                        identifier: VaultSemanticIds.actionClose,
+                        onPressed: busy ? null : controller.closeRetirement,
+                      ),
+                  ],
+                )
+              : _confirmation(context, walletName, support),
+        ),
+      ),
     );
   }
 
@@ -194,10 +214,11 @@ class _RetirementScreenState extends State<RetirementScreen> {
       title: const SizedBox.shrink(),
       leading: BackChevron(
         onPressed: controller.closeRetirement,
-        semanticLabel: controller.canLaunchRetirement
+        semanticLabel:
+            controller.canLaunchRetirement || controller.retirementBusy
             ? ScreenCopy.keepWallet
             : ScreenCopy.close,
-        identifier: controller.canLaunchRetirement
+        identifier: controller.canLaunchRetirement || controller.retirementBusy
             ? VaultSemanticIds.retirementKeep
             : VaultSemanticIds.actionClose,
       ),
@@ -235,8 +256,8 @@ class _RetirementScreenState extends State<RetirementScreen> {
                   ),
                   const SizedBox(height: 28),
                   _accountCard(context, walletName, confirmation: true),
-                  // A typed cancellation failure has more context than the
-                  // ordinary cancellation toast; retain its support disclosure.
+                  // Confirmed cancellation returns quietly; any retained
+                  // native diagnostic still has its support disclosure.
                   if (support != null) ResultSupportAction(support: support),
                 ],
               ),
@@ -245,20 +266,30 @@ class _RetirementScreenState extends State<RetirementScreen> {
         ),
       ),
     ),
-    bottomNavigationBar: controller.canLaunchRetirement
-        ? ReviewApprovalDock(
-            key: const ValueKey('retirement-primary-action-dock'),
-            showCancel: false,
-            binding: 'wallet-removal-$_attempt',
-            label: ScreenCopy.slideToRemove,
-            compactLabel: ScreenCopy.removeWallet,
-            cancelLabel: ScreenCopy.keepWallet,
-            tone: ApprovalTone.destructive,
-            foundationAppearance: true,
-            onCompleted: _approve,
-            onCancel: controller.closeRetirement,
-            approvalSemanticsIdentifier: VaultSemanticIds.retirementApprove,
-            cancelSemanticsIdentifier: VaultSemanticIds.retirementKeep,
+    bottomNavigationBar:
+        controller.canLaunchRetirement || controller.retirementBusy
+        ? Semantics(
+            liveRegion: controller.retirementBusy,
+            child: ReviewApprovalDock(
+              key: const ValueKey('retirement-primary-action-dock'),
+              showCancel: false,
+              binding:
+                  'wallet-removal-$_attempt-${controller.retirementBusy ? 'pending' : 'ready'}',
+              enabled: !controller.retirementBusy,
+              label: controller.retirementBusy
+                  ? ScreenCopy.removingWallet
+                  : ScreenCopy.slideToRemove,
+              compactLabel: controller.retirementBusy
+                  ? ScreenCopy.removingWallet
+                  : ScreenCopy.removeWallet,
+              cancelLabel: ScreenCopy.keepWallet,
+              tone: ApprovalTone.destructive,
+              foundationAppearance: true,
+              onCompleted: _approve,
+              onCancel: controller.closeRetirement,
+              approvalSemanticsIdentifier: VaultSemanticIds.retirementApprove,
+              cancelSemanticsIdentifier: VaultSemanticIds.retirementKeep,
+            ),
           )
         : null,
   );

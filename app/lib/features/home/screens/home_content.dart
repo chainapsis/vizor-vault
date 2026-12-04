@@ -29,6 +29,7 @@ import '../motion/tilt_parallax.dart';
 import '../motion/unlock_motion.dart';
 import '../widgets/key_lane.dart';
 import '../widgets/lock_framing.dart';
+import '../widgets/lock_slot_geometry.dart';
 import '../widgets/lock_skeleton.dart';
 import '../widgets/padlock_look.dart';
 import '../widgets/padlock_preload.dart';
@@ -271,6 +272,8 @@ class _HomeContentState extends State<HomeContent>
 
   /// The empty slot in the home layout the lock is framed into.
   final GlobalKey _lockSlot = GlobalKey();
+  final GlobalKey _viewportKey = GlobalKey();
+  final ScrollController _homeScroll = ScrollController();
   Size _viewport = Size.zero;
   Rect? _slotRect;
   Rect? _keySlot;
@@ -289,6 +292,7 @@ class _HomeContentState extends State<HomeContent>
   LockFraming get _framing {
     final viewport = _viewport.isEmpty ? const Size(402, 874) : _viewport;
     final slot =
+        _renderedSlot() ??
         _slotRect ??
         Rect.fromCenter(
           center: Offset(viewport.width / 2, viewport.height * 0.4),
@@ -339,6 +343,7 @@ class _HomeContentState extends State<HomeContent>
   void initState() {
     super.initState();
     _intro = widget.firstRun;
+    _homeScroll.addListener(_applyPose);
     WidgetsBinding.instance.addObserver(this);
     _entrance.addStatusListener(_onEntranceStatus);
     _arrival.addStatusListener(_onArrivalStatus);
@@ -588,6 +593,7 @@ class _HomeContentState extends State<HomeContent>
     _present.dispose();
     _insert.dispose();
     _unlock.dispose();
+    _homeScroll.dispose();
     WidgetsBinding.instance.removeObserver(this);
     if (_sceneMade) _scene.dispose();
     super.dispose();
@@ -792,11 +798,16 @@ class _HomeContentState extends State<HomeContent>
         _shackleRestPosition + vm.Vector3(0, pose.shackleLift, 0);
   }
 
+  /// Scroll offsets change the paint transform without changing layout size.
+  /// Read that transform when the scene paints so its camera and the slot use
+  /// the same frame, including a restored scroll offset or a moving header.
+  Rect? _renderedSlot() =>
+      renderedLockSlot(slotKey: _lockSlot, viewportKey: _viewportKey);
+
   void _measureSlot() {
-    final box = _lockSlot.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize || !box.attached) return;
     if (!mounted) return;
-    final slot = box.localToGlobal(Offset.zero) & box.size;
+    final slot = _renderedSlot();
+    if (slot == null) return;
     final keySlot = _keySlotFor(slot);
     if (slot == _slotRect && keySlot == _keySlot) return;
     setState(() {
@@ -819,6 +830,8 @@ class _HomeContentState extends State<HomeContent>
       _openScanner();
       return;
     }
+    // Fit the key to the current scrolled slot before its first moving frame.
+    _measureSlot();
     unawaited(Haptics.knock());
     setState(() {
       _stage = _Stage.locked;
@@ -1022,6 +1035,7 @@ class _HomeContentState extends State<HomeContent>
                   // Full screen explicitly: the Scaffold body's constraints
                   // are loose.
                   child: SizedBox.expand(
+                    key: _viewportKey,
                     child: Stack(
                       children: [
                         // Behind everything: the characters across the top.
@@ -1040,9 +1054,15 @@ class _HomeContentState extends State<HomeContent>
                               child: RepaintBoundary(
                                 child: TickerMode(
                                   enabled: _shown && !_reduceMotion,
-                                  child: SceneView(
-                                    _scene,
-                                    cameraBuilder: _cameraAt,
+                                  // Only the scene needs a new paint on scroll.
+                                  // This also updates it with Reduce Motion,
+                                  // when the decorative scene ticker is muted.
+                                  child: AnimatedBuilder(
+                                    animation: _homeScroll,
+                                    builder: (context, _) => SceneView(
+                                      _scene,
+                                      cameraBuilder: _cameraAt,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1185,8 +1205,7 @@ class _HomeContentState extends State<HomeContent>
   Widget _homeLayout() {
     final c = context.colors;
     final t = context.type;
-    final online = widget.warning != null;
-    final blocked = online && !widget.admittedWithRisk;
+    final blocked = widget.warning != null && !widget.admittedWithRisk;
     final passphrase = widget.isHidden || widget.passphraseClose != null;
 
     Widget enter(int index, Widget child, {double leaveDy = 0}) => _LeaveWith(
@@ -1219,6 +1238,7 @@ class _HomeContentState extends State<HomeContent>
           builder: (context, constraints) => EdgeFade.whenScrollable(
             child: SingleChildScrollView(
               key: widget.scrollStorageKey,
+              controller: _homeScroll,
               physics: const ClampingScrollPhysics(),
               child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: constraints.maxHeight),
@@ -1227,11 +1247,8 @@ class _HomeContentState extends State<HomeContent>
                     padding: const EdgeInsets.fromLTRB(24, 39, 24, 16),
                     child: Column(
                       children: [
-                        // The header and its notices can change height while
-                        // home is showing (the phone coming online, the
-                        // passphrase wallet closing). The lock is framed to
-                        // the slot below, so re-measure it on every frame of
-                        // that change and the lock moves with the layout.
+                        // Reserve the hidden-vault notice inside the header
+                        // gap. Closing it must not move the framed lock.
                         NotificationListener<SizeChangedLayoutNotification>(
                           onNotification: (_) {
                             WidgetsBinding.instance.addPostFrameCallback(
@@ -1247,7 +1264,6 @@ class _HomeContentState extends State<HomeContent>
                                   _header(passphrase: passphrase),
                                   leaveDy: -8,
                                 ),
-                                const SizedBox(height: 36),
                               ],
                             ),
                           ),
@@ -1294,20 +1310,18 @@ class _HomeContentState extends State<HomeContent>
                           ),
                         ),
                         ...[
-                          const SizedBox(height: 71),
+                          const SizedBox(height: 36),
                           enter(
                             1,
                             VaultToastAnchor(
                               edge: VaultToastEdge.dock,
-                              child: _scanOrOnline(
-                                online: online,
-                                blocked: blocked,
-                              ),
+                              child: _scanOrOnline(blocked: blocked),
                             ),
                             leaveDy: 16,
                           ),
                         ],
                         const Spacer(),
+                        const SizedBox(height: 24),
                         enter(2, _tiles()),
                       ],
                     ),
@@ -1415,40 +1429,46 @@ class _HomeContentState extends State<HomeContent>
       child: Column(
         children: [
           header,
-          _Collapse(
-            open: passphrase,
-            child: Wrap(
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  'Closes when Vizor Vault locks.',
-                  style: t.callout.copyWith(color: c.inkSecondary),
-                ),
-                Pressable(
-                  semanticLabel: 'Close hidden vault now',
-                  scale: 0.94,
-                  onPressed: widget.passphraseClose == null
-                      ? null
-                      : () {
-                          Haptics.tap();
-                          widget.passphraseClose!.call();
-                        },
-                  builder: (context, pressed) => Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 8,
-                    ),
-                    child: Text(
-                      'Close now',
-                      style: t.callout.copyWith(
-                        color: pressed ? c.inkSecondary : c.ink,
-                        fontWeight: FontWeight.w600,
+          Visibility(
+            visible: passphrase,
+            maintainState: true,
+            maintainAnimation: true,
+            maintainSize: true,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'Closes when Vizor Vault locks.',
+                    style: t.callout.copyWith(color: c.inkSecondary),
+                  ),
+                  Pressable(
+                    semanticLabel: 'Close hidden vault now',
+                    scale: 0.94,
+                    onPressed: widget.passphraseClose == null
+                        ? null
+                        : () {
+                            Haptics.tap();
+                            widget.passphraseClose!.call();
+                          },
+                    builder: (context, pressed) => Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        'Close now',
+                        style: t.callout.copyWith(
+                          color: pressed ? c.inkSecondary : c.ink,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -1459,16 +1479,8 @@ class _HomeContentState extends State<HomeContent>
   static const double _avatarSize = 40;
   static const double _nameGap = 12;
 
-  /// Scan request, or while the phone is online, a slim strip saying so for
-  /// as long as it lasts. The warning itself is the network sheet, which
-  /// home raises by itself; the strip is what stays when the sheet is put
-  /// away, and opens it again.
-  ///
-  /// The strip stands where Scan request does, in its place: while the phone is
-  /// online signing waits, so there is nothing to press, only what to do
-  /// about it. Once the person chooses to carry on, Scan request comes back
-  /// and the strip stays under it, as a reminder.
-  Widget _scanOrOnline({required bool online, required bool blocked}) {
+  /// The warning occupies Scan's slot only until it is explicitly ignored.
+  Widget _scanOrOnline({required bool blocked}) {
     void openGate() => widget.warning?.call();
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1499,7 +1511,7 @@ class _HomeContentState extends State<HomeContent>
                     key: const ValueKey('online'),
                     child: widget.firstRun && !_arrivalFinished
                         ? const SizedBox.shrink()
-                        : _NetworkStrip(held: true, onPressed: openGate),
+                        : _NetworkStrip(onPressed: openGate),
                   )
                 : SizedBox(
                     key: const ValueKey('scan'),
@@ -1510,13 +1522,6 @@ class _HomeContentState extends State<HomeContent>
                       onPressed: widget.onScan == null ? null : _presentKey,
                     ),
                   ),
-          ),
-        ),
-        _Collapse(
-          open: online && !blocked,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: _NetworkStrip(held: false, onPressed: openGate),
           ),
         ),
       ],
@@ -1753,27 +1758,18 @@ class _WarnDot extends StatelessWidget {
   }
 }
 
-/// The reminder that this phone is online. Opens the network sheet.
-///
-/// While signing is [held] back it says what to do. Once the person has
-/// chosen to carry on, it says how long that lasts.
+/// The unacknowledged online warning. Opens the network sheet.
 class _NetworkStrip extends StatelessWidget {
-  const _NetworkStrip({required this.held, required this.onPressed});
-
-  /// Signing is held back: the person has not chosen to carry on.
-  final bool held;
+  const _NetworkStrip({required this.onPressed});
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Pressable(
-      identifier: held
-          ? VaultSemanticIds.homeConnectionWarning
-          : VaultSemanticIds.homeConnectionNotice,
-      semanticLabel: held
-          ? 'This phone is online. Turn on Airplane mode before you sign.'
-          : 'This phone is online until Vizor Vault locks.',
+      identifier: VaultSemanticIds.homeConnectionWarning,
+      semanticLabel:
+          'This phone is online. Turn on Airplane mode before you sign.',
       scale: 0.97,
       onPressed: onPressed,
       child: Container(
@@ -1802,11 +1798,7 @@ class _NetworkStrip extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    TextSpan(
-                      text: held
-                          ? '\u00A0· Turn on Airplane mode'
-                          : '\u00A0· Until Vizor Vault locks',
-                    ),
+                    TextSpan(text: '\u00A0· Turn on Airplane mode'),
                   ],
                 ),
                 textAlign: TextAlign.center,
@@ -1816,84 +1808,6 @@ class _NetworkStrip extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// Opens and closes a line of the header in place: the space grows or
-/// shrinks while the content fades. Closing, the content is gone within the
-/// first third; opening, it waits for that third. So when one notice gives
-/// way to another, the two are never seen together. Reduce Motion snaps.
-class _Collapse extends StatefulWidget {
-  const _Collapse({required this.open, required this.child});
-
-  final bool open;
-  final Widget child;
-
-  @override
-  State<_Collapse> createState() => _CollapseState();
-}
-
-class _CollapseState extends State<_Collapse>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: VaultMotion.base,
-    value: widget.open ? 1 : 0,
-  );
-  late final Animation<double> _size = CurvedAnimation(
-    parent: _controller,
-    curve: VaultMotion.easeOut,
-    reverseCurve: VaultMotion.easeOut.flipped,
-  );
-  late final Animation<double> _fade = CurvedAnimation(
-    parent: _controller,
-    curve: const Interval(0.34, 1, curve: VaultMotion.easeOut),
-    reverseCurve: const Interval(0.66, 1),
-  );
-
-  /// The content to show; kept while closing, so it leaves as it was.
-  late Widget _shown = widget.child;
-
-  @override
-  void didUpdateWidget(_Collapse oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.open) _shown = widget.child;
-    if (widget.open == oldWidget.open) return;
-    if (VaultMotion.reduced(context)) {
-      _controller.value = widget.open ? 1 : 0;
-    } else if (widget.open) {
-      _controller.forward();
-    } else {
-      _controller.reverse();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final value = _controller.value;
-        if (value == 0) return const SizedBox.shrink();
-        final settled = value == 1;
-        // Clipped only while it moves, so a card's shadow isn't cut off at
-        // rest.
-        return ClipRect(
-          clipBehavior: settled ? Clip.none : Clip.hardEdge,
-          child: Align(
-            alignment: Alignment.topCenter,
-            heightFactor: settled ? 1 : _size.value,
-            child: Opacity(opacity: settled ? 1 : _fade.value, child: _shown),
-          ),
-        );
-      },
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -90,7 +92,7 @@ void main() {
           rig.app.onLifecycle(AppLifecycleState.inactive);
           rig.app.onLifecycle(AppLifecycleState.resumed);
         }
-        await rig.app.launchRecovery(RecoveryMode.restore);
+        await launchRecoveryThroughLock(rig.app, RecoveryMode.restore);
         expect(rig.app.stage, AppStage.protection);
         expect(rig.app.selectedProfile, isNotNull);
         expect(rig.recovery.calls, hasLength(1));

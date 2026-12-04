@@ -178,21 +178,21 @@ class MainActivityWalletAdditionTest {
     fun claimedRecoveryFailureRevokesBeforeOwnerReleaseAndTerminalDelivery() {
         val activity = activity<ClaimedRecoveryFailureActivity>()
         val delivered = CountDownLatch(1)
-        var outcome: Result<Unit>? = null
         var observationAtDelivery: Long? = null
 
-        activity.presentRecovery(AndroidRecoverySession.Mode.RESTORE, AndroidVaultProfile.TEE) {
-            outcome = it
+        val reply = Reply {
             observationAtDelivery = AndroidVaultStorageGate.process.observationTicket()
             delivered.countDown()
         }
+        activity.admitSetupFlow(SetupFlowRequest("ab".repeat(32), launch = RecoveryLaunch(
+            AndroidRecoverySession.Mode.RESTORE, AndroidVaultProfile.TEE)), reply)
         await(delivered)
 
         assertEquals(1, activity.claims)
         assertEquals(1, activity.revokes)
         assertTrue(activity.currentDuringRevoke)
         assertNull("The owner must still fence storage while command 6 runs", activity.observationDuringRevoke)
-        assertEquals(VaultFailureCode.CANCELLED, (outcome?.exceptionOrNull() as? VaultFailure)?.code)
+        assertEquals("vault_cancelled", reply.error)
         assertNotNull("Owner close must precede terminal delivery", observationAtDelivery)
         shutdown(activity)
     }

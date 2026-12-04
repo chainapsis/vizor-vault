@@ -139,6 +139,7 @@ pub(super) fn analyze(
         input_zat: 0,
         output_zat: 0,
         opaque_zero_output_count: 0,
+        unqualified_sapling_padding: false,
         action_count,
         required_input_dependencies: Vec::new(),
         verified_output_dependencies: Vec::new(),

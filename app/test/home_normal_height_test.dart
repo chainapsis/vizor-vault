@@ -58,10 +58,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Testnet'), findsNothing);
-      expect(
-        vaultControl(VaultSemanticIds.homeConnectionNotice),
-        findsOneWidget,
-      );
+      expect(vaultControl(VaultSemanticIds.homeConnectionNotice), findsNothing);
       for (final id in [
         VaultSemanticIds.homeConnectWallet,
         VaultSemanticIds.homeShowMyAddress,

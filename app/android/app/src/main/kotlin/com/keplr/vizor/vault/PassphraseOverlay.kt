@@ -37,18 +37,22 @@ internal class AndroidPassphraseOverlay(
     private val coordinator: AndroidVaultCoordinator,
     private val foreground: () -> Boolean,
     private var completion: ((Result<Unit>) -> Unit)?,
-) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
+) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable, NativeAppearanceSurface {
     private val style = NativeVizorStyle(context)
-    private val ground = style.ground
-    private val headingInk = style.heading
-    private val bodyInk = style.secondary
-    private val errorInk = android.graphics.Color.parseColor(if (AppAppearance.isDark(context)) "#ED9FA7" else "#963E49")
+    private val ground get() = style.ground
+    private val headingInk get() = style.heading
+    private val bodyInk get() = style.secondary
+    private val errorInk get() = style.error
     private val regular = VaultFoundationTokens.body.typeface()
     private val medium = VaultFoundationTokens.callout.copy(weight = 500).typeface()
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val scroll = NativeEdgeFadeScrollView(context)
     private val actionDock = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val headingLabels = mutableListOf<TextView>()
+    private val bodyLabels = mutableListOf<TextView>()
+    private val inputCards = mutableListOf<View>()
+    private var statusIsError = false
     private val first = SecretEditText(
         resources.getString(R.string.native_passphrase_field),
         resources.getString(R.string.native_passphrase_hint),
@@ -70,6 +74,9 @@ internal class AndroidPassphraseOverlay(
         isSaveEnabled = false
         addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
     }
+    private val spaceWarningGlyph = nativeVizorGlyph(context, NativeVizorGlyph.WARNING, style.warning).apply {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val spaceWarning = LinearLayout(context).apply {
         tag = R.string.native_passphrase_space_warning
         orientation = LinearLayout.HORIZONTAL
@@ -77,10 +84,7 @@ internal class AndroidPassphraseOverlay(
         setPadding(dp(4), 0, dp(4), 0)
         visibility = View.GONE
         isSaveEnabled = false
-        val ink = style.warning
-        addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING, ink).apply {
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        },
+        addView(spaceWarningGlyph,
             LinearLayout.LayoutParams(dp(18), dp(18)).apply { topMargin = dp(1); marginEnd = dp(10) })
         addView(NativeVizorText(context, 16f, 22f).apply {
             text = resources.getString(R.string.native_passphrase_space_warning)
@@ -90,7 +94,7 @@ internal class AndroidPassphraseOverlay(
             includeFontPadding = false
             isSaveEnabled = false
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
-        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }.also { headingLabels += it }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
     private val submit = button(resources.getString(R.string.native_passphrase_open)) { submit() }.apply {
         id = R.id.vault_native_passphrase_open
@@ -131,7 +135,7 @@ internal class AndroidPassphraseOverlay(
             maxLines = Int.MAX_VALUE; ellipsize = null
             breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
             hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
-        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+        }.also { headingLabels += it }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
             marginStart = dp(48); marginEnd = dp(48); topMargin = dp(8); bottomMargin = dp(8)
         })
         addView(cancel, LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
@@ -141,6 +145,11 @@ internal class AndroidPassphraseOverlay(
     private var accepted = false
     private var finished: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
+    private var focusRevealPosted = false
+    private val focusRevealTask = Runnable {
+        focusRevealPosted = false
+        revealFocusedCard()
+    }
 
     init {
         setId(R.id.vault_native_passphrase_overlay)
@@ -160,11 +169,29 @@ internal class AndroidPassphraseOverlay(
             setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             actionDock.setPadding(dp(24), dp(4), dp(24),
                 if (ime.bottom > bars.bottom) dp(16) else maxOf(dp(16) - bars.bottom, 0))
+            requestFocusedCardReveal()
             insets
+        }
+        setWindowInsetsAnimationCallback(object : android.view.WindowInsetsAnimation.Callback(android.view.WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            override fun onProgress(insets: android.view.WindowInsets,
+                runningAnimations: MutableList<android.view.WindowInsetsAnimation>): android.view.WindowInsets {
+                requestFocusedCardReveal()
+                return insets
+            }
+            override fun onEnd(animation: android.view.WindowInsetsAnimation) = requestFocusedCardReveal()
+        })
+        listOf(this, scroll, column, actionDock, header, first, confirmation, status, spaceWarning).forEach { view ->
+            view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> requestFocusedCardReveal() }
+        }
+        listOf(first, confirmation).forEach { field ->
+            field.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
+                if (focused) requestFocusedCardReveal()
+            }
         }
         column.setPadding(dp(24), dp(16), dp(24), dp(40))
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
+        scroll.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(
@@ -180,14 +207,14 @@ internal class AndroidPassphraseOverlay(
         column.addView(
             NativeVizorText(context, VaultFoundationTokens.body).apply {
                 text = resources.getString(R.string.native_passphrase_body)
-                gravity = Gravity.START
+                gravity = Gravity.CENTER
                 setTextColor(bodyInk)
                 isSaveEnabled = false
-            },
+            }.also { bodyLabels += it },
             rowParams(0),
         )
-        column.addView(inputCard(resources.getString(R.string.native_passphrase_field), first), rowParams(12))
-        column.addView(inputCard(resources.getString(R.string.native_passphrase_confirmation_field), confirmation), rowParams(10))
+        column.addView(inputCard(resources.getString(R.string.native_passphrase_label), first), rowParams(28))
+        column.addView(inputCard(resources.getString(R.string.native_passphrase_confirmation_label), confirmation), rowParams(12))
         column.addView(statusSlot, rowParams(0))
         column.addView(spaceWarning, rowParams(18))
         val fieldWatcher = object : TextWatcher {
@@ -204,6 +231,47 @@ internal class AndroidPassphraseOverlay(
         updateSubmitEnabled()
     }
 
+    private fun requestFocusedCardReveal() {
+        if (closing || accepted || focusRevealPosted || !isAttachedToWindow) return
+        focusRevealPosted = true
+        postOnAnimation(focusRevealTask)
+    }
+
+    private fun revealFocusedCard() {
+        if (closing || accepted || !isAttachedToWindow || !isShown || !foreground() || !activity.hasWindowFocus()) return
+        val owner = parent as? ViewGroup ?: return
+        if (owner.getChildAt(owner.childCount - 1) !== this) return
+        val field = listOf(first, confirmation).firstOrNull { it.hasFocus() && it.isEnabled } ?: return
+        fun windowBounds(view: View): android.graphics.Rect {
+            val location = IntArray(2)
+            view.getLocationInWindow(location)
+            return android.graphics.Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+        }
+        if (!scroll.isLaidOut || scroll.height <= 0 || !actionDock.isLaidOut || !field.isLaidOut) return
+        val viewport = windowBounds(scroll)
+        val fade = if (scroll.isVerticalFadingEdgeEnabled) scroll.verticalFadingEdgeLength else 0
+        viewport.top += scroll.paddingTop + fade
+        viewport.bottom -= scroll.paddingBottom + fade
+        val card = windowBounds(field.parent as View)
+        val line = windowBounds(field).apply {
+            val baseline = top + field.baseline
+            top = baseline + field.paint.fontMetricsInt.ascent
+            bottom = baseline + field.paint.fontMetricsInt.descent
+        }
+        var guidance: android.graphics.Rect? = null
+        listOf(status, spaceWarning).filter { it.isShown && it.width > 0 && it.height > 0 }.forEach { view ->
+            val bounds = windowBounds(view)
+            if (guidance == null) guidance = bounds else guidance?.union(bounds)
+        }
+        // Reported docked IME insets already resize this viewport. A floating IME
+        // with no inset has no reliable occlusion rectangle here; never invent one.
+        val result = passphraseFocusReveal(card, line, viewport, windowBounds(actionDock).top,
+            kotlin.math.ceil(12f * resources.displayMetrics.density).toInt(), guidance)
+        // Immediate minimal scrolling also respects Reduce Motion. Native focus,
+        // selection/composition and accessibility focus remain with the editor.
+        if (result.scrollDelta != 0) scroll.scrollBy(0, result.scrollDelta)
+    }
+
     private fun hasRequiredInput(): Boolean =
         first.editableText.isNotEmpty() && confirmation.editableText.isNotEmpty()
 
@@ -217,7 +285,8 @@ internal class AndroidPassphraseOverlay(
     }
 
     private fun updateSubmitEnabled() {
-        submit.isEnabled = !closing && !accepted && hasRequiredInput()
+        submit.isEnabled = !closing && !accepted && hasRequiredInput() &&
+            matchingExtraWordInputs(first.editableText, confirmation.editableText)
     }
 
     fun present(parent: ViewGroup) {
@@ -256,6 +325,10 @@ internal class AndroidPassphraseOverlay(
         }
         if (first.hasComposition() || confirmation.hasComposition()) {
             showStatus(resources.getString(R.string.native_passphrase_finish_typing), error = true)
+            return
+        }
+        if (!matchingExtraWordInputs(first.editableText, confirmation.editableText)) {
+            showStatus(resources.getString(R.string.native_passphrase_mismatch), error = true, prototypeMismatch = true)
             return
         }
         var firstInput: DirectPassphraseInput? = null
@@ -319,6 +392,7 @@ internal class AndroidPassphraseOverlay(
     }
 
     private fun showStatus(message: String, error: Boolean = false, prototypeMismatch: Boolean = false) {
+        statusIsError = error
         status.typeface = if (prototypeMismatch) medium else regular
         status.setLogicalTracking(if (prototypeMismatch) VaultFoundationTokens.callout.trackingSp else 0f)
         statusSlot.minimumHeight = if (prototypeMismatch) dp(34) else 0
@@ -335,10 +409,7 @@ internal class AndroidPassphraseOverlay(
         status.setCompoundDrawablesRelative(if (error)
             nativeVizorGlyph(context, NativeVizorGlyph.WARNING, errorInk).drawable.apply { setBounds(0, 0, dp(18), dp(18)) }
             else null, null, null, null)
-        status.post {
-            if (!closing && !accepted && status.isShown)
-                status.requestRectangleOnScreen(android.graphics.Rect(0, 0, status.width, status.height))
-        }
+        requestFocusedCardReveal()
     }
 
     override fun close() = close(null)
@@ -350,6 +421,11 @@ internal class AndroidPassphraseOverlay(
         finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) requestFocusedCardReveal()
+    }
+
     override fun onDetachedFromWindow() {
         if (!closing) close()
         super.onDetachedFromWindow()
@@ -358,6 +434,8 @@ internal class AndroidPassphraseOverlay(
     private fun finish(result: Result<Unit>, opened: Boolean = false) {
         if (closing) return
         closing = true
+        removeCallbacks(focusRevealTask)
+        focusRevealPosted = false
         submitSpinner.visibility = View.GONE
         NativeEntryMotion.cancel(this)
         updateSubmitEnabled()
@@ -446,7 +524,7 @@ internal class AndroidPassphraseOverlay(
         setTextColor(bodyInk)
         isSaveEnabled = false
         labelFor = field.id
-    }
+    }.also { bodyLabels += it }
 
     private fun inputCard(label: String, field: EditText) = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -456,14 +534,13 @@ internal class AndroidPassphraseOverlay(
         setAddStatesFromChildren(true)
         elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
         isSaveEnabled = false
-        field.hint = null
         addView(fieldLabel(label, field), rowParams(0))
         addView(field, rowParams(0))
         addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) = Unit
             override fun onViewDetachedFromWindow(view: View) { view.background.jumpToCurrentState() }
         })
-    }
+    }.also { inputCards += it }
 
     private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(context).apply {
         text = label
@@ -490,6 +567,33 @@ internal class AndroidPassphraseOverlay(
     ).apply { topMargin = dp(top) }
 
     private fun inputSurface() = HiddenInputSurfaceDrawable(context)
+
+    override fun refreshNativeAppearance() {
+        setBackgroundColor(ground)
+        refreshNativeVizorWindowStyle(this, activity)
+        headingLabels.forEach { it.setTextColor(headingInk) }
+        bodyLabels.forEach { it.setTextColor(bodyInk) }
+        spaceWarningGlyph.imageTintList = ColorStateList.valueOf(style.warning)
+        status.setTextColor(if (statusIsError) errorInk else bodyInk)
+        status.compoundDrawablesRelative.firstOrNull { it != null }?.setTint(
+            if (statusIsError) errorInk else bodyInk,
+        )
+        for (field in listOf(first, confirmation)) {
+            field.setTextColor(headingInk)
+            field.setHintTextColor(if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.inkTertiary
+                else VaultFoundationTokens.Light.inkTertiary)
+        }
+        inputCards.forEach {
+            it.background = inputSurface()
+            it.elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
+        }
+        submit.setTextColor(nativeVizorPrimaryText(context))
+        submit.background = nativeVizorPrimaryBackground(context)
+        submitSpinner.indeterminateTintList = ColorStateList.valueOf(submit.currentTextColor)
+        cancel.background?.invalidateSelf()
+        cancel.elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
+        invalidate()
+    }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
@@ -573,14 +677,12 @@ private class HiddenInputSurfaceDrawable(context: Context) : Drawable() {
 }
 
 // Public Back artwork follows native drawable state; no touch dispatch is replaced.
-private class HiddenBackDrawable(context: Context) : Drawable() {
+private class HiddenBackDrawable(private val context: Context) : Drawable() {
     private val density = context.resources.displayMetrics.density
     private val style = NativeVizorStyle(context)
-    private val sunken = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.surfaceSunken
+    private val sunken get() = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.surfaceSunken
         else VaultFoundationTokens.Light.surfaceSunken
-    private val icon = requireNotNull(context.getDrawable(R.drawable.vault_icon_back)).mutate().apply {
-        setTint(style.heading)
-    }
+    private val icon = requireNotNull(context.getDrawable(R.drawable.vault_icon_back)).mutate()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val evaluator = ArgbEvaluator()
     private var phase = 0f
@@ -613,6 +715,7 @@ private class HiddenBackDrawable(context: Context) : Drawable() {
     }
 
     override fun draw(canvas: Canvas) {
+        icon.setTint(style.heading)
         val cx = bounds.exactCenterX(); val cy = bounds.exactCenterY()
         val scale = if (ValueAnimator.areAnimatorsEnabled()) 1f - 0.08f * phase else 1f
         paint.style = Paint.Style.FILL
@@ -652,4 +755,88 @@ private class HiddenBackDrawable(context: Context) : Drawable() {
         paint.colorFilter = colorFilter; icon.colorFilter = colorFilter; invalidateSelf()
     }
     override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+/** Public geometry only; a short viewport never becomes a claimed full-card pass. */
+internal data class PassphraseFocusReveal(val scrollDelta: Int, val fullCardFits: Boolean, val inputLineFits: Boolean)
+
+internal fun passphraseFocusReveal(
+    card: android.graphics.Rect,
+    inputLine: android.graphics.Rect,
+    viewport: android.graphics.Rect,
+    dockTop: Int,
+    clearance: Int,
+    guidance: android.graphics.Rect? = null,
+): PassphraseFocusReveal {
+    val fullBottom = minOf(viewport.bottom, dockTop - clearance)
+    val inputBottom = minOf(viewport.bottom, dockTop)
+    val cardFits = fullBottom > viewport.top && card.height() <= fullBottom - viewport.top
+    val lineFits = inputBottom > viewport.top && inputLine.height() <= inputBottom - viewport.top
+    val target = android.graphics.Rect(if (cardFits) card else inputLine)
+    if (cardFits && guidance != null) {
+        val combined = android.graphics.Rect(card).apply { union(guidance) }
+        if (combined.height() <= fullBottom - viewport.top) target.set(combined)
+    }
+    val bottom = if (cardFits) fullBottom else inputBottom
+    val delta = when {
+        bottom <= viewport.top -> 0
+        target.height() > bottom - viewport.top -> target.bottom - bottom
+        target.top < viewport.top -> target.top - viewport.top
+        target.bottom > bottom -> target.bottom - bottom
+        else -> 0
+    }
+    return PassphraseFocusReveal(delta, cardFits, lineFits)
+}
+
+/** Keep the native BIP39 NFKD equivalence contract; no secret String or Dart copy. */
+internal fun matchingExtraWordInputs(first: CharSequence, confirmation: CharSequence): Boolean {
+    if (first.isEmpty() || confirmation.isEmpty() ||
+        first.length > DirectPassphraseInput.MAX_PLATFORM_UTF16_UNITS ||
+        confirmation.length > DirectPassphraseInput.MAX_PLATFORM_UTF16_UNITS) return false
+    if (first.length == confirmation.length) {
+        var difference = 0
+        for (index in first.indices) difference = difference or (first[index].code xor confirmation[index].code)
+        if (difference == 0) return true
+    }
+    val left = ExtraWordComparisonBuffer()
+    val right = ExtraWordComparisonBuffer()
+    return try {
+        val normalizer = android.icu.text.Normalizer2.getNFKDInstance()
+        normalizer.normalize(first, left as Appendable)
+        normalizer.normalize(confirmation, right as Appendable)
+        left.matches(right)
+    } catch (_: ExtraWordComparisonLimit) {
+        false
+    } finally {
+        left.close(); right.close()
+    }
+}
+
+private class ExtraWordComparisonLimit : RuntimeException()
+
+/** A valid native normalized value is at most 1024 UTF8 bytes, hence at most 1024 UTF16 units. */
+private class ExtraWordComparisonBuffer : Appendable, AutoCloseable {
+    private val chars = CharArray(1024)
+    private var length = 0
+    override fun append(value: Char): Appendable {
+        if (length == chars.size) throw ExtraWordComparisonLimit()
+        chars[length++] = value
+        return this
+    }
+    override fun append(value: CharSequence?): Appendable {
+        val source = value ?: "null"
+        return append(source, 0, source.length)
+    }
+    override fun append(value: CharSequence?, start: Int, end: Int): Appendable {
+        val source = value ?: "null"
+        for (index in start until end) append(source[index])
+        return this
+    }
+    fun matches(other: ExtraWordComparisonBuffer): Boolean {
+        if (length == 0 || length != other.length) return false
+        var difference = 0
+        for (index in 0 until length) difference = difference or (chars[index].code xor other.chars[index].code)
+        return difference == 0
+    }
+    override fun close() { chars.fill('\u0000'); length = 0 }
 }

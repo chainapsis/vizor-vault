@@ -162,22 +162,16 @@ void main() {
   );
 
   test(
-    'an opening failure remains visible after a base-context check',
+    'a deliberate cancelled opening stays quiet after a base-context check',
     () async {
       await app.refreshInventory();
       passphrase.onLaunch = () =>
           Future.error(const NativeFailure('vault_denied'));
       await app.openPassphraseWallet();
       expect(app.hasPassphraseWallet, isFalse);
-      expect(
-        AppCopy.optional(app.passphraseMessage),
-        equals('Opening cancelled.'),
-      );
+      expect(AppCopy.optional(app.passphraseMessage), isNull);
       await app.refreshInventory();
-      expect(
-        AppCopy.optional(app.passphraseMessage),
-        equals('Opening cancelled.'),
-      );
+      expect(AppCopy.optional(app.passphraseMessage), isNull);
     },
   );
 

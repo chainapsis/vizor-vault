@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/design/widgets/vault_toast.dart';
 import 'app_controller.dart';
-import 'appearance/app_appearance_controller.dart';
 
 /// Observes existing outcome codes without clearing or acknowledging them.
 /// Safety panels and native owners keep their original state and lifetime.
@@ -29,11 +28,9 @@ enum _Source {
   request,
   address,
   scan,
-  appearance,
 }
 
 class _VaultToastPresenterState extends State<VaultToastPresenter> {
-  AppAppearanceController? _appearance;
   final _seen = <_Source, Enum?>{};
   final _changed = <_Source, ({Enum? code, AppSection section})>{};
   final _dismiss = <_Source, VoidCallback>{};
@@ -51,7 +48,6 @@ class _VaultToastPresenterState extends State<VaultToastPresenter> {
       _Source.request: c.requests.message?.code,
       _Source.address: c.addresses.message?.code,
       _Source.scan: c.unified.message?.code,
-      _Source.appearance: _appearance?.message,
     };
   }
 
@@ -60,18 +56,6 @@ class _VaultToastPresenterState extends State<VaultToastPresenter> {
     super.initState();
     _seen.addAll(_codes);
     widget.controller.addListener(_observe);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final appearance = AppAppearanceScope.maybeOf(context);
-    if (!identical(appearance, _appearance)) {
-      _appearance?.removeListener(_observe);
-      _appearance = appearance;
-      _seen[_Source.appearance] = appearance?.message;
-      appearance?.addListener(_observe);
-    }
   }
 
   @override
@@ -131,7 +115,6 @@ class _VaultToastPresenterState extends State<VaultToastPresenter> {
   @override
   void dispose() {
     widget.controller.removeListener(_observe);
-    _appearance?.removeListener(_observe);
     // The host is retired with this presenter; never restart an exit animation
     // from a disposed wallet context.
     super.dispose();

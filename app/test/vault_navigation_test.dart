@@ -81,6 +81,8 @@ void main() {
         expect(settings, findsOneWidget);
         expect(settingsAction, findsOneWidget);
         await tester.tap(settingsAction);
+        // The read-only preparation deadline does not schedule animation frames.
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
         expect(find.byType(SettingsScreen), findsOneWidget);
         expect(
@@ -168,6 +170,7 @@ void main() {
           expect(tester.getRect(home), homeRect);
           await tester.pump(const Duration(milliseconds: 16));
           expect(tester.getRect(home), homeRect);
+          await tester.pump(const Duration(milliseconds: 300));
           await tester.pumpAndSettle();
 
           final settingsRect = tester.getRect(settings);

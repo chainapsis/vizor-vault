@@ -72,7 +72,6 @@ class SharedRequestScreen extends StatefulWidget {
     this.onOpenVaultSettings,
     this.onLockWallet,
     this.connectionWarning,
-    this.connectionWarningIgnored = false,
     this.onOpenApplicationSettings,
   });
 
@@ -81,7 +80,6 @@ class SharedRequestScreen extends StatefulWidget {
   final Future<void> Function()? onResponseDone;
   final Key? responsePlateKey;
   final Widget? connectionWarning;
-  final bool connectionWarningIgnored;
   final AccountDisplayName accountName;
   final String? walletName;
   final Widget? accountAvatar;
@@ -471,7 +469,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               ? VaultSemanticIds.actionClose
               : VaultSemanticIds.requestCancel,
           onCancel: widget.onExit,
-          connectionWarningIgnored: widget.connectionWarningIgnored,
         ),
       );
     }
@@ -923,13 +920,18 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                             inset,
                             showingResponse
                                 ? 16
-                                : showingReview && votingRound == null
-                                ? 0
+                                : showingReview
+                                ? 40
                                 : 20,
                           );
                           final qrFirst =
                               MediaQuery.textScalerOf(context).scale(16) > 20 ||
                               bounds.maxHeight < 440;
+                          final responseMaxSide = qrFirst
+                              ? (bounds.maxHeight - contentPadding.vertical)
+                                    .clamp(0.0, VaultQrPlate.responseSide)
+                                    .toDouble()
+                              : VaultQrPlate.responseSide;
                           final responseHeading = showingResponse
                               ? Column(
                                   children: [
@@ -1017,8 +1019,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                     ? 250
                                                     : 500,
                                               ),
-                                              maxSide:
-                                                  VaultQrPlate.responseSide,
+                                              maxSide: responseMaxSide,
                                               platePadding: 20,
                                               preparing: true,
                                               semanticsIdentifierForPosition:
@@ -1040,8 +1041,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                               playbackLayoutCount: response
                                                   .coarserFrameCounts
                                                   .lastOrNull,
-                                              maxSide:
-                                                  VaultQrPlate.responseSide,
+                                              maxSide: responseMaxSide,
                                               platePadding: 20,
                                               label:
                                                   ScreenCopy.signedResponseQr,

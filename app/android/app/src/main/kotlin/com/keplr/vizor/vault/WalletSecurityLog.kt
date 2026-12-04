@@ -177,16 +177,13 @@ internal class WalletSecurityLog(
 }
 
 internal object SecurityLogSource {
-    val methods = setOf("launchRecovery", "finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
+    val methods = setOf("finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
         "qrAutoCloseSet", "oneTimeAddressVerificationSet", "launchVaultPasscodeChange", "configureVaultBiometrics")
     fun event(method: String, arguments: Any?, response: Any?, previousEnabled: Boolean? = null, metadataChanged: Boolean = true, eligibleAtStart: Boolean = true): SecurityEventKind? {
         if (!eligibleAtStart) return null
         val value = response as? Map<*, *> ?: return null
         val args = arguments as? Map<*, *>
         return when (method) {
-            "launchRecovery" -> if (value["status"] != "completed") null else when (args?.get("mode")) {
-                "create" -> SecurityEventKind.CREATED; "restore" -> SecurityEventKind.RESTORED; else -> null
-            }
             "finishSharedSpend" -> if (value["phase"] == "response") SecurityEventKind.SIGNED else null
             "vaultPresentationWrite", "vaultAvatarWrite" -> if (metadataChanged && value["version"] == 2 && value["session"] is String) SecurityEventKind.SETTINGS else null
             "launchVaultPasscodeChange" -> if (value["status"] == "changed") SecurityEventKind.SETTINGS else null

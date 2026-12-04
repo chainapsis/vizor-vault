@@ -1748,10 +1748,40 @@ class E2EMainActivity : MainActivity() {
             passcodePresenter = testAuth)
     }
 
+    /** Debug-only entry requests the real Flutter route; actors still choose and ACK through UI. */
+    internal fun presentRecovery(
+        mode: AndroidRecoverySession.Mode,
+        profile: AndroidVaultProfile,
+        completion: (Result<Unit>) -> Unit,
+    ) {
+        check(packageName == "com.keplr.vizor.vault.e2e")
+        checkNotNull(fixtureNetworkChannel).invokeMethod("beginSetup", mapOf(
+            "mode" to if (mode == AndroidRecoverySession.Mode.CREATE) "create" else "restore",
+            "profile" to profile.wireId,
+        ), object : MethodChannel.Result {
+            override fun success(value: Any?) {
+                val fields = value as? Map<*, *>
+                val outcome = if (fields?.keys == setOf("status")) when (fields["status"]) {
+                    "completed" -> Result.success(Unit)
+                    "cancelled" -> Result.failure(VaultFailure(VaultFailureCode.CANCELLED))
+                    "cancelledAfterBackupExhaustion" -> Result.failure(VaultFailure(VaultFailureCode.BACKUP_EXHAUSTED))
+                    else -> Result.failure(VaultFailure(VaultFailureCode.NATIVE))
+                } else Result.failure(VaultFailure(VaultFailureCode.NATIVE))
+                completion(outcome)
+            }
+            override fun error(code: String, message: String?, details: Any?) {
+                val failure = VaultFailureCode.entries.singleOrNull {
+                    "vault_${it.name.lowercase(java.util.Locale.ROOT)}" == code
+                } ?: VaultFailureCode.NATIVE
+                completion(Result.failure(VaultFailure(failure)))
+            }
+            override fun notImplemented() = completion(Result.failure(VaultFailure(VaultFailureCode.NATIVE)))
+        })
+    }
+
     internal fun beginRestore() {
         recoveryResult = null
-        presentRecovery(
-            AndroidRecoverySession.Mode.RESTORE,
+        presentRecovery(AndroidRecoverySession.Mode.RESTORE,
             if (actualSystemStoreMode) AndroidVaultProfile.TEE else AndroidVaultProfile.STRONGBOX,
         ) { recoveryResult = it }
     }

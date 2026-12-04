@@ -24,10 +24,16 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 
-/** Public synthetic views/packets; no JNI, credential UI or physical lock evidence. */
+/** Synthetic component views/packets and credential entry; no JNI or physical lock evidence. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [LockTestDictionaryBridge::class])
 class MainActivitySecretLockTest {
+    @org.junit.Before fun bindCurrentNativeBridgeShadow() {
+        // A cached Kotlin singleton can retain a different test class's native shadow.
+        LockTestDictionaryBridge.__staticInitializer__()
+        assertTrue(org.robolectric.shadow.api.Shadow.extract<Any>(NativeBridge) is LockTestDictionaryBridge)
+    }
+
     private fun set(activity: MainActivity, field: String, value: Any) {
         MainActivity::class.java.getDeclaredField(field).apply { isAccessible = true }.set(activity, value)
     }
@@ -43,7 +49,8 @@ class MainActivitySecretLockTest {
     }
 
     private class Fixture(activityClass: Class<out MainActivity> = MainActivity::class.java) {
-        val activity = Robolectric.buildActivity(activityClass).get()
+        private val controller = Robolectric.buildActivity(activityClass)
+        val activity = controller.get()
         val parent = FrameLayout(activity)
         val scheduler = RoundScheduler()
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
@@ -74,130 +81,10 @@ class MainActivitySecretLockTest {
                 .apply { isAccessible = true }.get(activity) as BroadcastReceiver
             receiver.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
         }
-    }
-
-    internal class BiometricRouteActivity : MainActivity() {
-        var enrollments = 0
-        var enrollmentCurrent: (() -> Boolean)? = null
-        var enrollmentResult: ((AndroidVaultBiometrics.Outcome) -> Unit)? = null
-        internal override fun disableVaultBiometrics(walletId: ByteArray) {
-            val marker = noBackupFilesDir.toPath().resolve("vault-biometric-v1")
-                .resolve(walletId.joinToString("") { "%02x".format(it) })
-            java.nio.file.Files.deleteIfExists(marker)
-        }
-        internal override fun enrollVaultBiometrics(binding: WalletCredentialBinding,
-            current: () -> Boolean, completed: (AndroidVaultBiometrics.Outcome) -> Unit): AutoCloseable {
-            enrollments++
-            enrollmentCurrent = current
-            enrollmentResult = completed
-            return AutoCloseable { enrollmentResult = null }
-        }
-    }
-
-    @Test fun biometricSettingsContinueAfterAuthorizationWithoutAConfirmationPage() {
-        for (configured in listOf(false, true)) {
-            val f = Fixture(BiometricRouteActivity::class.java)
-            val activity = f.activity as BiometricRouteActivity
-            val walletId = ByteArray(16) { 11 }
-            LockTestDictionaryBridge.selectedCredential = byteArrayOf(WalletCredentialMethod.PIN.wire) + walletId
-            val marker = activity.noBackupFilesDir.toPath().resolve("vault-biometric-v1")
-                .resolve(walletId.joinToString("") { "%02x".format(it) })
-            java.nio.file.Files.createDirectories(marker.parent)
-            if (configured) java.nio.file.Files.write(marker, ByteBuffer.allocate(78).put(3).put(1)
-                .put(ByteArray(16) { 7 }).put(ByteArray(12) { 8 }).put(ByteArray(48) { 9 }).array())
-            else java.nio.file.Files.deleteIfExists(marker)
-            org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowBiometricManager>(
-                activity.getSystemService(android.hardware.biometrics.BiometricManager::class.java))
-                .setCanAuthenticate(true)
-            val gateOwner = AndroidVaultStorageGate().reserveOwner()
-            var commits = 0
-            var factorCallback: ((AndroidVaultBiometrics.Outcome) -> Unit)? = null
-            val action = object : VaultCredentialAction {
-                override val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
-                    ticket: AndroidVaultLifetime.Ticket): ByteArray = error("First factor must be prepared")
-                override fun prepareFirstFactor(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
-                    ticket: AndroidVaultLifetime.Ticket) = object : VaultCredentialAttempt {
-                    override val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, walletId.copyOf())
-                    override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
-                        lifetime.requireActive(ticket)
-                        commits++
-                        return ByteBuffer.allocate(44).putInt(0).putLong(0).put(ByteArray(32)).array()
-                    }
-                    override fun close() = binding.close()
-                }
-                override fun close() = Unit
-            }
-            val store = Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
-                arrayOf(VaultProtectedStore::class.java)) { _, method, _ ->
-                    check(method.name == "prepareWalletAction"); action
-                } as VaultProtectedStore
-            val biometric = object : WalletBiometricPresenter {
-                override fun captureSigningAuthorization(): WalletSigningAuthorization =
-                    error("Settings authorization must not capture signing policy")
-                override fun isConfigured(binding: WalletCredentialBinding) = configured
-                override fun present(binding: WalletCredentialBinding,
-                    completed: (AndroidVaultBiometrics.Outcome) -> Unit): AutoCloseable {
-                    factorCallback = completed
-                    return AutoCloseable { factorCallback = null }
-                }
-            }
-            val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
-                Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                    arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
-                        check(method.name == "beginPassphraseClose"); ByteBuffer.allocate(36).putInt(15).array()
-                    } as VaultNativeSessions, { gateOwner }, {}, nativeAccess = SyntheticVaultNative(),
-                biometricPresenter = biometric)
-            set(activity, "nativeVault\$delegate", lazyOf(coordinator))
-            set(activity, "isForeground", true)
-            f.scheduler.clock = android.os.SystemClock.elapsedRealtime()
-            coordinator.resume()
-            val delivered = CountDownLatch(1)
-            var outcome: Any? = null
-            val reply = object : io.flutter.plugin.common.MethodChannel.Result {
-                override fun success(result: Any?) { outcome = result; delivered.countDown() }
-                override fun error(code: String, message: String?, details: Any?) = fail(code)
-                override fun notImplemented() = fail("Missing biometric handler")
-            }
-            try {
-                MainActivity::class.java.getDeclaredMethod("configureVaultBiometrics",
-                    io.flutter.plugin.common.MethodChannel.Result::class.java, WalletSigningPolicy::class.java)
-                    .apply { isAccessible = true }.invoke(activity, reply, null)
-                val content = activity.findViewById<ViewGroup>(android.R.id.content)
-                val pin = descendants(content).filterIsInstance<WalletPasscodeOverlay>().single()
-                for (digit in 1..6) descendants(pin).filterIsInstance<android.widget.Button>()
-                    .single { it.text.toString() == digit.toString() }.performClick()
-                repeat(3) {
-                    f.scheduler.drain()
-                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                }
-                if (configured) {
-                    assertNotNull(factorCallback)
-                    assertEquals(0, commits)
-                    assertEquals(0, activity.enrollments)
-                    checkNotNull(factorCallback)(AndroidVaultBiometrics.Outcome.SUCCESS)
-                    repeat(3) {
-                        f.scheduler.drain()
-                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                    }
-                } else {
-                    assertNull(factorCallback)
-                    assertEquals(1, activity.enrollments)
-                    assertTrue(checkNotNull(activity.enrollmentCurrent)())
-                    assertEquals(1L, delivered.count)
-                    checkNotNull(activity.enrollmentResult)(AndroidVaultBiometrics.Outcome.CANCELLED)
-                }
-                await(delivered)
-                assertEquals(1, commits)
-                assertTrue(descendants(content).filterIsInstance<android.widget.TextView>().none {
-                    it.text.toString() in listOf("Turn on biometrics?", "Turn off biometrics?")
-                })
-                assertEquals(mapOf("version" to 1, "status" to if (configured) "configured" else "cancelled"), outcome)
-                assertFalse(java.nio.file.Files.exists(marker))
-            } finally {
-                coordinator.cancel(); f.scheduler.drain(); gateOwner.close()
-                LockTestDictionaryBridge.selectedCredential = null
-            }
+        fun showRecovery(overlay: AndroidRecoveryOverlay, checkedSetup: CheckedRecoverySetup) {
+            // Credential transitions wait for a drawn frame on an attached window.
+            controller.visible()
+            checkedSetup.present(overlay, parent)
         }
     }
 
@@ -269,6 +156,76 @@ class MainActivitySecretLockTest {
         assertNull(MainActivity::class.java.getDeclaredField("biometricConfiguration")
             .apply { isAccessible = true }.get(f.activity))
         assertFalse(f.activity.isFinishing)
+    }
+
+    @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
+    fun legacyBackForwardsEveryDetachedPublicBackupPhaseToFlutter() {
+        for (phase in listOf(SetupBackupPhase.INTRODUCTION, SetupBackupPhase.CONFIRMED, SetupBackupPhase.EXHAUSTED)) {
+            val f = Fixture()
+            val native = SyntheticRecoveryNative()
+            val checkedSetup = CheckedRecoverySetup()
+            val session by lazy {
+                AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.CREATE).also { session ->
+                    if (phase != SetupBackupPhase.INTRODUCTION) {
+                        session.startQuiz()
+                        repeat(if (phase == SetupBackupPhase.CONFIRMED) 24 else 3) {
+                            session.chooseQuiz(session.quizGeneration, if (phase == SetupBackupPhase.CONFIRMED) 0 else 1)
+                        }
+                    }
+                }
+            }
+            var cover: SetupFrameCover? = null
+            lateinit var overlay: AndroidRecoveryOverlay
+            overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+                mode = AndroidRecoverySession.Mode.CREATE,
+                publicPhase = { actual, _ ->
+                    assertEquals(phase, actual)
+                    cover = SetupFrameCover(f.parent) { overlay.detachForPublic() }
+                }) {}
+            try {
+                f.showRecovery(overlay, checkedSetup)
+                set(f.activity, "recoveryOverlay", overlay)
+                assertTrue(overlay.isPubliclyDetached)
+                RecoveryFlutterBackShadow.forwarded = 0
+                f.activity.onBackPressed()
+                assertEquals(1, RecoveryFlutterBackShadow.forwarded)
+                assertEquals(0, native.aborts)
+            } finally { overlay.close(); cover?.close(); checkedSetup.close() }
+        }
+    }
+
+    @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
+    fun legacyBackStillBlocksPublicSavingAndLetsAttachedRecoveryConsumeBack() {
+        val f = Fixture()
+        val owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+            { true }, { _, _ -> }, {})
+        val request = SetupFlowRequest(owner.id, owner.generation, 1,
+            method = WalletCredentialMethod.PIN)
+        owner.acknowledge(request)
+        owner.continueFlow(request) {}
+        owner.publishPublic(SetupBackupPhase.SAVING)
+        set(f.activity, "setupFlow", owner)
+        RecoveryFlutterBackShadow.forwarded = 0
+        f.activity.onBackPressed()
+        assertEquals(0, RecoveryFlutterBackShadow.forwarded)
+        assertTrue(owner.isSaving)
+
+        owner.finish(Result.success(Unit))
+        val native = SyntheticRecoveryNative()
+        val checkedSetup = CheckedRecoverySetup()
+        val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
+        val overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+            mode = AndroidRecoverySession.Mode.RESTORE,
+            publicPhase = { _, _ -> fail("Restore must stay native") }) {}
+        f.showRecovery(overlay, checkedSetup)
+        set(f.activity, "recoveryOverlay", overlay)
+        f.activity.onBackPressed()
+        assertEquals(0, RecoveryFlutterBackShadow.forwarded)
+        assertEquals(AndroidRecoverySession.Phase.CLOSED, session.phase)
+        assertEquals(0, native.creates)
+        assertEquals("An empty restore editor has no custody token to abort", 0, native.aborts)
+        assertNull(overlay.parent)
+        checkedSetup.close()
     }
 
     @Test fun signingPolicySaveWithEnrolledBiometricCancellationDoesNotWritePolicy() {
@@ -538,7 +495,6 @@ class MainActivitySecretLockTest {
         }
         try {
             flow.present()
-            assertTrue(descendants(content).none { it is WalletCredentialChoiceOverlay })
             val pin = descendants(content).filterIsInstance<WalletPasscodeOverlay>().single()
             descendants(pin).filterIsInstance<android.widget.Button>()
                 .single { it.text.toString() == "1" }.performClick()
@@ -552,7 +508,6 @@ class MainActivitySecretLockTest {
             assertEquals(0, completions)
             assertEquals(0, enteredPIN.count)
             assertNull(pin.parent)
-            assertTrue(descendants(content).none { it is WalletCredentialChoiceOverlay })
             val password = descendants(content).filterIsInstance<WalletPasswordOverlay>().single()
             val input = descendants(password).filterIsInstance<EditText>().single()
             input.setText("PublicPass1!")
@@ -563,7 +518,6 @@ class MainActivitySecretLockTest {
             assertEquals(0, completions)
             assertEquals(0, input.text.length)
             assertNull(password.parent)
-            assertTrue(descendants(content).none { it is WalletCredentialChoiceOverlay })
             assertEquals(1, descendants(content).filterIsInstance<WalletPasscodeOverlay>().size)
             assertEquals(0, completions)
         } finally {
@@ -597,7 +551,7 @@ class MainActivitySecretLockTest {
             try {
                 reopened.present()
                 assertEquals(1, descendants(content).filterIsInstance<WalletPasscodeOverlay>().size)
-                assertTrue(descendants(content).none { it is WalletPasswordOverlay || it is WalletCredentialChoiceOverlay })
+                assertTrue(descendants(content).none { it is WalletPasswordOverlay })
             } finally { reopened.close(); drain() }
             assertEquals(2, completions)
         } finally { first.close(); drain() }
@@ -645,7 +599,6 @@ class MainActivitySecretLockTest {
             descendants(pin).filterIsInstance<android.widget.Button>()
                 .single { it.text.toString() == "Use a password" }.performClick()
             assertEquals(content, pin.parent)
-            assertTrue(descendants(content).none { it is WalletCredentialChoiceOverlay })
             // Finish preparation, then deliberately leave the read queued behind a stalled worker.
             f.scheduler.workers.removeFirst()()
             while (f.scheduler.mains.isNotEmpty()) f.scheduler.mains.removeFirst()()
@@ -690,13 +643,15 @@ class MainActivitySecretLockTest {
     @Test fun screenOffRevokesCredentialThenClearsRecoveryWithoutActivityPause() {
         val f = Fixture()
         val native = SyntheticRecoveryNative()
-        val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE)
+        val checkedSetup = CheckedRecoverySetup()
+        val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
         var completions = 0
-        val overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator) {
+        val overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+            mode = AndroidRecoverySession.Mode.RESTORE, publicPhase = { _, _ -> }) {
             assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
             completions++
         }
-        overlay.present(f.parent)
+        f.showRecovery(overlay, checkedSetup)
         set(f.activity, "recoveryOverlay", overlay)
         val input = descendants(overlay).filterIsInstance<EditText>().single()
         input.setText("aaaa")
@@ -706,6 +661,7 @@ class MainActivitySecretLockTest {
         assertNull(overlay.parent)
         f.lock()
         assertEquals(1, completions)
+        checkedSetup.close()
     }
 
     @Test fun screenOffClearsBothPassphraseFieldsWithoutActivityPause() {
@@ -778,6 +734,13 @@ class MainActivitySecretLockTest {
         assertNull(overlay.parent)
         f.lock()
     }
+}
+
+/** Observes only the final FlutterActivity Back dispatch, without starting an engine. */
+@Implements(value = io.flutter.embedding.android.FlutterActivity::class, isInAndroidSdk = false)
+class RecoveryFlutterBackShadow : org.robolectric.shadows.ShadowActivity() {
+    @Implementation override fun onBackPressed() { forwarded++ }
+    companion object { var forwarded = 0 }
 }
 
 /** Replaces only the native dictionary in this isolated view test. */

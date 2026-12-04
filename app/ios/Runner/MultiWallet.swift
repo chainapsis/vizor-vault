@@ -1093,7 +1093,8 @@ final class IOSMultiWalletStore {
   private let clock: () throws -> Data
   private let monotonicNow: () -> TimeInterval
   private let authenticateBiometricEnrollment:
-    (IOSWalletCredentialIdentity, @escaping () -> Bool) throws -> Bool
+    (IOSWalletCredentialIdentity, @escaping () -> Bool,
+     ((IOSVaultBiometrics.Presentation) throws -> Void)?) throws -> Bool
   private let signingPolicyReader:
     (IOSWalletCredentialIdentity) throws -> IOSSigningAuthorizationPolicy
   private let bindBiometricEnrollment: (
@@ -1119,11 +1120,9 @@ final class IOSMultiWalletStore {
     roots: IOSWalletRootStore = IOSWalletRootStore(),
     clock: @escaping () throws -> Data = IOSWalletNative.clock,
     monotonicNow: @escaping () -> TimeInterval = IOSMonotonicClock.now,
-    authenticateBiometricEnrollment: @escaping (
+    authenticateBiometricEnrollment: ((
       IOSWalletCredentialIdentity, @escaping () -> Bool
-    ) throws -> Bool = {
-      try IOSVaultBiometrics.shared.authenticateIfEnabled($0, current: $1)
-    },
+    ) throws -> Bool)? = nil,
     signingPolicyReader: @escaping (IOSWalletCredentialIdentity) throws -> IOSSigningAuthorizationPolicy = {
       try IOSVaultBiometrics.shared.signingPolicy($0)
     },
@@ -1140,7 +1139,16 @@ final class IOSMultiWalletStore {
     self.roots = roots
     self.clock = clock
     self.monotonicNow = monotonicNow
-    self.authenticateBiometricEnrollment = authenticateBiometricEnrollment
+    if let authenticateBiometricEnrollment {
+      self.authenticateBiometricEnrollment = { identity, current, _ in
+        try authenticateBiometricEnrollment(identity, current)
+      }
+    } else {
+      self.authenticateBiometricEnrollment = { identity, current, willPrompt in
+        try IOSVaultBiometrics.shared.authenticateIfEnabled(
+          identity, current: current, willPrompt: willPrompt)
+      }
+    }
     self.signingPolicyReader = signingPolicyReader
     self.bindBiometricEnrollment = bindBiometricEnrollment
     self.retireBiometricEnrollment = retireBiometricEnrollment
@@ -1355,7 +1363,35 @@ final class IOSMultiWalletStore {
     pin: IOSWalletPIN,
     material: UnsafeBufferPointer<UInt8> = .init(start: nil, count: 0),
     continuation: Data = Data(),
+    willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)? = nil,
     current: @escaping () -> Bool
+  ) throws -> IOSWalletAttemptResult {
+    try performCredentialAttempt(kind: kind, pin: pin, material: material,
+      continuation: continuation, willPromptBiometrics: willPromptBiometrics,
+      biometricRemovalIdentity: nil, current: current)
+  }
+
+  /// Credential-only fallback for an explicit unavailable-factor removal.
+  /// It retains Rust's selected-vault comparison and durable attempt budget;
+  /// the continuation permits no signing/read/export and must be released.
+  func authorizeBiometricRemoval(
+    pin: IOSWalletPIN, identity: IOSWalletCredentialIdentity,
+    selectedSession: IOSWalletSelectionSession, current: @escaping () -> Bool
+  ) throws -> IOSWalletAttemptResult {
+    let selectedCurrent = {
+      current() && (try? self.selectionSession()) == selectedSession &&
+        (try? self.selectedCredentialIdentity()) == identity
+    }
+    guard selectedCurrent() else { throw IOSVaultFailure.cancelled }
+    return try performCredentialAttempt(kind: .oldPasscode, pin: pin,
+      material: .init(start: nil, count: 0), continuation: Data(),
+      willPromptBiometrics: nil, biometricRemovalIdentity: identity, current: selectedCurrent)
+  }
+
+  private func performCredentialAttempt(
+    kind: IOSWalletAttemptKind, pin: IOSWalletPIN, material: UnsafeBufferPointer<UInt8>,
+    continuation: Data, willPromptBiometrics: ((IOSVaultBiometrics.Presentation) throws -> Void)?,
+    biometricRemovalIdentity: IOSWalletCredentialIdentity?, current: @escaping () -> Bool
   ) throws -> IOSWalletAttemptResult {
     guard pin.isComplete, current() else { throw IOSVaultFailure.cancelled }
     let observed = try files.operationSnapshot()
@@ -1416,7 +1452,12 @@ final class IOSMultiWalletStore {
         let identity = try prepared.withExtra(IOSWalletCredentialIdentity.init)
         commitSnapshot = try files.checkpoint(
           reservedSnapshot, bytes: prepared.counter, current: operationCurrent)
-        biometricEnrollmentRetired = try authenticateBiometricEnrollment(identity, operationCurrent)
+        if let removalIdentity = biometricRemovalIdentity {
+          guard kind == .oldPasscode, identity == removalIdentity else { throw IOSVaultFailure.storage }
+        } else {
+          biometricEnrollmentRetired = try authenticateBiometricEnrollment(
+            identity, operationCurrent, willPromptBiometrics)
+        }
         authenticatedIdentity = identity
       }
       if kind == .delete, prepared.document != reservedSnapshot.document,
@@ -1620,7 +1661,7 @@ final class IOSMultiWalletStore {
               throw IOSVaultFailure.unavailable
             }
             biometricEnrollmentRetired = try authenticateBiometricEnrollment(
-              identity!, selectedCurrent)
+              identity!, selectedCurrent, nil)
             if rejectRetiredEnrollment {
               if biometricEnrollmentRetired { throw IOSVaultBiometrics.policyChangedFailure() }
               guard try signingPolicyReader(expectedIdentity) == .credentialThenBiometrics else {

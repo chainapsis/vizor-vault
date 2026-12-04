@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -440,7 +442,7 @@ void main() {
         expect(
           tester
               .widget<ConfirmRow>(
-                vaultControlDescendant<ConfirmRow>(
+                vaultControlAncestor<ConfirmRow>(
                   VaultSemanticIds.setupConfirmAirplane,
                 ),
               )
@@ -606,7 +608,7 @@ void main() {
         expect(find.text('Prepare this phone'), findsOneWidget);
         expect(find.text('Confirm the checks below'), findsNothing);
         expect(find.text('This phone is ready for Vizor Vault'), findsNothing);
-        final returned = vaultControlDescendant<ConfirmRow>(
+        final returned = vaultControlAncestor<ConfirmRow>(
           VaultSemanticIds.setupConfirmWifi,
         );
         expect(tester.widget<ConfirmRow>(returned).checked, isFalse);
@@ -616,7 +618,7 @@ void main() {
           expect(
             tester
                 .widget<ConfirmRow>(
-                  vaultControlDescendant<ConfirmRow>(
+                  vaultControlAncestor<ConfirmRow>(
                     id == DeviceCheckId.systemUpdate
                         ? VaultSemanticIds.setupConfirmUpdate
                         : VaultSemanticIds.setupConfirmPaper,
@@ -629,7 +631,7 @@ void main() {
         expect(
           tester
               .widget<ConfirmRow>(
-                vaultControlDescendant<ConfirmRow>(
+                vaultControlAncestor<ConfirmRow>(
                   VaultSemanticIds.setupConfirmBluetooth,
                 ),
               )
@@ -662,7 +664,7 @@ void main() {
         );
         expect(rig.vault.authenticatedInspections, nativeEntries);
         expect(rig.recovery.calls, isEmpty);
-        await rig.app.launchRecovery(rig.app.setupMode);
+        await launchRecoveryThroughLock(rig.app, rig.app.setupMode);
         expect(rig.recovery.calls, isEmpty);
         await tester.ensureVisible(
           vaultControl(VaultSemanticIds.setupCheckProtection),
@@ -789,7 +791,7 @@ void main() {
       expect(
         tester
             .widget<ConfirmRow>(
-              vaultControlDescendant<ConfirmRow>(
+              vaultControlAncestor<ConfirmRow>(
                 'vault.settings.confirm_bluetooth',
               ),
             )
@@ -809,7 +811,7 @@ void main() {
       expect(
         tester
             .widget<ConfirmRow>(
-              vaultControlDescendant<ConfirmRow>(
+              vaultControlAncestor<ConfirmRow>(
                 'vault.settings.confirm_airplane',
               ),
             )
@@ -819,7 +821,7 @@ void main() {
       expect(
         tester
             .widget<ConfirmRow>(
-              vaultControlDescendant<ConfirmRow>(
+              vaultControlAncestor<ConfirmRow>(
                 'vault.settings.confirm_bluetooth',
               ),
             )

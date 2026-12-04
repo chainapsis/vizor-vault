@@ -139,23 +139,6 @@ class _AddedVaultsArtworkState extends State<_AddedVaultsArtwork> {
   );
 }
 
-/// Each phone uses its application's public brand mark.
-class SetupPhoneIcon extends StatelessWidget {
-  const SetupPhoneIcon({super.key, required this.online, this.size = 56});
-  final bool online;
-  final double size;
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: SizedBox(
-      width: size,
-      height: size,
-      child: FittedBox(
-        child: online ? const WalletAppIcon() : const VaultAppIcon(),
-      ),
-    ),
-  );
-}
-
 class _Feature extends StatelessWidget {
   const _Feature({
     required this.leading,

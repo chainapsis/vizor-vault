@@ -264,7 +264,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('address brackets settle in360ms and close six percent', (
+  testWidgets('address brackets share the request entry and reading motion', (
     tester,
   ) async {
     final rig = _ViewfinderRig()..address = true;
@@ -276,12 +276,16 @@ void main() {
       find.byKey(const ValueKey('camera-resource')),
     );
     var previous = 0;
-    for (final ms in [0, 90, 180, 361]) {
+    for (final ms in [0, 80, 260, 576, 801]) {
       await tester.pump(Duration(milliseconds: ms - previous));
       previous = ms;
-      final entry = VaultMotion.easeOut.transform((ms / 360).clamp(0.0, 1.0));
+      final entry = const Interval(
+        .1,
+        .72,
+        curve: VaultMotion.easeOut,
+      ).transform((ms / 800).clamp(0.0, 1.0));
       expect(_bracketOpacity(tester), closeTo(entry, .001));
-      expect(_bracketScale(tester), closeTo(1 + .08 * (1 - entry), .001));
+      expect(_bracketScale(tester), closeTo(1 + .15 * (1 - entry), .001));
       expect(
         tester.element(find.byKey(const ValueKey('camera-resource'))),
         same(camera),
@@ -301,7 +305,7 @@ void main() {
     rig.verifying = true;
     await rig.mount(tester);
     await tester.pump(const Duration(milliseconds: 261));
-    expect(_bracketScale(tester), closeTo(.94, .001));
+    expect(_bracketScale(tester), closeTo(.95, .001));
     expect(
       tester.getRect(find.byKey(const ValueKey('scan-viewport-square'))),
       window,
@@ -328,7 +332,7 @@ void main() {
   });
 
   for (final size in [const Size(320, 740), const Size(320, 568)]) {
-    testWidgets('large address chrome scrolls over a fixed camera at $size', (
+    testWidgets('large address status scrolls above pinned actions at $size', (
       tester,
     ) async {
       final rig = _ViewfinderRig()
@@ -337,7 +341,7 @@ void main() {
         ..textScale = 2
         ..title = ScreenCopy.scanReceiveAddressInVizor;
       await rig.mount(tester);
-      await tester.pump(const Duration(milliseconds: 361));
+      await tester.pump(const Duration(milliseconds: 801));
       final camera = tester.element(
         find.byKey(const ValueKey('camera-resource')),
       );
@@ -360,11 +364,11 @@ void main() {
           matching: find.byType(Scrollable),
         ),
       );
-      expect(statusScroll.position.viewportDimension, greaterThan(100));
+      expect(statusScroll.position.viewportDimension, greaterThanOrEqualTo(44));
       expect(
-        statusScroll.position.maxScrollExtent,
-        0,
-        reason: 'Full checking copy and real progress fit at200percent.',
+        find.text(ScreenCopy.checkingAddress),
+        findsOneWidget,
+        reason: 'The full native checking copy is retained at200percent.',
       );
       final paragraph = tester.renderObject<RenderParagraph>(
         find
@@ -381,15 +385,11 @@ void main() {
         hasLength(1),
         reason: 'Checking must remain one complete word.',
       );
-      final pageScroll = tester.state<ScrollableState>(
-        find
-            .descendant(
-              of: find.byKey(const ValueKey('address-viewfinder-scroll')),
-              matching: find.byType(Scrollable),
-            )
-            .first,
+      expect(
+        find.byKey(const ValueKey('address-viewfinder-scroll')),
+        findsNothing,
       );
-      pageScroll.position.jumpTo(pageScroll.position.maxScrollExtent);
+      statusScroll.position.jumpTo(statusScroll.position.maxScrollExtent);
       await tester.pump();
       expect(find.text(ScreenCopy.addressQrOnly).hitTestable(), findsOneWidget);
       expect(

@@ -297,7 +297,7 @@ void main() {
     await app.revealAccount();
     expect(account.reveals, hasLength(1));
     expect(app.accountDisplay, isNull);
-    expect(AppCopy.optional(app.accountMessage), contains('cancelled'));
+    expect(app.accountMessage, isNull);
     await app.closeAccountReveal();
     expect(app.stage, AppStage.shell);
     expect(vault.inspections, 1);

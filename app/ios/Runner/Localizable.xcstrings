@@ -89,39 +89,6 @@
         }
       }
     },
-    "native_biometric_setup_unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ isn't available for Vizor Vault right now."
-          }
-        }
-      }
-    },
-    "native_biometric_setup_not_enrolled": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ isn't set up on this device."
-          }
-        }
-      }
-    },
-    "native_biometric_setup_locked_out": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ is temporarily locked."
-          }
-        }
-      }
-    },
     "native_biometric_setup_later": {
       "extractionState": "manual",
       "localizations": {
@@ -333,16 +300,6 @@
         }
       }
     },
-    "native_recovery_setup_show_words": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show words"
-          }
-        }
-      }
-    },
     "native_recovery_setup_phrase_notice": {
       "localizations": {
         "en": {
@@ -379,6 +336,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Write these 24 words on paper, in order."
+          }
+        }
+      }
+    },
+    "native_recovery_setup_biometric_reminder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can turn this on later in Settings › Unlock method."
           }
         }
       }
@@ -429,36 +396,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%d wrong picks left"
-          }
-        }
-      }
-    },
-    "native_recovery_quiz_check_paper": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Check your paper"
-          }
-        }
-      }
-    },
-    "native_recovery_quiz_check_paper_body": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1."
-          }
-        }
-      }
-    },
-    "native_recovery_quiz_show_words": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show my words"
           }
         }
       }
@@ -711,7 +648,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter it again"
+            "value": "Confirm extra word"
           }
         }
       }
@@ -958,39 +895,6 @@
         }
       }
     },
-    "native_recovery_backup_confirmed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Backup confirmed"
-          }
-        }
-      }
-    },
-    "native_recovery_backup_confirmed_body": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Protect your vault on this device to finish setup. Keep your written backup somewhere safe."
-          }
-        }
-      }
-    },
-    "native_recovery_backup_not_confirmed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Backup not confirmed"
-          }
-        }
-      }
-    },
     "native_recovery_confirm_backup": {
       "extractionState": "manual",
       "localizations": {
@@ -1049,39 +953,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Confirm backup"
-          }
-        }
-      }
-    },
-    "native_recovery_confirmation_exhausted": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The words didn’t match after three attempts. This vault was not saved. Create a new vault to try again."
-          }
-        }
-      }
-    },
-    "native_recovery_confirmation_mismatch": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The words don't match. Check your written words and try again."
-          }
-        }
-      }
-    },
-    "native_recovery_create_new_wallet": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Create a new vault"
           }
         }
       }

@@ -64,6 +64,7 @@ internal interface WalletCredentialOverlay : AutoCloseable {
     val blocksUserBack: Boolean
     fun handleBack(): Boolean
     fun interrupt(failure: VaultFailure)
+    fun showUnlockBiometrics() = Unit
 }
 
 internal data class WalletCredentialBinding(
@@ -156,6 +157,19 @@ internal object AndroidVaultBiometrics {
         BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT,
         BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
         BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Outcome.UNAVAILABLE
+        else -> Outcome.STORAGE
+    }
+
+    internal fun removalPromptFailure(errorCode: Int): Outcome = when (errorCode) {
+        BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
+        BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
+        BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+        BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> Outcome.UNAVAILABLE
+        BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
+        BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
+        BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT,
+        BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS -> Outcome.CANCELLED
         else -> Outcome.STORAGE
     }
 
@@ -284,6 +298,21 @@ internal object AndroidVaultBiometrics {
         binding: WalletCredentialBinding,
         reason: String,
         completed: (Outcome) -> Unit,
+    ): CancellationSignal? = authenticate(activity, binding, reason, true, completed)
+
+    /** Removal must retain an invalidated binding until its credential fallback succeeds. */
+    fun authenticateForRemoval(
+        activity: Activity,
+        binding: WalletCredentialBinding,
+        completed: (Outcome) -> Unit,
+    ): CancellationSignal? = authenticate(activity, binding, "Turn off biometrics for this vault", false, completed)
+
+    private fun authenticate(
+        activity: Activity,
+        binding: WalletCredentialBinding,
+        reason: String,
+        retireInvalidated: Boolean,
+        completed: (Outcome) -> Unit,
     ): CancellationSignal? {
         val walletId = binding.walletId.copyOf()
         val record = try { readRecord(activity, walletId) } catch (_: Exception) {
@@ -292,32 +321,33 @@ internal object AndroidVaultBiometrics {
         val cipher = try {
             val key = keyStore().getKey(alias(record.aliasId), null) as? SecretKey ?: run {
                 record.close()
-                return invalidated(activity, walletId) { walletId.fill(0); completed(it) }
+                return invalidated(activity, walletId, retireInvalidated) { walletId.fill(0); completed(it) }
             }
             Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, record.iv))
             }
         } catch (_: KeyPermanentlyInvalidatedException) {
             record.close()
-            return invalidated(activity, walletId) { walletId.fill(0); completed(it) }
+            return invalidated(activity, walletId, retireInvalidated) { walletId.fill(0); completed(it) }
         } catch (failure: Exception) {
             record.close()
             walletId.fill(0)
             completed(providerFailure(failure)); return null
         }
-        return prompt(activity, cipher, reason) { result, authenticated ->
+        return promptWithPolicy(activity, cipher, reason, null,
+            if (retireInvalidated) ::promptFailure else ::removalPromptFailure) { result, authenticated ->
             if (result != Outcome.SUCCESS || authenticated == null) {
                 record.close()
                 walletId.fill(0)
-                completed(result); return@prompt
+                completed(result); return@promptWithPolicy
             }
             val plaintext = try { authenticated.doFinal(record.ciphertext) }
             catch (_: KeyPermanentlyInvalidatedException) {
-                record.close(); completeInvalidation(activity, walletId, completed); return@prompt
+                record.close(); completeInvalidation(activity, walletId, retireInvalidated, completed); return@promptWithPolicy
             } catch (failure: Exception) {
                 record.close()
                 walletId.fill(0)
-                completed(providerFailure(failure)); return@prompt
+                completed(providerFailure(failure)); return@promptWithPolicy
             }
             record.close()
             val valid = plaintext.size == CHALLENGE_BYTES && plaintext.any { it != 0.toByte() }
@@ -609,6 +639,14 @@ internal object AndroidVaultBiometrics {
         onError: ((Int) -> Unit)? = null,
         completed: (Outcome, Cipher?) -> Unit,
     ): CancellationSignal {
+        return promptWithPolicy(activity, cipher, reason, onError, ::promptFailure, completed)
+    }
+
+    private fun promptWithPolicy(
+        activity: Activity, cipher: Cipher, reason: String, onError: ((Int) -> Unit)?,
+        failure: (Int) -> Outcome,
+        completed: (Outcome, Cipher?) -> Unit,
+    ): CancellationSignal {
         val cancellation = CancellationSignal()
         val settled = AtomicBoolean(false)
         fun finish(outcome: Outcome, authenticated: Cipher?, errorCode: Int? = null) {
@@ -632,7 +670,7 @@ internal object AndroidVaultBiometrics {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    finish(promptFailure(errorCode), null, errorCode)
+                    finish(failure(errorCode), null, errorCode)
                 }
             })
         return cancellation
@@ -690,19 +728,21 @@ internal object AndroidVaultBiometrics {
     private fun invalidated(
         context: Context,
         walletId: ByteArray,
+        retire: Boolean = true,
         completed: (Outcome) -> Unit,
     ): CancellationSignal? {
-        completeInvalidation(context, walletId, completed)
+        completeInvalidation(context, walletId, retire, completed)
         return null
     }
 
     private fun completeInvalidation(
         context: Context,
         walletId: ByteArray,
+        retire: Boolean,
         completed: (Outcome) -> Unit,
     ) {
         val outcome = try {
-            disable(context, walletId)
+            if (retire) disable(context, walletId)
             Outcome.INVALIDATED
         } catch (_: Exception) {
             Outcome.STORAGE

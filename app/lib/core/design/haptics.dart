@@ -17,9 +17,9 @@ abstract final class Haptics {
   /// A different picture or option was chosen.
   static void pick() => _light(2, HapticFeedback.mediumImpact);
 
-  /// A checkbox or switch changed: firmer on than off, once per action.
-  static void toggle(bool on) =>
-      _light(3, on ? HapticFeedback.heavyImpact : HapticFeedback.mediumImpact);
+  /// A checkbox or switch changed: one light impact, equally on and off.
+  /// A control with its own light haptic owns that feedback instead.
+  static void toggle() => _light(1, HapticFeedback.lightImpact);
 
   // ---- Things moving ---------------------------------------------------------
 

@@ -22,6 +22,23 @@ abstract final class VaultSemanticIds {
   static const screenAccountExport = 'vault.screen.account_export';
   static const screenPhrase = 'vault.screen.phrase';
 
+  static const screenSetupLock = 'vault.screen.setup_lock';
+  static const setupLockMethodPin = 'vault.setup.lock.method.pin';
+  static const setupLockMethodPassword = 'vault.setup.lock.method.password';
+  static const setupLockBiometricsSwitch = 'vault.setup.lock.biometrics.switch';
+  static const setupLockContinue = 'vault.setup.lock.continue';
+  static const screenSetupBackupIntroduction =
+      'vault.screen.setup_backup_introduction';
+  static const screenSetupBackupExhausted =
+      'vault.screen.setup_backup_exhausted';
+  static const screenSetupBackupConfirmed =
+      'vault.screen.setup_backup_confirmed';
+  static const setupBackupRevealWords = 'vault.setup.backup.reveal_words';
+  static const setupBackupShowWordsAgain =
+      'vault.setup.backup.show_words_again';
+  static const setupBackupSave = 'vault.setup.backup.save';
+  static const setupCommitBusy = 'vault.setup.commit.busy';
+
   static const setupCreate = 'vault.setup.create';
   static const setupRestore = 'vault.setup.restore';
   static const setupHowContinue = 'vault.setup.how_continue';
@@ -41,7 +58,6 @@ abstract final class VaultSemanticIds {
   static const settingsName = 'vault.settings.name';
   static const settingsNameInput = 'vault.settings.name.input';
   static const settingsProfileImage = 'vault.settings.profile_image';
-  static const settingsTheme = 'vault.settings.theme';
   static const settingsProtection = 'vault.settings.protection';
   static const settingsProtectionDetails = 'vault.settings.protection_details';
   static const settingsProtectionRecheck =
@@ -60,9 +76,6 @@ abstract final class VaultSemanticIds {
   static const settingsBiometrics = 'vault.settings.biometrics';
   static const settingsLockWallet = 'vault.settings.lock_wallet';
   static const settingsAddWallet = 'vault.settings.add_wallet';
-  static const settingsThemeSystem = 'vault.settings.theme.system';
-  static const settingsThemeLight = 'vault.settings.theme.light';
-  static const settingsThemeDark = 'vault.settings.theme.dark';
   static const settingsNameSave = 'vault.settings.name.save';
   static const settingsQrAutoClose = 'vault.settings.qr_auto_close';
   static const settingsOneTimeAddressVerification =

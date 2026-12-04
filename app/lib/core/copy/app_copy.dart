@@ -24,10 +24,6 @@ abstract final class AppCopy {
     AppMessage.biometricPolicyChangedBiometrics => biometricPolicyChangeText(
       BiometricPolicyChange.biometrics,
     ),
-    AppMessage.appearanceLoadFailed =>
-      'Theme could not be loaded. Choose it again.',
-    AppMessage.appearanceSaveFailed => 'Theme could not be saved. Try again.',
-
     AppMessage.nativeCapabilityInspectionUnavailable =>
       'Native capability inspection is unavailable.',
 
@@ -40,9 +36,7 @@ abstract final class AppCopy {
     AppMessage.setupUnverified => 'Vault setup could not be confirmed. Keep your secret passphrase and check this vault before continuing.',
     AppMessage.establishedWalletMissing => 'The vault on this phone is no longer available. Keep your secret passphrase before choosing a recovery option.',
     AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your secret passphrase and check this vault before continuing.',
-    AppMessage.passphraseClosed => 'Hidden vault closed.',
     AppMessage.passphraseOpened => 'Hidden vault opened.',
-    AppMessage.passphraseCancelled => 'Opening cancelled.',
     AppMessage.passphraseExpired =>
       'Opening expired. Enter the passphrase again to start over.',
     AppMessage.passphraseUnavailable =>
@@ -56,7 +50,6 @@ abstract final class AppCopy {
     AppMessage.vaultFaceIdChangeFailed => "Couldn't change Face ID. Try again.",
     AppMessage.vaultTouchIdChangeFailed =>
       "Couldn't change Touch ID. Try again.",
-    AppMessage.setupCancelled => 'Vault setup cancelled.',
     AppMessage.setupExpired =>
       'Setup time ran out. Start again in a private space.',
     AppMessage.setupCleanupUncertain => 'This setup step could not be closed safely. Close and reopen the app before trying again.',
@@ -69,7 +62,6 @@ abstract final class AppCopy {
     AppMessage.recoveryScreenshotDiscarded => 'Setup stopped because a screenshot was taken. Nothing was saved, so that secret passphrase won\'t be used. Delete the screenshot, then start setup again.',
     AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
     AppMessage.phraseHidden => 'Secret passphrase hidden.',
-    AppMessage.phraseCancelled => 'Secret passphrase viewing cancelled.',
     AppMessage.phraseInterrupted => 'Your secret passphrase was hidden because the screen locked or you left Vizor Vault. View it again in a private place.',
     AppMessage.phraseScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
     AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',
@@ -78,8 +70,6 @@ abstract final class AppCopy {
     AppMessage.phraseUnavailable => 'Your secret passphrase can’t be shown from this installation. Restore using your secret passphrase.',
     AppMessage.phraseIncompleteActive => 'Secret passphrase viewing did not complete. Try again while this app is active.',
     AppMessage.phraseIncompleteStorage => 'Your secret passphrase could not be shown. Check this vault before continuing.',
-    AppMessage.accountQrCancelled =>
-      'Account QR was cancelled. Slide again when you are ready.',
     AppMessage.accountQrPresentationFailed =>
       'The account QR could not be displayed. Try showing it again.',
     AppMessage.accountRevealStorage => 'Account details could not be shown. Keep your secret passphrase and check this vault before trying again.',

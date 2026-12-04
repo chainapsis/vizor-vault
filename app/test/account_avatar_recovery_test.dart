@@ -1,4 +1,4 @@
-import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
+import 'package:vizor_vault/features/wallet/screens/wallet_name_screen.dart';
 
 import 'support/vault_semantic_finders.dart';
 

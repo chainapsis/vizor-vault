@@ -2,8 +2,7 @@ import CoreText
 import UIKit
 
 enum IOSVaultIcon: String, CaseIterable {
-  case back, check, close, eye, info, lock, shield, warning
-  case priorityHigh = "priority_high"
+  case back, check, close, eye, shield, warning
   case chevronRight = "chevron_right"
 
   var image: UIImage {
@@ -24,12 +23,10 @@ enum IOSNativeAccessibilityID {
   static let recoveryWordInput = "vault.native.recovery.word_input"
   static let recoveryConfirm = "vault.native.recovery.confirm"
   static let recoveryConfirmationMismatch = "vault.native.recovery.confirmation_mismatch"
-  static let recoveryConfirmationExhausted = "vault.native.recovery.confirmation_exhausted"
   static let recoveryCreateNewWallet = "vault.native.recovery.create_new_wallet"
   static let recoverySave = "vault.native.recovery.save"
   static let recoveryBackupWritten = "vault.native.recovery.backup_written"
   static let recoveryCancel = "vault.native.recovery.cancel"
-  static let recoveryShowWords = "vault.native.recovery.show_words"
   static let phraseScreen = "vault.native.phrase.screen"
   static let phraseDone = "vault.native.phrase.done"
   static let phraseClose = "vault.native.phrase.close"
@@ -79,7 +76,6 @@ final class IOSRecoveryViewController: UIViewController {
   private var completion: ((Result<Void, IOSVaultFailure>) -> Void)?
   private var session: IOSRecoverySession?
   private var submission: IOSRecoverySubmission?
-  private var showingPasscodeDraftWords = false
   private var closed = false
   private var setupWordsRevealed = false
   private var started = false
@@ -88,6 +84,14 @@ final class IOSRecoveryViewController: UIViewController {
   private var disappeared = false
   private var dismissalScheduled = false
   private var returnCover: UIView?
+  private var initialSetupCover: IOSSetupFrameCover?
+  private weak var publicSetupPresenter: UIViewController?
+  private var publicSetupTransition: ((IOSSetupBackupPhase, Bool) -> Void)?
+  private var publicSaveAccepted: (() -> Void)?
+  private var publicBackupSuspended = false
+  private var publicBackupResume: IOSSetupBackupAction?
+  private var setupChoiceSuspended = false
+  private var setupChoiceHandoff = false
   private var finishResult: Result<Void, IOSVaultFailure>?
   private var observers: [NSObjectProtocol] = []
   private weak var attachedWindow: UIWindow?
@@ -127,7 +131,7 @@ final class IOSRecoveryViewController: UIViewController {
   private var columnLeading: NSLayoutConstraint!
   private var columnTrailing: NSLayoutConstraint!
   private var columnWidth: NSLayoutConstraint!
-  private var backupStatusPresentation = false
+  private var backupColumnWidth: [NSLayoutConstraint] = []
   private var scrollBottom: NSLayoutConstraint!
   private var restoreError: String?
   private var commitBusy = false
@@ -136,7 +140,6 @@ final class IOSRecoveryViewController: UIViewController {
     if commitBusy { return commitResultLayout }
     guard let session else { return false }
     switch session.phase {
-    case .backupConfirmed: return !quizBusy
     case .committing: return true
     case .entering: return restoreError != nil
     default: return false
@@ -146,12 +149,15 @@ final class IOSRecoveryViewController: UIViewController {
   private var primaryBottom: NSLayoutConstraint?
   private var primaryLeading: NSLayoutConstraint?
   private var closeControl: UIButton?
-  private var centeredStatus: IOSNativeStatusContent?
   private var keyboardTopInView: CGFloat?
   private let entryAppearance = IOSNativeEntryAppearance()
   private let voiceOverNotice = IOSRecoveryVoiceOverNotice()
 
   #if DEBUG
+  var testCreatesRecovery: Bool { mode == .create }
+  var testHasRecoverySession: Bool { session != nil }
+  var testIsClosed: Bool { closed }
+  var testPublicBackupDetached: Bool { publicBackupSuspended && viewIfLoaded?.window == nil }
   private var testCapture: (() -> CaptureState)?
   var testForeground: (() -> Bool)?
   var testScreenFocus: ((UIView) -> Void)?
@@ -283,6 +289,27 @@ final class IOSRecoveryViewController: UIViewController {
       completeIfReady()
       return
     }
+    if publicBackupSuspended {
+      guard attachedWindow === view.window, attachedScene === view.window?.windowScene,
+            captureState() == .safe, foregroundIsActive,
+            publicBackupResume != nil else { finish(.failure(.inactive)); return }
+      publicBackupSuspended = false; publicBackupResume = nil
+      disappearanceStarted = false; disappeared = false
+      revealRecoveryContent(continuingPublicBackup: true)
+      return
+    }
+    if setupChoiceSuspended {
+      guard attachedWindow === view.window, attachedScene === view.window?.windowScene,
+            captureState() == .safe, foregroundIsActive else {
+        finish(.failure(.inactive)); return
+      }
+      setupChoiceSuspended = false
+      view.accessibilityElementsHidden = false
+      disappearanceStarted = false; disappeared = false
+      do { try committer.resumeSetupCredential() }
+      catch { finish(.failure((error as? IOSVaultFailure) ?? .native)) }
+      return
+    }
     guard !started else { return }
     attachedWindow = view.window
     attachedScene = view.window?.windowScene
@@ -335,34 +362,58 @@ final class IOSRecoveryViewController: UIViewController {
       self.session = session
       let submission = IOSRecoverySubmission(session: session, committer: committer)
       self.submission = submission
-      configurePasscodeBack(for: submission)
+      if mode == .create, publicSetupTransition != nil {
+        handoffBackup(.backupIntroduction)
+        return
+      }
+      revealRecoveryContent()
+    } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
+  }
+
+  private func revealRecoveryContent(continuingPublicBackup: Bool = false) {
+    do {
+      view.accessibilityElementsHidden = false
+      idle.beginSecret(owner: secretWakeOwner)
       try render()
+      guard !closed, !setupChoiceHandoff, !publicBackupSuspended else { return }
       let entryContent = [scroll, entryHeader, primary].compactMap { $0 }
-      entryAppearance.prepare(entryContent, over: view)
+      if !continuingPublicBackup { entryAppearance.prepare(entryContent, over: view) }
       guard displayIsSafe() else { finish(.failure(captureFailure)); return }
       column.accessibilityElementsHidden = false
       entryHeader?.accessibilityElementsHidden = false
       closeControl?.accessibilityElementsHidden = false
       primary?.accessibilityElementsHidden = false
       shield.isHidden = true
-      entryAppearance.reveal(entryContent)
+      if continuingPublicBackup {
+        // The matching public card was already visible. Only native words
+        // unmask here; do not make the page enter for a second time.
+        entryContent.forEach { $0.alpha = 1; $0.transform = .identity }
+      } else {
+        entryAppearance.reveal(entryContent)
+      }
     } catch { finish(.failure(error as? IOSVaultFailure ?? .native)) }
   }
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     updatePrimaryBottom()
-    if started, !closed, attachedWindow !== view.window || attachedScene !== view.window?.windowScene {
+    if started, !closed, !setupChoiceSuspended, !publicBackupSuspended,
+       attachedWindow !== view.window || attachedScene !== view.window?.windowScene {
       finish(.failure(.unavailable))
     }
   }
   override func viewWillDisappear(_ animated: Bool) {
+    if setupChoiceHandoff {
+      super.viewWillDisappear(animated)
+      return
+    }
     disappearanceStarted = true
     if !closed { finish(.failure(closeFailure)) }
     super.viewWillDisappear(animated)
   }
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
+    if setupChoiceSuspended || publicBackupSuspended { return }
     disappeared = true
     completeIfReady()
   }
@@ -371,6 +422,138 @@ final class IOSRecoveryViewController: UIViewController {
   }
   func close() { precondition(Thread.isMainThread); finish(.failure(closeFailure)) }
   func interrupt() { precondition(Thread.isMainThread); interruptSetup() }
+
+  /// Credential Set Back erases its child, then detaches only this presentation.
+  /// Admission, checked setup state and the committer remain owned natively.
+  func returnToSetupChoice(completion: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    guard !closed, started, session == nil, !setupChoiceHandoff,
+          let presenter = presentingViewController, displayIsSafe(), foregroundIsActive,
+          let cover = IOSNativeReturnMotion.install(over: self) else {
+      finish(.failure(.unavailable)); return
+    }
+    shield.isHidden = false
+    view.accessibilityElementsHidden = true
+    entryAppearance.conceal()
+    returnCover = cover
+    setupChoiceSuspended = true
+    setupChoiceHandoff = true
+    presenter.dismiss(animated: false) {
+      self.setupChoiceHandoff = false
+      if self.closed {
+        self.disappeared = true
+        self.completeIfReady()
+        return
+      }
+      guard !self.closed, self.presentingViewController == nil, self.view.window == nil,
+            cover.window === self.attachedWindow else {
+        self.finish(.failure(.unavailable)); return
+      }
+      completion()
+    }
+  }
+
+  func acknowledgeSetupChoiceFrame() -> Bool {
+    precondition(Thread.isMainThread)
+    guard !closed, !setupChoiceHandoff, presentingViewController == nil,
+          viewIfLoaded?.window == nil, !started || setupChoiceSuspended || publicBackupSuspended else { return false }
+    if let initialSetupCover {
+      guard initialSetupCover.acknowledge() else { return false }
+      self.initialSetupCover = nil
+      return true
+    }
+    guard started else { return false }
+    guard let cover = returnCover, cover.window === attachedWindow,
+          cover.superview === attachedWindow, !cover.isHidden, cover.alpha == 1 else { return false }
+    returnCover = nil
+    IOSNativeReturnMotion.revealFlutter(behind: cover)
+    return true
+  }
+
+  func retainInitialSetupCover(_ cover: IOSSetupFrameCover) {
+    precondition(Thread.isMainThread && !started && initialSetupCover == nil && !isViewLoaded)
+    initialSetupCover = cover
+  }
+
+  func configurePublicBackup(from presenter: UIViewController,
+                             accepted: @escaping () -> Void,
+                             transition: @escaping (IOSSetupBackupPhase, Bool) -> Void) {
+    precondition(Thread.isMainThread && !started)
+    publicSetupPresenter = presenter
+    publicSaveAccepted = accepted
+    publicSetupTransition = transition
+  }
+
+  func finishSetupFrameCover() {
+    initialSetupCover?.finish(); initialSetupCover = nil
+  }
+
+  func continuePublicBackup(_ action: IOSSetupBackupAction) throws {
+    precondition(Thread.isMainThread)
+    guard mode == .create, !closed, publicBackupSuspended, !setupChoiceHandoff,
+          initialSetupCover == nil, let session, publicSetupTransition != nil,
+          presentingViewController == nil, viewIfLoaded?.window == nil else { throw IOSVaultFailure.invalidInput }
+    switch action {
+    case .revealWords:
+      guard session.phase == .revealing, !setupWordsRevealed else { throw IOSVaultFailure.invalidInput }
+      setupWordsRevealed = true
+      publicBackupResume = action
+    case .showWordsAgain:
+      guard session.phase == .confirmationExhausted else { throw IOSVaultFailure.invalidInput }
+      try session.returnToQuizWords()
+      setupWordsRevealed = true
+      publicBackupResume = action
+    case .save:
+      guard session.phase == .backupConfirmed else { throw IOSVaultFailure.invalidInput }
+      try submitRecovery()
+    }
+  }
+
+  /// Retain the draft/proof/root while removing only the exact secret child.
+  /// No word-bearing retry or restore form is eligible for this public handoff.
+  private func handoffBackup(_ phase: IOSSetupBackupPhase) {
+    guard mode == .create, !closed, let session, let publicSetupTransition,
+          let source = publicSetupPresenter, !setupChoiceHandoff else { return }
+    let valid: Bool
+    switch phase {
+    case .backupIntroduction: valid = session.phase == .revealing && !setupWordsRevealed
+    case .backupExhausted: valid = session.phase == .confirmationExhausted
+    case .backupConfirmed: valid = session.phase == .backupConfirmed
+    case .saving: valid = session.phase == .committing && submission?.ownsAcceptedWork == true
+    }
+    guard valid else { finish(.failure(.native)); return }
+    let detached = presentingViewController == nil && viewIfLoaded?.window == nil
+    guard (detached && publicBackupSuspended) || (presentingViewController === source && displayIsSafe()),
+          presentedViewController == nil,
+          let cover = IOSSetupFrameCover.install(over: source, detaching: detached ? nil : self) else {
+      // A failed visual handoff cannot revoke an already accepted save. Keep
+      // its pending command until the actual worker and cleanup settle.
+      if phase == .saving { return }
+      finish(.failure(.unavailable)); return
+    }
+    initialSetupCover = cover
+    shield.isHidden = false
+    view.accessibilityElementsHidden = true
+    view.endEditing(true)
+    idle.endSecret(owner: secretWakeOwner)
+    clearColumn()
+    publicBackupSuspended = true
+    setupChoiceHandoff = true
+    let complete = {
+      self.setupChoiceHandoff = false
+      if self.closed {
+        self.disappeared = true; self.completeIfReady(); return
+      }
+      guard self.presentingViewController == nil, self.viewIfLoaded?.window == nil,
+            source.viewIfLoaded?.window === self.attachedWindow,
+            source.viewIfLoaded?.window?.windowScene === self.attachedScene else {
+        if phase == .saving { return }
+        self.finish(.failure(.unavailable)); return
+      }
+      publicSetupTransition(phase, self.committer.setupBiometricNotice != nil)
+    }
+    if detached { complete() } else { source.dismiss(animated: false, completion: complete) }
+  }
 
   private func captureState() -> CaptureState {
     #if DEBUG
@@ -403,8 +586,7 @@ final class IOSRecoveryViewController: UIViewController {
   }
   private func interruptSetup() {
     // Once persistence has started, retain its existing uncertainty handling.
-    let knownDraft = session != nil &&
-      (session?.phase != .committing || showingPasscodeDraftWords)
+    let knownDraft = session != nil && session?.phase != .committing
     finish(.failure(knownDraft ? .recoveryInterrupted : .inactive))
   }
   private func screenshotTaken() {
@@ -414,7 +596,7 @@ final class IOSRecoveryViewController: UIViewController {
     case .revealing: visibleWords = setupWordsRevealed
     case .entering: visibleWords = session.selectedCount > 0 || session.prefixLength > 0
     case .confirming: visibleWords = session.quizIndex != nil
-    case .committing: visibleWords = showingPasscodeDraftWords
+    case .committing: visibleWords = false
     default: visibleWords = false
     }
     if visibleWords && shield.isHidden { finish(.failure(.recoveryScreenshotExposure)) }
@@ -426,7 +608,11 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func render(postFocus: Bool = true) throws {
     guard let session else { return }
-    if session.phase == .committing && !showingPasscodeDraftWords {
+    if mode == .create, publicSetupTransition != nil {
+      if session.phase == .backupConfirmed { handoffBackup(.backupConfirmed); return }
+      if session.phase == .confirmationExhausted { handoffBackup(.backupExhausted); return }
+    }
+    if session.phase == .committing {
       showCommitBusy()
       return
     }
@@ -435,84 +621,41 @@ final class IOSRecoveryViewController: UIViewController {
     columnLeading.constant = side
     columnTrailing.constant = -side
     columnWidth.constant = -2 * side
+    configureBackupColumnWidth(mode == .create && session.phase == .revealing)
     let focusTarget: UIView?
     switch session.phase {
     case .revealing:
+      guard mode == .create, setupWordsRevealed, publicSetupTransition != nil else {
+        finish(.failure(.native)); return
+      }
       _ = addBackupProgressBar(fraction: 0.08)
-      if let notice = committer.setupBiometricNotice { addText(notice) }
       focusTarget = addSeedPhraseReveal(session)
-      let revealed = setupWordsRevealed
-      let action = addPinnedPrimary(revealed ? IOSNativeCopy.wroteAllRecoveryWords : IOSNativeCopy.showSetupWords) {
+      let action = addPinnedPrimary(IOSNativeCopy.wroteAllRecoveryWords) {
         self.mutate {
-          if revealed {
-            try session.beginQuiz()
-            self.setupWordsRevealed = false
-          } else {
-            self.setupWordsRevealed = true
-          }
+          try session.beginQuiz()
+          self.setupWordsRevealed = false
           try self.render()
           self.scroll.setContentOffset(.zero, animated: false)
         }
       }
-      action.accessibilityIdentifier = revealed ? IOSNativeAccessibilityID.recoveryBackupWritten
-        : IOSNativeAccessibilityID.recoveryShowWords
+      action.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryBackupWritten
     case .entering:
       focusTarget = try renderInput(session)
       if let notice = committer.setupBiometricNotice { addText(notice) }
     case .confirming:
       guard let index = session.quizIndex else { throw IOSVaultFailure.native }
       focusTarget = try renderQuiz(session, index: index)
-    case .backupConfirmed:
-      focusTarget = addCenteredStatus(IOSNativeCopy.backupConfirmed, body: IOSNativeCopy.backupConfirmedDetail,
-        icon: IOSVaultIcon.check, backupPresentation: true, backupProgress: 1)
-      let save = addPinnedPrimary(IOSNativeCopy.saveWallet) { self.mutate { try self.submitRecovery() } }
-      save.accessibilityIdentifier = IOSNativeAccessibilityID.recoverySave
-    case .confirmationExhausted:
-      focusTarget = addCenteredStatus(IOSNativeCopy.backupQuizCheckPaper, body: IOSNativeCopy.backupQuizCheckPaperBody,
-        icon: IOSVaultIcon.priorityHigh, backupPresentation: true, backupProgress: 0.08)
-      closeControl?.isHidden = true
-      centeredStatus?.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryConfirmationExhausted
-      let restart = addPinnedPrimary(IOSNativeCopy.backupQuizShowWords) {
-        self.mutate {
-          try session.returnToQuizWords()
-          self.setupWordsRevealed = true
-          try self.render()
-          self.scroll.setContentOffset(.zero, animated: false)
-        }
-      }
-      restart.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryBackupWritten
+    case .backupConfirmed, .confirmationExhausted:
+      // These phases are presented publicly only after exact secret detachment.
+      focusTarget = nil
+      finish(.failure(.native))
     case .readyToProtect:
       // The single Restore wallet action consumes this transient phase
       // synchronously. If rendering reaches it, fail closed instead of
       // exposing a second confirmation page.
       focusTarget = nil
       finish(.failure(.native))
-    case .committing:
-      if showingPasscodeDraftWords {
-        if mode == .restore {
-          _ = addBackupProgressBar(fraction: 1)
-          focusTarget = addRestoreIntro().titleLabel
-          column.addArrangedSubview(IOSRecoveryWordView(session, 23, passcodeBackDraft: true))
-          _ = addCompletedRestoreStatus()
-        } else {
-          focusTarget = addSetupHeading(IOSNativeCopy.writeDownRecoveryWords)
-          addText(IOSNativeCopy.writeDownRecoveryWordsDetail)
-          column.addArrangedSubview(wordGrid((0..<24).map {
-            IOSRecoveryWordView(session, $0, passcodeBackDraft: true)
-          }))
-        }
-        let actionTitle = mode == .restore ? IOSNativeCopy.recoveryContinue : IOSNativeCopy.saveWallet
-        let action = addPinnedPrimary(actionTitle) { [weak self] in
-          guard let self else { return }
-          guard self.submission?.resumePasscodeEntry() == true else { return }
-          self.showingPasscodeDraftWords = false
-          self.idle.endSecret(owner: self.secretWakeOwner)
-          self.mutate { try self.render() }
-        }
-        action.accessibilityIdentifier = mode == .restore
-          ? IOSNativeAccessibilityID.recoveryConfirm
-          : IOSNativeAccessibilityID.recoverySave
-      } else { focusTarget = nil }
+    case .committing: focusTarget = nil
     case .closed: focusTarget = nil
     }
     if postFocus, let focusTarget { postScreenFocus(focusTarget) }
@@ -560,6 +703,7 @@ final class IOSRecoveryViewController: UIViewController {
       self.quizFeedback = nil
       self.mutate {
         try self.render(); self.scroll.setContentOffset(.zero, animated: false)
+        guard !self.setupChoiceHandoff, !self.publicBackupSuspended, !self.closed else { return }
         self.column.alpha = 0
         self.column.transform = UIAccessibility.isReduceMotionEnabled ? .identity : CGAffineTransform(translationX: 0, y: 8)
         self.quizSwap = UIViewPropertyAnimator(duration: 0.280,
@@ -1058,11 +1202,16 @@ final class IOSRecoveryViewController: UIViewController {
 
   private func submitRecovery() throws {
     guard !commitBusy else { return }
-    showingPasscodeDraftWords = false
     showCommitBusy()
     idle.endSecret(owner: secretWakeOwner)
-    try submission?.submit { self.finish($0) }
-    if !closed { try render() }
+    try submission?.submit(accepted: { [weak self] in
+      guard let self, self.mode == .create else { return }
+      self.publicSaveAccepted?()
+    }) { self.finish($0) }
+    if !closed, mode == .create, publicSetupTransition != nil,
+       submission?.ownsAcceptedWork == true {
+      handoffBackup(.saving)
+    } else if !closed { try render() }
   }
 
   private func showCommitBusy() {
@@ -1082,21 +1231,18 @@ final class IOSRecoveryViewController: UIViewController {
     (primary as? IOSRecoveryButton)?.showCommitActivity()
     UIAccessibility.post(notification: .announcement, argument: IOSNativeCopy.protectingVault)
   }
-  private func addWordCard(_ session: IOSRecoverySession, notice: UIView, title: String?) {
-    columnBottom.constant = -16
-    column.addArrangedSubview(notice)
-    column.setCustomSpacing(20, after: notice)
-    if displayIsSafe() { voiceOverNotice.announceIfNeeded() }
-    column.addArrangedSubview(IOSSeedPhraseCard(title: title,
-      cells: (0..<24).map { IOSRecoveryWordView(session, $0, inPhraseCard: true) }))
-  }
-
   private func addSeedPhraseReveal(_ session: IOSRecoverySession) -> UILabel {
     columnBottom.constant = -16
-    let intro = IOSSeedPhraseIntro(title: IOSNativeCopy.setupPhraseTitle, body: IOSNativeCopy.setupPhrasePaper)
+    let intro = IOSSeedPhraseIntro(title: IOSNativeCopy.setupPhraseTitle,
+      body: IOSNativeCopy.setupPhrasePaper, setupBackup: true)
     intro.titleLabel.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
     column.addArrangedSubview(intro)
     column.setCustomSpacing(20, after: intro)
+    if committer.setupBiometricNotice != nil {
+      let reminder = IOSNativeDashedNotice(text: IOSNativeCopy.backupBiometricReminder, icon: .warning)
+      column.addArrangedSubview(reminder)
+      column.setCustomSpacing(16, after: reminder)
+    }
     if setupWordsRevealed && displayIsSafe() { voiceOverNotice.announceIfNeeded() }
     let cells: [UIView] = (0..<24).map { position in
       let cell = IOSRecoveryWordView(session, position, inPhraseCard: true, readOnlyPhrase: true)
@@ -1106,9 +1252,30 @@ final class IOSRecoveryViewController: UIViewController {
     }
     let card = IOSSeedPhraseCard(title: nil, cells: cells, readOnlyPhrase: true)
     column.addArrangedSubview(card)
-    column.setCustomSpacing(8, after: card)
+    column.setCustomSpacing(16, after: card)
     column.addArrangedSubview(IOSNativeDashedNotice())
     return intro.titleLabel
+  }
+
+  private func configureBackupColumnWidth(_ enabled: Bool) {
+    if enabled {
+      NSLayoutConstraint.deactivate([columnLeading, columnTrailing, columnWidth])
+      if backupColumnWidth.isEmpty {
+        let preferred = column.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48)
+        preferred.priority = .defaultHigh
+        backupColumnWidth = [
+          scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+          column.centerXAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerXAnchor),
+          column.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
+          column.widthAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+          preferred,
+        ]
+      }
+      NSLayoutConstraint.activate(backupColumnWidth)
+    } else {
+      NSLayoutConstraint.deactivate(backupColumnWidth)
+      NSLayoutConstraint.activate([columnLeading, columnTrailing, columnWidth])
+    }
   }
 
   private func wordGrid(_ cells: [UIView]) -> IOSSecretWordGrid {
@@ -1207,15 +1374,17 @@ final class IOSRecoveryViewController: UIViewController {
     closed = true
     commitBusy = false
     setupReadyForRecovery = false
-    showingPasscodeDraftWords = false
     shield.isHidden = false
     column.accessibilityElementsHidden = true
-    clearColumn()
+    // Public Lock can retire the admitted owner before any native view loads.
+    // In that state no view bindings exist; custody cleanup still runs below.
+    if isViewLoaded { clearColumn() }
     idle.endSecret(owner: secretWakeOwner)
     observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
     let complete: (Result<Void, IOSVaultFailure>) -> Void = { cleanup in
+      let published = self.submission?.completedPublication == true
       self.session = nil; self.submission = nil
-      if case .success = cleanup { self.finishResult = result }
+      if case .success = cleanup { self.finishResult = published ? .success(()) : result }
       else { self.cleanupFailure(); self.finishResult = .failure(.storage) }
       self.completeIfReady()
     }
@@ -1229,29 +1398,15 @@ final class IOSRecoveryViewController: UIViewController {
     }
   }
 
-  private func configurePasscodeBack(for submission: IOSRecoverySubmission) {
-    submission.setPasscodeBackHandler { [weak self, weak submission] in
-      guard let self, self.submission === submission, !self.closed,
-            self.session?.phase == .committing else { return }
-      guard self.displayIsSafe() else {
-        self.finish(.failure(self.captureFailure))
-        return
-      }
-      self.showingPasscodeDraftWords = true
-      self.commitBusy = false
-      self.idle.beginSecret(owner: self.secretWakeOwner)
-      self.mutate {
-        try self.render()
-        self.scroll.setContentOffset(.zero, animated: false)
-      }
-    }
-  }
   private func completeIfReady() {
     guard let result = finishResult, completion != nil else { return }
+    if setupChoiceHandoff { return }
     if disappearanceStarted && !disappeared { return }
     if disappeared || presentingViewController == nil {
       let callback = completion; completion = nil
+      let cover = returnCover; returnCover = nil
       callback?(result)
+      IOSNativeReturnMotion.revealFlutter(behind: cover)
       return
     }
     guard !dismissalScheduled else { return }
@@ -1312,8 +1467,7 @@ final class IOSRecoveryViewController: UIViewController {
     entryAppearance.conceal()
     column.layer.removeAllAnimations(); column.alpha = 1; column.transform = .identity
     columnBottom.constant = -32
-    columnTop.constant = 16; backupStatusPresentation = false
-    centeredStatus = nil
+    columnTop.constant = 16
     updatingPrefixInput = true
     clear(matches)
     (prefixInput as? IOSRecoveryTextField)?.concealPreview()
@@ -1379,22 +1533,6 @@ final class IOSRecoveryViewController: UIViewController {
     label.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
     column.addArrangedSubview(label)
     return label
-  }
-  private func addCenteredStatus(_ title: String, body: String, icon: IOSVaultIcon = IOSVaultIcon.lock,
-                                 backupPresentation: Bool = false, backupProgress: CGFloat? = nil) -> UILabel {
-    if let backupProgress { _ = addBackupProgressBar(fraction: backupProgress) }
-    else { _ = addTaskHeading("") }
-    let separatesBadgeFromText = backupPresentation && !usesNativeResultLayout
-    backupStatusPresentation = separatesBadgeFromText
-    if separatesBadgeFromText { columnTop.constant = 0; columnBottom.constant = 0 }
-    let status = IOSNativeStatusContent(title: title, body: body, icon: icon,
-      backupPresentation: backupPresentation, separatesBadgeFromText: separatesBadgeFromText)
-    centeredStatus = status
-    column.addArrangedSubview(status)
-    let height = status.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor, constant: separatesBadgeFromText ? 0 : -48)
-    height.priority = .defaultHigh; height.isActive = true
-    status.titleLabel.accessibilityIdentifier = IOSNativeAccessibilityID.recoveryScreen
-    return status.titleLabel
   }
   private func addTaskHeading(_ title: String) -> UILabel {
     let row = IOSSecretWordHeader(title: title, closeLabel: IOSNativeCopy.cancel) { [weak self] in
@@ -1473,19 +1611,29 @@ final class IOSRecoveryViewController: UIViewController {
     view.insertSubview(value, belowSubview: shield)
     primary = value
     scrollBottom.isActive = false
-    let contentGap: CGFloat = session?.phase == .revealing ? 0 : backupStatusPresentation ? -4 : -16
+    let contentGap: CGFloat = session?.phase == .revealing ? 0 : -16
     scrollBottom = scroll.bottomAnchor.constraint(equalTo: value.topAnchor, constant: contentGap)
     let bottomInset: CGFloat = usesNativeResultLayout ? 16 : max(16 - view.safeAreaInsets.bottom, 0)
     let bottom = value.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -bottomInset)
     primaryBottom = bottom
     let side: CGFloat = usesNativeResultLayout ? 16 : 24
-    let leading = value.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: side)
+    let cappedBackup = mode == .create && session?.phase == .revealing
+    let leading = cappedBackup
+      ? value.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: side)
+      : value.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: side)
     primaryLeading = leading
-    NSLayoutConstraint.activate([
-      leading,
-      value.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -side),
-      bottom, scrollBottom,
-    ])
+    if cappedBackup {
+      let preferred = value.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -48)
+      preferred.priority = .defaultHigh
+      NSLayoutConstraint.activate([leading,
+        value.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -side),
+        value.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+        value.widthAnchor.constraint(lessThanOrEqualToConstant: 520), preferred, bottom, scrollBottom])
+    } else {
+      NSLayoutConstraint.activate([leading,
+        value.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -side),
+        bottom, scrollBottom])
+    }
     return value
   }
   private func button(_ title: String, filled: Bool, outlined: Bool = false, minimumHeight: CGFloat? = nil, quizChoice: Bool = false,
@@ -1801,13 +1949,14 @@ final class IOSSeedPhraseCard: UIStackView {
 }
 
 final class IOSSeedPhraseIntro: UIStackView {
-  let titleLabel = IOSNativeTitleLabel(role: IOSVaultFoundation.title2)
+  let titleLabel: IOSNativeTitleLabel
 
-  init(title heading: String = IOSNativeCopy.phraseTitle, body: String?) {
+  init(title heading: String = IOSNativeCopy.phraseTitle, body: String?, setupBackup: Bool = false) {
+    titleLabel = IOSNativeTitleLabel(role: setupBackup ? IOSVaultFoundation.title : IOSVaultFoundation.title2)
     super.init(frame: .zero)
     axis = .vertical
     alignment = .fill
-    spacing = 8
+    spacing = setupBackup ? 10 : 8
     titleLabel.text = heading
     titleLabel.textAlignment = .center
     addArrangedSubview(titleLabel)
@@ -2202,17 +2351,15 @@ final class IOSNativeTextLabel: UILabel {
 /// Titles honor Dynamic Type until a complete word would exceed their width.
 /// Body copy and secret-word cells keep their own scaling rules.
 final class IOSNativeTitleLabel: UILabel {
-  var usesSourcePublicBalance = false
   private let baseSize: CGFloat
-  private let maximumScaleFactor: CGFloat?
   private let foundationRole: IOSVaultFoundation.TypeRole?
-  init(size: CGFloat, maximumScaleFactor: CGFloat? = nil, foundationRole: IOSVaultFoundation.TypeRole? = nil) {
-    baseSize = size; self.maximumScaleFactor = maximumScaleFactor
+  init(size: CGFloat, foundationRole: IOSVaultFoundation.TypeRole? = nil) {
+    baseSize = size
     self.foundationRole = foundationRole
     super.init(frame: .zero)
     numberOfLines = 0; lineBreakMode = .byWordWrapping
     let preferred = foundationRole?.font(compatibleWith: traitCollection) ?? IOSRecoveryStyle.serif(size)
-    font = maximumScaleFactor.map { preferred.withSize(min(preferred.pointSize, size * $0)) } ?? preferred
+    font = preferred
     textColor = IOSRecoveryStyle.heading
     accessibilityTraits.insert(.header)
   }
@@ -2220,9 +2367,6 @@ final class IOSNativeTitleLabel: UILabel {
     self.init(size: role.size, foundationRole: role)
   }
   required init?(coder: NSCoder) { nil }
-  static func statusTitle() -> IOSNativeTitleLabel {
-    IOSNativeTitleLabel(size: 28, maximumScaleFactor: 1.5)
-  }
   private func applyLineHeight() {
     guard let text, !text.isEmpty else { return }
     let height = foundationRole.map {
@@ -2242,11 +2386,8 @@ final class IOSNativeTitleLabel: UILabel {
   override func sizeThatFits(_ size: CGSize) -> CGSize { applyLineHeight(); return super.sizeThatFits(size) }
   override func layoutSubviews() {
     guard bounds.width > 0 else { super.layoutSubviews(); return }
-    var preferred = foundationRole?.font(compatibleWith: traitCollection)
+    let preferred = foundationRole?.font(compatibleWith: traitCollection)
       ?? IOSRecoveryStyle.serif(baseSize, compatibleWith: traitCollection)
-    if let maximumScaleFactor {
-      preferred = preferred.withSize(min(preferred.pointSize, baseSize * maximumScaleFactor))
-    }
     let width = max(1, bounds.width)
     let longest = (text ?? "").split(whereSeparator: { $0.isWhitespace }).map {
       (String($0) as NSString).size(withAttributes: [.font: preferred]).width
@@ -2270,11 +2411,6 @@ final class IOSNativeTitleLabel: UILabel {
   }
   func balancedTextRect(in rect: CGRect) -> CGRect {
     applyLineHeight()
-    if usesSourcePublicBalance {
-      let shape = IOSRecoveryPublicBalance.shape(text ?? "", font: font, tracking: foundationRole?.tracking ?? 0, width: rect.width)
-      let width = min(rect.width, shape.width ?? rect.width)
-      return CGRect(x: rect.minX + (rect.width - width) / 2, y: rect.minY, width: width, height: rect.height)
-    }
     let count = lineCount(at: rect.width)
     guard count > 1 else { return rect }
     let longest = (text ?? "").split(whereSeparator: { $0.isWhitespace }).map {
@@ -2384,111 +2520,6 @@ final class IOSRecoveryVoiceOverNotice {
   }
 }
 
-/// A scrollable public status on an opaque theme ground; no secret content.
-final class IOSNativeStatusContent: UIView {
-  private let content = UIStackView()
-  private let badge = UIView()
-  let titleLabel: IOSNativeTitleLabel
-  init(title: String, body: String, icon: IOSVaultIcon = IOSVaultIcon.lock,
-       backupPresentation: Bool = false, separatesBadgeFromText: Bool = true) {
-    let separatedBadge = backupPresentation && separatesBadgeFromText
-    titleLabel = backupPresentation ? IOSNativeTitleLabel(role: IOSVaultFoundation.title)
-      : IOSNativeTitleLabel.statusTitle()
-    super.init(frame: .zero)
-    backgroundColor = IOSRecoveryStyle.ground; isOpaque = true
-    let scroll = IOSNativeOverflowScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
-    let wrapper = UIView(); wrapper.translatesAutoresizingMaskIntoConstraints = false
-    content.axis = .vertical; content.spacing = 24; content.alignment = .center
-    content.translatesAutoresizingMaskIntoConstraints = false
-    let badgeSize: CGFloat = backupPresentation ? 72 : 64
-    let iconSize: CGFloat = backupPresentation ? 36 : 28
-    badge.backgroundColor = backupPresentation
-      ? (icon == .check
-          ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.okSoft, dark: IOSVaultFoundation.Dark.okSoft)
-          : IOSVaultFoundation.color(light: IOSVaultFoundation.Light.warn, dark: IOSVaultFoundation.Dark.warn))
-      : IOSRecoveryStyle.base
-    badge.layer.cornerRadius = badgeSize / 2
-    badge.widthAnchor.constraint(equalToConstant: badgeSize).isActive = true
-    badge.heightAnchor.constraint(equalToConstant: badgeSize).isActive = true
-    let iconView = UIImageView(image: icon.image)
-    iconView.tintColor = icon == .check ? IOSRecoveryStyle.success
-      : (icon == .warning || icon == .priorityHigh) ? (backupPresentation ? IOSVaultFoundation.color(light: IOSVaultFoundation.Light.onWarn, dark: IOSVaultFoundation.Dark.onWarn) : IOSRecoveryStyle.error)
-      : IOSRecoveryStyle.heading
-    iconView.contentMode = .scaleAspectFit
-    iconView.translatesAutoresizingMaskIntoConstraints = false
-    badge.addSubview(iconView)
-    NSLayoutConstraint.activate([iconView.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
-      iconView.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
-      iconView.widthAnchor.constraint(equalToConstant: iconSize),
-      iconView.heightAnchor.constraint(equalToConstant: iconSize)])
-    titleLabel.text = title; titleLabel.textAlignment = .center
-    titleLabel.usesSourcePublicBalance = separatedBadge
-    let detail = separatedBadge ? IOSNativeTextLabel(role: IOSVaultFoundation.TypeRole(size: 20, lineHeight: 26, weight: .medium, tracking: -0.3, tabular: false))
-      : backupPresentation ? IOSNativeTextLabel(role: IOSVaultFoundation.body)
-      : IOSNativeTextLabel(size: 16, lineHeight: 22)
-    detail.text = body; detail.textAlignment = .center
-    if separatedBadge { detail.balancePublicCopy(body) }
-    detail.textColor = IOSRecoveryStyle.secondary
-    if !separatedBadge { content.addArrangedSubview(badge) }
-    content.addArrangedSubview(titleLabel)
-    if backupPresentation {
-      // Fitting must use the viewport instead of a width derived from the previous font.
-      titleLabel.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-    }
-    content.setCustomSpacing(separatedBadge ? 20 : 10, after: titleLabel); content.addArrangedSubview(detail)
-    addSubview(scroll); scroll.addSubview(wrapper); wrapper.addSubview(content)
-    if separatedBadge {
-      badge.translatesAutoresizingMaskIntoConstraints = false; wrapper.addSubview(badge)
-      NSLayoutConstraint.activate([
-        badge.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 24),
-        badge.centerXAnchor.constraint(equalTo: wrapper.centerXAnchor),
-        badge.bottomAnchor.constraint(lessThanOrEqualTo: content.topAnchor, constant: -24),
-      ])
-      detail.textColor = IOSRecoveryStyle.heading
-    }
-    let centered = content.centerYAnchor.constraint(equalTo: wrapper.centerYAnchor, constant: separatedBadge ? 0 : -20)
-    centered.priority = .defaultHigh
-    NSLayoutConstraint.activate([
-      scroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
-      scroll.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
-      scroll.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
-      scroll.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
-      wrapper.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-      wrapper.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-      wrapper.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-      wrapper.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-      wrapper.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-      wrapper.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor),
-      content.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: separatedBadge ? 0 : 24),
-      content.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: separatedBadge ? 0 : -24),
-      content.topAnchor.constraint(greaterThanOrEqualTo: wrapper.topAnchor, constant: 24),
-      content.bottomAnchor.constraint(lessThanOrEqualTo: wrapper.bottomAnchor, constant: -24), centered,
-    ])
-  }
-  func addSecondaryAction(_ action: UIView) { content.addArrangedSubview(action) }
-  required init?(coder: NSCoder) { nil }
-}
-
-/// Public catalog copy only. Secret words keep the native word-cell renderer.
-final class IOSNativeNoticeRow: UIStackView {
-  init(text: String, icon: IOSVaultIcon, emphasis: Bool = true, ink: UIColor? = nil, large: Bool = false) {
-    super.init(frame: .zero)
-    axis = .horizontal; spacing = large ? 8 : 10; alignment = .top
-    let iconView = UIImageView(image: icon.image)
-    iconView.tintColor = ink ?? (icon == .warning ? IOSRecoveryStyle.warning : (emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary))
-    iconView.contentMode = .scaleAspectFit
-    iconView.isAccessibilityElement = false
-    iconView.widthAnchor.constraint(equalToConstant: large ? 20 : 18).isActive = true
-    iconView.heightAnchor.constraint(equalToConstant: 20).isActive = true
-    let label = IOSNativeTextLabel(size: 16, weight: large ? "Regular" : (emphasis ? "Medium" : "Regular"), lineHeight: large ? 24 : 22)
-    label.text = text
-    label.adjustsFontForContentSizeCategory = true
-    label.textColor = ink ?? (emphasis ? IOSRecoveryStyle.heading : IOSRecoveryStyle.secondary)
-    addArrangedSubview(iconView); addArrangedSubview(label)
-  }
-  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
-}
-
 /// Reveals only this controller's current content over its opaque ground.
 /// Concealment and terminal cleanup never wait for an appearance animation.
 private final class IOSNativeCoveredFrameProbe: UIView {
@@ -2522,6 +2553,7 @@ final class IOSNativeEntryAppearance: NSObject {
   private var revealRequested = false
   private var coveredFrameDrawn = false
   private var revealGeneration: UInt = 0
+  private var onVisible: (() -> Void)?
   private var observer: NSObjectProtocol?
 
   override init() {
@@ -2557,17 +2589,20 @@ final class IOSNativeEntryAppearance: NSObject {
     probe.setNeedsDisplay()
   }
 
-  func reveal(_ views: [UIView], reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
+  func reveal(_ views: [UIView], reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled,
+              onVisible: (() -> Void)? = nil) {
     precondition(Thread.isMainThread)
     guard !hasRevealed else { return }
     hasRevealed = true
     guard !reduceMotion else {
       views.forEach { $0.alpha = 1; $0.transform = .identity }
+      onVisible?()
       cancelFrameBoundary()
       content.removeAll()
       return
     }
     guard !content.isEmpty else { return }
+    self.onVisible = onVisible
     revealRequested = true
     armDisplayBoundaryIfReady()
   }
@@ -2598,6 +2633,9 @@ final class IOSNativeEntryAppearance: NSObject {
     coveredFrameProbe = nil
     let animator = UIViewPropertyAnimator(duration: Self.duration, curve: .easeOut) {
       self.content.forEach { $0.alpha = 1; $0.transform = .identity }
+      let callback = self.onVisible
+      self.onVisible = nil
+      callback?()
     }
     self.animator = animator
     animator.addCompletion { [weak self] _ in
@@ -2615,6 +2653,7 @@ final class IOSNativeEntryAppearance: NSObject {
     coveredFrameProbe = nil
     revealRequested = false
     coveredFrameDrawn = false
+    onVisible = nil
   }
 
   func conceal() {
@@ -2632,9 +2671,69 @@ final class IOSNativeEntryAppearance: NSObject {
   }
 }
 
-/// The private controller is already concealed and its exact native cleanup has
-/// completed before this public cover is installed. Dismissal and owner replies
-/// keep their existing timing; only the independent ground cover fades away.
+/// Keep each public setup frame covered and its source accessibility excluded
+/// until the exact rendered frame or the admitted owner's terminal cleanup.
+final class IOSSetupFrameCover {
+  private weak var presenter: UIViewController?
+  private weak var sourceView: UIView?
+  private weak var window: UIWindow?
+  private weak var scene: UIWindowScene?
+  private let previouslyHidden: Bool
+  private let cover: UIView
+  private var released = false
+
+  static func install(over presenter: UIViewController,
+                      detaching child: UIViewController? = nil) -> IOSSetupFrameCover? {
+    precondition(Thread.isMainThread)
+    guard let view = presenter.viewIfLoaded,
+          (child == nil && presenter.presentedViewController == nil)
+            || (child != nil && presenter.presentedViewController === child && child?.presentedViewController == nil),
+          let window = child?.viewIfLoaded?.window ?? view.window,
+          let scene = window.windowScene,
+          !presenter.isBeingPresented, !presenter.isBeingDismissed,
+          let cover = IOSNativeReturnMotion.install(over: child ?? presenter) else { return nil }
+    cover.isOpaque = true
+    cover.accessibilityIdentifier = "vault.native.setup_frame_cover"
+    let owner = IOSSetupFrameCover(presenter: presenter, view: view,
+      window: window, scene: scene, cover: cover)
+    view.accessibilityElementsHidden = true
+    view.endEditing(true)
+    return owner
+  }
+
+  private init(presenter: UIViewController, view: UIView, window: UIWindow,
+               scene: UIWindowScene, cover: UIView) {
+    self.presenter = presenter; sourceView = view; self.window = window; self.scene = scene
+    self.cover = cover; previouslyHidden = view.accessibilityElementsHidden
+  }
+
+  func acknowledge() -> Bool {
+    precondition(Thread.isMainThread)
+    guard !released, let presenter, let sourceView, let window, let scene,
+          presenter.viewIfLoaded === sourceView, sourceView.window === window,
+          window.windowScene === scene, presenter.presentedViewController == nil,
+          !presenter.isBeingPresented, !presenter.isBeingDismissed,
+          cover.superview === window, cover.window === window, window.subviews.last === cover,
+          !cover.isHidden, cover.isOpaque, cover.alpha == 1 else { return false }
+    released = true
+    sourceView.accessibilityElementsHidden = previouslyHidden
+    IOSNativeReturnMotion.revealFlutter(behind: cover)
+    return true
+  }
+
+  /// The caller has drained the exact admitted root before publishing a terminal
+  /// receipt. Remove only this cover, even if it was displaced to another window.
+  func finish() {
+    precondition(Thread.isMainThread)
+    cover.removeFromSuperview()
+    guard !released else { return }
+    released = true
+    sourceView?.accessibilityElementsHidden = previouslyHidden
+  }
+}
+
+/// Dismissal and owner replies keep their existing timing; only the independent
+/// ground cover fades away after concealment and its exact handoff boundary.
 enum IOSNativeReturnMotion {
   static let duration: TimeInterval = 0.22
 
@@ -2667,43 +2766,6 @@ enum IOSNativeReturnMotion {
     let animator = UIViewPropertyAnimator(duration: duration, curve: .easeOut) { cover.alpha = 0 }
     animator.addCompletion { _ in cover.removeFromSuperview() }
     animator.startAnimation()
-  }
-}
-
-final class IOSRecoveryPositionChips: UIStackView {
-  init() {
-    super.init(frame: .zero)
-    axis = .horizontal; spacing = 4; alignment = .center
-    accessibilityElementsHidden = true
-    let leading = UIView(); let trailing = UIView()
-    addArrangedSubview(leading); addArrangedSubview(trailing)
-    leading.widthAnchor.constraint(equalTo: trailing.widthAnchor).isActive = true
-  }
-  required init(coder: NSCoder) { fatalError("State restoration is unavailable") }
-
-  func update(_ positions: [Int], current: Int) {
-    for view in arrangedSubviews.dropFirst().dropLast() {
-      removeArrangedSubview(view); view.removeFromSuperview()
-    }
-    for (slot, position) in positions.enumerated() {
-      let chip = IOSNativeTextLabel(size: 17, weight: "SemiBold", lineHeight: 24)
-      chip.text = String(format: "%02d", position + 1)
-      chip.textAlignment = .center
-      chip.backgroundColor = slot == current ? IOSRecoveryStyle.buttonFill
-        : slot < current ? IOSRecoveryStyle.disabledFill : IOSRecoveryStyle.ground
-      chip.textColor = slot == current ? IOSRecoveryStyle.buttonInk
-        : slot < current ? IOSRecoveryStyle.secondary : IOSRecoveryStyle.heading
-      chip.layer.cornerRadius = 8; chip.clipsToBounds = true
-      if slot > current {
-        chip.layer.borderWidth = 1.5
-        chip.layer.borderColor = IOSRecoveryStyle.buttonFill.resolvedColor(with: traitCollection).cgColor
-      }
-      chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
-      // Equal flexible gutters keep the chips centered without fixing text height.
-      chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
-      chip.setContentHuggingPriority(.required, for: .horizontal)
-      insertArrangedSubview(chip, at: arrangedSubviews.count - 1)
-    }
   }
 }
 
@@ -3117,16 +3179,14 @@ final class IOSSecretWordGrid: UIStackView {
 
 private final class IOSRecoveryWordView: IOSSecretWordCell {
   init(_ session: IOSRecoverySession, _ position: Int,
-       passcodeBackDraft: Bool = false, inPhraseCard: Bool = false,
+       inPhraseCard: Bool = false,
        readOnlyPhrase: Bool = false, enteredReview: Bool = false, restoreCard: Bool = false,
        alignsNumberToWord: Bool = false) {
     super.init(position: position,
       label: IOSNativeCopy.recoveryWord(position + 1),
       inPhraseCard: inPhraseCard, readOnlyPhrase: readOnlyPhrase, enteredReview: enteredReview, restoreCard: restoreCard,
-      alignsNumberToWord: alignsNumberToWord || passcodeBackDraft, readWord: {
-        let index = passcodeBackDraft
-          ? try? session.passcodeBackWordIndex(at: position)
-          : try? session.wordIndex(at: position)
+      alignsNumberToWord: alignsNumberToWord, readWord: {
+        let index = try? session.wordIndex(at: position)
         guard let index else { return nil }
         return session.dictionary[index]
       })

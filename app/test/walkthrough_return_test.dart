@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
@@ -53,7 +55,7 @@ void main() {
         ..profile = RecoveryProfile.androidStrongBox.wireId;
       return RecoveryOutcome.completed;
     };
-    await app.launchRecovery(RecoveryMode.create);
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
     expect(app.stage, AppStage.shell);
     await tester.pump();
     expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);

@@ -21,25 +21,25 @@ import android.widget.TextView
 import android.util.TypedValue
 
 /** Public presentation only. Secret ownership and concealment stay with each native modal. */
-internal class NativeVizorStyle(context: Context) {
-    private val dark = AppAppearance.isDark(context)
-    val ground = Color.parseColor(if (dark) "#1B1F1F" else "#F7F7F7")
-    val base = Color.parseColor(if (dark) "#232828" else "#FFFFFF")
-    val raised = Color.parseColor(if (dark) "#2D3232" else "#EBEBEB")
-    val heading = Color.parseColor(if (dark) "#FFFFFF" else "#141818")
-    val body = Color.parseColor(if (dark) "#C2C3C3" else "#4D5252")
-    val secondary = Color.parseColor(if (dark) "#A3A4A4" else "#626767")
-    val control = Color.parseColor(if (dark) "#F7F7F7" else "#2E3232")
-    val onControl = ground
+internal class NativeVizorStyle(private val context: Context) {
+    private val dark get() = AppAppearance.isDark(context)
+    val ground get() = Color.parseColor(if (dark) "#1B1F1F" else "#F7F7F7")
+    val base get() = Color.parseColor(if (dark) "#232828" else "#FFFFFF")
+    val raised get() = Color.parseColor(if (dark) "#2D3232" else "#EBEBEB")
+    val heading get() = Color.parseColor(if (dark) "#FFFFFF" else "#141818")
+    val body get() = Color.parseColor(if (dark) "#C2C3C3" else "#4D5252")
+    val secondary get() = Color.parseColor(if (dark) "#A3A4A4" else "#626767")
+    val control get() = Color.parseColor(if (dark) "#F7F7F7" else "#2E3232")
+    val onControl get() = ground
     val primaryPressed = Color.parseColor("#862D4E")
     val onPrimaryPressed = Color.parseColor("#F7F7F7")
-    val plum = Color.parseColor(if (dark) "#C48AD4" else "#772E89")
-    val onPlum = if (dark) ground else Color.parseColor("#F7F7F7")
-    val warning = Color.parseColor(if (dark) "#EFC66E" else "#845B15")
-    val error = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
+    val plum get() = Color.parseColor(if (dark) "#C48AD4" else "#772E89")
+    val onPlum get() = if (dark) ground else Color.parseColor("#F7F7F7")
+    val warning get() = Color.parseColor(if (dark) "#EFC66E" else "#845B15")
+    val error get() = Color.parseColor(if (dark) "#ED9FA7" else "#963E49")
     val phraseCard = Color.parseColor("#2E3232")
     val controlOutline = Color.rgb(133, 134, 134)
-    val crimson = Color.parseColor(if (dark) "#C4476F" else "#A83861")
+    val crimson get() = Color.parseColor(if (dark) "#C4476F" else "#A83861")
     val phraseWord = Color.WHITE
     val phraseNumber = Color.argb(153, 255, 255, 255)
     val title: Typeface by lazy(LazyThreadSafetyMode.NONE) {
@@ -50,7 +50,32 @@ internal class NativeVizorStyle(context: Context) {
     }
 }
 
-internal enum class NativeVizorGlyph { LOCK, SHIELD, WARNING, PRIORITY_HIGH, CHECK }
+/** Reapplies palette-only properties to an existing native surface. */
+internal interface NativeAppearanceSurface {
+    fun refreshNativeAppearance()
+}
+
+internal class NativeAppearanceBindings {
+    private val updates = mutableListOf<() -> Unit>()
+
+    fun bind(update: () -> Unit) {
+        updates += update
+        update()
+    }
+
+    fun refresh() = updates.forEach { it() }
+
+    fun clear() = updates.clear()
+}
+
+internal fun refreshNativeAppearanceTree(view: View) {
+    (view as? NativeAppearanceSurface)?.refreshNativeAppearance()
+    if (view is ViewGroup) {
+        for (index in 0 until view.childCount) refreshNativeAppearanceTree(view.getChildAt(index))
+    }
+}
+
+internal enum class NativeVizorGlyph { LOCK, SHIELD, WARNING }
 
 /** Approved public fill geometry; no secret text, image acquisition or retained snapshots. */
 internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int, circled: Boolean = false): ImageView {
@@ -60,8 +85,6 @@ internal fun nativeVizorGlyph(context: Context, kind: NativeVizorGlyph, ink: Int
         NativeVizorGlyph.LOCK -> R.drawable.vault_icon_lock
         NativeVizorGlyph.SHIELD -> R.drawable.vault_icon_shield
         NativeVizorGlyph.WARNING -> R.drawable.vault_icon_warning
-        NativeVizorGlyph.PRIORITY_HIGH -> R.drawable.vault_icon_priority_high
-        NativeVizorGlyph.CHECK -> R.drawable.vault_icon_check
     }
     return ImageView(context).apply {
         isSaveEnabled = false
@@ -151,7 +174,7 @@ internal object SetupProgressModel {
 internal class NativeSetupProgress(
     context: Context,
     private val step: Step,
-) : View(context) {
+) : View(context), NativeAppearanceSurface {
     enum class Step(val index: Int, val label: Int) {
         LOCK(SetupProgressModel.lockIndex, R.string.native_recovery_step_lock),
         BACKUP(SetupProgressModel.backupIndex, R.string.native_recovery_step_backup),
@@ -159,9 +182,9 @@ internal class NativeSetupProgress(
 
     private val segmentCount = SetupProgressModel.segmentCount
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val dark = AppAppearance.isDark(context)
-    private val track = if (dark) VaultFoundationTokens.Dark.hairline else VaultFoundationTokens.Light.hairline
-    private val ink = if (dark) VaultFoundationTokens.Dark.ink else VaultFoundationTokens.Light.ink
+    private val dark get() = AppAppearance.isDark(context)
+    private val track get() = if (dark) VaultFoundationTokens.Dark.hairline else VaultFoundationTokens.Light.hairline
+    private val ink get() = if (dark) VaultFoundationTokens.Dark.ink else VaultFoundationTokens.Light.ink
     var fraction = 0f
         private set
 
@@ -210,6 +233,8 @@ internal class NativeSetupProgress(
         }
     }
 
+    override fun refreshNativeAppearance() = invalidate()
+
     companion object {
         fun backupFraction(count: Int): Float = 0.08f + 0.92f * count / 24
     }
@@ -222,36 +247,48 @@ internal class NativeDashedNotice(
     ink: Int? = null,
     identifier: Int = R.id.vault_native_setup_phrase_notice,
     trackingScalesWithText: Boolean = true,
-) : FrameLayout(context) {
+) : FrameLayout(context), NativeAppearanceSurface {
+    private val fixedInk = ink
+    private val label = NativeVizorText(context, VaultFoundationTokens.callout,
+        trackingScalesWithText = trackingScalesWithText)
+    private val glyph = nativeVizorGlyph(context, icon, fixedInk ?: NativeVizorStyle(context).crimson)
+    private val badge = FrameLayout(context)
+
     init {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = kotlin.math.round(value * density).toInt()
+        id = identifier
+        isSaveEnabled = false
+        addView(label.apply {
+            setText(text)
+            typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+            gravity = Gravity.CENTER
+            setPadding(dp(22), dp(22), dp(22), dp(16))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(14)
+        })
+        addView(badge.apply {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            addView(glyph, LayoutParams(dp(28), dp(28), Gravity.CENTER))
+        }, LayoutParams(dp(44), dp(28), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        refreshNativeAppearance()
+    }
+
+    override fun refreshNativeAppearance() {
         val density = resources.displayMetrics.density
         fun dp(value: Int) = kotlin.math.round(value * density).toInt()
         val style = NativeVizorStyle(context)
         val dark = AppAppearance.isDark(context)
         val outline = if (dark) VaultFoundationTokens.Dark.surfacePressed else VaultFoundationTokens.Light.surfacePressed
         val accent = if (dark) VaultFoundationTokens.Dark.accent else VaultFoundationTokens.Light.accent
-        id = identifier
-        isSaveEnabled = false
-        addView(NativeVizorText(context, VaultFoundationTokens.callout, trackingScalesWithText = trackingScalesWithText).apply {
-            setText(text)
-            setTextColor(style.secondary)
-            typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-            gravity = Gravity.CENTER
-            setPadding(dp(22), dp(22), dp(22), dp(16))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat()
-                setColor(Color.TRANSPARENT)
-                setStroke(dp(2), outline, 5 * density, 7 * density)
-            }
-        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(14)
-        })
-        addView(FrameLayout(context).apply {
-            setBackgroundColor(style.ground)
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            addView(nativeVizorGlyph(context, icon, ink ?: accent),
-                LayoutParams(dp(28), dp(28), Gravity.CENTER))
-        }, LayoutParams(dp(44), dp(28), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        label.setTextColor(style.secondary)
+        label.background = GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(Color.TRANSPARENT)
+            setStroke(dp(2), outline, 5 * density, 7 * density)
+        }
+        badge.setBackgroundColor(style.ground)
+        glyph.imageTintList = ColorStateList.valueOf(fixedInk ?: accent)
     }
 }
 
@@ -267,47 +304,6 @@ internal fun nativeRecoveryNotice(context: Context, value: String, icon: NativeV
             setTextColor(ink)
             isSaveEnabled = false
         }, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-    }
-}
-
-internal class NativeRecoveryPositionChips(context: Context) : android.widget.LinearLayout(context) {
-    private val style = NativeVizorStyle(context)
-    private val face = Typeface.createFromAsset(context.assets, "flutter_assets/assets/fonts/Geist-SemiBold.ttf")
-    init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER
-        isSaveEnabled = false
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-    }
-
-    fun update(positions: List<Int>, current: Int) {
-        removeAllViews()
-        fun dp(value: Float) = kotlin.math.round(value * resources.displayMetrics.density).toInt()
-        positions.forEachIndexed { slot, position ->
-            addView(NativeVizorText(context, 17f, 24f).apply {
-                text = (position + 1).toString().padStart(2, '0')
-                typeface = face
-                gravity = Gravity.CENTER
-                minWidth = dp(64f)
-                minHeight = dp(30f)
-                setTextColor(when {
-                    slot == current -> style.onControl
-                    slot < current -> style.secondary
-                    else -> style.heading
-                })
-                background = GradientDrawable().apply {
-                    setColor(when {
-                        slot == current -> style.control
-                        slot < current -> style.raised
-                        else -> style.ground
-                    })
-                    cornerRadius = dp(8f).toFloat()
-                    if (slot > current) setStroke(dp(1.5f), style.control)
-                }
-            }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                if (slot > 0) marginStart = dp(4f)
-            })
-        }
     }
 }
 
@@ -366,6 +362,11 @@ internal object NativeEntryMotion {
     const val BODY_DURATION_MS = 140L
     private val bodies = java.util.WeakHashMap<ViewGroup, List<View>>()
     private val returns = java.util.WeakHashMap<ViewGroup, View>()
+    private val returnFrames = java.util.WeakHashMap<View, Runnable>()
+
+    private fun cancelReturnFrame(cover: View) {
+        returnFrames.remove(cover)?.let(cover::removeCallbacks)
+    }
     private val reveals = java.util.WeakHashMap<ViewGroup, Any>()
     private val pendingDraws = java.util.WeakHashMap<ViewGroup, ViewTreeObserver.OnDrawListener>()
 
@@ -374,6 +375,7 @@ internal object NativeEntryMotion {
         // The incoming opaque root replaces only this helper's public cover.
         (root.parent as? ViewGroup)?.let { parent ->
             returns.remove(parent)?.let { cover ->
+                cancelReturnFrame(cover)
                 cover.animate().cancel()
                 parent.removeView(cover)
             }
@@ -478,10 +480,25 @@ internal object NativeEntryMotion {
             parent.addView(cover, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             returns.put(parent, cover)?.let { previous ->
+                cancelReturnFrame(previous)
                 previous.animate().cancel()
                 parent.removeView(previous)
             }
         }
+    }
+
+    /** The exact admitted entry plate replaces only its own underlying return cover. */
+    fun retireEntryReturnCover(cover: View?, plate: WalletEntryWaitingPlate): Boolean {
+        cover ?: return false
+        val parent = cover.parent as? ViewGroup ?: return false
+        if (returns[parent] !== cover || plate.parent !== parent || !plate.isAttachedToWindow ||
+            plate.visibility != View.VISIBLE || plate.alpha != 1f ||
+            parent.indexOfChild(plate) <= parent.indexOfChild(cover)) return false
+        returns.remove(parent)
+        cancelReturnFrame(cover)
+        cover.animate().cancel()
+        parent.removeView(cover)
+        return true
     }
 
     fun revealFlutter(cover: View?) {
@@ -489,6 +506,7 @@ internal object NativeEntryMotion {
         val parent = cover.parent as? ViewGroup ?: return
         if (returns[parent] !== cover) return
         if (!ValueAnimator.areAnimatorsEnabled()) {
+            cancelReturnFrame(cover)
             returns.remove(parent)
             parent.removeView(cover)
             return
@@ -497,12 +515,14 @@ internal object NativeEntryMotion {
         cover.animate().setDuration(RETURN_DURATION_MS)
         // Terminal delivery/cleanup has already run. Start only the visual
         // reveal on a subsequent frame, without retaining the private surface.
-        cover.postOnAnimation {
-            if (returns[parent] !== cover || cover.parent !== parent) return@postOnAnimation
+        cancelReturnFrame(cover)
+        val frame = Runnable {
+            returnFrames.remove(cover)
+            if (returns[parent] !== cover || cover.parent !== parent) return@Runnable
             if (!cover.isAttachedToWindow || cover.windowVisibility != View.VISIBLE) {
                 returns.remove(parent)
                 parent.removeView(cover)
-                return@postOnAnimation
+                return@Runnable
             }
             cover.animate().alpha(0f).setDuration(RETURN_DURATION_MS)
                 .setInterpolator(DecelerateInterpolator()).withEndAction {
@@ -510,14 +530,31 @@ internal object NativeEntryMotion {
                     parent.removeView(cover)
                 }.start()
         }
+        returnFrames[cover] = frame
+        cover.postOnAnimation(frame)
     }
 }
 
-internal fun nativeVizorPrivacyCover(context: Context) = FrameLayout(context).apply {
-    setBackgroundColor(NativeVizorStyle(context).ground)
-    isClickable = true
-    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-}
+/** Covers contain only the public mark or fixed lock-failure guidance. */
+internal fun nativeVizorPrivacyCover(context: Context): FrameLayout =
+    object : FrameLayout(context), NativeAppearanceSurface {
+        private val style = NativeVizorStyle(context)
+
+        init {
+            refreshNativeAppearance()
+            isClickable = true
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+
+        override fun refreshNativeAppearance() {
+            setBackgroundColor(style.ground)
+            // The sole text role on this opaque surface is public failure guidance.
+            // Leave the bundled mark and all cover/retirement authority untouched.
+            for (index in 0 until childCount) {
+                (getChildAt(index) as? NativeVizorText)?.setTextColor(style.heading)
+            }
+        }
+    }
 
 /** Attach only after the opaque cover is installed; the mark is public and never captures content. */
 internal fun addNativeVizorCoverMark(cover: FrameLayout) {
@@ -661,6 +698,10 @@ internal class NativeVizorText(
     private var trackingScalesWithText: Boolean = true,
 ) : TextView(context) {
     private var logicalTracking: Float? = null
+    /** Typography metadata only; deliberately excludes text and callbacks. */
+    fun emptyStyleCopy() = NativeVizorText(context, sizeSp, lineBoxSp, wholeWordFloorSp, trackingScalesWithText).also {
+        logicalTracking?.let(it::setLogicalTracking)
+    }
     fun setLogicalTracking(points: Float) {
         trackingScalesWithText = false
         logicalTracking = points
@@ -748,8 +789,7 @@ internal fun nativeVizorWindowStyle(view: View, activity: Activity) {
             previous = Triple(window.statusBarColor, window.isStatusBarContrastEnforced, controller?.systemBarsAppearance ?: 0)
             window.statusBarColor = Color.TRANSPARENT
             window.isStatusBarContrastEnforced = false
-            val lightIcons = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-            controller?.setSystemBarsAppearance(if (AppAppearance.isDark(v.context)) 0 else lightIcons, lightIcons)
+            refreshNativeVizorWindowStyle(v, activity)
         }
         override fun onViewDetachedFromWindow(v: View) {
             previous?.let { (color, contrast, appearance) ->
@@ -761,6 +801,15 @@ internal fun nativeVizorWindowStyle(view: View, activity: Activity) {
             previous = null
         }
     })
+}
+
+internal fun refreshNativeVizorWindowStyle(view: View, activity: Activity) {
+    if (!view.isAttachedToWindow || !view.isShown) return
+    val lightIcons = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+    activity.window.insetsController?.setSystemBarsAppearance(
+        if (AppAppearance.isDark(view.context)) 0 else lightIcons,
+        lightIcons,
+    )
 }
 
 /** A 40 dp raised Back circle inside the existing 48 dp navigation target. */

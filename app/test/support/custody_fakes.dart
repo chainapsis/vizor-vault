@@ -4,6 +4,7 @@ import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+import 'package:vizor_vault/features/setup/model/setup_lock_options.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
 class RecordingWalletSelectionEvents implements WalletSelectionEventClient {
@@ -197,14 +198,107 @@ class MemoryVaultService implements VaultClient {
 class RecordingRecoveryService implements RecoveryClient {
   final calls = <(RecoveryMode, RecoveryProfile)>[];
   Future<RecoveryOutcome> Function()? onLaunch;
+  int _generation = 0;
+  final _launches = <int, (RecoveryMode, RecoveryProfile)>{};
+  final _pending = <int, Future<RecoveryOutcome>>{};
+  final _receipts = <int, SetupFlowSnapshot>{};
+  final _terminationWaiters = <int, Completer<SetupFlowSnapshot>>{};
+
   @override
-  Future<RecoveryOutcome> launch(
+  Future<SetupFlowSnapshot> begin(
+    String id,
     RecoveryMode mode,
     RecoveryProfile profile,
   ) async {
-    calls.add((mode, profile));
-    return onLaunch == null ? RecoveryOutcome.cancelled : await onLaunch!();
+    final generation = ++_generation;
+    _launches[generation] = (mode, profile);
+    return SetupFlowSnapshot(
+      id: id,
+      generation: generation,
+      revision: 1,
+      phase: SetupFlowPhase.lockChoice,
+      method: SetupCredentialMethod.pin,
+      useBiometrics: false,
+      biometricName: 'Fingerprint',
+      biometricAvailability: SetupBiometricAvailability.available,
+    );
   }
+
+  SetupFlowSnapshot _result(SetupFlowSnapshot owner, RecoveryOutcome outcome) {
+    final result = SetupFlowSnapshot(
+      id: owner.id,
+      generation: owner.generation,
+      revision: owner.revision! + 2,
+      phase: switch (outcome) {
+        RecoveryOutcome.completed => SetupFlowPhase.completed,
+        RecoveryOutcome.cancelled => SetupFlowPhase.cancelled,
+        RecoveryOutcome.cancelledAfterBackupExhaustion =>
+          SetupFlowPhase.cancelledAfterBackupExhaustion,
+        RecoveryOutcome.capacityReached => SetupFlowPhase.failed,
+      },
+      code: outcome == RecoveryOutcome.capacityReached
+          ? 'vault_wallet_full'
+          : null,
+    );
+    final waiter = _terminationWaiters[owner.generation];
+    if (waiter != null && !waiter.isCompleted) waiter.complete(result);
+    return result;
+  }
+
+  @override
+  Future<SetupFlowSnapshot> awaitTermination(SetupFlowSnapshot owner) async =>
+      _receipts[owner.generation] ??
+      await _terminationWaiters
+          .putIfAbsent(owner.generation, Completer<SetupFlowSnapshot>.new)
+          .future;
+
+  @override
+  Future<SetupFlowSnapshot> continueFlow(
+    SetupFlowSnapshot frame,
+    SetupCredentialMethod method,
+    bool useBiometrics,
+  ) async {
+    calls.add(_launches[frame.generation]!);
+    final pending = _pending[frame.generation] = Future.sync(
+      () => onLaunch?.call() ?? RecoveryOutcome.cancelled,
+    );
+    final result = _result(frame, await pending);
+    return _receipts[frame.generation] = result;
+  }
+
+  @override
+  Future<void> acknowledgeFrame(SetupFlowSnapshot frame) async {}
+
+  @override
+  Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot owner) async {
+    if (_receipts[owner.generation] case final receipt?) return receipt;
+    if (_pending[owner.generation] case final pending?) {
+      try {
+        return _receipts[owner.generation] = _result(owner, await pending);
+      } catch (_) {
+        // Native accepted work drained without publication before cancellation.
+      }
+    }
+    return _receipts[owner.generation] = _result(
+      owner,
+      RecoveryOutcome.cancelled,
+    );
+  }
+
+  @override
+  Future<SetupFlowSnapshot> continueBackup(
+    SetupFlowSnapshot frame,
+    SetupBackupAction action,
+  ) async =>
+      throw StateError('Unexpected public backup action in this fixture');
+
+  @override
+  Future<SetupFlowSnapshot> awaitCompletion(SetupFlowSnapshot saving) async =>
+      throw StateError('Unexpected saving wait in this fixture');
+
+  @override
+  Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner) async =>
+      _receipts[owner.generation] ?? owner;
 }
 
 class CustodyObservationNative implements CapabilityClient {

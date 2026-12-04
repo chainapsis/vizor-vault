@@ -138,6 +138,79 @@ VaultInventory _lockedInventory() => VaultInventory.fromNative({
 });
 
 void main() {
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'account QR stays at its scroll boundary during an iOS pull $brightness',
+      (tester) async {
+        final viewport = (
+          name: 'iOS-375-100-${brightness.name}',
+          size: const Size(375, 812),
+          textScale: 1.0,
+          brightness: brightness,
+        );
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final rig = _Rig();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await rig.dispose();
+        });
+        await rig.open();
+        await rig.reveal();
+        final boundary = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness, platform: TargetPlatform.iOS),
+            home: RepaintBoundary(
+              key: boundary,
+              child: ListenableBuilder(
+                listenable: rig.app,
+                builder: (_, _) => AccountScreen(
+                  controller: rig.app,
+                  presentationService: rig.presentation,
+                ),
+              ),
+            ),
+          ),
+        );
+        await _pump(tester);
+        final scrollable = find
+            .descendant(
+              of: find.byType(AccountScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        final position = tester.state<ScrollableState>(scrollable).position;
+        final before = tester.getRect(
+          find.byKey(const ValueKey('account-share-metadata')),
+        );
+        final gesture = await tester.startGesture(const Offset(180, 350));
+        await gesture.moveBy(const Offset(0, 120));
+        await tester.pump(const Duration(milliseconds: 16));
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'account-qr-pull-boundary',
+          viewport: viewport,
+          primaryControls: const [ScreenCopy.done],
+          evidence: const {
+            'publicAccountVector': true,
+            'gesture': 'downward pull held',
+          },
+        );
+        expect(position.pixels, position.minScrollExtent);
+        expect(
+          tester.getRect(find.byKey(const ValueKey('account-share-metadata'))),
+          before,
+        );
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(rig.presentation.begins, hasLength(1));
+        expect(rig.presentation.ends, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('density cycles restart without reacquiring the account lease', (
     tester,
   ) async {
@@ -881,6 +954,45 @@ void main() {
     await tester.runAsync(rig.app.closeAccountReveal);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final timed in [false, true]) {
+    testWidgets(
+      'account metadata follows its QR controls with design room $timed',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: '375-light',
+          size: const Size(375, 812),
+          textScale: 1,
+          brightness: Brightness.light,
+        ), safeArea: true);
+        if (!timed) rig.lifetime = const UntimedQrLifetime();
+        try {
+          await rig.reveal();
+          await tester.pumpWidget(_host(rig));
+          await _pump(tester);
+          final controls = find.widgetWithText(
+            TextButton,
+            ScreenCopy.scanNotWorking,
+          );
+          final metadata = find.byKey(const ValueKey('account-share-metadata'));
+          expect(controls, findsOneWidget);
+          expect(metadata, findsOneWidget);
+          // The prototype separates its QR region from metadata by 20pt.
+          // The native timed presentation retains its compact 12pt variant.
+          expect(
+            tester.getRect(metadata).top - tester.getRect(controls).bottom,
+            timed ? 12 : 20,
+          );
+          expect(rig.presentation.begins, hasLength(1));
+          expect(rig.presentation.ends, isEmpty);
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(rig.app.closeAccountReveal);
+        }
+      },
+    );
+  }
 
   for (final viewport in captureViewports.where(
     (value) =>

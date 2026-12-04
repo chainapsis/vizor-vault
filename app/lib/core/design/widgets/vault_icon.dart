@@ -96,7 +96,6 @@ IconData? _symbol(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.retry => VaultIcons.rotate,
   VaultGlyph.chevronRight ||
   VaultGlyph.chevronForward => VaultIcons.chevronRight,
-  VaultGlyph.shieldCheck => VaultIcons.shield,
   VaultGlyph.vote => VaultIcons.vote,
   VaultGlyph.wallet => VaultIcons.wallet,
   VaultGlyph.warning => VaultIcons.warnFill,

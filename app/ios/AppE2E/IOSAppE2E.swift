@@ -136,21 +136,12 @@ private enum IOSR3RecoveryRelay {
     if !ready {
       let ticket = epoch
       awaitCondition(ticket: ticket, condition: {
-        hasWords && control(IOSNativeAccessibilityID.recoveryShowWords) != nil
+        hasWords && control(IOSNativeAccessibilityID.recoveryBackupWritten) != nil
       }) {
-        guard let show = control(IOSNativeAccessibilityID.recoveryShowWords) as? UIButton else {
-          contain("show-words-unavailable")
-          return
-        }
-        show.sendActions(for: .touchUpInside)
-        awaitCondition(ticket: ticket, condition: {
-          hasWords && control(IOSNativeAccessibilityID.recoveryBackupWritten) != nil
-        }) {
-          guard UIApplication.shared.isIdleTimerDisabled else { contain("word-wake-missing"); return }
-          ready = true
-          record("words-ready", ["idleTimerDisabled": true])
-          signal("words-ready")
-        }
+        guard UIApplication.shared.isIdleTimerDisabled else { contain("word-wake-missing"); return }
+        ready = true
+        record("words-ready", ["idleTimerDisabled": true])
+        signal("words-ready")
       }
     }
   }
@@ -942,6 +933,134 @@ private final class IOSFlowMotionRecoveryNative: IOSRecoveryNative {
   func reset() -> Bool { direct.reset() }
 }
 
+/// Delays only an accepted result's delivery. Native work and cleanup keep
+/// their original deadlines and outcome; expiration never fabricates a result.
+final class IOSSetupBusyCaptureResultGate<Value> {
+  private let budget: TimeInterval
+  private let onHeld: () -> Void
+  private let onExpired: () -> Void
+  private let onDelivered: () -> Void
+  private var completion: ((Value) -> Void)?
+  private var admission: Bool?
+  private var pending: Value?
+  private var releaseRequested = false
+  private var held = false
+  private var delivered = false
+  private var expiry: DispatchWorkItem?
+
+  init(budget: TimeInterval, onHeld: @escaping () -> Void,
+       onExpired: @escaping () -> Void, onDelivered: @escaping () -> Void,
+       completion: @escaping (Value) -> Void) {
+    precondition(Thread.isMainThread && budget.isFinite && budget > 0)
+    self.budget = budget; self.onHeld = onHeld; self.onExpired = onExpired
+    self.onDelivered = onDelivered; self.completion = completion
+  }
+
+  deinit { expiry?.cancel() }
+
+  func resolveAdmission(_ accepted: Bool) {
+    precondition(Thread.isMainThread && admission == nil)
+    admission = accepted
+    if accepted && !releaseRequested {
+      let work = DispatchWorkItem { [weak self] in
+        guard let self, !self.delivered, !self.releaseRequested else { return }
+        self.onExpired()
+        self.release()
+      }
+      expiry = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + budget, execute: work)
+    }
+    settleIfReady()
+  }
+
+  func receive(_ result: Value) {
+    precondition(Thread.isMainThread)
+    guard !delivered, pending == nil else { return }
+    pending = result
+    settleIfReady()
+  }
+
+  /// Cancellation calls this before forwarding to the original committer so
+  /// an already-settled terminal cannot be overtaken by its cleanup waiter.
+  func release() {
+    precondition(Thread.isMainThread)
+    releaseRequested = true
+    expiry?.cancel(); expiry = nil
+    settleIfReady()
+  }
+
+  private func settleIfReady() {
+    guard !delivered, let admission, let result = pending else { return }
+    if admission && !releaseRequested {
+      if !held { held = true; onHeld() }
+      return
+    }
+    delivered = true; pending = nil
+    expiry?.cancel(); expiry = nil
+    let callback = completion; completion = nil
+    onDelivered()
+    callback?(result)
+  }
+}
+
+private let iosSetupBusyCaptureReleaseCallback: CFNotificationCallback = { _, _, _, _, _ in
+  DispatchQueue.main.async { IOSSetupBusyCaptureE2E.release() }
+}
+
+/// This public-fixture seam holds accepted-result delivery, not a storage
+/// worker. The real committer has already chosen any result reported as held.
+private enum IOSSetupBusyCaptureE2E {
+  typealias Outcome = Result<Void, IOSVaultFailure>
+  private typealias Gate = IOSSetupBusyCaptureResultGate<Outcome>
+  private static var current: Gate?
+  private static var installed = false
+  private static var used = false
+  static var enabled: Bool {
+    IOSFlowMotionCaptureE2E.enabled &&
+      ProcessInfo.processInfo.arguments.contains("--vault-setup-busy-capture-e2e")
+  }
+  private static var prefix: String {
+    let run = ProcessInfo.processInfo.environment["VAULT_SETUP_BUSY_CAPTURE_RUN_ID"] ?? ""
+    precondition(run.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
+      "A setup busy capture requires its public run nonce")
+    return "com.keplr.vizor.vault.setup-busy.\(run)."
+  }
+
+  static func submit(_ submission: (@escaping (Outcome) -> Void) -> Bool,
+                     completion: @escaping (Outcome) -> Void) -> Bool {
+    precondition(Thread.isMainThread && enabled && current == nil && !used)
+    used = true
+    if !installed {
+      installed = true
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        iosSetupBusyCaptureReleaseCallback, (prefix + "release") as CFString, nil, .deliverImmediately)
+    }
+    weak var owned: Gate?
+    let gate = Gate(budget: 20, onHeld: { post("held") },
+      onExpired: { post("timed-out") }, onDelivered: {
+        if let owned, current === owned { current = nil }
+        post("delivered")
+      }, completion: completion)
+    owned = gate
+    current = gate
+    let accepted = submission { gate.receive($0) }
+    gate.resolveAdmission(accepted)
+    if accepted { post("accepted") }
+    else if current === gate { current = nil }
+    return accepted
+  }
+
+  static func release() {
+    guard enabled else { return }
+    current?.release()
+  }
+
+  private static func post(_ phase: String) {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName((prefix + phase) as CFString), nil, nil, true)
+  }
+}
+
 private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
   private let original: IOSRecoveryCommitter
   init(original: IOSRecoveryCommitter) { self.original = original }
@@ -949,7 +1068,9 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
   func beginSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
     original.beginSetup(completion: completion)
   }
+  func resumeSetupCredential() throws { try original.resumeSetupCredential() }
   func cancelSetup(completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    IOSSetupBusyCaptureE2E.release()
     original.cancelSetup(completion: completion)
   }
 
@@ -959,7 +1080,12 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
     deadline: TimeInterval,
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) -> Bool {
-    original.completeRestoredDraft(
+    if IOSSetupBusyCaptureE2E.enabled {
+      return IOSSetupBusyCaptureE2E.submit({ callback in
+        self.original.completeRestoredDraft(token: token, deadline: deadline, completion: callback)
+      }, completion: completion)
+    }
+    return original.completeRestoredDraft(
       token: token,
       deadline: deadline, completion: completion)
   }
@@ -975,12 +1101,9 @@ private final class IOSFlowMotionRecoveryCommitter: IOSRecoveryCommitter {
   func cancelRecovery(
     completion: @escaping (Result<Void, IOSVaultFailure>) -> Void
   ) {
+    IOSSetupBusyCaptureE2E.release()
     original.cancelRecovery(completion: completion)
   }
-  func setPasscodeBackHandler(_ handler: @escaping () -> Void) {
-    original.setPasscodeBackHandler(handler)
-  }
-  func resumePasscodeEntry() -> Bool { original.resumePasscodeEntry() }
 
 }
 
@@ -1824,11 +1947,6 @@ private final class IOSCreationModeRecoveryNative: IOSRecoveryNative {
       let signal = "com.keplr.vizor.vault.created-quiz.\(Self.runId)"
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         CFNotificationName(signal as CFString), nil, nil, true)
-      return
-    }
-    if start, let show = IOSR3RecoveryRelay.control(IOSNativeAccessibilityID.recoveryShowWords) as? UIButton {
-      show.sendActions(for: .touchUpInside)
-      DispatchQueue.main.async { [weak self] in self?.drive(deadline: deadline, start: true) }
       return
     }
     let id = start ? IOSNativeAccessibilityID.recoveryBackupWritten

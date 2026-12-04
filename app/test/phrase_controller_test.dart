@@ -206,7 +206,7 @@ void main() {
 
       expect(
         AppCopy.optional(app.phraseMessage),
-        'Secret passphrase viewing cancelled.',
+        'Secret passphrase viewing did not complete. Try again while this app is active.',
       );
       expect(phrase.cancellations, isEmpty);
       expect(app.stage, AppStage.storageBlocked);

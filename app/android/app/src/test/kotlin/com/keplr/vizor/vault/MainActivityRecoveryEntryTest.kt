@@ -1,6 +1,7 @@
 package com.keplr.vizor.vault
 
 import android.os.Looper
+import android.widget.FrameLayout
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -23,13 +24,9 @@ private class RecoveryEntryActivity : MainActivity() {
     override fun recoveryCustodyFault(): Boolean = false
     override fun recoveryCustodyBusy(): Boolean = false
 
-    override fun presentRecovery(
-        mode: AndroidRecoverySession.Mode,
-        profile: AndroidVaultProfile,
-        completion: (Result<Unit>) -> Unit,
-    ) {
+    override fun admitSetupFlow(request: SetupFlowRequest, result: MethodChannel.Result) {
         presentations++
-        completion(Result.success(Unit))
+        result.success(mapOf("phase" to "lockChoice"))
     }
 }
 
@@ -45,6 +42,22 @@ private class MissingPermitRecoveryEntryActivity : MainActivity() {
         claimCalls++
         throw VaultFailure(VaultFailureCode.CANCELLED)
     }
+}
+
+private class PublicSetupEntryActivity : MainActivity() {
+    var claims = 0
+    var revokes = 0
+    override fun inspectNativeInventory() = AndroidVaultInventory(VaultInventoryState.LOCKED)
+    override fun inspectOwnedNativeInventory(owner: AndroidVaultStorageGate.Owner) =
+        AndroidVaultInventory(VaultInventoryState.LOCKED)
+    override fun recoveryCustodyFault() = false
+    override fun recoveryCustodyBusy() = false
+    override fun claimNativeWalletAdditionRecovery() { claims++ }
+    override fun revokeNativeWalletAddition(current: () -> Boolean) { check(current()); revokes++ }
+    override fun resetNativeOwner() = true
+    override fun createRecoveryNative(resetIfOwned: () -> Boolean): RecoveryNative = SyntheticRecoveryNative()
+    override fun setupBiometricAvailability() = AndroidVaultBiometrics.Availability.NO_HARDWARE
+    override fun setupBiometricName() = "Biometrics"
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -80,15 +93,16 @@ class MainActivityRecoveryEntryTest {
         }
         val arguments = mapOf(
             "version" to 1,
+            "id" to "ab".repeat(32),
             "mode" to "restore",
             "profile" to "android-tee",
         )
 
         activity.inventory = AndroidVaultInventory(VaultInventoryState.EMPTY)
         val allowed = Reply()
-        activity.handleRecoveryLaunch(arguments, allowed)
+        activity.handleSetupFlow("beginSetupFlow", arguments, allowed)
         await(allowed)
-        assertEquals(mapOf("version" to 1, "status" to "completed"), allowed.value)
+        assertEquals(mapOf("phase" to "lockChoice"), allowed.value)
         assertNull(allowed.error)
         assertEquals(1, activity.presentations)
 
@@ -98,13 +112,10 @@ class MainActivityRecoveryEntryTest {
             setBoolean(occupiedActivity, true)
         }
         val occupiedWithoutPermission = Reply()
-        occupiedActivity.handleRecoveryLaunch(arguments, occupiedWithoutPermission)
+        occupiedActivity.handleSetupFlow("beginSetupFlow", arguments, occupiedWithoutPermission)
         await(occupiedWithoutPermission)
-        assertNull(occupiedWithoutPermission.error)
-        assertEquals(
-            mapOf("version" to 1, "status" to "cancelled"),
-            occupiedWithoutPermission.value,
-        )
+        assertEquals("vault_cancelled", occupiedWithoutPermission.error)
+        assertNull(occupiedWithoutPermission.value)
         assertEquals(1, occupiedActivity.claimCalls)
         assertNotNull(
             "A missing permit is an ordinary refusal, not a permanent storage fault",
@@ -118,7 +129,7 @@ class MainActivityRecoveryEntryTest {
 
         activity.inventory = AndroidVaultInventory(VaultInventoryState.UNAVAILABLE)
         val blocked = Reply()
-        activity.handleRecoveryLaunch(arguments, blocked)
+        activity.handleSetupFlow("beginSetupFlow", arguments, blocked)
         await(blocked)
         assertEquals("vault_storage", blocked.error)
         assertNull(blocked.value)
@@ -132,19 +143,95 @@ class MainActivityRecoveryEntryTest {
             isAccessible = true
             setBoolean(activity, true)
         }
-        var outcome: Result<Unit>? = null
-        activity.presentRecovery(AndroidRecoverySession.Mode.RESTORE, AndroidVaultProfile.TEE) {
-            outcome = it
-        }
+        val reply = Reply()
+        activity.admitSetupFlow(SetupFlowRequest("ab".repeat(32), launch = RecoveryLaunch(
+            AndroidRecoverySession.Mode.RESTORE, AndroidVaultProfile.TEE)), reply)
         shadowOf(Looper.getMainLooper()).idle()
 
-        assertEquals(VaultFailureCode.CANCELLED, (outcome?.exceptionOrNull() as? VaultFailure)?.code)
+        assertEquals("vault_cancelled", reply.error)
         assertEquals(1, activity.claimCalls)
         assertNull(
             MainActivity::class.java.getDeclaredField("recoveryOverlay").apply {
                 isAccessible = true
             }.get(activity),
         )
+    }
+
+    @Test fun publicLockRetainsAdmissionUntilExactCancelAndStaleCancelCannotRetireSuccessor() {
+        val activity = Robolectric.buildActivity(PublicSetupEntryActivity::class.java).get()
+        activity.setContentView(FrameLayout(activity))
+        MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true; setBoolean(activity, true) }
+        fun begin(id: String): Map<*, *> {
+            val reply = Reply()
+            activity.handleSetupFlow("beginSetupFlow", mapOf("version" to 1, "id" to id,
+                "mode" to "restore", "profile" to "android-tee"), reply)
+            await(reply)
+            assertNull(reply.error)
+            return reply.value as Map<*, *>
+        }
+        fun command(name: String, snapshot: Map<*, *>): Reply {
+            val reply = Reply()
+            activity.handleSetupFlow(name, mapOf("version" to 1, "id" to snapshot["id"],
+                "generation" to snapshot["generation"]), reply)
+            await(reply)
+            return reply
+        }
+        val first = begin("ab".repeat(32))
+        assertEquals("lockChoice", first["phase"])
+        assertEquals(1, activity.claims)
+        assertNull(AndroidVaultStorageGate.process.observationTicket())
+        val cancelled = command("cancelSetupFlow", first).value as Map<*, *>
+        assertEquals("cancelled", cancelled["phase"])
+        assertEquals(1, activity.revokes)
+        assertNotNull(AndroidVaultStorageGate.process.observationTicket())
+        assertEquals(cancelled, command("readSetupFlow", first).value)
+        val terminalWait = Reply()
+        activity.handleSetupFlow("awaitSetupCompletion", mapOf("version" to 1, "id" to first["id"],
+            "generation" to first["generation"], "revision" to cancelled["revision"]), terminalWait)
+        await(terminalWait)
+        assertNull(terminalWait.value)
+        assertEquals("vault_cancelled", terminalWait.error)
+        val futureWait = Reply()
+        activity.handleSetupFlow("awaitSetupCompletion", mapOf("version" to 1, "id" to first["id"],
+            "generation" to first["generation"], "revision" to (cancelled["revision"] as Long) + 1), futureWait)
+        await(futureWait)
+        assertEquals("vault_cancelled", futureWait.error)
+        val next = begin("cd".repeat(32))
+        assertEquals("absent", (command("cancelSetupFlow", first).value as Map<*, *>)["phase"])
+        assertEquals(1, activity.revokes)
+        assertNull(AndroidVaultStorageGate.process.observationTicket())
+        assertEquals("lockChoice", (command("readSetupFlow", next).value as Map<*, *>)["phase"])
+        command("cancelSetupFlow", next)
+        assertEquals(2, activity.claims)
+        assertEquals(2, activity.revokes)
+        assertNotNull(AndroidVaultStorageGate.process.observationTicket())
+    }
+
+    @Test fun lostInitialFrameAckExpiresAndReleasesExactAdmission() {
+        val activity = Robolectric.buildActivity(PublicSetupEntryActivity::class.java).get()
+        activity.setContentView(FrameLayout(activity))
+        MainActivity::class.java.getDeclaredField("isForeground").apply { isAccessible = true; setBoolean(activity, true) }
+        val begin = Reply()
+        activity.handleSetupFlow("beginSetupFlow", mapOf("version" to 1, "id" to "ef".repeat(32),
+            "mode" to "create", "profile" to "android-tee"), begin)
+        await(begin)
+        val snapshot = begin.value as Map<*, *>
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(SETUP_FRAME_ACK_WAIT_MS))
+        repeat(100) {
+            if (AndroidVaultStorageGate.process.observationTicket() == null) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+        }
+        val read = Reply()
+        activity.handleSetupFlow("readSetupFlow", mapOf("version" to 1, "id" to snapshot["id"],
+            "generation" to snapshot["generation"]), read)
+        await(read)
+        val expired = read.value as Map<*, *>
+        assertEquals("failed", expired["phase"])
+        assertEquals("vault_expired", expired["code"])
+        assertEquals(1, activity.revokes)
+        assertNotNull(AndroidVaultStorageGate.process.observationTicket())
     }
 
     private fun await(reply: Reply) {

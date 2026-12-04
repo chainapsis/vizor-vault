@@ -21,7 +21,7 @@ import '../../connectivity/state/connection_state_controller.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
-import '../../setup/screens/setup_screens.dart';
+import '../../wallet/screens/wallet_name_screen.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/tokens.dart';
@@ -33,6 +33,7 @@ import '../../../core/design/motion/swap.dart';
 import '../../../core/design/haptics.dart';
 import '../../connectivity/widgets/connection_signal_panel.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
+import '../../../core/design/widgets/settings_toggle.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
 import '../../../core/design/motion/vault_motion.dart';
@@ -52,7 +53,12 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-typedef _ProfileSummary = ({String name, String detail, AccountAvatar? avatar});
+typedef _ProfileSummary = ({
+  String name,
+  String detail,
+  AccountAvatar? avatar,
+  bool nameIsNotice,
+});
 
 class _SettingsScreenState extends State<SettingsScreen> {
   static const _avatarSize = 56.0;
@@ -73,6 +79,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
   ({int epoch, String session})? _securityBinding;
   bool _securityReading = false;
   bool _securityFailed = false;
+  SettingsPresentation? _appliedMetadata;
+  int _metadataGeneration = 0;
+
+  void _applyCachedMetadata() {
+    final metadata = controller.settingsPresentation;
+    if (metadata == null || metadata == _appliedMetadata) return;
+    _appliedMetadata = metadata;
+    ++_metadataGeneration;
+    final epoch = controller.walletPresentationEpoch;
+    final revision = controller.walletSecuritySettingsRevision;
+    _unlockRead = (epoch: epoch, revision: revision, token: Object());
+    _unlockSettings = (
+      epoch: epoch,
+      revision: revision,
+      value: metadata.unlock,
+      failed: metadata.unlock == null,
+    );
+    _signingRead = (epoch: epoch, revision: revision, token: Object());
+    _signingSettings = (
+      epoch: epoch,
+      revision: revision,
+      value: metadata.signing,
+      failed: metadata.signing == null,
+    );
+    final session = metadata.securityLogSession;
+    _securityBinding = session == null
+        ? null
+        : (epoch: epoch, session: session);
+    _securityEvents = metadata.securityEvents;
+    _securityFailed = session != null && metadata.securityEvents == null;
+  }
 
   Future<void> _loadSecurityLog() async {
     final session = controller.securityLogSession;
@@ -172,6 +209,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _applyCachedMetadata();
     controller.addListener(_loadUnlockSettingsWhenAvailable);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
   }
@@ -185,6 +223,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _unlockSettings = null;
       _signingRead = null;
       _signingSettings = null;
+      _appliedMetadata = null;
+      _applyCachedMetadata();
       controller.addListener(_loadUnlockSettingsWhenAvailable);
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
     }
@@ -218,6 +258,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ? ShellCopy.imageUnavailableTapToRetry
           : 'Name and picture',
       avatar: controller.hasPassphraseWallet ? null : controller.accountAvatar,
+      nameIsNotice:
+          unavailable &&
+          !controller.accountNames.busy &&
+          !controller.accountNameAvailable &&
+          controller.settingsAccountNamePresentation?.customLabel == null,
     );
   }
 
@@ -229,6 +274,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _loadUnlockSettingsWhenAvailable() {
+    _applyCachedMetadata();
     unawaited(_loadSecurityLog());
     _loadSigningSettingsWhenAvailable();
     if (!controller.canManageWalletSecurity) {
@@ -422,15 +468,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
             )),
             title: 'Settings',
             handlesSystemBack: false,
-            onBack: controller.busy || controller.accountNames.busy
-                ? null
-                : () => controller.selectSection(AppSection.home),
+            animateContent: false,
+            backFenced: controller.busy || controller.accountNames.busy,
+            onBack: () {
+              if (!controller.busy && !controller.accountNames.busy) {
+                controller.selectSection(AppSection.home);
+              }
+            },
             content: [
               _ProfileCard(
                 name: profile.name,
                 detail: profile.detail,
                 avatar: profile.avatar,
                 avatarSize: _avatarSize,
+                nameIsNotice: profile.nameIsNotice,
                 onPressed:
                     controller.canManageWallet &&
                         controller.hasViewingContext &&
@@ -482,8 +533,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: count == null ? null : '$count of 5',
                     identifier: VaultSemanticIds.settingsAddWallet,
                     onPressed: controller.canManageWallet && count != 5
-                        ? () =>
-                              unawaited(controller.addWallet(startCreate: true))
+                        ? () => unawaited(controller.addWallet())
                         : null,
                   ),
                   _Row(
@@ -502,6 +552,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: 'Security',
                 children: [
                   _Row(
+                    key: ValueKey((
+                      VaultSemanticIds.settingsUnlockMethod,
+                      _metadataGeneration,
+                    )),
                     icon: _currentUnlockSettings?.usesPassword == true
                         ? VaultIcons.password
                         : VaultIcons.pin,
@@ -516,6 +570,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _SettingsLayout(
                       current: false,
                       child: _Row(
+                        key: ValueKey((
+                          VaultSemanticIds.settingsSigning,
+                          _metadataGeneration,
+                        )),
                         icon: VaultIcons.sign,
                         title: 'Ask before signing',
                         value:
@@ -532,6 +590,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   if (!controller.hasPassphraseWallet)
                     _Row(
+                      key: ValueKey((
+                        VaultSemanticIds.settingsSecurityLog,
+                        _metadataGeneration,
+                      )),
                       icon: VaultIcons.history,
                       title: 'Security log',
                       value:
@@ -586,6 +648,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     changing: controller.qrAutoClose.changing,
                     identifier: VaultSemanticIds.settingsQrAutoClose,
                     value: controller.qrAutoClose.enabled,
+                    available: controller.qrAutoClose.available,
                     onChanged:
                         !controller.busy &&
                             !controller.qrAutoClose.busy &&
@@ -617,6 +680,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     identifier:
                         VaultSemanticIds.settingsOneTimeAddressVerification,
                     value: controller.oneTimeAddressVerification.enabled,
+                    available: controller.oneTimeAddressVerification.available,
+                    changing: controller.oneTimeAddressVerification.changing,
                     iconColor: c.warnInk,
                     onChanged:
                         !controller.busy &&
@@ -655,15 +720,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   FutureBuilder<AppVersionMetadata?>(
                     future: _version,
-                    builder: (context, data) => _Row(
-                      icon: VaultIcons.info,
-                      title: 'About & update guide',
-                      value: data.data == null ? null : 'v${data.data!.name}',
-                      identifier: VaultSemanticIds.settingsOfflineUpdate,
-                      onPressed: controller.canManageWallet
-                          ? controller.openOfflineUpdate
-                          : null,
-                    ),
+                    initialData: controller.settingsPresentation?.version,
+                    builder: (context, data) {
+                      final version =
+                          controller.settingsPresentation?.version ?? data.data;
+                      return _Row(
+                        key: ValueKey((
+                          VaultSemanticIds.settingsOfflineUpdate,
+                          _metadataGeneration,
+                        )),
+                        icon: VaultIcons.info,
+                        title: 'About & update guide',
+                        value: version == null ? null : 'v${version.name}',
+                        identifier: VaultSemanticIds.settingsOfflineUpdate,
+                        onPressed: controller.canManageWallet
+                            ? controller.openOfflineUpdate
+                            : null,
+                      );
+                    },
                   ),
                 ],
               ),
@@ -768,11 +842,13 @@ class _ProfileCard extends StatelessWidget {
     required this.detail,
     required this.avatar,
     required this.avatarSize,
+    required this.nameIsNotice,
     required this.onPressed,
   });
   final String name, detail;
   final AccountAvatar? avatar;
   final double avatarSize;
+  final bool nameIsNotice;
   final VoidCallback? onPressed;
 
   @override
@@ -809,8 +885,8 @@ class _ProfileCard extends StatelessWidget {
                 children: [
                   Text(
                     name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: nameIsNotice ? null : 2,
+                    overflow: nameIsNotice ? null : TextOverflow.ellipsis,
                     style: t.title2.copyWith(color: c.ink),
                   ),
                   const SizedBox(height: 2),
@@ -832,6 +908,7 @@ class _ProfileCard extends StatelessWidget {
 
 class _Row extends StatelessWidget {
   const _Row({
+    super.key,
     required this.title,
     this.identifier,
     this.icon,
@@ -1062,6 +1139,7 @@ class _BoolRow extends StatelessWidget {
     required this.identifier,
     required this.value,
     required this.onChanged,
+    required this.available,
     this.iconColor,
     this.detail,
     this.changing = false,
@@ -1071,7 +1149,7 @@ class _BoolRow extends StatelessWidget {
   final String? detail;
   final bool changing;
   final String identifier;
-  final bool value;
+  final bool value, available;
   final ValueChanged<bool>? onChanged;
   final Color? iconColor;
 
@@ -1083,6 +1161,7 @@ class _BoolRow extends StatelessWidget {
         title: title,
         identifier: identifier,
         value: value,
+        available: available,
         onChanged: onChanged,
         iconColor: iconColor,
         detail: detail,
@@ -1090,25 +1169,14 @@ class _BoolRow extends StatelessWidget {
       );
     }
     final c = context.colors;
-    void feel(bool next) {
-      if (iconColor != null && next) {
-        Haptics.warning();
-      } else {
-        Haptics.toggle(next);
-      }
-    }
-
     final changed = onChanged;
-    final labelColor = changed == null ? c.inkSecondary : c.ink;
+    final labelColor = available ? c.ink : c.inkSecondary;
     final flip = changed == null
         ? null
         : (bool next) {
-            feel(next);
+            Haptics.toggle();
             changed(next);
           };
-    final switchFlip = Theme.of(context).platform == TargetPlatform.iOS
-        ? changed
-        : flip;
     return Semantics(
       identifier: identifier,
       label: title,
@@ -1143,22 +1211,11 @@ class _BoolRow extends StatelessWidget {
                 }
                 // Current Material3 adaptive control: 60pt width plus 4pt padding per side.
                 final stacked = widestWord > box.maxWidth - 26 - 14 - 10 - 68;
-                final control = Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Switch.adaptive(
-                      value: value,
-                      activeTrackColor: c.ok,
-                      onChanged: switchFlip,
-                    ),
-                    if (changing)
-                      const IgnorePointer(
-                        child: SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      ),
-                  ],
+                final control = VaultSettingsToggle(
+                  value: value,
+                  available: available,
+                  onChanged: flip,
+                  changing: changing,
                 );
                 final label = Column(
                   mainAxisSize: MainAxisSize.min,
@@ -1249,6 +1306,9 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       : _UnlockSettingsReadState.loading;
   bool _reading = false;
   bool _readAgain = false;
+  bool _applying = false;
+  Completer<void>? _readFinished;
+  int _readGeneration = 0;
 
   @override
   void initState() {
@@ -1261,11 +1321,16 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
   Future<void> _refresh() async {
     if (_reading) {
       _readAgain = true;
+      // A mutation may overlap an earlier metadata read. Keep its input fence
+      // until that read and the queued authoritative refresh both finish.
+      await _readFinished!.future;
       return;
     }
     _reading = true;
+    final finished = _readFinished = Completer<void>();
     try {
       do {
+        final generation = _readGeneration;
         _readAgain = false;
         if (_readState == _UnlockSettingsReadState.failed && mounted) {
           setState(() => _readState = _UnlockSettingsReadState.loading);
@@ -1277,6 +1342,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           settings = null;
         }
         if (!_readAgain &&
+            generation == _readGeneration &&
             mounted &&
             _epoch == widget.controller.walletPresentationEpoch) {
           setState(() {
@@ -1291,12 +1357,27 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
           _epoch == widget.controller.walletPresentationEpoch);
     } finally {
       _reading = false;
+      _readFinished = null;
+      finished.complete();
     }
   }
 
   Future<void> _apply(Future<void> Function() action) async {
-    await action();
-    if (mounted) await _refresh();
+    if (_applying || !widget.controller.canManageWalletSecurity) {
+      return;
+    }
+    setState(() {
+      // An earlier read can return a rejected old native revision while the
+      // OS action is pending. Keep the known row until the fresh readback.
+      ++_readGeneration;
+      _applying = true;
+    });
+    try {
+      await action();
+      if (mounted) await _refresh();
+    } finally {
+      if (mounted) setState(() => _applying = false);
+    }
   }
 
   @override
@@ -1310,12 +1391,19 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
       final readState = _epoch == controller.walletPresentationEpoch
           ? _readState
           : _UnlockSettingsReadState.loading;
-      final active = settings != null && controller.canManageWalletSecurity;
+      final fenced = _applying || controller.busy;
+      final active =
+          settings != null && !fenced && controller.canManageWalletSecurity;
       return _SettingsLayout(
         current: false,
         child: StepScaffold(
           title: 'Unlock method',
-          onBack: () => Navigator.of(context).pop(),
+          backFenced: fenced,
+          onBack: () {
+            if (!_applying && !controller.busy) {
+              Navigator.of(context).pop();
+            }
+          },
           content: [
             _Section(
               children: [
@@ -1380,6 +1468,10 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                         : 'An extra check after your PIN or password.',
                     identifier: VaultSemanticIds.settingsBiometrics,
                     value: settings.biometricEnabled,
+                    available:
+                        settings.biometricAvailable ||
+                        settings.biometricEnabled,
+                    changing: _applying,
                     onChanged:
                         active &&
                             (settings.biometricAvailable ||
@@ -1752,6 +1844,7 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
     required this.identifier,
     required this.value,
     required this.onChanged,
+    required this.available,
     this.iconColor,
     this.detail,
     this.changing = false,
@@ -1761,14 +1854,20 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
   final String? detail;
   final bool changing;
   final String identifier;
-  final bool value;
+  final bool value, available;
   final ValueChanged<bool>? onChanged;
   final Color? iconColor;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final flip = onChanged;
+    final changed = onChanged;
+    final flip = changed == null
+        ? null
+        : (bool next) {
+            Haptics.toggle();
+            changed(next);
+          };
     return Semantics(
       identifier: identifier,
       label: title,
@@ -1813,22 +1912,11 @@ class _CurrentSettingsBoolRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 10),
-                Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Switch.adaptive(
-                      value: value,
-                      activeTrackColor: c.ok,
-                      onChanged: flip,
-                    ),
-                    if (changing)
-                      const IgnorePointer(
-                        child: SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      ),
-                  ],
+                VaultSettingsToggle(
+                  value: value,
+                  available: available,
+                  onChanged: flip,
+                  changing: changing,
                 ),
               ],
             ),
