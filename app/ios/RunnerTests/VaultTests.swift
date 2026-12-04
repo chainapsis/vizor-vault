@@ -4400,6 +4400,157 @@ final class VaultTests: XCTestCase {
     XCTAssertFalse(coordinator.hasCleanupFault)
   }
 
+  func testPassphraseFocusedCardsClearDockAcrossKeyboardAndDynamicTypeChanges() throws {
+    guard #available(iOS 17.0, *) else {
+      throw XCTSkip("This geometry case requires native content-size trait overrides")
+    }
+    let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
+    let coordinator = IOSVaultCoordinator(
+      testKeychain: keychain, testExpectations: SyntheticVaultExpectations(), sessions: sessions)
+    onMain { coordinator.didBecomeActive() }; create(coordinator)
+    let baselineReads = keychain.readPolicies.count
+    let shown = expectation(description: "empty focused-card entry presented")
+    let done = expectation(description: "focused-card entry cancelled and drained")
+    var controller: IOSPassphraseViewController!, window: UIWindow!, previous: UIWindow?
+    try onMain {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      previous = scene.windows.first { $0.isKeyWindow }
+      window = UIWindow(windowScene: scene)
+      let presenter = UIViewController(); window.rootViewController = presenter; window.makeKeyAndVisible()
+      controller = IOSPassphraseViewController(id: "public-empty-focused-card", coordinator: coordinator,
+        storageOwner: try coordinator.storageGate.reserveOwner()) { result in
+          XCTAssertEqual(result.failure, .cancelled); done.fulfill()
+        }
+      controller.setTestCapture { .safe }; controller.testFocus = { _ in }
+      controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+      presenter.present(controller, animated: false) { shown.fulfill() }
+    }
+    wait(for: [shown], timeout: 8)
+    defer {
+      onMain { controller.close() }
+      wait(for: [done], timeout: 8)
+      onMain {
+        XCTAssertEqual(sessions.passphraseCancels, 1)
+        XCTAssertEqual(sessions.passphraseSubmits, 0)
+        XCTAssertEqual(keychain.readPolicies.count, baselineReads)
+        XCTAssertEqual(coordinator.passphraseContextKind(), .base)
+        window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+      }
+    }
+    let entrySettled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.onMainValue { controller.testScrollView.transform.isIdentity && controller.testScrollView.alpha > 0.99 }
+    }, object: nil)
+    wait(for: [entrySettled], timeout: 8)
+    onMain {
+      controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 740)
+      controller.view.setNeedsLayout(); controller.view.layoutIfNeeded()
+      XCTAssertGreaterThanOrEqual(controller.testFirstField.font!.pointSize / 17, 2)
+      XCTAssertTrue(controller.testFirstField.becomeFirstResponder())
+    }
+    func expectVisible(_ field: UITextField, card: UIView, _ stage: String) {
+      func facts() -> [String: Any] {
+        self.onMainValue {
+          controller.view.layoutIfNeeded()
+          let scroll = controller.testScrollView
+          let viewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
+          let rect = card.convert(card.bounds, to: window)
+          let entry = field.convert(field.bounds, to: window)
+          let dockView = controller.testSubmitButton.superview!
+          let dock = dockView.convert(dockView.bounds, to: window)
+          let keyboard = controller.view.keyboardLayoutGuide.layoutFrame.intersection(controller.view.bounds)
+          let top = viewport.minY + min(24, viewport.height / 2)
+          let bottom = min(viewport.maxY - min(32, viewport.height / 2), dock.minY - 12)
+          let cardFits = rect.height <= bottom - top
+          let target = cardFits ? rect : entry
+          let feedback = controller.testErrorLabel
+          let guidance = feedback.convert(feedback.bounds, to: window)
+          func clear(_ frame: CGRect) -> Bool { frame.minY >= top - 0.5 && frame.maxY <= bottom + 0.5 }
+          return ["stage": stage, "coordinate_space": "window", "public_empty_fixture": true,
+            "actual_body_text_scale": field.font!.pointSize / 17,
+            "card_can_fit": cardFits, "whole_card_clear": clear(rect), "entry_clear": clear(entry),
+            "expected_target": cardFits ? "whole-card" : "entry-line-physical-limit",
+            "expected_visible": field.isFirstResponder && keyboard.height > controller.view.safeAreaInsets.bottom + 100 && clear(target),
+            "card_min_y": rect.minY, "card_max_y": rect.maxY, "card_height": rect.height,
+            "entry_min_y": entry.minY, "entry_max_y": entry.maxY,
+            "clear_min_y": top, "clear_max_y": bottom, "clear_height": bottom - top,
+            "dock_top": dock.minY, "dock_clearance": dock.minY - rect.maxY,
+            "guidance_fits_with_card": !feedback.isHidden && rect.union(guidance).height <= bottom - top,
+            "guidance_clear": clear(guidance), "guidance_min_y": guidance.minY, "guidance_max_y": guidance.maxY]
+        }
+      }
+      func isVisible() -> Bool { facts()["expected_visible"] as? Bool == true }
+      let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in isVisible() }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 8), .completed, stage)
+      let stable = expectation(description: "focused card stays clear after caret/keyboard settling")
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+        XCTAssertTrue(isVisible(), stage); stable.fulfill()
+      }
+      wait(for: [stable], timeout: 2)
+      let packet = facts()
+      let attachment = XCTAttachment(data: try! JSONSerialization.data(withJSONObject: packet, options: [.sortedKeys]),
+        uniformTypeIdentifier: "public.json")
+      attachment.name = "focused-card-" + stage.replacingOccurrences(of: " ", with: "-") + ".json"
+      attachment.lifetime = .keepAlways; add(attachment)
+      if packet["guidance_fits_with_card"] as? Bool == true {
+        XCTAssertEqual(packet["guidance_clear"] as? Bool, true, stage)
+      }
+      onMain {
+        XCTAssertTrue(controller.testFirstField.text?.isEmpty != false)
+        XCTAssertTrue(controller.testConfirmationField.text?.isEmpty != false)
+        XCTAssertTrue(controller.testFirstField.isSecureTextEntry)
+        XCTAssertTrue(controller.testConfirmationField.isSecureTextEntry)
+        XCTAssertFalse(controller.testSubmitButton.isEnabled)
+      }
+      if packet["card_can_fit"] as? Bool == false {
+        var requested: CGPoint = .zero
+        onMain {
+          let scroll = controller.testScrollView
+          let minimum = -scroll.adjustedContentInset.top
+          let maximum = max(minimum, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+          let y = scroll.contentOffset.y
+          requested = CGPoint(x: 0, y: min(maximum, max(minimum, y + (y + 12 <= maximum ? 12 : -12))))
+          XCTAssertGreaterThan(abs(requested.y - y), 0.5)
+          scroll.setContentOffset(requested, animated: false)
+        }
+        let manual = expectation(description: "oversized card retains manual scroll and native focus")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+          XCTAssertEqual(controller.testScrollView.contentOffset.y, requested.y, accuracy: 0.5)
+          XCTAssertTrue(field.isFirstResponder); manual.fulfill()
+        }
+        wait(for: [manual], timeout: 2)
+      }
+    }
+    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "first card with keyboard")
+    onMain { XCTAssertFalse(controller.textFieldShouldReturn(controller.testFirstField)) }
+    expectVisible(controller.testConfirmationField, card: controller.testConfirmationGroup, "Next confirmation card")
+    onMain { controller.testSubmit() }
+    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "empty-input validation refocus")
+    onMain { XCTAssertTrue(controller.testConfirmationField.becomeFirstResponder()) }
+    expectVisible(controller.testConfirmationField, card: controller.testConfirmationGroup, "card and current feedback")
+    onMain {
+      controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraLarge
+      controller.view.setNeedsLayout()
+    }
+    expectVisible(controller.testConfirmationField, card: controller.testConfirmationGroup, "larger Dynamic Type")
+    onMain { controller.view.endEditing(true) }
+    let hidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      self.onMainValue {
+        controller.view.layoutIfNeeded()
+        let keyboard = controller.view.keyboardLayoutGuide.layoutFrame.intersection(controller.view.bounds)
+        return keyboard.height <= controller.view.safeAreaInsets.bottom + 1
+      }
+    }, object: nil)
+    wait(for: [hidden], timeout: 8)
+    onMain { XCTAssertTrue(controller.testFirstField.becomeFirstResponder()) }
+    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "first card after keyboard returns")
+    onMain {
+      controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 812)
+      controller.view.setNeedsLayout()
+    }
+    expectVisible(controller.testFirstField, card: controller.testFirstGroup, "window layout resize")
+  }
+
   func testPassphraseOverlayBlocksMarkedTextAndConfiguresSecureFieldsWithoutSubmitting() throws {
     let keychain = SyntheticVaultKeychain(), sessions = FaultVaultSessions()
     let coordinator = IOSVaultCoordinator(

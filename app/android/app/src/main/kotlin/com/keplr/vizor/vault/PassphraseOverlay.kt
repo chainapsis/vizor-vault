@@ -145,6 +145,11 @@ internal class AndroidPassphraseOverlay(
     private var accepted = false
     private var finished: Result<Unit>? = null
     private val closeWaiters = mutableListOf<(Result<Unit>) -> Unit>()
+    private var focusRevealPosted = false
+    private val focusRevealTask = Runnable {
+        focusRevealPosted = false
+        revealFocusedCard()
+    }
 
     init {
         setId(R.id.vault_native_passphrase_overlay)
@@ -164,7 +169,24 @@ internal class AndroidPassphraseOverlay(
             setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             actionDock.setPadding(dp(24), dp(4), dp(24),
                 if (ime.bottom > bars.bottom) dp(16) else maxOf(dp(16) - bars.bottom, 0))
+            requestFocusedCardReveal()
             insets
+        }
+        setWindowInsetsAnimationCallback(object : android.view.WindowInsetsAnimation.Callback(android.view.WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            override fun onProgress(insets: android.view.WindowInsets,
+                runningAnimations: MutableList<android.view.WindowInsetsAnimation>): android.view.WindowInsets {
+                requestFocusedCardReveal()
+                return insets
+            }
+            override fun onEnd(animation: android.view.WindowInsetsAnimation) = requestFocusedCardReveal()
+        })
+        listOf(this, scroll, column, actionDock, header, first, confirmation, status, spaceWarning).forEach { view ->
+            view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> requestFocusedCardReveal() }
+        }
+        listOf(first, confirmation).forEach { field ->
+            field.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
+                if (focused) requestFocusedCardReveal()
+            }
         }
         column.setPadding(dp(24), dp(16), dp(24), dp(40))
         scroll.isSaveEnabled = false
@@ -206,6 +228,47 @@ internal class AndroidPassphraseOverlay(
         confirmation.addTextChangedListener(fieldWatcher)
         actionDock.addView(submitSlot, rowParams(0))
         updateSubmitEnabled()
+    }
+
+    private fun requestFocusedCardReveal() {
+        if (closing || accepted || focusRevealPosted || !isAttachedToWindow) return
+        focusRevealPosted = true
+        postOnAnimation(focusRevealTask)
+    }
+
+    private fun revealFocusedCard() {
+        if (closing || accepted || !isAttachedToWindow || !isShown || !foreground() || !activity.hasWindowFocus()) return
+        val owner = parent as? ViewGroup ?: return
+        if (owner.getChildAt(owner.childCount - 1) !== this) return
+        val field = listOf(first, confirmation).firstOrNull { it.hasFocus() && it.isEnabled } ?: return
+        fun windowBounds(view: View): android.graphics.Rect {
+            val location = IntArray(2)
+            view.getLocationInWindow(location)
+            return android.graphics.Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+        }
+        if (!scroll.isLaidOut || scroll.height <= 0 || !actionDock.isLaidOut || !field.isLaidOut) return
+        val viewport = windowBounds(scroll)
+        val fade = if (scroll.isVerticalFadingEdgeEnabled) scroll.verticalFadingEdgeLength else 0
+        viewport.top += scroll.paddingTop + fade
+        viewport.bottom -= scroll.paddingBottom + fade
+        val card = windowBounds(field.parent as View)
+        val line = windowBounds(field).apply {
+            val baseline = top + field.baseline
+            top = baseline + field.paint.fontMetricsInt.ascent
+            bottom = baseline + field.paint.fontMetricsInt.descent
+        }
+        var guidance: android.graphics.Rect? = null
+        listOf(status, spaceWarning).filter { it.isShown && it.width > 0 && it.height > 0 }.forEach { view ->
+            val bounds = windowBounds(view)
+            if (guidance == null) guidance = bounds else guidance?.union(bounds)
+        }
+        // Reported docked IME insets already resize this viewport. A floating IME
+        // with no inset has no reliable occlusion rectangle here; never invent one.
+        val result = passphraseFocusReveal(card, line, viewport, windowBounds(actionDock).top,
+            kotlin.math.ceil(12f * resources.displayMetrics.density).toInt(), guidance)
+        // Immediate minimal scrolling also respects Reduce Motion. Native focus,
+        // selection/composition and accessibility focus remain with the editor.
+        if (result.scrollDelta != 0) scroll.scrollBy(0, result.scrollDelta)
     }
 
     private fun hasRequiredInput(): Boolean =
@@ -340,10 +403,7 @@ internal class AndroidPassphraseOverlay(
         status.setCompoundDrawablesRelative(if (error)
             nativeVizorGlyph(context, NativeVizorGlyph.WARNING, errorInk).drawable.apply { setBounds(0, 0, dp(18), dp(18)) }
             else null, null, null, null)
-        status.post {
-            if (!closing && !accepted && status.isShown)
-                status.requestRectangleOnScreen(android.graphics.Rect(0, 0, status.width, status.height))
-        }
+        requestFocusedCardReveal()
     }
 
     override fun close() = close(null)
@@ -355,6 +415,11 @@ internal class AndroidPassphraseOverlay(
         finish(Result.failure(VaultFailure(VaultFailureCode.CANCELLED)))
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) requestFocusedCardReveal()
+    }
+
     override fun onDetachedFromWindow() {
         if (!closing) close()
         super.onDetachedFromWindow()
@@ -363,6 +428,8 @@ internal class AndroidPassphraseOverlay(
     private fun finish(result: Result<Unit>, opened: Boolean = false) {
         if (closing) return
         closing = true
+        removeCallbacks(focusRevealTask)
+        focusRevealPosted = false
         submitSpinner.visibility = View.GONE
         NativeEntryMotion.cancel(this)
         updateSubmitEnabled()
@@ -682,4 +749,35 @@ private class HiddenBackDrawable(private val context: Context) : Drawable() {
         paint.colorFilter = colorFilter; icon.colorFilter = colorFilter; invalidateSelf()
     }
     override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+/** Public geometry only; a short viewport never becomes a claimed full-card pass. */
+internal data class PassphraseFocusReveal(val scrollDelta: Int, val fullCardFits: Boolean, val inputLineFits: Boolean)
+
+internal fun passphraseFocusReveal(
+    card: android.graphics.Rect,
+    inputLine: android.graphics.Rect,
+    viewport: android.graphics.Rect,
+    dockTop: Int,
+    clearance: Int,
+    guidance: android.graphics.Rect? = null,
+): PassphraseFocusReveal {
+    val fullBottom = minOf(viewport.bottom, dockTop - clearance)
+    val inputBottom = minOf(viewport.bottom, dockTop)
+    val cardFits = fullBottom > viewport.top && card.height() <= fullBottom - viewport.top
+    val lineFits = inputBottom > viewport.top && inputLine.height() <= inputBottom - viewport.top
+    val target = android.graphics.Rect(if (cardFits) card else inputLine)
+    if (cardFits && guidance != null) {
+        val combined = android.graphics.Rect(card).apply { union(guidance) }
+        if (combined.height() <= fullBottom - viewport.top) target.set(combined)
+    }
+    val bottom = if (cardFits) fullBottom else inputBottom
+    val delta = when {
+        bottom <= viewport.top -> 0
+        target.height() > bottom - viewport.top -> target.bottom - bottom
+        target.top < viewport.top -> target.top - viewport.top
+        target.bottom > bottom -> target.bottom - bottom
+        else -> 0
+    }
+    return PassphraseFocusReveal(delta, cardFits, lineFits)
 }

@@ -39,6 +39,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private let navigationTitle = IOSNativeTextLabel(role: IOSVaultFoundation.headline)
   private var dockRestingBottom: NSLayoutConstraint?
   private var dockKeyboardBottom: NSLayoutConstraint?
+  private var lastVisibleViewport = CGRect.null
   private let first = IOSPrivateTextField()
   private let confirmation = IOSPrivateTextField()
   private var fieldHeights: [(UITextField, NSLayoutConstraint)] = []
@@ -256,8 +257,13 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     setContentAccessibilityHidden(true)
     entryAppearance.prepare([scroll, dock, cancelButton], over: view)
     observers.append(NotificationCenter.default.addObserver(
+      forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
+    ) { [weak self] notification in self?.keyboardFrameWillChange(notification) })
+    observers.append(NotificationCenter.default.addObserver(
       forName: UIResponder.keyboardDidChangeFrameNotification, object: nil, queue: .main
-    ) { [weak self] _ in self?.revealCurrentFeedback() })
+    ) { [weak self] _ in
+      DispatchQueue.main.async { [weak self] in self?.revealCurrentFeedback() }
+    })
     observers.append(NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.cancel() })
@@ -294,6 +300,11 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     dockRestingBottom?.constant = -resting
     dockKeyboardBottom?.constant = keyboardHeight > view.safeAreaInsets.bottom + 1 ? -16 : -resting
     if started, !closed, attachedWindow !== view.window || attachedScene !== view.window?.windowScene { cancel() }
+    let viewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: view)
+    if viewport != lastVisibleViewport {
+      lastVisibleViewport = viewport
+      DispatchQueue.main.async { [weak self] in self?.revealCurrentFeedback() }
+    }
   }
 
   override func viewWillDisappear(_ animated: Bool) {
@@ -491,7 +502,11 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     showError(message, prototypeMismatch: prototypeMismatch)
   }
 
-  func textFieldDidBeginEditing(_ textField: UITextField) { updateInputBorders() }
+  func textFieldDidBeginEditing(_ textField: UITextField) {
+    updateInputBorders()
+    // Run after UIKit's caret scrolling so the label and card padding also fit.
+    DispatchQueue.main.async { [weak self] in self?.revealFocusedCard() }
+  }
   func textFieldDidEndEditing(_ textField: UITextField) { updateInputBorders() }
   private func updateInputBorders() {
     for (field, group) in [(first, firstGroup), (confirmation, confirmationGroup)] {
@@ -522,6 +537,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
       height.constant = ceil(field.font!.pointSize * 24 / 17) + 8
     }
     updateInputBorders()
+    DispatchQueue.main.async { [weak self] in self?.revealFocusedCard() }
   }
 
   private func updateFieldTypography(_ field: UITextField) {
@@ -594,12 +610,56 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     column.setCustomSpacing(mismatch ? 8 : spaceWarningGroup.isHidden ? 0 : 18, after: errorReserve)
   }
 
-  private func revealCurrentFeedback() {
+  private var currentFeedback: UIView? {
+    if !spaceWarningGroup.isHidden { return spaceWarningGroup }
+    if !errorGroup.isHidden && !currentErrorLabel.isHidden { return currentErrorLabel }
+    return nil
+  }
+
+  private func keyboardFrameWillChange(_ notification: Notification) {
+    let info = notification.userInfo ?? [:]
+    let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
+    let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
+    let updates: () -> Void = { [weak self] in self?.revealCurrentFeedback() }
+    if duration > 0, !UIAccessibility.isReduceMotionEnabled {
+      UIView.animate(withDuration: duration, delay: 0,
+        options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState],
+        animations: updates)
+    } else {
+      updates()
+    }
+  }
+
+  private func revealFocusedCard() {
     guard started, !closed, !authenticating, shield.isHidden, viewIfLoaded?.window != nil else { return }
-    let target: UIView
-    if !spaceWarningGroup.isHidden { target = spaceWarningGroup }
-    else if !errorGroup.isHidden && !currentErrorLabel.isHidden { target = currentErrorLabel }
+    let field: UITextField, group: UIView
+    if first.isFirstResponder { field = first; group = firstGroup }
+    else if confirmation.isFirstResponder { field = confirmation; group = confirmationGroup }
     else { return }
+    guard !group.isHidden else { return }
+    view.layoutIfNeeded()
+    let viewport = scroll.bounds.inset(by: scroll.adjustedContentInset)
+    let topClearance = min(24, viewport.height / 2)
+    let dockTop = dock.convert(dock.bounds, to: scroll).minY
+    let bottomClearance = max(min(32, viewport.height / 2), viewport.maxY - dockTop + 12)
+    let availableHeight = max(0, viewport.height - topClearance - bottomClearance)
+    var rect = group.convert(group.bounds, to: scroll)
+    // An oversized card stays manually scrollable; keep its secure entry usable.
+    // This does not satisfy whole-card visibility in a physically short viewport.
+    if rect.height > availableHeight { rect = field.convert(field.bounds, to: scroll) }
+    if let feedback = currentFeedback {
+      let combined = rect.union(feedback.convert(feedback.bounds, to: scroll))
+      if combined.height <= availableHeight { rect = combined }
+    }
+    rect.origin.y -= topClearance
+    rect.size.height += topClearance + bottomClearance
+    scroll.scrollRectToVisible(rect, animated: false)
+  }
+
+  private func revealCurrentFeedback() {
+    if first.isFirstResponder || confirmation.isFirstResponder { revealFocusedCard(); return }
+    guard started, !closed, !authenticating, shield.isHidden, viewIfLoaded?.window != nil,
+          let target = currentFeedback else { return }
     view.layoutIfNeeded()
     // Leave the current feedback clear of the scroll view's bottom fade.
     let rect = target.convert(target.bounds, to: scroll).insetBy(dx: 0, dy: -32)
