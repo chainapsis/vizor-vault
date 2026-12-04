@@ -61,6 +61,7 @@ class FlutterCredentialPresentationTest {
         var cancelled = 0
         var completions = 0
         var nativeCallback: ((Result<ByteArray?>) -> Unit)? = null
+        var nativeAttempts = 0
         var nativeBorrow: ByteArray? = null
         var forwarded: ByteArray? = null
         var deadline: Long? = null
@@ -78,6 +79,7 @@ class FlutterCredentialPresentationTest {
                 purpose, WalletCredentialMethod.PIN, actions,
                 deadline = { deadline }, current = { ownerCurrent }, nativeSurface = nativeSurface,
                 attempt = { bytes, reply ->
+                    nativeAttempts++
                     forwarded = bytes
                     nativeBorrow = bytes.copyOf()
                     nativeCallback = reply
@@ -104,6 +106,103 @@ class FlutterCredentialPresentationTest {
         fun stop() { host.close(); idle(); controller.pause().stop().destroy() }
     }
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private enum class PendingAck { PRESENT, ACTIVATE, CONCEAL, RELEASE }
+    private enum class Interruption { SINGLE_INACTIVE, REPEATED_INACTIVE, RETURN_BEFORE_ACK, BACKGROUND_TERMINATION }
+
+    private fun verifyPendingAckInterruptions(kind: PendingAck, rearm: Boolean = false) {
+        for (interruption in Interruption.entries) {
+            val label = "$kind/$interruption/rearm=$rearm"
+            val f = Fixture()
+            try {
+                val deadline = SystemClock.elapsedRealtime() + 120_000
+                f.deadline = deadline
+                f.begin()
+                val held = when (kind) {
+                    PendingAck.PRESENT -> f.messenger.last("presentCredential")
+                    PendingAck.ACTIVATE -> {
+                        f.messenger.last("presentCredential").rendered("pin")
+                        f.messenger.last("activateCredential")
+                    }
+                    PendingAck.CONCEAL, PendingAck.RELEASE -> {
+                        f.activate(); f.submit(); idle()
+                        if (rearm) {
+                            f.nativeBorrow?.fill(0)
+                            f.nativeCallback!!.invoke(Result.failure(VaultFailure(VaultFailureCode.PASSCODE_MISMATCH)))
+                            idle()
+                        } else f.result()
+                        if (kind == PendingAck.RELEASE) {
+                            f.route.nativeHandoffCompleted()
+                            f.messenger.last("concealCredential").rendered("hidden")
+                            f.route.publicOpaqueFrameAccepted()
+                            f.messenger.last("releaseCredential")
+                        } else f.messenger.last("concealCredential")
+                    }
+                }
+                val attempts = f.nativeAttempts
+                val activations = f.messenger.calls.count { it.call.method == "activateCredential" }
+                var released = 0
+                f.route.afterReleased { released++ }
+                val acknowledged = mutableSetOf<Wire>()
+                fun acknowledge(wire: Wire) {
+                    if (!acknowledged.add(wire)) return
+                    when (wire.call.method) {
+                        "presentCredential" -> wire.rendered("pin")
+                        "activateCredential" -> wire.activated()
+                        "concealCredential" -> wire.rendered("hidden")
+                        "releaseCredential" -> wire.rendered("released")
+                        else -> error(label)
+                    }
+                }
+                fun inactive() {
+                    f.foreground = false
+                    f.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+                    idle()
+                }
+                fun resume() {
+                    f.foreground = true
+                    f.messenger.request("attach", mapOf("version" to 1)); idle()
+                }
+                inactive()
+                if (interruption == Interruption.REPEATED_INACTIVE) { resume(); inactive() }
+                if (interruption == Interruption.RETURN_BEFORE_ACK) resume()
+                acknowledge(held); idle()
+                assertEquals(label, 1, f.completions)
+                assertEquals(label, attempts, f.nativeAttempts)
+                assertEquals(label, 1, f.messenger.calls.count { it.call.method == "presentCredential" })
+                assertEquals(label, activations, f.messenger.calls.count { it.call.method == "activateCredential" })
+                assertEquals(label, SecretCredentialStatus.STALE_ROUTE, f.submit())
+                f.route.nativeHandoffCompleted()
+                if (!f.foreground) assertEquals(label, 2, f.parent.childCount)
+
+                if (interruption == Interruption.BACKGROUND_TERMINATION) {
+                    // Engine disposal still cannot rearm input or undo the
+                    // native cancellation/completion that already drained.
+                    f.host.close(); idle()
+                    assertEquals(label, 2, f.parent.childCount)
+                } else {
+                    resume()
+                    f.messenger.calls.lastOrNull { it.call.method == "concealCredential" }?.let(::acknowledge)
+                    f.route.publicOpaqueFrameAccepted()
+                    f.messenger.calls.lastOrNull { it.call.method == "releaseCredential" }?.let(::acknowledge)
+                    f.host.publicSuccessorAccepted()
+                    assertEquals(label, 1, released)
+                    assertEquals(label, 1, f.parent.childCount)
+                }
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(120_001))
+                assertEquals(label, deadline, f.deadline)
+                assertEquals(label, 1, f.completions)
+                assertEquals(label, attempts, f.nativeAttempts)
+                assertEquals(label, 1, f.messenger.calls.count { it.call.method == "presentCredential" })
+            } finally { f.stop() }
+        }
+    }
+
+    @Test fun presentAckInterruptionMatrix() = verifyPendingAckInterruptions(PendingAck.PRESENT)
+    @Test fun activateAckInterruptionMatrix() = verifyPendingAckInterruptions(PendingAck.ACTIVATE)
+    @Test fun terminalConcealAckInterruptionMatrix() = verifyPendingAckInterruptions(PendingAck.CONCEAL)
+    @Test fun releaseAckInterruptionMatrix() = verifyPendingAckInterruptions(PendingAck.RELEASE)
+    @Test fun rearmConcealAckInterruptionMatrix() = verifyPendingAckInterruptions(PendingAck.CONCEAL, rearm = true)
 
     @Test fun realTransportAdoptsOnceAndNativeCompletionDoesNotWaitForHiddenAck() {
         val f = Fixture()
