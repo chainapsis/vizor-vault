@@ -416,8 +416,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
               child: Semantics(
                 identifier: widget.identifier,
                 label: widget.label,
-                textField: true,
-                obscured: true,
+                // A native text-field semantics proxy can expose its live input
+                // even when the Dart semantics value is empty.
+                button: true,
                 enabled: _enabled,
                 focusable: _enabled,
                 focused: focused,
