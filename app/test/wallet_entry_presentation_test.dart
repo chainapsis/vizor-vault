@@ -217,6 +217,114 @@ void main() {
     },
   );
 
+  for (final returnHome in [true, false]) {
+    test(
+      'account close before successor ACK follows drained destination, returnHome=$returnHome',
+      () async {
+        final r = rig();
+        await r.app.refreshInventory();
+        r.app.openAccountReveal();
+        r.app.acknowledgeAccount(true);
+        final result = Completer<AccountDisplay>();
+        r.account.onReveal = () => result.future;
+        final reveal = r.app.revealAccount();
+        bind(r, 'account');
+        final waiting = r.entries.emit(
+          205,
+          surface: WalletEntrySurface.waiting,
+        );
+        result.complete(
+          AccountDisplay.fromNative(
+            currentAccountDisplayFixture(),
+            lifetime: const UntimedQrLifetime(),
+          ),
+        );
+        await reveal;
+        expect(r.app.canRetireCredentialWaiting, isTrue);
+        final drained = Completer<void>();
+        r.account.onCancel = () => drained.future;
+        final closing = r.app.closeAccountReveal(returnHome: returnHome);
+        expect(r.app.accountDisplay, isNull);
+        expect(r.app.canRetireCredentialWaiting, isFalse);
+        r.app.acknowledgeCredentialSuccessor(waiting.frame);
+        expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+        drained.complete();
+        await closing;
+        expect(r.account.cancellations, hasLength(1));
+        expect(
+          r.app.stage,
+          returnHome ? AppStage.shell : AppStage.accountReveal,
+        );
+        expect(r.app.canRetireCredentialWaiting, isTrue);
+        r.app.acknowledgeCredentialSuccessor(waiting.frame);
+        expect(r.app.pendingPublicWalletEntryFrame, isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'closing an account before its successor paints releases waiting onto Home',
+    (tester) async {
+      final r = rig();
+      await r.app.refreshInventory();
+      r.app.openAccountReveal();
+      r.app.acknowledgeAccount(true);
+      final result = Completer<AccountDisplay>();
+      r.account.onReveal = () => result.future;
+      final reveal = r.app.revealAccount();
+      bind(r, 'account');
+      final waiting = r.entries.emit(206, surface: WalletEntrySurface.waiting);
+      result.complete(
+        AccountDisplay.fromNative(
+          currentAccountDisplayFixture(),
+          lifetime: const UntimedQrLifetime(),
+        ),
+      );
+      await reveal;
+      final drained = Completer<void>();
+      r.account.onCancel = () => drained.future;
+      final closing = r.app.closeAccountReveal();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMessageHandler(
+        secretRouteChannelName,
+        (_) async => const StandardMethodCodec().encodeSuccessEnvelope(
+          Uint8List.fromList([1, 0]),
+        ),
+      );
+      final client = PlatformSecretRouteClient();
+      final credentials = CredentialRouteController(client);
+      addTearDown(() {
+        credentials.dispose();
+        client.dispose();
+        messenger.setMockMessageHandler(secretRouteChannelName, null);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          builder: (_, child) => CredentialRoutePresenter(
+            credentials: credentials,
+            app: r.app,
+            child: child!,
+          ),
+          home: ProductShell(controller: r.app, acknowledgeEntryFrames: false),
+        ),
+      );
+      await _paint(tester);
+      expect(find.byType(WalletEntryPublicScreen), findsOneWidget);
+      expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+      drained.complete();
+      await tester.runAsync(() => closing);
+      await _paint(tester);
+      await _paint(tester);
+      expect(r.app.stage, AppStage.shell);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(WalletEntryPublicScreen), findsNothing);
+      expect(r.app.pendingPublicWalletEntryFrame, isNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   test('signing waiting follows the completed authorization result, not scan readiness', () async {
     final r = rig();
     await r.app.refreshInventory();
