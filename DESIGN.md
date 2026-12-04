@@ -457,7 +457,9 @@ Waits start after the sixth incorrect attempt with tiers of 1, 5, 15 and
 60 minutes.
 
 Show **Your secret passphrase** with the words covered until **Show words**.
-Show all 24 numbered words in one scrolling grid, in row order. In Settings,
+Show all 24 numbered words in one scrolling grid, in row order.
+The covered public preview mirrors the native grid using constant masks; reveal
+keeps its card geometry while the words remain entirely native. In Settings,
 place **Your Secret Passphrase** in the navigation bar using headline 17/22
 semibold, with the selected vault name as a centered 16/21 semibold body eyebrow.
 Show no additional paper instruction. Keep the shield note **Anyone who sees
@@ -583,7 +585,7 @@ design and keep their recovery presentation.
   **My address** in a two-column row. The faint ASCII field is decorative.
   The first Home turns, swells and lands over 2820 ms, revealing the layout
   with a soft ring. Consume that arrival only after visible completion;
-  concealment pauses it and native lock or retirement takes priority. At 393 × 852 and normal text, both tiles
+  concealment pauses it and native lock or retirement takes priority. At 375 × 812 and normal text, both tiles
   and their labels fit with the connection notice. Keep current event
   guidance. Disabled shortcuts use secondary ink on a sunken surface with at
   least 4.5:1 contrast.
@@ -612,7 +614,8 @@ design and keep their recovery presentation.
   blocking action slot at 54 pt during first Home, with no strip,
   hit target or accessibility action until that arrival has visibly completed.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
-  occupies Scan's place; an admitted warning sits beneath it.
+  occupies Scan's place. **Ignore until Vizor Vault locks** restores Scan and
+  hides the Online badge for that opened-vault session; Lock resets the choice.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
   on transaction and account QR screens where it identifies what is reviewed
