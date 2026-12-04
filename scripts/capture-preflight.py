@@ -29,6 +29,7 @@ import time
 
 SCRIPT = Path(__file__).resolve().parent
 PACKAGE = "com.keplr.vizor.vault.e2e"
+IOS_MINIMUM_VERSION = "15.0"
 
 
 class PreflightError(RuntimeError):
@@ -118,12 +119,12 @@ def keyboard_probe(device, output):
     if architecture not in {"arm64", "x86_64"}:
         raise PreflightError("unsupported Simulator host architecture")
     command(["xcrun", "swiftc", "-parse-as-library", "-sdk", sdk,
-             "-target", f"{architecture}-apple-ios17.0-simulator",
+             "-target", f"{architecture}-apple-ios{IOS_MINIMUM_VERSION}-simulator",
              SCRIPT / "capture-keyboard-probe.swift", "-o", bundle / "KeyboardProbe"], timeout=180)
     info = {"CFBundleIdentifier": bundle_id, "CFBundleExecutable": "KeyboardProbe",
             "CFBundleName": "Capture keyboard probe", "CFBundlePackageType": "APPL",
             "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0",
-            "MinimumOSVersion": "17.0", "UIDeviceFamily": [1, 2],
+            "MinimumOSVersion": IOS_MINIMUM_VERSION, "UIDeviceFamily": [1, 2],
             "UILaunchScreen": {}}
     (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
     command(["codesign", "--force", "--sign", "-", bundle])

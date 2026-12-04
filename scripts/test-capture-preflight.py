@@ -5,6 +5,7 @@ import copy
 import json
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import tempfile
 import unittest
@@ -137,6 +138,38 @@ class CapturePreflightTests(unittest.TestCase):
             self.assertEqual(PREFLIGHT['ios_app_container'](IOS), second)
         self.assertEqual(query.call_count, 2)
         self.assertTrue(all(call.args[0][2] == 'get_app_container' for call in query.call_args_list))
+
+    def test_probe_compiler_and_plist_match_the_product_deployment_floor(self):
+        project = (ROOT / 'app/ios/Runner.xcodeproj/project.pbxproj').read_text()
+        versions = set(re.findall(r'IPHONEOS_DEPLOYMENT_TARGET = ([0-9.]+);', project))
+        self.assertEqual(len(versions), 1, 'Review capture compatibility when product targets differ')
+        minimum = versions.pop()
+        output = self.root / 'probe-build'
+        output.mkdir()
+        data = self.root / 'probe-data'
+        (data / 'Documents').mkdir(parents=True)
+        nonce = 'deploymenttest'
+        packet = {'nonce': nonce, 'inputValuesCaptured': False, 'firstResponder': True,
+                  'keyboardDidShowCount': 1, 'keyboardFrameInWindow': [0, 495, 375, 317],
+                  'safeAreaBottom': 34, 'localKeyboard': True}
+        commands = []
+        def command(arguments, **kwargs):
+            args = [str(a) for a in arguments]
+            commands.append(args)
+            if args[1] == '--sdk': return '/public-simulator-sdk'
+            if args[1:3] == ['simctl', 'get_app_container']: return str(data)
+            if args[1:3] == ['simctl', 'launch']:
+                (data / 'Documents/capture-preflight.json').write_text(json.dumps(packet))
+            return ''
+        with mock.patch.dict(GLOBALS, {'command': command}), \
+                mock.patch.object(GLOBALS['secrets'], 'token_hex', return_value=nonce), \
+                mock.patch.object(GLOBALS['platform'], 'machine', return_value='arm64'):
+            PREFLIGHT['keyboard_probe'](IOS, output)
+        compiler = next(args for args in commands if args[1] == 'swiftc')
+        self.assertEqual(compiler[compiler.index('-target') + 1],
+                         f'arm64-apple-ios{minimum}-simulator')
+        info = plistlib.loads((output / 'KeyboardProbe.app/Info.plist').read_bytes())
+        self.assertEqual(info['MinimumOSVersion'], minimum)
 
     def test_ios_installs_then_resolves_both_containers_and_checks_keyboard(self):
         app = self.root / 'Public.app'
