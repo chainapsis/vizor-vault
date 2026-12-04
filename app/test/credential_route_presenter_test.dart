@@ -8,6 +8,7 @@ import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/secret_route_contract.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
@@ -242,6 +243,103 @@ void main() {
           } finally {
             semantics.dispose();
           }
+        },
+      );
+    }
+  }
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final (flow, purpose) in const [
+      ('unlock', 'unlock'),
+      ('setupCreate', 'set'),
+      ('setupRestore', 'set'),
+      ('change', 'current'),
+      ('change', 'set'),
+      ('signing', 'authorize'),
+      ('phrase', 'authorize'),
+      ('account', 'authorize'),
+      ('removal', 'delete'),
+      ('biometricRemoval', 'authorize'),
+      ('signingPolicy', 'authorize'),
+    ]) {
+      testWidgets(
+        '${platform.name} $flow $purpose keeps invalid-format passwords editable before native submission',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = platform;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          await mount(tester);
+          await present(
+            tester,
+            _frame(
+              flow: flow,
+              purpose: purpose,
+              method: 'password',
+              actions: flow == 'unlock'
+                  ? const ['switchToPin']
+                  : const ['back'],
+              signing: flow == 'signing'
+                  ? {'kind': 'amount', 'display': '1.25 ZEC'}
+                  : null,
+            ),
+          );
+          await activate(tester);
+          final combined = purpose == 'set';
+          final fields = find.byType(VaultSecretTextField);
+          final submit = find.descendant(
+            of: find.byType(CredentialRouteForm),
+            matching: find.byType(VaultButton),
+          );
+          Future<void> enterAt(int index, String fixture) async {
+            await tester.ensureVisible(fields.at(index));
+            await tester.tap(fields.at(index));
+            tester.testTextInput.enterText(fixture);
+            await _paint(tester);
+          }
+
+          Future<void> staysEditable() async {
+            expect(tester.widget<VaultButton>(submit).onPressed, isNull);
+            await tester.testTextInput.receiveAction(TextInputAction.done);
+            await _paint(tester);
+            expect(submissions, isEmpty);
+            expect(fields, findsNWidgets(combined ? 2 : 1));
+            expect(tester.testTextInput.hasAnyClients, isTrue);
+          }
+
+          if (combined) await enterAt(1, 'OtherFixture2!');
+          for (final fixture in ['1234567!', 'Password!', 'Password1']) {
+            await enterAt(0, fixture);
+            if (combined) {
+              tester
+                  .widget<VaultSecretTextField>(fields.last)
+                  .focusNode!
+                  .requestFocus();
+              await _paint(tester);
+            }
+            await staysEditable();
+          }
+          await enterAt(0, 'PublicFixture1!');
+          if (combined) {
+            for (final fixture in ['1234567!', 'Password!', 'Password1']) {
+              await enterAt(1, fixture);
+              await staysEditable();
+            }
+            // Equality remains native-owned: distinct policy-valid values
+            // are submitted together for native confirmation feedback.
+            await enterAt(1, 'OtherFixture2!');
+          }
+          expect(tester.widget<VaultButton>(submit).onPressed, isNotNull);
+          await tester.testTextInput.receiveAction(TextInputAction.done);
+          await _paint(tester);
+          expect(submissions, hasLength(1));
+          expect(submissions.single['primary'], 'PublicFixture1!'.codeUnits);
+          if (combined) {
+            expect(
+              submissions.single['confirmation'],
+              'OtherFixture2!'.codeUnits,
+            );
+          }
+          expect(fields, findsNothing);
+          expect(tester.takeException(), isNull);
         },
       );
     }

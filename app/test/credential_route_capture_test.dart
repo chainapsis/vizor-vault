@@ -214,6 +214,7 @@ void main() {
           'delayed',
           'delayedCancel',
           'checking',
+          'invalidFormat',
         ]) {
           if (variant != 'none' && layout.name != '393') continue;
           for (final scenario in _scenarios) {
@@ -234,6 +235,7 @@ void main() {
                   'change-current-password',
                 },
                 'delayedCancel' => const {'signing-pin', 'signing-password'},
+                'invalidFormat' => const {'unlock-password'},
                 _ => const {'unlock-pin', 'unlock-password'},
               };
               if (!allowed.contains(scenario.name)) continue;
@@ -252,9 +254,11 @@ void main() {
             testWidgets(
               '${platform.name} ${brightness.name} ${scenario.name} ${layout.name} $variant actual global form',
               (tester) async {
-                final feedback = variant == 'delayedCancel'
-                    ? 'delayed'
-                    : variant;
+                final feedback = switch (variant) {
+                  'delayedCancel' => 'delayed',
+                  'invalidFormat' => 'none',
+                  _ => variant,
+                };
                 final shadowsWereDisabled = debugDisableShadows;
                 debugDisableShadows = false;
                 addTearDown(() => debugDisableShadows = shadowsWereDisabled);
@@ -387,6 +391,21 @@ void main() {
                   feedback != 'delayed',
                 );
                 await _paint(tester);
+                if (variant == 'invalidFormat') {
+                  tester.testTextInput.enterText('12345678');
+                  await _paint(tester);
+                  expect(
+                    tester
+                        .widget<VaultButton>(
+                          find.descendant(
+                            of: find.byType(CredentialRouteForm),
+                            matching: find.byType(VaultButton),
+                          ),
+                        )
+                        .onPressed,
+                    isNull,
+                  );
+                }
                 if (variant == 'checking') {
                   if (scenario.method == 'pin') {
                     for (var i = 0; i < 6; i++) {
@@ -446,6 +465,9 @@ void main() {
                   primaryControls: const [],
                   evidence: {
                     'simulatedKeyboardInset': layout.keyboard,
+                    'inputPresentation': variant == 'invalidFormat'
+                        ? 'masked public invalid-format fixture'
+                        : 'empty or fixed post-submission checking chrome',
                     'nativeFrameState': feedback,
                     'navigationVariant': variant == 'delayedCancel'
                         ? 'advertised cancel'
