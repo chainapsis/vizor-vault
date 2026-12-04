@@ -266,6 +266,91 @@ void main() {
     },
   );
 
+  for (final action in [CredentialAction.back, CredentialAction.cancel]) {
+    test(
+      'painted cooldown permits one advertised ${action.name} without input admission',
+      () async {
+        final shown = _native('presentCredential', {
+          ..._frame(),
+          'actions': [action.name, 'switchToPassword'],
+          'feedback': 'delayed',
+          'remainingMs': 60000,
+        });
+        await _flush();
+        expect(controller.canPerform(action), isFalse);
+        await controller.perform(action);
+        expect(calls, isEmpty);
+        controller.acknowledgeFrame(controller.pendingFrame!);
+        expect((await shown as Map)['rendered'], isTrue);
+        expect(controller.canPerform(action), isTrue);
+        expect(controller.inputEnabled, isFalse);
+        expect(
+          controller.canPerform(CredentialAction.switchToPassword),
+          isFalse,
+        );
+        await controller.perform(CredentialAction.switchToPassword);
+        final rejected = Uint8List.fromList([49, 50, 51, 52, 53, 54]);
+        await controller.submit(SecretPayload.pin(rejected));
+        expect(rejected, everyElement(0));
+        expect(calls, isEmpty);
+        var retired = false;
+        controller.registerInputRetirement(
+          controller.ticket!,
+          () => retired = true,
+        );
+        await controller.perform(action);
+        expect(retired, isTrue);
+        expect(calls, ['credentialAction']);
+        expect(controller.inputEnabled, isFalse);
+        expect(controller.canPerform(action), isFalse);
+        await controller.perform(action);
+        expect(calls, ['credentialAction']);
+      },
+    );
+  }
+
+  test(
+    'cooldown exit remains fenced by lifecycle and cleanup uncertainty',
+    () async {
+      final delayed = {
+        ..._frame(),
+        'feedback': 'delayed',
+        'remainingMs': 60000,
+      };
+      await present(value: delayed);
+      controller.registerInputRetirement(
+        controller.ticket!,
+        () => throw StateError('Fixture cleanup failure'),
+      );
+      await controller.perform(CredentialAction.cancel);
+      expect(controller.phase, CredentialRoutePhase.faulted);
+      expect(controller.canPerform(CredentialAction.cancel), isFalse);
+      expect(calls, isEmpty);
+      controller.setForeground(false);
+      controller.setForeground(true);
+      expect(controller.canPerform(CredentialAction.cancel), isFalse);
+      await controller.perform(CredentialAction.cancel);
+      expect(calls, isEmpty);
+    },
+  );
+
+  test(
+    'background revokes painted cooldown navigation until a new native frame',
+    () async {
+      await present(
+        value: {..._frame(), 'feedback': 'delayed', 'remainingMs': 60000},
+      );
+      expect(controller.canPerform(CredentialAction.cancel), isTrue);
+      controller.setForeground(false);
+      expect(controller.canPerform(CredentialAction.cancel), isFalse);
+      controller.setForeground(true);
+      expect(controller.canPerform(CredentialAction.cancel), isFalse);
+      await controller.perform(CredentialAction.cancel);
+      expect(calls, isEmpty);
+      expect(controller.inputEnabled, isFalse);
+    },
+  );
+
   test(
     'delay countdown cannot activate input without a native ready revision',
     () async {

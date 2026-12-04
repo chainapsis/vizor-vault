@@ -204,13 +204,10 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         _appController.publicWalletEntrySurface == null) {
       return false;
     }
-    if (_credentials.inputEnabled) {
-      final actions = _credentials.frame!.actions;
-      if (actions.contains(CredentialAction.back)) {
-        unawaited(_credentials.perform(CredentialAction.back));
-      } else if (actions.contains(CredentialAction.cancel)) {
-        unawaited(_credentials.perform(CredentialAction.cancel));
-      }
+    for (final action in [CredentialAction.back, CredentialAction.cancel]) {
+      if (!_credentials.canPerform(action)) continue;
+      unawaited(_credentials.perform(action));
+      break;
     }
     return true;
   }

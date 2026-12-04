@@ -362,6 +362,76 @@ void main() {
     },
   );
 
+  for (final method in ['pin', 'password']) {
+    for (final action in ['back', 'cancel']) {
+      for (final systemBack in [false, true]) {
+        testWidgets(
+          'cooldown $method $action is reachable with input disabled, systemBack=$systemBack',
+          (tester) async {
+            final semantics = tester.ensureSemantics();
+            try {
+              await mount(tester);
+              await present(tester, {
+                ..._frame(
+                  method: method,
+                  actions: [
+                    action,
+                    method == 'pin' ? 'switchToPassword' : 'switchToPin',
+                  ],
+                ),
+                'feedback': 'delayed',
+                'remainingMs': 60000,
+              });
+              expect(
+                (await _native('activateCredential', _identity)
+                    as Map)['accepted'],
+                isFalse,
+              );
+              if (method == 'pin') {
+                expect(
+                  tester
+                      .widget<VaultPinKeypad>(find.byType(VaultPinKeypad))
+                      .enabled,
+                  isFalse,
+                );
+                tester
+                    .widget<VaultPinKeypad>(find.byType(VaultPinKeypad))
+                    .onDigit(2);
+                expect(
+                  tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+                  0,
+                );
+              } else {
+                expect(tester.testTextInput.hasAnyClients, isFalse);
+                expect(find.byType(VaultSecretTextField), findsNothing);
+              }
+              expect(submissions, isEmpty);
+              if (systemBack) {
+                await tester.binding.handlePopRoute();
+              } else {
+                await tester.tap(
+                  find.bySemanticsIdentifier(
+                    action == 'back'
+                        ? VaultSemanticIds.actionBack
+                        : VaultSemanticIds.actionCancel,
+                  ),
+                );
+              }
+              await _paint(tester);
+              expect(actions, [action]);
+              expect(submissions, isEmpty);
+              await tester.binding.handlePopRoute();
+              await _paint(tester);
+              expect(actions, [action]);
+            } finally {
+              semantics.dispose();
+            }
+          },
+        );
+      }
+    }
+  }
+
   testWidgets(
     'mounted resume sends one readiness and cannot reactivate old input',
     (tester) async {

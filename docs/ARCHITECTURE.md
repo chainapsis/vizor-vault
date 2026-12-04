@@ -124,8 +124,10 @@ oversized values fail closed. Setup has `set`/PIN `confirm`; password `set`
 collects the two existing fields together. Native owns the first PIN candidate
 and matching/duplicate decisions. Only standalone unlock offers method switches.
 Native chooses existing Back/cancel behavior through the allowed actions;
-changes retain the original change deadline. A delayed frame cannot activate
-until native publishes a ready revision after its clock/budget check.
+changes retain the original change deadline. After its exact disabled frame
+ACK, a delayed revision may admit one advertised Back/cancel action. Input,
+submission and method switches remain disabled until native publishes a ready
+revision after its clock/budget check. Exiting does not reset that budget.
 
 #### Calls and ordering
 
