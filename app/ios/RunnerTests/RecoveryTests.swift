@@ -612,6 +612,18 @@ final class RecoveryTests: XCTestCase {
       RunLoop.main.run(until: Date().addingTimeInterval(0.02))
     }
     XCTAssertFalse(control.isDescendant(of: ui.controller.view))
+    // The final choice first clears its controls, then UIKit detaches the
+    // exact secret child. Wait for that real handoff before inspecting it.
+    func nextSurfaceReady() -> Bool {
+      ui.controller.testIsClosed || ui.controller.testPublicBackupDetached ||
+        NativeRecoveryTestUI.descendants(ui.controller.view).contains {
+          $0.accessibilityIdentifier == "vault.native.recovery.quiz_option_1"
+        }
+    }
+    while !nextSurfaceReady(), Date() < deadline {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+    XCTAssertTrue(nextSurfaceReady())
   }
 
   private func finishPublicQuiz(_ ui: NativeRecoveryTestUI) throws {
@@ -2042,7 +2054,7 @@ final class RecoveryTests: XCTestCase {
             let buttons = NativeRecoveryTestUI.descendants(ui.controller.view).compactMap { $0 as? UIButton }
             XCTAssertEqual(buttons.filter {
               $0.accessibilityIdentifier?.hasPrefix("vault.native.recovery.quiz_option_") == true
-            }.count, 4)
+            }.count, 5)
             XCTAssertFalse(NativeRecoveryTestUI.descendants(ui.controller.view).contains { $0 is UITextField })
             XCTAssertFalse(buttons.contains { $0.configuration?.title == "Protect vault" })
             try NativePolishCapture.record("create-confirm", profile: profile, controller: ui.controller, test: self)
