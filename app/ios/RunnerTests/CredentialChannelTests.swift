@@ -639,6 +639,81 @@ extension CredentialChannelTests {
     XCTAssertNotNil(surface)
   }
 
+  func testNativeWordSuccessorRevalidatesRepeatedReleaseNACKWithoutResumingPrivateContent() throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0.activationState == .foregroundActive })
+    let previous = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene), root = UIViewController()
+    let parent = CredentialNativeParentFixture()
+    window.rootViewController = root; window.makeKeyAndVisible()
+    defer {
+      root.dismiss(animated: false)
+      window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
+    }
+    let completed = expectation(description: "native opaque successor survives repeated release NACK")
+    root.present(parent, animated: false) {
+      do {
+        var currentRoot = true
+        let surface = try IOSCredentialNativeSurface(root: root, parent: parent,
+          rootIsCurrent: { currentRoot }, cover: { IOSScanPreviewHost.installPrivacyCover(in: window) })
+        try surface.suspend()
+        let container = try XCTUnwrap(parent.presentationController?.containerView)
+        let harness = CredentialPresentationHarness()
+        _ = harness.call("attach", ["version": 1])
+        let entry = try harness.admit()
+        harness.render(try XCTUnwrap(harness.calls.last), "pin")
+        harness.activate(try XCTUnwrap(harness.calls.last))
+        var handoffs = 0, completions = 0
+        harness.coordinator.finish(entry, handoff: { ready in
+          handoffs += 1; ready(surface.restoreOpaqueSuccessor())
+        }) { success in
+          XCTAssertTrue(success); completions += 1
+          if success { surface.completeRelease() }
+        }
+        harness.render(try XCTUnwrap(harness.calls.last), "hidden")
+        XCTAssertEqual(handoffs, 1)
+        currentRoot = false; XCTAssertFalse(surface.restoreOpaqueSuccessor()); currentRoot = true
+        parent.current = false; XCTAssertFalse(surface.restoreOpaqueSuccessor()); parent.current = true
+        parent.allowsSuccessor = false; XCTAssertFalse(surface.restoreOpaqueSuccessor()); parent.allowsSuccessor = true
+        container.isUserInteractionEnabled = true
+        XCTAssertFalse(surface.restoreOpaqueSuccessor()); container.isUserInteractionEnabled = false
+        let firstRelease = try XCTUnwrap(harness.calls.last)
+        for retry in 1...2 {
+          let release = try XCTUnwrap(harness.calls.last)
+          XCTAssertEqual(release.method, "releaseCredential")
+          harness.safe = false; harness.coordinator.willResignActive()
+          harness.render(release, "released", rendered: false)
+          XCTAssertEqual(completions, 0)
+          XCTAssertEqual(parent.resumes, 0)
+          XCTAssertFalse(parent.shield.isHidden)
+          XCTAssertFalse(parent.view.isUserInteractionEnabled)
+          XCTAssertFalse(container.isUserInteractionEnabled)
+          XCTAssertTrue(container.accessibilityElementsHidden)
+          harness.safe = true
+          _ = harness.call("attach", ["version": 1]); harness.drainAcknowledgementQueue()
+          harness.render(try XCTUnwrap(harness.calls.last), "hidden")
+          XCTAssertEqual(handoffs, retry + 1)
+          XCTAssertEqual(harness.calls.last?.method, "releaseCredential")
+          XCTAssertTrue(harness.coordinator.requiresCover)
+          XCTAssertEqual(parent.resumes, 0, "Opaque revalidation cannot reveal native private content")
+        }
+        harness.render(try XCTUnwrap(harness.calls.last), "released")
+        XCTAssertEqual(completions, 1)
+        XCTAssertEqual(parent.resumes, 1)
+        XCTAssertTrue(parent.view.isUserInteractionEnabled)
+        XCTAssertTrue(container.isUserInteractionEnabled)
+        XCTAssertFalse(harness.coordinator.hasPresentation)
+        XCTAssertEqual(harness.submissions, 0)
+        XCTAssertEqual(harness.faults, 0)
+        harness.render(firstRelease, "released", rendered: false)
+        XCTAssertEqual(completions, 1)
+        XCTAssertEqual(parent.resumes, 1)
+      } catch { XCTFail("Native successor retry must retain its exact parent: \(error)") }
+      completed.fulfill()
+    }
+    wait(for: [completed], timeout: 3)
+  }
+
   func testUnlockHasOnlyTheNativeMethodSwitchAndNoInventoryOrSetupAction() throws {
     let peer = CredentialProtocolTestClient()
     var submissions = 0
@@ -802,13 +877,27 @@ extension CredentialChannelTests {
 
 private final class CredentialNativeParentFixture: UIViewController, IOSCredentialNativeParent {
   var appeared: (() -> Void)?
+  var current = true
+  var allowsSuccessor = true
+  var resumes = 0
+  let shield = UIView()
   init() { super.init(nibName: nil, bundle: nil); modalPresentationStyle = .overFullScreen }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    shield.backgroundColor = .black; shield.frame = view.bounds
+    shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    view.addSubview(shield)
+  }
   override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); appeared?() }
-  var credentialSuccessorIsCurrent: Bool { true }
-  func suspendForCredential() throws {}
-  func prepareCredentialSuccessor() -> Bool { true }
-  func resumeAfterCredential() {}
+  var credentialSuccessorIsCurrent: Bool { current }
+  func suspendForCredential() throws { shield.isHidden = false; view.accessibilityElementsHidden = true }
+  func prepareCredentialSuccessor() -> Bool {
+    guard current, allowsSuccessor else { return false }
+    shield.isHidden = false; view.accessibilityElementsHidden = true
+    return shield.frame.contains(view.bounds) && !view.bounds.isEmpty
+  }
+  func resumeAfterCredential() { resumes += 1; shield.isHidden = true; view.accessibilityElementsHidden = false }
 }
 
 private final class CredentialPresentationHarness {

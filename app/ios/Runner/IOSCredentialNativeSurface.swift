@@ -88,10 +88,14 @@ final class IOSCredentialNativeSurface {
   func restoreOpaqueSuccessor() -> Bool {
     precondition(Thread.isMainThread)
     cover()
-    guard suspended, !restored, sameHierarchy,
+    // A release NACK retries the same handoff. Revalidate its exact opaque
+    // successor while input and accessibility remain fenced until release.
+    guard suspended, sameHierarchy,
           let parent = parent as? IOSCredentialNativeParent,
           parent.credentialSuccessorIsCurrent,
           let parentView, let container, let window,
+          !parentView.isUserInteractionEnabled, !container.isUserInteractionEnabled,
+          container.accessibilityElementsHidden,
           parent.prepareCredentialSuccessor() else { return false }
     container.isHidden = false
     parentView.isHidden = false
