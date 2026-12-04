@@ -143,99 +143,103 @@ class _AccountScreenState extends State<AccountScreen> {
               semanticsIdentifierForPosition: VaultSemanticIds.qrAccountFrame,
             ),
           );
-    return Semantics(
-      identifier: VaultSemanticIds.screenAccountQr,
-      container: true,
-      child: StepScaffold(
-        showBack: false,
-        handlesSystemBack: false,
-        navigationTitle: ScreenCopy.vaultQrCode,
-        animateContent: false,
-        content: [
-          ?qr,
-          if (controller.hasTimedAccountDisplay) ...[
-            const SizedBox(height: 8),
-            Center(child: _AccountQrTimeLeft(controller: controller)),
-          ],
-          if (offersCoarserDensity)
-            Visibility(
-              visible: changeDensity != null,
-              maintainState: true,
-              maintainAnimation: true,
-              maintainSize: true,
-              child: Center(
-                child: TextButton(
-                  onPressed: changeDensity,
-                  child: const Text(ScreenCopy.scanNotWorking),
-                ),
-              ),
-            ),
-          const SizedBox(height: 12),
-          GroupCard(
-            key: const ValueKey('account-share-metadata'),
-            dividerIndent: 18,
-            children: [
-              DetailRow(
-                label: ScreenCopy.walletLabel,
-                value: walletName,
-                verticalPadding: 8,
-              ),
-              DetailRow(
-                label: ScreenCopy.networkLabel,
-                value: signerNetworkState.signerNetworkLabel,
-                verticalPadding: 8,
-                valueColor: kSignerNetwork == 'testnet'
-                    ? context.colors.warnInk
-                    : null,
-              ),
-              if (birthdate != null)
-                DetailRow(
-                  key: const ValueKey('account-birthdate'),
-                  label: ScreenCopy.walletStarted,
-                  value: birthdate,
-                  verticalPadding: 8,
-                )
-              else if (!hidden)
-                Padding(
-                  key: const ValueKey('account-wallet-start'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  child: _WalletStartLine(
-                    metadata: controller.accountStartMetadata,
-                    height: display.walletStartHeight,
-                  ),
-                ),
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context)
+          .copyWith(physics: const ClampingScrollPhysics()),
+      child: Semantics(
+        identifier: VaultSemanticIds.screenAccountQr,
+        container: true,
+        child: StepScaffold(
+          showBack: false,
+          handlesSystemBack: false,
+          navigationTitle: ScreenCopy.vaultQrCode,
+          animateContent: false,
+          content: [
+            ?qr,
+            if (controller.hasTimedAccountDisplay) ...[
+              const SizedBox(height: 8),
+              Center(child: _AccountQrTimeLeft(controller: controller)),
             ],
-          ),
-          if (hidden) ...[
-            const SizedBox(height: 14),
-            BalancedText(
-              ScreenCopy.pickWalletStartOnVizor,
-              textAlign: TextAlign.center,
-              style: context.type.callout.copyWith(
-                color: context.secondaryText,
+            if (offersCoarserDensity)
+              Visibility(
+                visible: changeDensity != null,
+                maintainState: true,
+                maintainAnimation: true,
+                maintainSize: true,
+                child: Center(
+                  child: TextButton(
+                    onPressed: changeDensity,
+                    child: const Text(ScreenCopy.scanNotWorking),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 12),
+            GroupCard(
+              key: const ValueKey('account-share-metadata'),
+              dividerIndent: 18,
+              children: [
+                DetailRow(
+                  label: ScreenCopy.walletLabel,
+                  value: walletName,
+                  verticalPadding: 8,
+                ),
+                DetailRow(
+                  label: ScreenCopy.networkLabel,
+                  value: signerNetworkState.signerNetworkLabel,
+                  verticalPadding: 8,
+                  valueColor: kSignerNetwork == 'testnet'
+                      ? context.colors.warnInk
+                      : null,
+                ),
+                if (birthdate != null)
+                  DetailRow(
+                    key: const ValueKey('account-birthdate'),
+                    label: ScreenCopy.walletStarted,
+                    value: birthdate,
+                    verticalPadding: 8,
+                  )
+                else if (!hidden)
+                  Padding(
+                    key: const ValueKey('account-wallet-start'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: _WalletStartLine(
+                      metadata: controller.accountStartMetadata,
+                      height: display.walletStartHeight,
+                    ),
+                  ),
+              ],
+            ),
+            if (hidden) ...[
+              const SizedBox(height: 14),
+              BalancedText(
+                ScreenCopy.pickWalletStartOnVizor,
+                textAlign: TextAlign.center,
+                style: context.type.callout.copyWith(
+                  color: context.secondaryText,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Semantics(
+              liveRegion: true,
+              child: const BadgeNote(
+                mark: WarnMark(),
+                text: ScreenCopy.accountQrAccessCaution,
               ),
             ),
           ],
-          const SizedBox(height: 12),
-          Semantics(
-            liveRegion: true,
-            child: const BadgeNote(
-              mark: WarnMark(),
-              text: ScreenCopy.accountQrAccessCaution,
+          actions: [
+            foundation.VaultButton(
+              key: const ValueKey('account-primary-action-dock'),
+              label: ScreenCopy.done,
+              identifier: VaultSemanticIds.accountExportHide,
+              onPressed: controller.closeAccountReveal,
             ),
-          ),
-        ],
-        actions: [
-          foundation.VaultButton(
-            key: const ValueKey('account-primary-action-dock'),
-            label: ScreenCopy.done,
-            identifier: VaultSemanticIds.accountExportHide,
-            onPressed: controller.closeAccountReveal,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

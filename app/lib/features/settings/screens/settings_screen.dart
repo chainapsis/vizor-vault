@@ -482,8 +482,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: count == null ? null : '$count of 5',
                     identifier: VaultSemanticIds.settingsAddWallet,
                     onPressed: controller.canManageWallet && count != 5
-                        ? () =>
-                              unawaited(controller.addWallet(startCreate: true))
+                        ? () => unawaited(controller.addWallet())
                         : null,
                   ),
                   _Row(

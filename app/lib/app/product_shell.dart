@@ -1362,6 +1362,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final observation = controller.connections?.observation;
         final showsWarning =
             (observation?.homeBlockingCauses.isNotEmpty ?? false) &&
+            !controller.ignoredOfflineRisk &&
             !controller.homeAccessUnavailable;
         final passphrase = controller.homeShowsPassphraseBadge;
         final animateEntrance = _animateHomeEntrance ??= !scannerOwnsForeground;
