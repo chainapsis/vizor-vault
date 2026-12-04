@@ -7,6 +7,7 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/badge_note.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/step_progress.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
@@ -90,12 +91,11 @@ class SetupBackupExhaustedScreen extends StatelessWidget {
   final VoidCallback? onShowWords;
 
   @override
-  Widget build(BuildContext context) => StepScaffold(
+  Widget build(BuildContext context) => ResultScaffold(
     progress: SetupStage.backup.at(.08),
     title: 'Check your paper',
-    titleMaxWidth: _PublicWidth.maxWidth,
     hero: const ResultBadge(tone: ResultTone.warn),
-    subtitle: 'Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1.',
+    detail: 'Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1.',
     showBack: false,
     handlesSystemBack: false,
     actions: [
@@ -123,12 +123,11 @@ class SetupBackupConfirmedScreen extends StatelessWidget {
   final VoidCallback? onBack;
 
   @override
-  Widget build(BuildContext context) => StepScaffold(
+  Widget build(BuildContext context) => ResultScaffold(
     progress: SetupStage.backup.at(1),
     title: 'Backup confirmed',
-    titleMaxWidth: _PublicWidth.maxWidth,
     hero: const ResultBadge(tone: ResultTone.ok),
-    subtitle: 'Protect your vault on this device to finish setup. Keep your written backup somewhere safe.',
+    detail: 'Protect your vault on this device to finish setup. Keep your written backup somewhere safe.',
     showBack: !saving && onBack != null,
     onBack: saving ? null : onBack,
     handlesSystemBack: false,
