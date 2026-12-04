@@ -721,7 +721,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Confirm passphrase"
+            "value": "Confirm extra word"
           }
         }
       }
@@ -743,7 +743,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Passphrase"
+            "value": "Extra word"
           }
         }
       }

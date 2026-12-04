@@ -1,5 +1,35 @@
 import Foundation
 
+/// UI availability mirrors BIP39's NFKD comparison without trimming or folding
+/// case. The temporary native UTF-16 allocations are wiped before returning;
+/// as with UIKit entry, Foundation may make its own internal copies.
+enum IOSPassphraseConfirmation {
+  static func matches(_ first: String, _ confirmation: String) -> Bool {
+    guard !first.isEmpty, !confirmation.isEmpty else { return false }
+    func normalized(_ value: String, compare: (CFString) -> Bool) -> Bool {
+      let source = value as CFString
+      let count = CFStringGetLength(source)
+      guard count <= IOSPassphraseUTF8.maximumUTF16Units else { return false }
+      let capacity = IOSPassphraseUTF8.maximumUTF16Units * 32
+      let buffer = UnsafeMutablePointer<UniChar>.allocate(capacity: capacity)
+      buffer.initialize(repeating: 0, count: capacity)
+      defer {
+        _ = memset_s(buffer, capacity * MemoryLayout<UniChar>.stride, 0,
+          capacity * MemoryLayout<UniChar>.stride)
+        buffer.deallocate()
+      }
+      CFStringGetCharacters(source, CFRange(location: 0, length: count), buffer)
+      guard let text = CFStringCreateMutableWithExternalCharactersNoCopy(
+        kCFAllocatorDefault, buffer, count, capacity, kCFAllocatorNull) else { return false }
+      CFStringNormalize(text, .KD)
+      return compare(text)
+    }
+    return normalized(first) { lhs in
+      normalized(confirmation) { rhs in CFStringCompare(lhs, rhs, []) == .compareEqualTo }
+    }
+  }
+}
+
 /// A short-lived UTF-8 allocation owned by the app. UIKit and Foundation may
 /// retain their own text copies; this type only guarantees erasure of the
 /// allocation it owns.

@@ -93,6 +93,21 @@ class PassphraseFocusRevealTest {
         parent.removeView(cover)
     }
 
+    @Test fun openTracksNonemptyNfkdEquivalentConfirmationWithoutTrimmingOrCaseFolding() = withOverlay { _, overlay, _ ->
+        val first = overlay.findViewById<EditText>(R.id.vault_native_passphrase_input)
+        val confirmation = overlay.findViewById<EditText>(R.id.vault_native_passphrase_confirmation)
+        val open = overlay.findViewById<View>(R.id.vault_native_passphrase_open)
+        for ((left, right, enabled) in listOf(
+            Triple("", "", false), Triple("public", "", false), Triple("public", "different", false),
+            Triple("public", "public", true), Triple("public", "public ", false),
+            Triple("Public", "public", false), Triple("é", "e\u0301", true), Triple("①", "1", true), Triple("Ａ", "A", true), Triple("a", "A", false),
+            Triple("é", "é", true), Triple(" ", " ", true), Triple("", " ", false),
+        )) {
+            first.setText(left); confirmation.setText(right)
+            assertEquals(enabled, open.isEnabled)
+        }
+    }
+
     @Test fun visibleCardDoesNotRecenterOnRepeatedLayout() {
         val result = passphraseFocusReveal(Rect(24, 120, 296, 192), Rect(40, 150, 280, 174),
             Rect(24, 100, 296, 400), 420, 12)

@@ -40,6 +40,8 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   private var dockRestingBottom: NSLayoutConstraint?
   private var dockKeyboardBottom: NSLayoutConstraint?
   private var lastVisibleViewport = CGRect.null
+  private lazy var edgeBack = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeBackChanged))
+  private var pendingViewportReveal = false
   private let first = IOSPrivateTextField()
   private let confirmation = IOSPrivateTextField()
   private var fieldHeights: [(UITextField, NSLayoutConstraint)] = []
@@ -84,6 +86,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   var testConfirmationGroup: UIView { confirmationGroup }
   var testError: String? { errorLabel.text ?? currentErrorLabel.text }
   var testErrorLabel: UILabel { errorLabel.isHidden ? currentErrorLabel : errorLabel }
+  func testEdgeBack() { finishEdgeBack(translation: view.bounds.width, velocity: 0) }
   #if VAULT_NATIVE_POLISH_CAPTURE
   func testPresentUnreadableInput() {
     clearFields()
@@ -126,7 +129,10 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     column.spacing = 10
     column.translatesAutoresizingMaskIntoConstraints = false
     scroll.translatesAutoresizingMaskIntoConstraints = false
-    scroll.alwaysBounceVertical = true
+    scroll.alwaysBounceVertical = false
+    scroll.bounces = false
+    edgeBack.edges = .left
+    view.addGestureRecognizer(edgeBack)
     dock.axis = .vertical
     dock.spacing = column.spacing
     dock.translatesAutoresizingMaskIntoConstraints = false
@@ -186,6 +192,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     column.setCustomSpacing(28, after: explanation)
     configure(first, label: IOSNativeCopy.enterPassphrase)
     configure(confirmation, label: IOSNativeCopy.enterPassphraseAgain)
+    confirmation.accessibilityLabel = IOSNativeCopy.confirmPassphrase
     first.returnKeyType = .next
     confirmation.returnKeyType = .done
     first.accessibilityIdentifier = IOSNativeAccessibilityID.passphraseInput
@@ -301,9 +308,11 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
     dockKeyboardBottom?.constant = keyboardHeight > view.safeAreaInsets.bottom + 1 ? -16 : -resting
     if started, !closed, attachedWindow !== view.window || attachedScene !== view.window?.windowScene { cancel() }
     let viewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: view)
+    let overflows = scroll.contentSize.height > scroll.bounds.inset(by: scroll.adjustedContentInset).height + 0.5
+    scroll.bounces = overflows
     if viewport != lastVisibleViewport {
       lastVisibleViewport = viewport
-      DispatchQueue.main.async { [weak self] in self?.revealCurrentFeedback() }
+      scheduleViewportReveal()
     }
   }
 
@@ -381,7 +390,10 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func updateSubmitAvailability() {
-    submitButton.isEnabled = !closed && !authenticating && hasInitialInput
+    let matches = first.text.map { value in
+      confirmation.text.map { IOSPassphraseConfirmation.matches(value, $0) } ?? false
+    } ?? false
+    submitButton.isEnabled = !closed && !authenticating && hasInitialInput && matches
   }
 
   private func inputLabel(_ text: String) -> UILabel {
@@ -416,7 +428,7 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
 
   func textFieldShouldReturn(_ textField: UITextField) -> Bool {
     if textField === first { confirmation.becomeFirstResponder() }
-    else { submit() }
+    else if submitButton.isEnabled { submit() }
     return false
   }
 
@@ -617,17 +629,31 @@ final class IOSPassphraseViewController: UIViewController, UITextFieldDelegate {
   }
 
   private func keyboardFrameWillChange(_ notification: Notification) {
-    let info = notification.userInfo ?? [:]
-    let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
-    let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
-    let updates: () -> Void = { [weak self] in self?.revealCurrentFeedback() }
-    if duration > 0, !UIAccessibility.isReduceMotionEnabled {
-      UIView.animate(withDuration: duration, delay: 0,
-        options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState],
-        animations: updates)
-    } else {
-      updates()
+    // The keyboard guide owns keyboard travel. Re-scrolling inside a second
+    // animation races its intermediate viewport and UIKit's caret reveal.
+    scheduleViewportReveal()
+  }
+
+  private func scheduleViewportReveal() {
+    guard !pendingViewportReveal else { return }
+    pendingViewportReveal = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.pendingViewportReveal = false
+      UIView.performWithoutAnimation { self.revealCurrentFeedback() }
     }
+  }
+
+  @objc private func edgeBackChanged(_ gesture: UIScreenEdgePanGestureRecognizer) {
+    guard gesture.state == .ended else { return }
+    finishEdgeBack(translation: gesture.translation(in: view).x, velocity: gesture.velocity(in: view).x)
+  }
+
+  private func finishEdgeBack(translation: CGFloat, velocity: CGFloat) {
+    guard !closed, translation > max(24, view.bounds.width * 0.2) || velocity > 500 else { return }
+    // Keep the same conceal, cancellation and native drain as the Back button.
+    // No interactive dismissal can expose Flutter before cleanup completes.
+    cancel()
   }
 
   private func revealFocusedCard() {
