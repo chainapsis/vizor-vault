@@ -8,7 +8,7 @@ import '../../../core/wallet/signer_network_client.dart';
 import '../../../core/wallet/setup_metadata_client.dart';
 
 import '../../../app/app_controller.dart';
-import '../../setup/screens/setup_screens.dart';
+import 'connect_wallet_screen.dart';
 import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/app_messages.dart';

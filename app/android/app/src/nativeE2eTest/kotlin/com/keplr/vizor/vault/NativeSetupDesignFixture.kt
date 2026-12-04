@@ -45,8 +45,7 @@ internal class NativeSetupDesignFixture(private val actor: Instrumentation) {
             check(actor.targetContext.packageName == "com.keplr.vizor.vault.e2e")
             val profile = checkNotNull(arguments.getString("profile"))
             check(profile in setOf("393-light", "393-dark", "320-large-light", "320-large-dark"))
-            val theme = if (profile.endsWith("dark")) AppAppearance.Theme.DARK else AppAppearance.Theme.LIGHT
-            AppAppearance.write(actor.targetContext, theme)
+            (if (profile.endsWith("dark")) SystemAppearance.DARK else SystemAppearance.LIGHT).apply(actor)
             val restoreOnly = arguments.getString("states") == "restore-only"
             directory = File(actor.targetContext.filesDir, "native-setup-design/${if (restoreOnly) "restore-final-" else ""}$profile").apply { mkdirs() }
             activity = actor.startActivitySync(Intent(actor.targetContext, E2EMainActivity::class.java)

@@ -1893,6 +1893,7 @@ open class MainActivity : FlutterActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         AppAppearance.applyWindowBackground(this)
+        findViewById<ViewGroup>(android.R.id.content)?.let(::refreshNativeAppearanceTree)
     }
 
     @Suppress("DEPRECATION")
@@ -2003,7 +2004,6 @@ open class MainActivity : FlutterActivity() {
                     result.error("vault_busy", "Finish the current step before trying again.", null)
                     return@setMethodCallHandler
                 }
-                if (AppAppearance.handle(this, call, result)) return@setMethodCallHandler
                 if (handleFixtureChannelCall(call, result)) return@setMethodCallHandler
                 if (handleWalletAvatar(call, result)) return@setMethodCallHandler
                 if (handleQrPreferenceCall(call, result)) return@setMethodCallHandler

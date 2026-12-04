@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun passwordTextMatches(left: CharSequence, right: CharSequence): Boolean {
@@ -45,15 +46,15 @@ internal class WalletPasswordOverlay(
     private val showsSetupProgress: Boolean = false,
     private val authorizationDetail: String? = null,
     private val retainEntryWaiting: ((WalletEntryWaitingPlate) -> Boolean)? = null,
-) : FrameLayout(AppAppearance.themedContext(activity)), WalletCredentialOverlay {
+) : FrameLayout(AppAppearance.themedContext(activity)), WalletCredentialOverlay, NativeAppearanceSurface {
     private val setupProgress = if (showsSetupProgress) NativeSetupProgress(context, NativeSetupProgress.Step.LOCK)
         else null
     private val style = NativeVizorStyle(context)
-    private val canvas = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.canvas
+    private val canvas get() = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.canvas
         else VaultFoundationTokens.Light.canvas
-    private val danger = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.danger
+    private val danger get() = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.danger
         else VaultFoundationTokens.Light.danger
-    private val hairline = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.hairline
+    private val hairline get() = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.hairline
         else VaultFoundationTokens.Light.hairline
     private val handler = Handler(Looper.getMainLooper())
     private val finished = AtomicBoolean(false)
@@ -139,6 +140,12 @@ internal class WalletPasswordOverlay(
     private val mixedRuleIcon = ImageView(context)
     private lateinit var closeControl: ImageButton
     private lateinit var submit: Button
+    private val fieldLabels = mutableListOf<TextView>()
+    private val visibilityButtons = mutableListOf<ImageButton>()
+    private var switchButton: Button? = null
+    private var ruleLengthSatisfied = false
+    private var ruleMixedSatisfied = false
+    private var confirmationMismatch = false
 
     private val tick = object : Runnable {
         override fun run() {
@@ -217,6 +224,7 @@ internal class WalletPasswordOverlay(
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 labelFor = field.id
             }
+            fieldLabels += fieldLabel
             fieldLabel.let { label ->
                 addView(label, LayoutParams(-2, -2, Gravity.START or Gravity.TOP).apply {
                     marginStart = dp(16)
@@ -242,7 +250,7 @@ internal class WalletPasswordOverlay(
                     contentDescription = if (hidden) "Hide password" else "Show password"
                     field.setSelection(field.text.length)
                 }
-            }, LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
+            }.also(visibilityButtons::add), LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
         }
         body.addView(fieldRow(input, "Password"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 4 else 28) })
         if (setupMode) {
@@ -277,7 +285,7 @@ internal class WalletPasswordOverlay(
                 setTextColor(style.heading)
                 background = nativeRecoveryControl(Color.TRANSPARENT, style.secondary, dp(22).toFloat(), dp(1))
                 setOnClickListener { if (!running) { eraseInput(); switch() } }
-            }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(12) })
+            }.also { switchButton = it }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(12) })
         }
         val scroll = NativeEdgeFadeScrollView(context).apply {
             isFillViewport = true
@@ -551,6 +559,9 @@ internal class WalletPasswordOverlay(
             firstBytes?.fill(0)
             val matches = confirmation.text.isNotEmpty() && passwordTextMatches(input.text, confirmation.text)
             val mismatch = confirmation.text.length >= input.text.length && confirmation.text.isNotEmpty() && !matches
+            ruleLengthSatisfied = longEnough
+            ruleMixedSatisfied = mixed
+            confirmationMismatch = mismatch
             ruleLength.text = "At least 8 characters"
             updateRuleIcon(lengthRuleIcon, longEnough)
             ruleMixed.text = "English letters, numbers and symbols"
@@ -613,6 +624,44 @@ internal class WalletPasswordOverlay(
             outlineWidth = dp(1),
             rippleAlpha = 0,
         )
+    }
+
+    override fun refreshNativeAppearance() {
+        setBackgroundColor(canvas)
+        refreshNativeVizorWindowStyle(this, activity)
+        title.setTextColor(style.heading)
+        detail.setTextColor(style.secondary)
+        message.setTextColor(danger)
+        for (field in listOf(input, confirmation)) {
+            field.setTextColor(style.heading)
+            field.setHintTextColor(style.secondary)
+        }
+        input.background = passwordFieldBackground()
+        confirmation.background = passwordFieldBackground(confirmationMismatch)
+        fieldLabels.forEach { it.setTextColor(style.secondary) }
+        visibilityButtons.forEach { it.setColorFilter(style.secondary) }
+        ruleLength.setTextColor(if (ruleLengthSatisfied) style.heading else style.secondary)
+        ruleMixed.setTextColor(if (ruleMixedSatisfied) style.heading else style.secondary)
+        updateRuleIcon(lengthRuleIcon, ruleLengthSatisfied)
+        updateRuleIcon(mixedRuleIcon, ruleMixedSatisfied)
+        val leading = showsSetupProgress || purpose == WalletPasscodePurpose.SET ||
+            purpose == WalletPasscodePurpose.DELETE || purpose == WalletPasscodePurpose.REAUTHORIZE
+        closeControl.imageTintList = android.content.res.ColorStateList.valueOf(style.heading)
+        if (leading) nativeCredentialBack(closeControl) else {
+            closeControl.background = nativeRecoveryControl(
+                Color.TRANSPARENT,
+                style.heading,
+                dp(NativeUiRadii.PILL).toFloat(),
+                dp(2),
+            )
+        }
+        submit.setTextColor(nativeVizorPrimaryText(context))
+        submit.background = nativeVizorPrimaryBackground(context)
+        switchButton?.let {
+            it.setTextColor(style.heading)
+            it.background = nativeRecoveryControl(Color.TRANSPARENT, style.secondary, dp(22).toFloat(), dp(1))
+        }
+        invalidate()
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
 }

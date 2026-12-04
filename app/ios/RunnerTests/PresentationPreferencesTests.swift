@@ -66,17 +66,8 @@ private struct PresentationPreferencesEmptyExpectations: IOSVaultExpectations {
 }
 
 final class PresentationPreferencesTests: XCTestCase {
-  func testNativeBridgeKeepsThemeRoutesAndRejectsRetiredHomeImageRoutes() throws {
-    XCTAssertTrue(NativeBridge.handlesAppAppearanceMethod("appAppearanceRead"))
-    XCTAssertTrue(NativeBridge.handlesAppAppearanceMethod("appAppearanceWrite"))
-    XCTAssertFalse(NativeBridge.handlesAppAppearanceMethod("vaultHomeImageRead"))
-    XCTAssertFalse(NativeBridge.handlesAppAppearanceMethod("vaultHomeImageWrite"))
-    XCTAssertNotNil(IOSAppAppearanceCommand.parse(
-      method: "appAppearanceRead", arguments: ["version": 1]))
-    XCTAssertNil(IOSAppAppearanceCommand.parse(
-      method: "vaultHomeImageRead", arguments: ["version": 1]))
-
-    let keys = [IOSAppAppearanceStore.key, "vault_ui_home_art"]
+  func testNativeBridgeRejectsRemovedPresentationRoutesWithoutMutatingStoredValues() throws {
+    let keys = ["vault_ui_theme", "vault_ui_home_art"]
     let defaults = UserDefaults.standard
     let previous = keys.map { ($0, defaults.object(forKey: $0)) }
     defer {
@@ -85,7 +76,7 @@ final class PresentationPreferencesTests: XCTestCase {
         else { defaults.removeObject(forKey: key) }
       }
     }
-    defaults.set("dark", forKey: IOSAppAppearanceStore.key)
+    defaults.set("dark", forKey: "vault_ui_theme")
     defaults.set("stamp", forKey: "vault_ui_home_art")
     let expected = keys.map { defaults.object(forKey: $0) as? String }
 
@@ -99,14 +90,9 @@ final class PresentationPreferencesTests: XCTestCase {
     let messenger = PresentationPreferencesTestMessenger()
     onMain { bridge.configure(messenger: messenger, presenter: { nil }) }
 
-    let codec = FlutterStandardMethodCodec.sharedInstance()
-    let themeReply = onMain {
-      messenger.call("appAppearanceRead", arguments: ["version": 1])
-    }
-    let theme = try codec.decodeEnvelope(XCTUnwrap(themeReply)) as? [String: Any]
-    XCTAssertEqual(theme?["theme"] as? String, "dark")
-
     for (method, arguments): (String, [String: Any]) in [
+      ("appAppearanceRead", ["version": 1]),
+      ("appAppearanceWrite", ["version": 1, "theme": "light"]),
       ("vaultHomeImageRead", ["version": 1]),
       ("vaultHomeImageWrite", ["version": 1, "homeImage": "letter"]),
     ] {

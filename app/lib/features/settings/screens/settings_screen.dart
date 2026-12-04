@@ -21,7 +21,7 @@ import '../../connectivity/state/connection_state_controller.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
-import '../../setup/screens/setup_screens.dart';
+import '../../wallet/screens/wallet_name_screen.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/tokens.dart';

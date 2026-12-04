@@ -11,8 +11,6 @@ abstract final class ScreenCopy {
   // Approved Figma-first display copy; existing semantic action IDs stay stable.
   static const offlineSignerForVizorWallet =
       'Offline transaction signer for Vizor Wallet';
-  static const connectWallet = 'Connect wallet';
-  static const checkAddress = 'Check address';
   static const showMyAddress = 'Show my address';
   static const myAddress = 'My address';
   static const addressQr = 'Address QR';
@@ -22,27 +20,13 @@ abstract final class ScreenCopy {
   static String receiveWalletExplanation(String wallet) =>
       'Every address shown here goes to $wallet.';
   static const welcomeToVault = 'Welcome to the Vizor Vault';
-  static const firstScanGuidance =
-      'Hit here to scan the QR request from Vizor Wallet';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address verification';
   static const settingOff = 'Off';
-  static const prepareThisPhone = 'Prepare this phone';
-  static const prepareOfflineSubtitle =
-      'Vault keeps your keys on a phone that stays offline.';
-  static const vaultChecks = 'Vizor Vault checks';
-  static const youConfirm = 'You confirm';
   static const checkThisPhone = 'Check this phone';
-  static const setPhonePasscode = 'Set a system passcode';
-  static const setScreenLockAdvice =
-      'Set a screen lock for this phone before you create a wallet.';
-  static const updatePhoneOs = 'Check the latest system update';
-  static const preparePaper = 'Prepare pen & paper';
   static const setPhoneOffline = 'Set this phone offline';
   static const openControlCenterAdvice =
       'Open Control Center and turn on Airplane Mode.';
-  static const settingOn = 'On';
-  static const cellular = 'Cellular';
   static const bluetooth = 'Bluetooth';
   static const wifi = 'Wi-Fi';
   static const airplaneMode = 'Airplane Mode';
@@ -62,59 +46,21 @@ abstract final class ScreenCopy {
   static const ignoreAndProceed = 'Ignore until Vizor Vault locks';
   static const offlineWarningIgnored = 'Ignored until your wallet locks.';
   static const locationServices = 'Location Services';
-  static const readinessResult = 'Readiness check result';
-  static const phoneCanBeVault = 'This phone\nis ready to be a Vault';
-  static const phoneCannotBeVault = 'This phone can’t be a vault yet';
-  static const disabled = 'Disabled';
-  static const checkInSettings = 'Check in Settings';
-  static const phoneScreenLock = 'Phone screen lock';
-  static const enabled = 'Enabled';
   static const checkAgain = 'Check again';
-  static const aboutThisCheck = 'About this check';
-  static const aboutReadiness =
-      'Use this phone only for Vault. Install system updates, then turn off Wi-Fi, mobile data and Bluetooth. Vault can’t tell whether this phone is fully offline or has been tampered with.';
-  static const extraSecurityOptions = 'Extra security options';
-  static const createWalletAction = 'Create Wallet';
-  static const importWalletAction = 'Import Wallet';
   static const vaultQrCode = 'Scan with Vizor Wallet';
   static const walletLabel = 'Vault';
   static const walletStarted = 'Started';
   static const pickWalletStartOnVizor = 'Pick the start date in Vizor Wallet.';
-  static String birthdateMonth(String month) => 'Birthdate: $month';
   static const accountQrAccessCaution =
       "Anyone who scans this can see this vault's activity.";
-  static const connectVizor = 'Connect Vizor Wallet';
-  static const lastSetupStep = 'Last step';
-  static const connectSetupDetail =
-      'Vizor Vault signs. Vizor sees your balance and sends. Connect them once.';
   static const later = 'Later';
-  static const connectVizorWallet = 'Connect Vizor Wallet';
   static const readyShowMyQr = "I'm ready, show my QR code";
-  static const yourVaultIsReady = 'Your Vault is Ready';
-  static const deviceReadinessCheck = 'Device readiness check';
-  static const checkingPhoneProtection = 'Checking your phone readiness…';
-  static const twoPhonesOneWallet = 'Two phones,\none wallet';
   static const vizorShowsAndSends = 'Vizor Wallet shows and sends';
-  static const vizorShowsAndSendsDetail =
-      'On your everyday phone, Vizor sees your balance and sends transactions.';
   static const thisPhoneHoldsKeys = 'Vizor Vault holds the keys';
-  static const thisPhoneHoldsKeysDetail =
-      'Vizor Vault keeps your secret passphrase and signs. Vizor can’t spend without it.';
   static const linkedByQrOnly = 'Linked by QR codes only';
-  static const linkedByQrOnlyDetail =
-      'Keep this phone offline. Use QR codes to pass information between the two phones.';
-  static const iosPrepareCaptureNote =
-      'Vault covers its screen when you switch apps. iPhone can’t block screenshots, so never take one while your secret passphrase is shown.';
-  static const turnOffCellular = 'Turn off Cellular';
   static const turnOffWifi = 'Turn off Wi-Fi';
   static const turnOffBluetooth = 'Turn off Bluetooth';
-  static const turnOnAirplane = 'Turn Airplane Mode ON';
-  static const offlineExplanation =
-      'The security of your Vizor Vault depends on your device remaining disconnected. For your own safety, keep your device disconnected from the network & other devices via Bluetooth.';
-  static const confirmOffline = 'Did you set your phone offline?';
   static const offlineAcknowledgement = 'My phone is offline';
-  static const checkedByPhone = 'Checked';
-  static const checkManually = 'Check manually';
   static String get amountUnit => reviewAmountUnit;
   static String amountWithUnit(String amount) => '$amount $amountUnit';
   static String approvingAmount(String action, String amount) =>
@@ -126,7 +72,6 @@ abstract final class ScreenCopy {
   static String approvingTransactions(int count) =>
       'Approving $count transactions';
   static const enterWalletPasscode = 'Enter this vault’s PIN or password';
-  static const thisPhone = 'This phone';
   static const offlineUpdate = 'Update Vizor Vault';
   static const iosOfflineUpdateSource = 'iOS · App Store';
   static const androidOfflineUpdateSource = 'Android · Offline APK';
@@ -159,7 +104,6 @@ abstract final class ScreenCopy {
       detail: 'Install the APK while this phone is offline.',
     ),
   ];
-  static const supportedNetworkUpgrade = 'Supported network upgrade';
   static const recoveryWordsConsent =
       'Your secret passphrase gives full access to your funds. View it in private, and never share or record it.';
   static const delegationRecipientLabel = 'Delegation recipient';
@@ -175,11 +119,9 @@ abstract final class ScreenCopy {
       "Keep the camera on your wallet app's QR until it finishes.";
   static const wrongNetworkCause =
       'This request uses a different network. Use the same network as this vault in your wallet app, then scan again.';
-  static const selectedOnPhone = 'Selected on this phone';
   static const scanResponse = 'Show to Vizor Wallet';
   static const responseInstruction =
       'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
-  static const responseSent = 'Sent';
   static const intentTotal = 'Total', intentNone = 'None';
   static const fromPrefix = 'From ';
   static const publicRecipientCaution = 'This recipient is public.';
@@ -228,8 +170,6 @@ abstract final class ScreenCopy {
       'Profile image could not be saved. Try again.';
   static const profileImagesUnavailable =
       'Profile images are unavailable in this vault. Close this sheet to continue.';
-  static const theme = 'Theme';
-  static const savingTheme = 'Saving theme';
   static String accountNameCounterSemantics(int count, int maximum) =>
       '$count of $maximum characters';
 
@@ -249,9 +189,7 @@ abstract final class ScreenCopy {
       'Account\u00a0$number';
 
   // Account connection.
-  static const closeAccountQr = 'Close account QR';
   static const accountQr = 'Account QR';
-  static const hideAccountQr = 'Hide account QR';
   static const connectCheckWalletStart =
       'Check the wallet start it shows, then continue.';
   static String sharedWalletStartHeight(int height) =>
@@ -298,8 +236,6 @@ abstract final class ScreenCopy {
       'It includes a change address. Ask your wallet app for a receiving address instead.';
   static const useReceivingAddressInstead =
       'Ask your wallet app for a receiving address instead.';
-  static const checkSelectedAccount =
-      'Check the account selected in your wallet app before receiving funds.';
   static const addressInconclusiveWithUnsupportedBody =
       "This phone couldn't confirm the public option and can't check every other option. Check the account and full address in your wallet app before using it.";
   static const addressInconclusiveBody =
@@ -316,7 +252,6 @@ abstract final class ScreenCopy {
       'This address uses a different network. Use a receiving address for this vault’s network.';
   static const matchesThisAccount = 'Matches this account';
   static const changeAddressComponent = 'Change address';
-  static const doesNotMatchThisAccount = "Doesn't match this account";
   static const notConfirmed = 'Not confirmed';
   static const notChecked = 'Not checked';
   static String shieldedOption(String state) => 'Shielded option — $state';
@@ -331,7 +266,6 @@ abstract final class ScreenCopy {
   static const addressCheckLimit =
       ' It cannot verify your wallet app, balances or confirmations.';
   static const unifiedAddress = 'Unified address';
-  static const publicAddress = 'Public address';
   static const shieldedAddress = 'Shielded address';
   static const noTransparentMemo = 'None (transparent)';
   static const checkedAddress = 'Checked address';
@@ -343,7 +277,6 @@ abstract final class ScreenCopy {
 
   // Recovery-word viewing and recovery guidance.
   static const recoveryWords = 'Secret passphrase';
-  static const viewInPrivate = 'View in private';
   static const recoveryBackup = 'Secret passphrase';
   static const slideToViewWords = 'Slide to view secret passphrase';
   static const slideToView = 'Slide to view';
@@ -408,19 +341,13 @@ abstract final class ScreenCopy {
       'Make sure you have your secret passphrase first.';
   static const exposedWordsMoveFunds =
       'Words may be exposed? Move your funds first';
-  static const removalCancelled = 'Removal cancelled';
-  static const walletRemains = 'Your vault remains on this phone.';
   static const removalNeedsAttention = 'Removal needs attention';
   static const checkRemovalAgain = 'Check removal again';
   static const slideToRemove = 'Slide to remove';
   static const keepWallet = 'Keep vault';
 
-  static const recoveryOptions = 'Recovery options';
-
   // Shared scanning.
   static const scanRequest = 'Scan request';
-  static const sharedScanGuidance =
-      'Show a signing request or receiving address from your wallet app.';
   static String scanSemantics(String context, String message) =>
       '$context. $message';
 
@@ -443,16 +370,11 @@ abstract final class ScreenCopy {
   static const openingRequest = 'Opening this request…';
 
   // Welcome and global presentation.
-  static const privacyByDefault = 'Privacy by default';
-  static const privacyByDefaultStacked = 'Privacy\nby default';
-  static const createWallet = 'Create wallet';
-  static const restoreWallet = 'Restore vault';
   static const walletReady = 'Wallet ready';
   static const productName = 'Vizor Vault';
   static const productNameFirst = 'Vizor';
   static const productNameSecond = ' Vault';
   static const fromWalletApp = 'From your wallet app';
-  static const toWalletApp = 'To your wallet app';
 
   // Approval controls.
   static const slideToSign = 'Slide to sign';
@@ -461,31 +383,12 @@ abstract final class ScreenCopy {
       'Drag the arrow to the end. Assistive technology can activate directly.';
 
   // Transaction review labels.
-  static const linkedPaymentSummary =
-      'This payment uses two linked transactions, signed together.';
-  static const twoLinkedTransactions = 'Two linked transactions';
-  static const linkedTexDetail =
-      'The payment spends the temporary output created by the funding transaction. Both must stay together.';
-  static const linkedTransparentDetail =
-      'The second transaction spends the temporary output created by the first. Both must stay together.';
-  static const fundTemporaryAddress = 'Fund temporary address';
-  static const payTexRecipient = 'Pay TEX recipient';
-  static const createTemporaryOutput = 'Create temporary output';
-  static const completePayment = 'Complete payment';
-  static const selectedIronwoodInput = 'Selected Ironwood input';
-  static const temporaryOutput = 'Temporary output';
-  static const temporaryInput = 'Temporary input';
-  static const fundingFee = 'Funding fee';
-  static const paymentFee = 'Payment fee';
-  static const transactionFee = 'Transaction fee';
   static const expiresAtBlock = 'Expires at block';
   static const expiry = 'Expiry';
   static const noExpiry = 'No expiry';
   static String expiryLabel(int height) =>
       height == 0 ? expiry : expiresAtBlock;
   static String expiryValue(int height) => height == 0 ? noExpiry : '$height';
-  static const chainStatusUnavailable =
-      'This phone cannot check the current chain height or whether the funding input remains unspent.';
   static const ironwood = 'Ironwood';
   static const transparent = 'Transparent';
   static const sapling = 'Sapling';
@@ -493,20 +396,13 @@ abstract final class ScreenCopy {
   static const signingWith = 'Signing with';
   static const zcashMainnet = 'Zcash mainnet';
   static const zcashTestnet = 'Zcash testnet';
-  static String accountAndNetwork(String account, String network) =>
-      '$account · $network';
   static String backToAccountVerified(String account) =>
       'Back to $account · verified by this phone';
-  static String inAccountVerified(String account) =>
-      'In $account · verified by this phone';
   static const spendingFrom = 'Spending from';
   static const shield = 'Shield';
   static const send = 'Send';
   static const shieldingTransaction = 'Shielding transaction';
-  static const paymentTransaction = 'Payment transaction';
   static const shieldedOutput = 'Shielded output';
-  static const transparentInputs = 'Transparent inputs';
-  static const shieldedInputs = 'Shielded inputs';
   static const move = 'Move';
   static const becomesPrivate = 'Becomes private';
   static const staysInWallet = 'Stays in your wallet';
@@ -565,7 +461,6 @@ abstract final class ScreenCopy {
   static const backToYou = 'Back to you';
   static String backToYouOf(int index, int count) =>
       'Back to you $index of $count';
-  static String totalLeaving(String account) => 'Total leaving $account';
   static const transactionDetails = 'Transaction details';
   static const transactionDetailsContents = 'Pools, inputs, outputs, expiry';
   static String amountSemantics(String label, String amount) =>
@@ -587,14 +482,8 @@ abstract final class ScreenCopy {
   static const linkedSequence =
       'This request is part of a linked transaction sequence.';
   static const toRecipients = 'To recipients';
-  static const privatePayments = 'Private payments';
-  static const publicAmountsDetail =
-      'Public amounts and addresses will be visible on the blockchain.';
   static String addressBelongsTo(String account) =>
       'This address belongs to $account';
-  static const verifiedByPhone = 'Verified by this phone';
-  static String poolInputs(String pool) => '$pool inputs';
-  static String poolOutputs(String pool) => '$pool outputs';
   static String rawMemoOutput(int index) => 'Raw memo bytes · Output $index';
   static const scheduledAtBlock = 'Scheduled at block';
   static const targetBlock = 'Target block';
@@ -626,9 +515,7 @@ abstract final class ScreenCopy {
       'Stage $stage · Part $part';
   static const scheduleDetail =
       'The schedule is separate from the time available to review. Returning the response does not broadcast or complete the operation.';
-  static const howFunded = 'How this is funded';
   static const oneTimeAddress = 'One-time address';
-  static const oneTimeExperimentalChip = 'One-time address · Experimental';
   static const transparentAddress = 'Transparent address';
   static const funding = 'Funding';
   static const feeAndExpiry = 'Fee & expiry';
@@ -639,8 +526,6 @@ abstract final class ScreenCopy {
   static const net = 'Net';
   static String inputOrdinal(int index) => 'Input $index';
   static const mixedAddresses = 'Mixed addresses';
-  static String inputAddressSource(int index, String pool, String source) =>
-      'Input $index · $pool · $source';
   static const poolNetDetail =
       'Pool net is inputs minus outputs. The sum of pool nets equals the verified network fee.';
   static String staysInAccountVerified(String account) =>
@@ -651,7 +536,6 @@ abstract final class ScreenCopy {
 
   // Shared signing request flow.
   static const checkingRequest = 'Checking request';
-  static const requestReceived = 'Request received';
   static const allowCameraAccess = 'Allow camera access to scan.';
   static const pointCameraAtRequest = 'Point your camera at the request';
   static const receivingRequestLabel = 'Receiving request';
@@ -663,18 +547,8 @@ abstract final class ScreenCopy {
   static const tryAgain = 'Try again';
   static const closeRequest = 'Close request';
   static const requestHidden = 'Request hidden';
-  static const approveVotingDelegation = 'Approve voting delegation';
-  static const approveShielding = 'Approve shielding';
-  static const approveTransfer = 'Approve transfer';
-  static const approveMigration = 'Approve migration';
-  static const approveInternalMove = 'Approve internal move';
-  static String approveTransactions(int count) => 'Approve $count transactions';
-  static const approveLinkedTransactions = 'Approve linked transactions';
-  static const approvePayment = 'Approve payment';
-  static const delegateVerb = 'delegate';
   static const shieldVerb = 'shield';
   static const moveFundsVerb = 'move funds';
-  static const keepInWalletVerb = 'keep in wallet';
   static String sendAmountVerb(String amount) =>
       'send ${amountWithUnit(amount)}';
   static String protectAmountVerb(String amount) =>
@@ -683,10 +557,7 @@ abstract final class ScreenCopy {
       'move ${amountWithUnit(amount)}';
   static String delegateAmountVerb(String amount) =>
       'delegate ${amountWithUnit(amount)}';
-  static String shieldedBalance(String account) =>
-      '$account · Shielded balance';
   static const thisAccount = 'This account';
-  static const showResponse = 'Show response';
   static const stepTwoOfTwo = 'Step 2 of 2';
   static const continueVotingDelegation = 'Continue voting delegation';
   static const delegateVotingPower = 'Delegate voting power';
@@ -698,14 +569,11 @@ abstract final class ScreenCopy {
   static const reviewOneTimePayment = 'Review one-time payment';
   static const reviewMigration = 'Review migration';
   static const signedResponseQr = 'Signed response QR';
-  static const qrClosesIn = 'QR closes in';
   static String closesIn(int minutes, int seconds) =>
       'Closes in $minutes:${seconds.toString().padLeft(2, '0')}';
   static const signingRequest = 'Signing request';
   static const votingPower = 'Voting power';
   static const to = 'To';
-  static const responseRetentionDetail =
-      'Hiding this QR does not erase a response already copied to your wallet app. Check your wallet app before signing again.';
   static const reviewClosesIn = 'Review closes in';
   static const reviewOneMinuteAnnouncement =
       'One minute left to review this request.';

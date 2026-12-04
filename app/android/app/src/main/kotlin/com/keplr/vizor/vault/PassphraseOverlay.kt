@@ -37,18 +37,22 @@ internal class AndroidPassphraseOverlay(
     private val coordinator: AndroidVaultCoordinator,
     private val foreground: () -> Boolean,
     private var completion: ((Result<Unit>) -> Unit)?,
-) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
+) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable, NativeAppearanceSurface {
     private val style = NativeVizorStyle(context)
-    private val ground = style.ground
-    private val headingInk = style.heading
-    private val bodyInk = style.secondary
-    private val errorInk = android.graphics.Color.parseColor(if (AppAppearance.isDark(context)) "#ED9FA7" else "#963E49")
+    private val ground get() = style.ground
+    private val headingInk get() = style.heading
+    private val bodyInk get() = style.secondary
+    private val errorInk get() = style.error
     private val regular = VaultFoundationTokens.body.typeface()
     private val medium = VaultFoundationTokens.callout.copy(weight = 500).typeface()
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val scroll = NativeEdgeFadeScrollView(context)
     private val actionDock = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val headingLabels = mutableListOf<TextView>()
+    private val bodyLabels = mutableListOf<TextView>()
+    private val inputCards = mutableListOf<View>()
+    private var statusIsError = false
     private val first = SecretEditText(
         resources.getString(R.string.native_passphrase_field),
         resources.getString(R.string.native_passphrase_hint),
@@ -70,6 +74,9 @@ internal class AndroidPassphraseOverlay(
         isSaveEnabled = false
         addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
     }
+    private val spaceWarningGlyph = nativeVizorGlyph(context, NativeVizorGlyph.WARNING, style.warning).apply {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val spaceWarning = LinearLayout(context).apply {
         tag = R.string.native_passphrase_space_warning
         orientation = LinearLayout.HORIZONTAL
@@ -77,10 +84,7 @@ internal class AndroidPassphraseOverlay(
         setPadding(dp(4), 0, dp(4), 0)
         visibility = View.GONE
         isSaveEnabled = false
-        val ink = style.warning
-        addView(nativeVizorGlyph(context, NativeVizorGlyph.WARNING, ink).apply {
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        },
+        addView(spaceWarningGlyph,
             LinearLayout.LayoutParams(dp(18), dp(18)).apply { topMargin = dp(1); marginEnd = dp(10) })
         addView(NativeVizorText(context, 16f, 22f).apply {
             text = resources.getString(R.string.native_passphrase_space_warning)
@@ -90,7 +94,7 @@ internal class AndroidPassphraseOverlay(
             includeFontPadding = false
             isSaveEnabled = false
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
-        }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }.also { headingLabels += it }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
     private val submit = button(resources.getString(R.string.native_passphrase_open)) { submit() }.apply {
         id = R.id.vault_native_passphrase_open
@@ -131,7 +135,7 @@ internal class AndroidPassphraseOverlay(
             maxLines = Int.MAX_VALUE; ellipsize = null
             breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
             hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
-        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+        }.also { headingLabels += it }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
             marginStart = dp(48); marginEnd = dp(48); topMargin = dp(8); bottomMargin = dp(8)
         })
         addView(cancel, LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
@@ -183,7 +187,7 @@ internal class AndroidPassphraseOverlay(
                 gravity = Gravity.START
                 setTextColor(bodyInk)
                 isSaveEnabled = false
-            },
+            }.also { bodyLabels += it },
             rowParams(0),
         )
         column.addView(inputCard(resources.getString(R.string.native_passphrase_field), first), rowParams(12))
@@ -319,6 +323,7 @@ internal class AndroidPassphraseOverlay(
     }
 
     private fun showStatus(message: String, error: Boolean = false, prototypeMismatch: Boolean = false) {
+        statusIsError = error
         status.typeface = if (prototypeMismatch) medium else regular
         status.setLogicalTracking(if (prototypeMismatch) VaultFoundationTokens.callout.trackingSp else 0f)
         statusSlot.minimumHeight = if (prototypeMismatch) dp(34) else 0
@@ -446,7 +451,7 @@ internal class AndroidPassphraseOverlay(
         setTextColor(bodyInk)
         isSaveEnabled = false
         labelFor = field.id
-    }
+    }.also { bodyLabels += it }
 
     private fun inputCard(label: String, field: EditText) = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -463,7 +468,7 @@ internal class AndroidPassphraseOverlay(
             override fun onViewAttachedToWindow(view: View) = Unit
             override fun onViewDetachedFromWindow(view: View) { view.background.jumpToCurrentState() }
         })
-    }
+    }.also { inputCards += it }
 
     private fun button(label: String, primary: Boolean = true, action: () -> Unit) = Button(context).apply {
         text = label
@@ -490,6 +495,33 @@ internal class AndroidPassphraseOverlay(
     ).apply { topMargin = dp(top) }
 
     private fun inputSurface() = HiddenInputSurfaceDrawable(context)
+
+    override fun refreshNativeAppearance() {
+        setBackgroundColor(ground)
+        refreshNativeVizorWindowStyle(this, activity)
+        headingLabels.forEach { it.setTextColor(headingInk) }
+        bodyLabels.forEach { it.setTextColor(bodyInk) }
+        spaceWarningGlyph.imageTintList = ColorStateList.valueOf(style.warning)
+        status.setTextColor(if (statusIsError) errorInk else bodyInk)
+        status.compoundDrawablesRelative.firstOrNull { it != null }?.setTint(
+            if (statusIsError) errorInk else bodyInk,
+        )
+        for (field in listOf(first, confirmation)) {
+            field.setTextColor(headingInk)
+            field.setHintTextColor(if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.inkTertiary
+                else VaultFoundationTokens.Light.inkTertiary)
+        }
+        inputCards.forEach {
+            it.background = inputSurface()
+            it.elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
+        }
+        submit.setTextColor(nativeVizorPrimaryText(context))
+        submit.background = nativeVizorPrimaryBackground(context)
+        submitSpinner.indeterminateTintList = ColorStateList.valueOf(submit.currentTextColor)
+        cancel.background?.invalidateSelf()
+        cancel.elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
+        invalidate()
+    }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
@@ -573,14 +605,12 @@ private class HiddenInputSurfaceDrawable(context: Context) : Drawable() {
 }
 
 // Public Back artwork follows native drawable state; no touch dispatch is replaced.
-private class HiddenBackDrawable(context: Context) : Drawable() {
+private class HiddenBackDrawable(private val context: Context) : Drawable() {
     private val density = context.resources.displayMetrics.density
     private val style = NativeVizorStyle(context)
-    private val sunken = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.surfaceSunken
+    private val sunken get() = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.surfaceSunken
         else VaultFoundationTokens.Light.surfaceSunken
-    private val icon = requireNotNull(context.getDrawable(R.drawable.vault_icon_back)).mutate().apply {
-        setTint(style.heading)
-    }
+    private val icon = requireNotNull(context.getDrawable(R.drawable.vault_icon_back)).mutate()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val evaluator = ArgbEvaluator()
     private var phase = 0f
@@ -613,6 +643,7 @@ private class HiddenBackDrawable(context: Context) : Drawable() {
     }
 
     override fun draw(canvas: Canvas) {
+        icon.setTint(style.heading)
         val cx = bounds.exactCenterX(); val cy = bounds.exactCenterY()
         val scale = if (ValueAnimator.areAnimatorsEnabled()) 1f - 0.08f * phase else 1f
         paint.style = Paint.Style.FILL

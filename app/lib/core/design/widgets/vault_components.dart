@@ -403,8 +403,6 @@ String _keepAccountOrdinalTogether(String value) => value.replaceAllMapped(
   (match) => ScreenCopy.accountNumberNonBreaking(match[1]!),
 );
 
-enum VaultNoticeTone { info, caution, verified }
-
 /// The filled caution treatment shared by the approved recovery, connection,
 /// and public-recipient surfaces.
 class VaultCautionCard extends StatelessWidget {
@@ -449,91 +447,6 @@ class VaultCautionCard extends StatelessWidget {
                     height: 21 / 16,
                     fontWeight: FontWeight.w500,
                   ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The one notice shape: leading rule, icon, one title and one sentence.
-class VaultNotice extends StatelessWidget {
-  const VaultNotice({
-    required this.tone,
-    required this.title,
-    this.body,
-    this.icon,
-    this.showIcon = true,
-    this.titleStyle,
-    this.bodyStyle,
-    super.key,
-  });
-  final VaultNoticeTone tone;
-  final String title;
-  final String? body;
-  final VaultGlyph? icon;
-  final bool showIcon;
-  final TextStyle? titleStyle;
-  final TextStyle? bodyStyle;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = switch (tone) {
-      VaultNoticeTone.info => context.secondaryText,
-      VaultNoticeTone.caution => context.warningMark,
-      VaultNoticeTone.verified => context.positiveMark,
-    };
-    final glyph =
-        icon ??
-        switch (tone) {
-          VaultNoticeTone.info => VaultGlyph.info,
-          VaultNoticeTone.caution => VaultGlyph.warning,
-          VaultNoticeTone.verified => VaultGlyph.shieldCheck,
-        };
-    final text = Theme.of(context).textTheme;
-    return Semantics(
-      container: true,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: BorderDirectional(start: BorderSide(color: color, width: 2)),
-        ),
-        child: Padding(
-          padding: const EdgeInsetsDirectional.only(
-            start: 12,
-            top: 2,
-            bottom: 2,
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (showIcon) ...[
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: VaultIcon(glyph, size: 20, color: color),
-                ),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style:
-                          titleStyle ??
-                          text.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: Theme.of(context).colorScheme.onSurface,
-                          ),
-                    ),
-                    if (body case final body?) ...[
-                      const SizedBox(height: VaultSpacing.xxs),
-                      Text(body, style: bodyStyle ?? text.bodyLarge),
-                    ],
-                  ],
                 ),
               ),
             ],

@@ -35,16 +35,11 @@ internal class AndroidPhraseOverlay(
     private val foreground: () -> Boolean,
     private val idle: AndroidIdlePreferenceController? = null,
     private var completion: ((Result<Unit>) -> Unit)?,
-) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
+) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable, NativeAppearanceSurface {
     private val dictionary = consumeRecoveryDictionary(NativeBridge.vaultDictionary())
     private val style = NativeVizorStyle(context)
-    private val ground = style.ground
-    private val base = style.base
-    private val heading = style.heading
-    private val body = style.secondary
-    private val secondary = style.secondary
-    private val buttonFill = style.control
-    private val buttonInk = style.onControl
+    private val ground get() = style.ground
+    private val heading get() = style.heading
     private val medium = Typeface.createFromAsset(activity.assets, "flutter_assets/assets/fonts/Geist-Medium.ttf")
     private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val header = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -57,6 +52,9 @@ internal class AndroidPhraseOverlay(
     private val scroll = NativeEdgeFadeScrollView(context)
     private var words: AndroidPhraseWords? = null
     private var phraseHeading: TextView? = null
+    private val closeControls = mutableListOf<android.widget.ImageButton>()
+    private val secondaryLabels = mutableListOf<TextView>()
+    private val primaryButtons = mutableListOf<Button>()
     private val wakeOwner = Any()
     private var closing = false
     private var finished: Result<Unit>? = null
@@ -91,7 +89,8 @@ internal class AndroidPhraseOverlay(
         content.addView(dock, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         header.addView(NativeVizorHeader(context, null,
-            nativeSecretWordClose(context, resources.getString(R.string.native_cancel), ground, heading) { cancelByUser() }))
+            nativeSecretWordClose(context, resources.getString(R.string.native_cancel), ground, heading) { cancelByUser() }
+                .also(closeControls::add)))
         dock.visibility = View.GONE
     }
 
@@ -155,6 +154,9 @@ internal class AndroidPhraseOverlay(
         column.removeAllViews()
         header.removeAllViews()
         dock.removeAllViews()
+        closeControls.clear()
+        secondaryLabels.clear()
+        primaryButtons.clear()
         column.gravity = Gravity.TOP
         column.setPadding(dp(24), dp(16), dp(24), dp(40))
         val close = nativeSecretWordClose(activity, resources.getString(R.string.native_phrase_hide), ground, heading) {
@@ -165,7 +167,7 @@ internal class AndroidPhraseOverlay(
             elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
             stateListAnimator = null
             setPadding(dp(14), dp(14), dp(14), dp(14))
-        }
+        }.also(closeControls::add)
         val title = NativeVizorText(context, VaultFoundationTokens.headline).apply {
             id = R.id.vault_native_phrase_title
             text = resources.getString(R.string.native_phrase_title)
@@ -206,7 +208,7 @@ internal class AndroidPhraseOverlay(
                         gravity = Gravity.CENTER
                         setTextColor(style.secondary)
                         isSaveEnabled = false
-                    }, rowParams(0))
+                    }.also(secondaryLabels::add), rowParams(0))
                     hasEyebrow = true
                 }
             }
@@ -217,7 +219,7 @@ internal class AndroidPhraseOverlay(
         dock.visibility = View.VISIBLE
         dock.addView(button(resources.getString(R.string.native_phrase_done), true) {
             finish(Result.success(Unit))
-        }.apply { id = R.id.vault_native_phrase_done }, rowParams(0))
+        }.apply { id = R.id.vault_native_phrase_done }.also(primaryButtons::add), rowParams(0))
     }
 
     private fun finish(result: Result<Unit>) {
@@ -269,6 +271,31 @@ internal class AndroidPhraseOverlay(
         setPadding(dp(12), dp(12), dp(12), dp(12)); isSaveEnabled = false; filterTouchesWhenObscured = true
         setOnClickListener { if (!closing) action() }
     }
+
+    override fun refreshNativeAppearance() {
+        setBackgroundColor(ground)
+        refreshNativeVizorWindowStyle(this, activity)
+        phraseHeading?.setTextColor(heading)
+        secondaryLabels.forEach { it.setTextColor(style.secondary) }
+        primaryButtons.forEach {
+            it.setTextColor(nativeVizorPrimaryText(context))
+            it.background = nativeVizorPrimaryBackground(context)
+        }
+        closeControls.forEach { close ->
+            close.imageTintList = android.content.res.ColorStateList.valueOf(heading)
+            val currentBackground = close.background
+            if (currentBackground is PhraseCloseDrawable) currentBackground.invalidateSelf() else {
+                close.background = nativeRecoveryControl(
+                    android.graphics.Color.TRANSPARENT,
+                    heading,
+                    dp(NativeUiRadii.PILL).toFloat(),
+                    dp(2),
+                )
+            }
+            close.elevation = if (AppAppearance.isDark(context)) 0f else dp(2).toFloat()
+        }
+        invalidate()
+    }
     private fun surface(fill: Int) = GradientDrawable().apply { setColor(fill); cornerRadius = dp(NativeUiRadii.SURFACE).toFloat() }
     private fun rowParams(top: Int) = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) }
     private fun requestAccessibilityFocus(target: View?) {
@@ -288,14 +315,12 @@ internal class AndroidPhraseOverlay(
 }
 
 /** Only public artwork animates. Framework pressed state and the 48dp hit target remain authoritative. */
-private class PhraseCloseDrawable(context: Context) : Drawable() {
+private class PhraseCloseDrawable(private val context: Context) : Drawable() {
     private val density = context.resources.displayMetrics.density
     private val style = NativeVizorStyle(context)
-    private val sunken = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.surfaceSunken
+    private val sunken get() = if (AppAppearance.isDark(context)) VaultFoundationTokens.Dark.surfaceSunken
         else VaultFoundationTokens.Light.surfaceSunken
-    private val icon = requireNotNull(context.getDrawable(R.drawable.vault_icon_close)).mutate().apply {
-        setTint(style.heading)
-    }
+    private val icon = requireNotNull(context.getDrawable(R.drawable.vault_icon_close)).mutate()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val evaluator = ArgbEvaluator()
     private var phase = 0f
@@ -328,6 +353,7 @@ private class PhraseCloseDrawable(context: Context) : Drawable() {
     }
 
     override fun draw(canvas: Canvas) {
+        icon.setTint(style.heading)
         val cx = bounds.exactCenterX(); val cy = bounds.exactCenterY()
         val scale = if (ValueAnimator.areAnimatorsEnabled()) 1f - 0.08f * phase else 1f
         paint.style = Paint.Style.FILL
