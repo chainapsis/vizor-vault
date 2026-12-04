@@ -1209,6 +1209,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 transitionDuration: Duration.zero,
                 reverseTransitionDuration: Duration.zero,
                 pageBuilder: (_, _, _) => OfflineUpdateScreen(
+                  handlesSystemBack: true,
                   onDone: () {
                     if (guide.isCurrent) navigator.pop();
                   },
