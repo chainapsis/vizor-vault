@@ -177,9 +177,11 @@ system text scale. Use a single
 navigation action. A chevron goes back and an X cancels a task. Android Back
 and the iOS edge gesture use the screen's same action and availability.
 
-Let the body scroll beneath the floating top bar with the prototype's smooth,
-weighted fade; its resting content begins 16 points below the bar. The action
-dock reserves its controls, 12 points between actions and the greater of the
+Clip the body viewport below the measured top bar, including the status-bar
+inset, so scrolling content never paints behind its pinned title or controls.
+Use a smooth 12-point fade inside that viewport; resting content begins
+16 points below the bar. Preserve overflow scrolling at full text scale. The
+action dock reserves its controls, 12 points between actions and the greater of the
 bottom safe-area inset or 16 points. A 32-point bottom fade precedes the dock. Fixed
 actions remain legible and reachable while content or the keyboard moves.
 Use the compact layout where needed and preserve the reading order when
