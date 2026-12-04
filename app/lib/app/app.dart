@@ -108,6 +108,10 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     unifiedScanService: widget.unifiedScanService,
     unifiedCameraService: widget.unifiedCameraService,
     waitForHiddenFrame: () => WidgetsBinding.instance.endOfFrame,
+    credentialPresentationBlocked: () =>
+        _credentials.phase != CredentialRoutePhase.absent ||
+        (_appController.publicWalletEntrySurface != null &&
+            !_appController.canRetireCredentialWaiting),
     initialStage: AppStage.loading,
   );
 
@@ -120,7 +124,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       initiallyActive:
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
     );
-    _credentials.addListener(_releaseInitialFrameWhenReady);
+    _credentials.addListener(_credentialPresentationChanged);
     WidgetsBinding.instance.deferFirstFrame();
     _appController.addListener(_releaseInitialFrameWhenReady);
     if (kDebugMode) bindFixtureNetwork(_appController);
@@ -136,6 +140,13 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
         _schedulePresentationReadiness();
       }
     });
+  }
+
+  void _credentialPresentationChanged() {
+    final frame = _credentials.frame;
+    if (frame != null) _appController.bindCredentialPresentation(frame);
+    _appController.credentialPresentationChanged();
+    _releaseInitialFrameWhenReady();
   }
 
   void _schedulePresentationReadiness() {
@@ -208,7 +219,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   void dispose() {
     ++_presentationReadinessEpoch;
     _appController.removeListener(_releaseInitialFrameWhenReady);
-    _credentials.removeListener(_releaseInitialFrameWhenReady);
+    _credentials.removeListener(_credentialPresentationChanged);
     _credentials.dispose();
     unawaited(_detachPresentationClient());
     if (_holdingInitialFrame) {

@@ -13,6 +13,11 @@ import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
 import 'package:vizor_vault/core/native/secret_route_client.dart';
 import 'package:vizor_vault/core/native/secret_route_contract.dart';
+import 'package:vizor_vault/core/qr/qr_lifetime.dart';
+import 'package:vizor_vault/features/account/native/account_client.dart';
+import 'package:vizor_vault/features/wallet/native/retirement_client.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
@@ -28,6 +33,8 @@ import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/current_account_display_fixture.dart';
+import 'setup_flow_controller_test.dart' show ControlledSetupClient;
 
 class _EntryEvents implements WalletEntryPresentationClient {
   final events = StreamController<WalletEntryPresentation>.broadcast(
@@ -82,7 +89,7 @@ class _Names implements AccountDisplayNameClient {
 }
 
 class _Rig {
-  _Rig() {
+  _Rig({RecoveryClient? recovery, bool Function()? presentationBlocked}) {
     request.installChannel();
     app = AppController(
       signer,
@@ -93,9 +100,10 @@ class _Rig {
       walletSelectionEvents: selections,
       walletEntryEvents: entries,
       passphraseService: passphrase,
-      recoveryService: RecordingRecoveryService(),
-      phraseService: RecordingPhraseService(),
-      retirementService: RecordingRetirementService(),
+      recoveryService: recovery ?? RecordingRecoveryService(),
+      phraseService: phrase,
+      retirementService: retirement,
+      credentialPresentationBlocked: presentationBlocked,
       accountService: account,
       sharedSpendService: request,
       requestCameraService: RequestCamera(),
@@ -114,6 +122,8 @@ class _Rig {
   final selections = RecordingWalletSelectionEvents();
   final passphrase = PassphraseFake();
   final account = RecordingAccountService();
+  final phrase = RecordingPhraseService();
+  final retirement = RecordingRetirementService();
   final address = RecordingAddressService();
   final request = RecordingSharedSpendService();
   late final AppController app;
@@ -159,6 +169,149 @@ void main() {
     addTearDown(value.dispose);
     return value;
   }
+
+  void bind(_Rig r, String flow, {String purpose = 'authorize'}) {
+    r.app.bindCredentialPresentation(
+      CredentialRouteFrame.parse({
+        'version': 1,
+        'id': 1,
+        'generation': 1,
+        'revision': 1,
+        'flow': flow,
+        'purpose': purpose,
+        'method': 'pin',
+        'actions': ['cancel'],
+        'feedback': 'none',
+        'remainingMs': 0,
+        'vault': null,
+        'signing': flow == 'signing' ? {'kind': 'request'} : null,
+      })!,
+    );
+  }
+
+  test(
+    'account waiting completes its reveal child while the QR owner stays live',
+    () async {
+      final r = rig();
+      await r.app.refreshInventory();
+      r.app.openAccountReveal();
+      r.app.acknowledgeAccount(true);
+      final result = Completer<AccountDisplay>();
+      r.account.onReveal = () => result.future;
+      final reveal = r.app.revealAccount();
+      bind(r, 'account');
+      final waiting = r.entries.emit(201, surface: WalletEntrySurface.waiting);
+      expect(r.app.canRetireCredentialWaiting, isFalse);
+      result.complete(
+        AccountDisplay.fromNative(
+          currentAccountDisplayFixture(),
+          lifetime: const UntimedQrLifetime(),
+        ),
+      );
+      await reveal;
+      expect(r.app.accountDisplay, isNotNull);
+      expect(r.account.cancellations, isEmpty);
+      expect(r.app.canRetireCredentialWaiting, isTrue);
+      r.app.acknowledgeCredentialSuccessor(waiting.frame);
+      expect(r.app.pendingPublicWalletEntryFrame, isNull);
+    },
+  );
+
+  test('signing waiting follows the completed authorization result, not scan readiness', () async {
+    final r = rig();
+    await r.app.refreshInventory();
+    await r.app.openRequestReview();
+    final id = r.app.requests.operationId!;
+    r.request.emitScanReady(id);
+    await _flush();
+    await r.request.emitReview(id);
+    final result = Completer<SharedSpendResponse>();
+    r.request.onFinish = (_, _) => result.future;
+    final approval = r.app.requests.approve();
+    bind(r, 'signing');
+    final waiting = r.entries.emit(202, surface: WalletEntrySurface.waiting);
+    expect(r.app.canRetireCredentialWaiting, isFalse);
+    result.complete(
+      await r.request.response(id, r.request.approvalBindings.single),
+    );
+    await approval;
+    expect(r.app.requests.hasOwner, isTrue);
+    expect(r.app.canRetireCredentialWaiting, isTrue);
+    r.app.acknowledgeCredentialSuccessor(waiting.frame);
+    expect(r.app.pendingPublicWalletEntryFrame, isNull);
+  });
+
+  for (final status in [RetirementStatus.removed, RetirementStatus.cancelled]) {
+    test(
+      'removal waiting preserves exact $status successor through wallet retirement',
+      () async {
+        final r = rig();
+        await r.app.refreshInventory();
+        r.app.openRetirement();
+        final result = Completer<RetirementStatus>();
+        r.retirement.onLaunch = (_) => result.future;
+        final removing = r.app.launchRetirement();
+        bind(r, 'removal', purpose: 'delete');
+        final waiting = r.entries.emit(
+          203,
+          surface: WalletEntrySurface.waiting,
+        );
+        expect(r.app.canRetireCredentialWaiting, isFalse);
+        result.complete(status);
+        await removing;
+        expect(
+          r.app.stage,
+          status == RetirementStatus.removed
+              ? AppStage.walletRemoved
+              : AppStage.retirement,
+        );
+        expect(r.app.pendingPublicWalletEntryFrame, same(waiting.frame));
+        expect(r.app.canRetireCredentialWaiting, isTrue);
+      },
+    );
+  }
+
+  testWidgets(
+    'setup public successor is a child result and ACK waits for actual visibility',
+    (tester) async {
+      final native = ControlledSetupClient();
+      var blocked = true;
+      final r = _Rig(recovery: native, presentationBlocked: () => blocked);
+      addTearDown(r.dispose);
+      r.vault.state = VaultState.empty;
+      r.vault.profile = null;
+      await r.app.refreshInventory();
+      await r.app.begin();
+      r.app.continueSetupIntroduction();
+      await r.app.inspectProtection();
+      expect(r.app.canAttemptRecovery, isTrue);
+      final running = r.app.launchRecovery(RecoveryMode.create);
+      await tester.runAsync(_flush);
+      final choice = r.app.setupFlow.publicFrame!;
+      await r.app.setupFlow.acknowledgeFrame(choice);
+      native.continueReply = Completer<SetupFlowSnapshot>();
+      final choosing = r.app.setupFlow.continueFlow();
+      bind(r, 'setupCreate', purpose: 'set');
+      r.entries.emit(204, surface: WalletEntrySurface.waiting);
+      expect(r.app.canRetireCredentialWaiting, isFalse);
+      final intro = native.receipt(SetupFlowPhase.backupIntroduction);
+      native.continueReply!.complete(intro);
+      await tester.runAsync(() => choosing);
+      expect(r.app.setupFlow.active, isTrue);
+      expect(r.app.recoveryBusy, isTrue);
+      expect(r.app.canRetireCredentialWaiting, isTrue);
+      final ack = r.app.acknowledgeSetupFrame(intro);
+      await _paint(tester);
+      expect(native.acks, [choice]);
+      blocked = false;
+      r.app.credentialPresentationChanged();
+      await _paint(tester);
+      await ack;
+      expect(native.acks, [choice, intro]);
+      await r.app.setupFlow.cancel();
+      await tester.runAsync(() => running);
+    },
+  );
 
   for (final terminalFirst in [true, false]) {
     testWidgets(
