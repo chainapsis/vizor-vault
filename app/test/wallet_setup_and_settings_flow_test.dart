@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'dart:math' as math;
 
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
@@ -143,6 +145,7 @@ void main() {
       expect(find.text('Set up new vault'), findsOneWidget);
       await shot('welcome');
       await tap(VaultSemanticIds.setupCreate);
+      await continueSetupLockThroughUi(tester);
       expect(find.text('Two phones,\none wallet'), findsOneWidget);
       await shot('how-it-works');
       await tap(VaultSemanticIds.setupHowContinue);
@@ -161,6 +164,7 @@ void main() {
       expect(find.text('Readiness check result'), findsNothing);
       await shot('readiness');
       await tap(VaultSemanticIds.setupCreate);
+      await continueSetupLockThroughUi(tester);
       expect(find.text('Vault setup cancelled.'), findsOneWidget);
       expect(controller.stage, AppStage.protection);
       expect(vault.state, VaultState.empty);
@@ -171,6 +175,7 @@ void main() {
         return RecoveryOutcome.completed;
       };
       await tap(VaultSemanticIds.setupCreate);
+      await continueSetupLockThroughUi(tester);
       expect(find.text('Name your vault'), findsNothing);
       expect(find.text('Your Vault is Ready'), findsNothing);
       expect(vaultControl(VaultSemanticIds.screenAccountExport), findsNothing);

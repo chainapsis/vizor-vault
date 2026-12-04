@@ -305,7 +305,7 @@ Future<void> _setupFailure(
   } else {
     await app.begin();
     await app.inspectProtection();
-    await app.launchRecovery(mode);
+    await launchRecoveryThroughLock(app, mode);
   }
   expect(recovery.calls.single.$1, mode);
   expect(app.recoveryMessage, message);

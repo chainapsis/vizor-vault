@@ -55,6 +55,8 @@ internal class AndroidRecoveryOverlay(
     private val idle: AndroidIdlePreferenceController? = null,
     private val pinFirst: Boolean,
     private val mode: AndroidRecoverySession.Mode,
+    private val setupMethod: WalletCredentialMethod = WalletCredentialMethod.PIN,
+    private val setupUseBiometrics: Boolean = false,
     private var completion: ((Result<Unit>) -> Unit)?,
 ) : FrameLayout(AppAppearance.themedContext(activity)), AutoCloseable {
     constructor(
@@ -64,7 +66,7 @@ internal class AndroidRecoveryOverlay(
         coordinator: AndroidVaultCoordinator,
         idle: AndroidIdlePreferenceController? = null,
         completion: (Result<Unit>) -> Unit,
-    ) : this(activity, { session }, profile, coordinator, idle, false, session.mode, completion)
+    ) : this(activity, { session }, profile, coordinator, idle, false, session.mode, completion = completion)
 
     private var recoverySession: AndroidRecoverySession? = null
     private val session get() = checkNotNull(recoverySession)
@@ -94,7 +96,6 @@ internal class AndroidRecoveryOverlay(
     private var closed = false
     private var setupWordsRevealed = false
     private var passcodeOverlay:WalletCredentialOverlay?=null
-    private var credentialChoice: WalletCredentialChoiceOverlay? = null
     private var setupCredentialMethod = WalletCredentialMethod.PIN
     private var setupBiometricNotice: String? = null
     private var wantsBiometrics = false
@@ -207,7 +208,11 @@ internal class AndroidRecoveryOverlay(
         NativeEntryMotion.showContent(this)
         requestApplyInsets()
         requestFocus()
-        if (pinFirst) presentSetupCredentialChoice(parent)
+        if (pinFirst) {
+            setupCredentialMethod = setupMethod
+            wantsBiometrics = setupUseBiometrics
+            presentSetupCredential(parent, setupMethod)
+        }
         else if (session.phase == AndroidRecoverySession.Phase.REVEALING) {
             requestAccessibilityFocus(revealHeading, session.phase)
         }
@@ -219,7 +224,6 @@ internal class AndroidRecoveryOverlay(
     fun handleBack(): Boolean {
         if (closed) return false
         passcodeOverlay?.let { return it.handleBack() }
-        credentialChoice?.let { it.close(); return true }
         if (commitSurfaceBusy) return true
         if (enteredWords != null) { hideEnteredWords(); return true }
         if (imeVisible) {
@@ -1092,18 +1096,6 @@ internal class AndroidRecoveryOverlay(
             is WalletPasswordOverlay -> { overlay.present(root); feedback?.let(overlay::showFeedback) }
         }
     }
-    private fun presentSetupCredentialChoice(parent: ViewGroup) {
-        val chooser = WalletCredentialChoiceOverlay(activity, setup = true,
-            selected = { method, biometrics ->
-                credentialChoice = null
-                setupCredentialMethod = method
-                wantsBiometrics = biometrics
-                presentSetupCredential(parent, method)
-            }, cancelled = { credentialChoice = null; close() })
-        credentialChoice = chooser
-        chooser.present(parent)
-    }
-
     private fun presentSetupCredential(parent: ViewGroup, method: WalletCredentialMethod) {
         lateinit var credentialOverlay: WalletCredentialOverlay
         val attempt: (ByteArray, (Result<ByteArray?>) -> Unit) -> Unit = { credential, reply ->
@@ -1250,7 +1242,6 @@ internal class AndroidRecoveryOverlay(
         val biometricClean = promptClean && enrollmentClean
         val terminalResult = if (biometricClean) result else failure(VaultFailureCode.STORAGE)
         passcodeOverlay?.close();passcodeOverlay=null
-        credentialChoice?.close(); credentialChoice = null
         val callback = completion
         completion = null
         setupRetryAction = null
@@ -1265,7 +1256,13 @@ internal class AndroidRecoveryOverlay(
             hiddenSiblings.forEach { (view, previous) -> view.importantForAccessibility = previous }
             hiddenSiblings.clear()
             NativeEntryMotion.revealFlutter(returnCover)
-            callback?.invoke(if (cleanup.isSuccess) terminalResult else failure(VaultFailureCode.STORAGE))
+            val committed = if (recoverySession != null) submission.terminalOutcome else null
+            callback?.invoke(when {
+                cleanup.isFailure || !biometricClean -> failure(VaultFailureCode.STORAGE)
+                committed?.isSuccess == true -> committed
+                (committed?.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE -> committed
+                else -> terminalResult
+            })
         }
         val retire: () -> Unit = {
             retirementAfterCheck = null

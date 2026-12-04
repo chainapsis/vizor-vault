@@ -4004,6 +4004,10 @@ class RecoveryInstrumentation : Instrumentation() {
 
         fun progress(label: String, fraction: Float) {
             stage = "setup progress $label at $fraction"
+            if (fraction == 0.25f) {
+                await { SetupLockUi(this).isVisible() }
+                return
+            }
             await {
                 descendants(window).filterIsInstance<NativeSetupProgress>().any {
                     it.isShown && it.contentDescription == label &&
@@ -9463,11 +9467,9 @@ class RecoveryInstrumentation : Instrumentation() {
         check(captureSetupPage == null || setPasscode)
         await {
             descendants(activity.window.decorView)
-                .any { it.isShown && (it is WalletPasscodeOverlay || it is WalletCredentialChoiceOverlay) }
+                .any { it.isShown && it is WalletPasscodeOverlay } || SetupLockUi(this).isVisible()
         }
-        if (mainNowResult {
-            descendants(activity.window.decorView).filterIsInstance<WalletCredentialChoiceOverlay>().any { it.isShown }
-        }) {
+        if (SetupLockUi(this).isVisible()) {
             selectWalletCredential(activity.window.decorView, "6-digit PIN", selectSetupBiometrics)
         }
         val titles = if (setPasscode) {
@@ -9512,9 +9514,13 @@ class RecoveryInstrumentation : Instrumentation() {
         }
     }
 
-    private fun selectWalletCredential(window: View, title: String, biometrics: Boolean = false) = mainNow {
-        val overlay = descendants(window).filterIsInstance<WalletCredentialChoiceOverlay>().singleOrNull { it.isShown }
-        if (overlay == null) {
+    private fun selectWalletCredential(window: View, title: String, biometrics: Boolean = false) {
+        val lock = SetupLockUi(this)
+        if (lock.isVisible()) {
+            lock.select(password = title == "Password", biometrics = biometrics)
+            return
+        }
+        mainNow {
             check(!biometrics)
             val pin = descendants(window).filterIsInstance<WalletPasscodeOverlay>().singleOrNull { it.isShown }
             val password = descendants(window).filterIsInstance<WalletPasswordOverlay>().singleOrNull { it.isShown }
@@ -9526,20 +9532,7 @@ class RecoveryInstrumentation : Instrumentation() {
             check(descendants(current).filterIsInstance<Button>().single {
                 it.isShown && it.text.toString() == (if (title == "Password") "Use a password" else "Use a 6-digit PIN")
             }.performClick())
-            return@mainNow
         }
-        check(descendants(overlay).single {
-            it.isShown && it.isClickable && it.contentDescription?.toString()?.startsWith("$title.") == true
-        }.performClick())
-        if (biometrics) {
-            val toggle = descendants(overlay).filterIsInstance<android.widget.Switch>().single { it.isShown }
-            check(toggle.isEnabled)
-            toggle.performClick()
-            check(toggle.isChecked)
-        }
-        check(descendants(overlay).filterIsInstance<Button>().single {
-            it.isShown && it.text.toString() == "Continue"
-        }.performClick())
     }
 
     private fun showRecoveryKeyboard(activity: E2EMainActivity) {
@@ -9848,8 +9841,8 @@ class RecoveryInstrumentation : Instrumentation() {
         var failure: VaultFailureCode? = null
         await {
             showingPasscode = descendants(activity.window.decorView).any {
-                it.isShown && (it is WalletPasscodeOverlay || it is WalletCredentialChoiceOverlay)
-            }
+                it.isShown && it is WalletPasscodeOverlay
+            } || SetupLockUi(this).isVisible()
             failure = (activity.recoveryResult?.exceptionOrNull() as? VaultFailure)?.code
             showingPasscode || failure != null
         }

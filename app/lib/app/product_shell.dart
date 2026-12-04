@@ -15,6 +15,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
 import '../features/setup/screens/how_it_works_screen.dart';
+import '../features/setup/screens/setup_lock_screen.dart';
 import '../core/design/widgets/step_progress.dart';
 
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
@@ -473,18 +474,25 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     }
   }
 
-  Object get _pageIdentity => switch (controller.stage) {
-    AppStage.checklist => (
-      AppStage.checklist,
-      controller.setupIntroductionPending,
-    ),
-    AppStage.unifiedScan => 'shared-scan',
-    AppStage.requestReview when _closingResponse => 'response-exit',
-    AppStage.requestReview
-        when _closingScan || controller.requests.showsUnifiedScanPresentation =>
-      'shared-scan',
-    _ => controller.stage,
-  };
+  Object get _pageIdentity {
+    final frame = controller.setupFlow.publicFrame;
+    if (frame != null) {
+      return ('setup-lock', frame);
+    }
+    return switch (controller.stage) {
+      AppStage.checklist => (
+        AppStage.checklist,
+        controller.setupIntroductionPending,
+      ),
+      AppStage.unifiedScan => 'shared-scan',
+      AppStage.requestReview when _closingResponse => 'response-exit',
+      AppStage.requestReview
+          when _closingScan ||
+              controller.requests.showsUnifiedScanPresentation =>
+        'shared-scan',
+      _ => controller.stage,
+    };
+  }
 
   bool get _ordinaryPage => const {
     AppStage.welcome,
@@ -499,27 +507,29 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     AppStage.storageBlocked,
   }.contains(controller.stage);
 
-  bool get _allowsIosEdgeBack => switch (controller.stage) {
-    AppStage.retirement => !controller.retirementBusy,
-    AppStage.welcome => controller.hasWalletAdditionRoute,
-    AppStage.checklist ||
-    AppStage.protection => !controller.busy || controller.canLeavePublicProbe,
-    AppStage.shell =>
-      controller.section == AppSection.settings &&
-          !controller.busy &&
-          !controller.accountNames.busy,
-    AppStage.walletFull ||
-    AppStage.offlineUpdate ||
-    AppStage.recoveryGuide ||
-    AppStage.phraseView ||
-    AppStage.accountReveal ||
-    AppStage.addressCheck ||
-    AppStage.unifiedScan => true,
-    AppStage.requestReview =>
-      controller.requests.phase != RequestPhase.responded ||
-          controller.requests.response == null,
-    _ => false,
-  };
+  bool get _allowsIosEdgeBack => controller.setupFlow.publicFrame != null
+      ? controller.setupLockInteractive
+      : switch (controller.stage) {
+          AppStage.retirement => !controller.retirementBusy,
+          AppStage.welcome => controller.hasWalletAdditionRoute,
+          AppStage.checklist || AppStage.protection =>
+            !controller.busy || controller.canLeavePublicProbe,
+          AppStage.shell =>
+            controller.section == AppSection.settings &&
+                !controller.busy &&
+                !controller.accountNames.busy,
+          AppStage.walletFull ||
+          AppStage.offlineUpdate ||
+          AppStage.recoveryGuide ||
+          AppStage.phraseView ||
+          AppStage.accountReveal ||
+          AppStage.addressCheck ||
+          AppStage.unifiedScan => true,
+          AppStage.requestReview =>
+            controller.requests.phase != RequestPhase.responded ||
+                controller.requests.response == null,
+          _ => false,
+        };
 
   @override
   Widget build(BuildContext context) {
@@ -540,6 +550,32 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           connectionState: widget.connectionState,
         ),
         child: _buildShell(context),
+      ),
+    );
+  }
+
+  Widget _setupLock(SetupFlowSnapshot frame) {
+    final flow = controller.setupFlow;
+    return ScanPresentationCommit(
+      binding: frame,
+      onRendered: () => controller.acknowledgeSetupLockFrame(frame),
+      child: SetupLockScreen(
+        method: flow.method,
+        useBiometrics: flow.useBiometrics,
+        biometricName: frame.biometricName!,
+        biometricAvailability: frame.biometricAvailability!,
+        onMethodChanged: controller.setupLockInteractive
+            ? flow.selectMethod
+            : null,
+        onUseBiometricsChanged: controller.setupLockInteractive
+            ? flow.selectBiometrics
+            : null,
+        onContinue: controller.setupLockCanContinue
+            ? () => unawaited(flow.continueFlow())
+            : null,
+        onBack: controller.setupLockInteractive
+            ? () => unawaited(_goBack())
+            : null,
       ),
     );
   }
@@ -566,6 +602,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           // Home follows the opened-store proof. Remove the setup page
           // before the native cover is released.
           instant:
+              controller.setupFlow.active ||
               (controller.stage == AppStage.shell && _entrySerial != 0) ||
               _pageIdentity == 'shared-scan' ||
               _pageIdentity == 'response-exit' ||
@@ -580,6 +617,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
               !(controller.stage == AppStage.requestReview &&
                   controller.requests.phase == RequestPhase.responded),
           child: switch (controller.stage) {
+            _ when controller.setupFlow.publicFrame != null => _setupLock(
+              controller.setupFlow.publicFrame!,
+            ),
             _ when controller.recoveryPresentationCovered => const Scaffold(),
             AppStage.loading ||
             AppStage.storageBlocked => StorageScreen(controller: controller),

@@ -115,7 +115,7 @@ void main() {
     await app.refreshInventory();
     expect(app.stage, AppStage.loading);
     expect(app.inventory, isNull);
-    await app.launchRecovery(RecoveryMode.create);
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
     expect(recovery.calls, isEmpty);
   });
 
@@ -141,7 +141,7 @@ void main() {
           await app.closePhraseView();
         }
         app.openAccountReveal();
-        await app.launchRecovery(RecoveryMode.create);
+        await launchRecoveryThroughLock(app, RecoveryMode.create);
         expect(app.stage, AppStage.storageBlocked);
         expect(recovery.calls, isEmpty);
       }
@@ -158,7 +158,7 @@ void main() {
     await ready();
     expect(app.canAttemptRecovery, isTrue);
     expect(signer.capability!.physicalValidation, isFalse);
-    await app.launchRecovery(RecoveryMode.restore);
+    await launchRecoveryThroughLock(app, RecoveryMode.restore);
     expect(recovery.calls.single, (
       RecoveryMode.restore,
       RecoveryProfile.androidStrongBox,
@@ -235,7 +235,7 @@ void main() {
   test('manual create cancellation stays on its protection origin', () async {
     await ready();
 
-    await app.launchRecovery(RecoveryMode.create);
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
 
     expect(app.stage, AppStage.protection);
     expect(AppCopy.optional(app.recoveryMessage), contains('cancelled'));
@@ -326,14 +326,14 @@ void main() {
       await ready();
       expect(app.selectedProfile, RecoveryProfile.androidTee);
       expect(app.canAttemptRecovery, isTrue);
-      await app.launchRecovery(RecoveryMode.create);
+      await launchRecoveryThroughLock(app, RecoveryMode.create);
       expect(recovery.calls, [
         (RecoveryMode.create, RecoveryProfile.androidTee),
       ]);
       native.status = 'unverified';
       await app.runCapabilityProbe();
       expect(app.selectedProfile, isNull);
-      await app.launchRecovery(RecoveryMode.create);
+      await launchRecoveryThroughLock(app, RecoveryMode.create);
       expect(recovery.calls, hasLength(1));
     },
   );
@@ -347,7 +347,7 @@ void main() {
         vault.profile = RecoveryProfile.androidStrongBox.wireId;
         return RecoveryOutcome.completed;
       };
-      await app.launchRecovery(RecoveryMode.restore);
+      await launchRecoveryThroughLock(app, RecoveryMode.restore);
       expect(app.stage, AppStage.shell);
       expect(app.hasLockedVault, isTrue);
       expect(vault.inspections, 2);
@@ -390,7 +390,7 @@ void main() {
   test('completed with absent or mismatched storage fails closed until exact observation', () async {
     await ready();
     recovery.onLaunch = () async => RecoveryOutcome.completed;
-    await app.launchRecovery(RecoveryMode.create);
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
     expect(app.stage, AppStage.storageBlocked);
     expect(app.canAttemptRecovery, isFalse);
     vault.state = VaultState.locked;
@@ -415,7 +415,7 @@ void main() {
         });
         return RecoveryOutcome.completed;
       };
-      await app.launchRecovery(RecoveryMode.create);
+      await launchRecoveryThroughLock(app, RecoveryMode.create);
       expect(app.stage, AppStage.storageBlocked);
       expect(app.storageProblem.title, 'Vault setup could not be confirmed');
       expect(app.storageProblem.description, isNot(contains('Code:')));
@@ -444,9 +444,9 @@ void main() {
       await ready();
       final completion = Completer<RecoveryOutcome>();
       recovery.onLaunch = () => completion.future;
-      final first = app.launchRecovery(RecoveryMode.create);
+      final first = launchRecoveryThroughLock(app, RecoveryMode.create);
       await Future<void>.delayed(Duration.zero);
-      await app.launchRecovery(RecoveryMode.restore);
+      await launchRecoveryThroughLock(app, RecoveryMode.restore);
       await app.begin();
       expect(app.stage, AppStage.protection);
       expect(recovery.calls.length, 1);
@@ -615,7 +615,7 @@ void main() {
       await ready();
       final completion = Completer<RecoveryOutcome>();
       recovery.onLaunch = () => completion.future;
-      final pending = app.launchRecovery(RecoveryMode.restore);
+      final pending = launchRecoveryThroughLock(app, RecoveryMode.restore);
       await Future<void>.delayed(Duration.zero);
       app.setActive(false);
       completion.complete(RecoveryOutcome.cancelled);
@@ -633,7 +633,7 @@ void main() {
     await ready();
     recovery.onLaunch = () =>
         Future.error(const NativeFailure('vault_storage'));
-    await app.launchRecovery(RecoveryMode.restore);
+    await launchRecoveryThroughLock(app, RecoveryMode.restore);
     expect(app.stage, AppStage.storageBlocked);
     await app.refreshInventory();
     expect(app.stage, AppStage.storageBlocked);

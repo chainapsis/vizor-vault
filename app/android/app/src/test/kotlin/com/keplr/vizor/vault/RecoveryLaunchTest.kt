@@ -20,15 +20,6 @@ class RecoveryLaunchTest {
             request + ("words" to byteArrayOf()))) assertNull(RecoveryLaunch.parse(invalid))
     }
 
-    @Test fun onlyConfirmedCompletionAndCleanCancellationReturnStatus() {
-        assertEquals(mapOf("version" to 1, "status" to "completed"), RecoveryLaunch.completed(Result.success(Unit)))
-        for (code in VaultFailureCode.entries) {
-            val value = RecoveryLaunch.completed(Result.failure(VaultFailure(code)))
-            if (code == VaultFailureCode.CANCELLED) assertEquals(mapOf("version" to 1, "status" to "cancelled"), value)
-            else assertNull(value)
-        }
-        assertNull(RecoveryLaunch.completed(Result.failure(IllegalStateException("private context"))))
-    }
     @Test fun onlyDrainedUnsavedCreationInterruptionCanBeRetained() {
         for (mode in AndroidRecoverySession.Mode.entries) {
             for (code in VaultFailureCode.entries) for (released in listOf(false, true)) {

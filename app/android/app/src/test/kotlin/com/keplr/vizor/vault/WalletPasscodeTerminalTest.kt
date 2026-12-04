@@ -26,6 +26,36 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31])
 class WalletPasscodeTerminalTest {
+    @Test fun setupConfirmBackErasesFirstPinAndSetBackCancelsTheNativeAttempt() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        var terminal: Result<ByteArray?>? = null
+        val overlay = WalletPasscodeOverlay(activity, WalletPasscodePurpose.SET,
+            attempt = { _, _ -> error("Confirm Back must not submit a credential") },
+            cancelAccepted = { it(Result.success(Unit)) }, completed = { terminal = it }, showsSetupProgress = true)
+        try {
+            overlay.present(root)
+            submit(overlay)
+            val first = WalletPasscodeOverlay::class.java.getDeclaredField("first").apply { isAccessible = true }
+            val retained = first.get(overlay) as ByteArray
+            assertEquals("Confirm PIN", prompt(overlay).text.toString())
+            overlay.handleBack()
+            assertEquals(null, first.get(overlay))
+            org.junit.Assert.assertArrayEquals(ByteArray(6), retained)
+            assertEquals("Set a PIN", prompt(overlay).text.toString())
+            assertNull(terminal)
+            overlay.handleBack()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(VaultFailureCode.CANCELLED, (terminal!!.exceptionOrNull() as VaultFailure).code)
+            assertNull(overlay.parent)
+        } finally {
+            overlay.close()
+            controller.pause().stop().destroy()
+        }
+    }
+
     private fun paint(root: ViewGroup) {
         root.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(844, View.MeasureSpec.EXACTLY))

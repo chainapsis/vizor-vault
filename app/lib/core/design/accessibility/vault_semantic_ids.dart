@@ -22,6 +22,12 @@ abstract final class VaultSemanticIds {
   static const screenAccountExport = 'vault.screen.account_export';
   static const screenPhrase = 'vault.screen.phrase';
 
+  static const screenSetupLock = 'vault.screen.setup_lock';
+  static const setupLockMethodPin = 'vault.setup.lock.method.pin';
+  static const setupLockMethodPassword = 'vault.setup.lock.method.password';
+  static const setupLockBiometricsSwitch = 'vault.setup.lock.biometrics.switch';
+  static const setupLockContinue = 'vault.setup.lock.continue';
+
   static const setupCreate = 'vault.setup.create';
   static const setupRestore = 'vault.setup.restore';
   static const setupHowContinue = 'vault.setup.how_continue';

@@ -347,6 +347,16 @@ empty plate over stationary Home.
 ### Native secret screens
 
 Keep PINs, passwords, all 24 words and extra words in the native views.
+The setup method and Extra security choices use the shared Flutter Lock page,
+with the existing StepScaffold, three-segment progress, fixed Continue dock and
+520 pt content maximum. The native setup owner remains admitted while this
+public page is visible. Enable Continue after its exact rendered-frame ACK;
+conceal Flutter input and semantics before native credential entry. On iOS,
+Set Back erases native fields and returns to the same owner's Flutter Lock;
+Confirm Back returns to native Set. Android Set/password Back cancels setup,
+while PIN Confirm Back clears the first PIN and returns to Set. A phase handoff
+uses opaque ground, never a captured secret image. Keep remaining backup/restore
+pages native until their public phases move in a later change.
 Match the shared roles, palette, scale and progress. For creation and restore,
 use three segments: **Prepare**, **Lock**, and **Back up**. Inside **Lock**, fill
 25% when choosing a method, 50% when setting a PIN and 75% when confirming it,

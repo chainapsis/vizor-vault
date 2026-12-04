@@ -25,6 +25,31 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class WalletPasswordOverlayTest {
+    @Test fun setupBackErasesBothPasswordFieldsAndCancelsTheNativeAttempt() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        var terminal: Result<ByteArray?>? = null
+        val overlay = WalletPasswordOverlay(activity, WalletPasscodePurpose.SET,
+            attempt = { _, _ -> error("Back must not submit a credential") },
+            cancelAccepted = { it(Result.success(Unit)) }, completed = { terminal = it }, showsSetupProgress = true)
+        try {
+            overlay.present(root)
+            val fields = descendants(overlay).filterIsInstance<EditText>()
+            assertEquals(2, fields.size)
+            fields.forEach { it.setText("PublicPass1!") }
+            overlay.handleBack()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(fields.all { it.text.isEmpty() })
+            assertEquals(VaultFailureCode.CANCELLED, (terminal!!.exceptionOrNull() as VaultFailure).code)
+            assertNull(overlay.parent)
+        } finally {
+            overlay.close()
+            controller.pause().stop().destroy()
+        }
+    }
+
     private fun descendants(view: android.view.View): List<android.view.View> = listOf(view) +
         if (view is android.view.ViewGroup) (0 until view.childCount).flatMap {
             descendants(view.getChildAt(it))

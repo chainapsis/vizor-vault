@@ -39,6 +39,8 @@ internal fun verifiedCustodyCleanup(outcome: Result<*>, cleanupFault: Boolean): 
 }
 
 internal const val WALLET_AUTHORIZATION_TTL_MS = 120_000L
+// Presentation delivery only; this never extends native custody/authentication lifetimes.
+internal const val SETUP_FRAME_ACK_WAIT_MS = 10_000L
 
 internal fun walletAuthorizationDeadline(now: Long): Long =
     Math.addExact(now, WALLET_AUTHORIZATION_TTL_MS)
@@ -530,6 +532,7 @@ open class MainActivity : FlutterActivity() {
         frozenPreview.clearAll()
         nativeVault.retireForInactivity()
         lockWalletForLifecycle();walletFlow?.close()
+        interruptSetupFlow()
         recoveryOverlay?.interrupt()
         phraseOverlay?.interrupt()
         passphraseOverlay?.close()
@@ -787,7 +790,7 @@ open class MainActivity : FlutterActivity() {
     private var unifiedPrivacyId: String? = null
     private var reviewPrivacyCover: android.view.View? = null
     private val custodyFault get() = currentCapture?.hasCleanupFault == true || AndroidVaultStorageGate.process.hasCleanupFault || recoveryFault || phraseFault || nativeVault.hasCleanupFault || sharedSpends.hasCleanupFault || addressScans.hasCleanupFault || unifiedScans.hasCleanupFault
-    private val custodyUnavailable get() = walletFlow != null || biometricConfiguration != null || walletLockDraining.get() || AndroidWalletLockAdmission.process.isDraining() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || recoveryOverlay != null || phraseStarting || phraseOverlay != null || passphraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
+    private val custodyUnavailable get() = walletFlow != null || biometricConfiguration != null || walletLockDraining.get() || AndroidWalletLockAdmission.process.isDraining() || AndroidVaultStorageGate.process.hasForeignOwner(nativeScope?.owner) || AndroidVaultStorageGate.process.removalPending || AndroidVaultStorageGate.process.hasCleanupFault || nativeVault.isBusy || recoveryStarting || setupBeginPending || setupFlow != null || recoveryOverlay != null || phraseStarting || phraseOverlay != null || passphraseOverlay != null || accountRevealId != null || accountDisplayId != null || recoveryFault || phraseFault || nativeVault.hasCleanupFault
     private val custodyBusy get() = frozenPreview.hasOwner || custodyUnavailable || sharedSpends.hasOwner || sharedSpends.hasCleanupFault ||
         addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || unifiedScans.hasOwner || unifiedPrivacyId != null
     internal open fun recoveryCustodyFault(): Boolean = custodyFault
@@ -1403,31 +1406,60 @@ open class MainActivity : FlutterActivity() {
 
     private enum class RecoveryEntryAuthorization { EMPTY_STORE, CLAIMED_ADDITION }
 
-    internal open fun presentRecovery(
-        mode: AndroidRecoverySession.Mode, profile: AndroidVaultProfile, completion: (Result<Unit>) -> Unit,
-    ) {
-        if (!isForeground) { completion(Result.failure(VaultFailure(VaultFailureCode.INACTIVE))); return }
-        if (recoveryCustodyFault()) {
-            completion(Result.failure(VaultFailure(VaultFailureCode.STORAGE))); return
+    private var setupFlow: SetupFlowOwner? = null
+    private var setupReceipt: Map<String, Any>? = null
+    private var setupBeginPending = false
+    private var setupFrameDeadline: Runnable? = null
+    private val setupFrameHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    internal open fun setupBiometricAvailability() = AndroidVaultBiometrics.setupAvailability(this)
+    internal open fun setupBiometricName() = AndroidVaultBiometrics.displayName(this)
+
+    private fun cancelSetupFrameDeadline() {
+        setupFrameDeadline?.let(setupFrameHandler::removeCallbacks)
+        setupFrameDeadline = null
+    }
+
+    private fun interruptSetupFlow() {
+        setupFlow?.cancel(VaultFailureCode.RECOVERY_INTERRUPTED)
+    }
+
+    /** Admission and its exact storage owner survive the public Flutter Lock page. */
+    internal open fun admitSetupFlow(request: SetupFlowRequest, result: MethodChannel.Result) {
+        when {
+            !isForeground -> { setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE)); return }
+            recoveryCustodyFault() -> { setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE)); return }
+            setupFlow != null || recoveryCustodyBusy() -> { setupCallFailure(result, VaultFailure(VaultFailureCode.BUSY)); return }
         }
-        if (recoveryCustodyBusy()) { completion(Result.failure(VaultFailure(VaultFailureCode.BUSY))); return }
+        val launch = checkNotNull(request.launch)
+        val mode = launch.mode
+        val profile = launch.profile
         val scope = try { reserveScope(ScopeKind.RECOVERY, java.util.UUID.randomUUID().toString()) }
-            catch (error: Exception) { completion(Result.failure(error)); return }
+            catch (error: Exception) { setupCallFailure(result, error); return }
         recoveryStarting = true
         var session: AndroidRecoverySession? = null
         var presented: AndroidRecoveryOverlay? = null
+        var owner: SetupFlowOwner? = null
+        var cover: SetupFrameCover? = null
         var reported = false
         var presentationFailure: Result<Unit>? = null
         var entryAuthorization: RecoveryEntryAuthorization? = null
         fun finish(outcome: Result<Unit>) {
-            val verified = (outcome.exceptionOrNull() as? VaultFailure)?.code != VaultFailureCode.STORAGE &&
-                !recoveryCustodyFault()
-            finishScope(scope, verified) { completion(outcome) }
-            pendingSetupInterruption = RecoverySetupInterruption.confirmed(
-                mode,
-                outcome,
-                verified && nativeScope == null,
-            )
+            cancelSetupFrameDeadline()
+            val verified = verifiedCustodyCleanup(outcome, recoveryCustodyFault())
+            val actual = if (verified) outcome else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+            finishScope(scope, verified) {
+                cover?.close()
+                cover = null
+                val current = owner
+                if (current != null) {
+                    // Receipt is published before callbacks can begin a successor.
+                    if (setupFlow === current) setupFlow = null
+                    if (actual.isSuccess) runCatching { recordSetupCompletion(mode) }
+                    current.finish(actual) { setupReceipt = it }
+                } else setupCallFailure(result, actual.exceptionOrNull() ?: VaultFailure(VaultFailureCode.NATIVE))
+                pendingSetupInterruption = RecoverySetupInterruption.confirmed(mode, actual, verified && nativeScope == null)
+            }
         }
         fun report(result: Result<Unit>) {
             if (reported) return
@@ -1437,17 +1469,10 @@ open class MainActivity : FlutterActivity() {
                 finish(outcome)
                 return
             }
-            // Revoke the exact claimed permission before releasing its storage
-            // owner. A stale cleanup cannot reach a successor owner.
             probeExecutor.execute {
-                val revoked = runCatching {
-                    revokeNativeWalletAddition { scope.owner.isCurrent }
-                }
+                val revoked = runCatching { revokeNativeWalletAddition { scope.owner.isCurrent } }
                 runOnUiThread {
-                    finish(
-                        if (revoked.isSuccess) outcome
-                        else Result.failure(VaultFailure(VaultFailureCode.STORAGE)),
-                    )
+                    finish(if (revoked.isSuccess) outcome else Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
                 }
             }
         }
@@ -1474,81 +1499,125 @@ open class MainActivity : FlutterActivity() {
             val recoveryNative = createRecoveryNative {
                 rustAdmission.dispatch(ownerTicket) { resetNativeOwner() } ?: false
             }
-            lateinit var overlay: AndroidRecoveryOverlay
-            overlay = AndroidRecoveryOverlay(this, {
-                AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
-                    .also { session = it }
-            }, profile, nativeVault, idle = idlePreferences, pinFirst = true, mode = mode) { result ->
-                if (recoveryOverlay === overlay) recoveryOverlay = null
-                recoveryBack?.close()
-                recoveryBack = null
-                if ((result.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE) recoveryFault = true
-                report(result)
-            }
-            presented = overlay
-            recoveryOverlay = overlay
-            overlay.present(findViewById<ViewGroup>(android.R.id.content))
-            if (Build.VERSION.SDK_INT >= 33) recoveryBack = RecoveryBack.register(this) { overlay.handleBack() }
+            cover = SetupFrameCover(findViewById<ViewGroup>(android.R.id.content))
+            val frameDeadline = Math.addExact(SystemClock.elapsedRealtime(), SETUP_FRAME_ACK_WAIT_MS)
+            val accepted = SetupFlowOwner(request.id, setupBiometricName(), setupBiometricAvailability(),
+                acknowledgeFrame = {
+                    if (SystemClock.elapsedRealtime() >= frameDeadline) {
+                        owner?.cancel(VaultFailureCode.EXPIRED)
+                        throw VaultFailure(VaultFailureCode.EXPIRED)
+                    }
+                    if (recoveryOverlay != null) false
+                    else (cover?.acknowledge() == true).also { if (it) cancelSetupFrameDeadline() }
+                },
+                startNative = { method, biometrics ->
+                    try {
+                        lateinit var overlay: AndroidRecoveryOverlay
+                        overlay = AndroidRecoveryOverlay(this, {
+                            AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
+                                .also { session = it }
+                        }, profile, nativeVault, idle = idlePreferences, pinFirst = true, mode = mode,
+                            setupMethod = method, setupUseBiometrics = biometrics) { outcome ->
+                            if (recoveryOverlay === overlay) recoveryOverlay = null
+                            recoveryBack?.close()
+                            recoveryBack = null
+                            if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE) recoveryFault = true
+                            report(outcome)
+                        }
+                        presented = overlay
+                        recoveryOverlay = overlay
+                        overlay.present(findViewById<ViewGroup>(android.R.id.content))
+                        if (Build.VERSION.SDK_INT >= 33) recoveryBack = RecoveryBack.register(this) { overlay.handleBack() }
+                    } catch (error: Exception) {
+                        val cleanup = runCatching { session?.close() }
+                        val code = if (cleanup.isFailure) VaultFailureCode.STORAGE else AndroidVaultStore.failureCode(error)
+                        if (code == VaultFailureCode.STORAGE) recoveryFault = true
+                        presentationFailure = Result.failure(VaultFailure(code))
+                        presented?.close() ?: report(checkNotNull(presentationFailure))
+                    }
+                },
+                cancelNative = { reason ->
+                    cancelSetupFrameDeadline()
+                    if (presented != null) {
+                        if (reason == VaultFailureCode.CANCELLED) presented?.close() else presented?.interrupt()
+                    } else report(Result.failure(VaultFailure(reason)))
+                },
+            )
+            owner = accepted
+            setupFlow = accepted
+            setupReceipt = null
+            // A lost Flutter frame acknowledgement cannot retain admission forever.
+            setupFrameDeadline = Runnable {
+                if (setupFlow === accepted && accepted.awaitingFrame) accepted.cancel(VaultFailureCode.EXPIRED)
+            }.also { setupFrameHandler.postDelayed(it, SETUP_FRAME_ACK_WAIT_MS) }
+            result.success(accepted.snapshot())
         } catch (error: Exception) {
-            val cleanup = runCatching { session?.close() }
-            recoveryOverlay = null
-            val code = if (cleanup.isFailure) VaultFailureCode.STORAGE else AndroidVaultStore.failureCode(error)
-            if (code == VaultFailureCode.STORAGE) recoveryFault = true
-            presentationFailure = Result.failure(VaultFailure(code))
-            if (presented != null) presented.close() else report(presentationFailure)
+            report(Result.failure(VaultFailure(AndroidVaultStore.failureCode(error))))
         } finally { recoveryStarting = false }
     }
 
-    internal fun handleRecoveryLaunch(arguments: Any?, result: MethodChannel.Result) {
-        val launch = RecoveryLaunch.parse(arguments)
-        if (launch == null) {
-            result.error("invalid_argument", "Invalid recovery launch.", null)
+    private fun setupCallFailure(result: MethodChannel.Result, error: Throwable) {
+        val code = (error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE
+        result.error(vaultChannelCode(code), "Setup is unavailable now.", null)
+    }
+
+    internal fun handleSetupFlow(command: String, arguments: Any?, result: MethodChannel.Result) {
+        val request = SetupFlowRequest.parse(command, arguments)
+        if (request == null) {
+            result.error("invalid_argument", "Invalid setup request.", null)
             return
         }
-        if (!isForeground) {
-            result.error("vault_inactive", "Recovery is unavailable now.", null)
+        if (command != "beginSetupFlow") {
+            val owner = setupFlow?.takeIf { it.matches(request) }
+            val receipt = setupReceipt?.takeIf { it["id"] == request.id && it["generation"] == request.generation }
+            try {
+                when (command) {
+                    "readSetupFlow" -> result.success(owner?.snapshot() ?: receipt ?: SetupFlowRequest.absent(request))
+                    "cancelSetupFlow" -> if (owner != null) owner.cancel(VaultFailureCode.CANCELLED, result::success)
+                        else result.success(receipt ?: SetupFlowRequest.absent(request))
+                    "acknowledgeSetupFrame" -> result.success(owner?.acknowledge(request)
+                        ?: throw VaultFailure(VaultFailureCode.CANCELLED))
+                    "continueSetupFlow" -> {
+                        if (!isForeground) throw VaultFailure(VaultFailureCode.INACTIVE)
+                        (owner ?: throw VaultFailure(VaultFailureCode.CANCELLED)).continueFlow(request, result::success)
+                    }
+                }
+            } catch (error: Exception) { setupCallFailure(result, error) }
             return
         }
-        if (recoveryCustodyFault()) {
-            result.error("vault_storage", "Recovery cleanup was not confirmed.", null)
-            return
+        when {
+            !isForeground -> { setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE)); return }
+            recoveryCustodyFault() -> { setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE)); return }
+            setupBeginPending || setupFlow != null || recoveryCustodyBusy() -> {
+                setupCallFailure(result, VaultFailure(VaultFailureCode.BUSY)); return
+            }
         }
-        if (recoveryCustodyBusy()) {
-            result.error("vault_busy", "Recovery is unavailable now.", null)
-            return
-        }
+        setupBeginPending = true
         val ticket = rustAdmission.ticket()
         val storageTicket = AndroidVaultStorageGate.process.observationTicket()
         probeExecutor.execute {
-            val inventory = inspectNativeInventory()
+            val inventory = runCatching { inspectNativeInventory() }
             runOnUiThread {
+                setupBeginPending = false
                 when {
-                    recoveryCustodyFault() ->
-                        result.error("vault_storage", "Recovery cleanup was not confirmed.", null)
+                    recoveryCustodyFault() -> setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE))
                     !isForeground || !rustAdmission.isCurrent(ticket) || storageTicket == null ||
                         !AndroidVaultStorageGate.process.isObservationCurrent(storageTicket) ->
-                        result.error("vault_inactive", "Recovery was interrupted.", null)
-                    recoveryCustodyBusy() ->
-                        result.error("vault_busy", "Recovery is unavailable now.", null)
-                    inventory.state !in setOf(VaultInventoryState.EMPTY, VaultInventoryState.LOCKED) ->
-                        result.error("vault_storage", "Vault storage could not be opened.", null)
-                    else -> presentRecovery(launch.mode, launch.profile) { completion ->
-                        val value = RecoveryLaunch.completed(completion)
-                        if (value != null) {
-                            result.success(value)
-                        } else {
-                            val code = (completion.exceptionOrNull() as? VaultFailure)?.code
-                                ?: VaultFailureCode.NATIVE
-                            result.error(
-                                "vault_${code.name.lowercase(java.util.Locale.ROOT)}",
-                                "Recovery did not complete.",
-                                (completion.exceptionOrNull() as? VaultFailure)?.diagnostic?.wire(),
-                            )
-                        }
-                    }
+                        setupCallFailure(result, VaultFailure(VaultFailureCode.INACTIVE))
+                    setupFlow != null || recoveryCustodyBusy() -> setupCallFailure(result, VaultFailure(VaultFailureCode.BUSY))
+                    inventory.getOrNull()?.state !in setOf(VaultInventoryState.EMPTY, VaultInventoryState.LOCKED) ->
+                        setupCallFailure(result, VaultFailure(VaultFailureCode.STORAGE))
+                    else -> admitSetupFlow(request, result)
                 }
             }
         }
+    }
+
+    private fun recordSetupCompletion(mode: AndroidRecoverySession.Mode) {
+        val ticket = captureSecurityLogTicket() ?: return
+        WalletSecurityLog.forApp(this).record(ticket.walletId,
+            if (mode == AndroidRecoverySession.Mode.CREATE) SecurityEventKind.CREATED else SecurityEventKind.RESTORED,
+            ticket.session) { securityLogWorkerCurrent(ticket) }
     }
 
     internal fun presentPhrase(id: String, completion: (Result<Unit>) -> Unit) {
@@ -2050,8 +2119,8 @@ open class MainActivity : FlutterActivity() {
                             } else closeSelected()
                         }
                     }
-                    "launchRecovery" -> {
-                        handleRecoveryLaunch(call.arguments, result)
+                    "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame" -> {
+                        handleSetupFlow(call.method, call.arguments, result)
                     }
                     "networkState" -> {
                         if (call.arguments != null) result.error("invalid_argument", "Network inspection takes no arguments.", null)
@@ -2446,6 +2515,7 @@ open class MainActivity : FlutterActivity() {
             coverAccountDisplay()
             accountChannel?.invokeMethod("privacyRevoked", mapOf("version" to 1, "kind" to "account", "id" to id))
         }
+        interruptSetupFlow()
         recoveryOverlay?.interrupt()
         phraseOverlay?.interrupt()
         passphraseOverlay?.close()
@@ -2469,6 +2539,7 @@ open class MainActivity : FlutterActivity() {
         val ownedReview = sharedSpends.hasOwner || sharedSpends.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || addressPrivacyId != null || phraseOverlay != null || passphraseOverlay != null || phraseStarting || phraseFault || unifiedScans.hasOwner || unifiedScans.hasCleanupFault
         interruptScanOwners()
         if (accountDisplayId != null) coverAccountDisplay()
+        interruptSetupFlow()
         recoveryOverlay?.interrupt()
         phraseOverlay?.interrupt()
         passphraseOverlay?.close()
@@ -2485,6 +2556,7 @@ open class MainActivity : FlutterActivity() {
             return
         }
         isForeground = false
+        interruptSetupFlow()
         cameraPermission.background()
         vaultInspectEpoch += 1
         frozenPreview.clearAll()
@@ -2511,6 +2583,7 @@ open class MainActivity : FlutterActivity() {
         qrPresentation.revokeAll()
         accountExpiry?.let(accountHandler::removeCallbacks)
         accountExpiry = null
+        interruptSetupFlow()
         recoveryOverlay?.interrupt()
         if (!isChangingConfigurations) pendingSetupInterruption = null
         phraseOverlay?.interrupt()
@@ -2519,7 +2592,7 @@ open class MainActivity : FlutterActivity() {
         nativeVault.stop()
         cameraPermission.destroy()
         cameraAdmissions.invalidate()?.invoke()
-        nativeScope?.let { scope ->
+        nativeScope?.takeUnless { it.kind == ScopeKind.RECOVERY && setupFlow != null }?.let { scope ->
             if (scope.committed) scope.owner.abandon() else scope.owner.close()
             if (nativeScope === scope) nativeScope = null
         }

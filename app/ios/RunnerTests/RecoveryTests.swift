@@ -1064,7 +1064,7 @@ final class RecoveryTests: XCTestCase {
 
   func testNativeVaultIconsLoadApprovedTemplateAssets() {
     XCTAssertEqual(IOSVaultIcon.allCases.map(\.rawValue),
-      ["back", "check", "close", "eye", "info", "lock", "shield", "warning", "priority_high", "chevron_right"])
+      ["back", "check", "close", "eye", "lock", "shield", "warning", "priority_high", "chevron_right"])
     for icon in IOSVaultIcon.allCases {
       XCTAssertFalse(icon.image.isSymbolImage, "\(icon.rawValue) must not fall back to an SF Symbol")
       XCTAssertEqual(icon.image.renderingMode, .alwaysTemplate)
@@ -2307,29 +2307,32 @@ final class RecoveryTests: XCTestCase {
   }
 
   func testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion() throws {
-    let request: [String: Any] = ["version": 1, "mode": "restore", "profile": "ios-keychain-device-passcode"]
-    let restore = try XCTUnwrap(IOSRecoveryLaunch.parse(request))
-    let create = try XCTUnwrap(IOSRecoveryLaunch.parse(request.merging(["mode": "create"]) { _, new in new }))
-    XCTAssertEqual(restore.mode, .restore); XCTAssertFalse(restore.isCreation)
-    XCTAssertEqual(create.mode, .create); XCTAssertTrue(create.isCreation)
-    XCTAssertNil(IOSRecoveryLaunch.parse(request.merging(["mode": "createDice"]) { _, new in new }))
-    let changes: [[String: Any]] = [
-      ["version": true], ["version": 1.0], ["version": 2], ["mode": "reveal"],
-      ["profile": "ios-keychain-user-presence"], ["profile": "android-strongbox"],
-      ["profile": "software"], ["words": Data()],
-    ]
-    for change in changes { XCTAssertNil(IOSRecoveryLaunch.parse(request.merging(change) { _, new in new })) }
+    let request: [String: Any] = ["version": 1, "id": String(repeating: "a", count: 64),
+      "mode": "restore", "profile": "ios-keychain-device-passcode"]
+    XCTAssertEqual(IOSSetupFlowRequest.parse("beginSetupFlow", request)?.mode, .restore)
+    XCTAssertEqual(IOSSetupFlowRequest.parse("beginSetupFlow",
+      request.merging(["mode": "create"]) { _, new in new })?.mode, .create)
+    for change in [["version": true], ["version": 1.0], ["version": 2], ["mode": "createDice"],
+                   ["profile": "ios-keychain-user-presence"], ["profile": "android-strongbox"],
+                   ["profile": "software"], ["words": Data()]] as [[String: Any]] {
+      XCTAssertNil(IOSSetupFlowRequest.parse("beginSetupFlow", request.merging(change) { _, new in new }))
+    }
     for invalid: Any? in [nil, Data(), [:], ["version": 1, "mode": "restore"]] {
-      XCTAssertNil(IOSRecoveryLaunch.parse(invalid))
+      XCTAssertNil(IOSSetupFlowRequest.parse("beginSetupFlow", invalid))
     }
   }
 
   func testRecoveryLaunchStatusDoesNotConvertFaultsToCancellation() {
-    XCTAssertEqual(IOSRecoveryLaunch.completed(.success(()))?["status"] as? String, "completed")
-    XCTAssertEqual(IOSRecoveryLaunch.completed(.failure(.cancelled))?["status"] as? String, "cancelled")
-    for failure: IOSVaultFailure in [.inactive, .busy, .expired, .denied, .unavailable,
-                                    .alreadyExists, .missing, .corrupt, .storage, .native] {
-      XCTAssertNil(IOSRecoveryLaunch.completed(.failure(failure)))
+    onMain {
+      for failure: IOSVaultFailure in [.inactive, .busy, .expired, .denied, .unavailable,
+                                      .alreadyExists, .missing, .corrupt, .storage, .native] {
+        let owner = IOSSetupFlowOwner(id: String(repeating: "a", count: 64), generation: 1,
+          capability: IOSVaultBiometrics.setupCapability(), start: { _, _, _ in },
+          cancel: {}, releaseFrameCover: { true })
+        owner.settle(.failure(failure))
+        XCTAssertEqual(owner.snapshot["phase"] as? String, "failed")
+        XCTAssertNotNil(owner.snapshot["code"])
+      }
     }
   }
 
@@ -2579,6 +2582,69 @@ final class RecoveryTests: XCTestCase {
     committer.cleanup?(.success(()))
     XCTAssertEqual(closed, 2)
     XCTAssertEqual(session.phase, .closed)
+  }
+
+  func testAcceptedPublicationWinsCancellationOnlyAfterWorkerAndExactCleanup() throws {
+    try checkAcceptedPublicationCancellationRace(cleanupFails: false)
+  }
+
+  func testAcceptedPublicationCleanupFailureStillFaultsCancellation() throws {
+    try checkAcceptedPublicationCancellationRace(cleanupFails: true)
+  }
+
+  private func checkAcceptedPublicationCancellationRace(cleanupFails: Bool) throws {
+    let scene = try waitForForegroundScene()
+    let gate = IOSVaultStorageGate()
+    let root = try gate.reserveOwner(), use = try root.acquireUse()
+    let native = RecoveryFaultNative(); native.publicDisplay = true
+    let committer = ManualRecoveryCommitter()
+    let shown = expectation(description: "Native restore form attached")
+    let done = expectation(description: "Actual accepted result published after exact cleanup")
+    let entered = expectation(description: "Accepted native worker held")
+    let release = DispatchSemaphore(value: 0)
+    let worker = DispatchQueue(label: "recovery-publication-cancel-race")
+    var ui: NativeRecoveryTestUI?
+    var callbacks = 0
+    var result: Result<Void, IOSVaultFailure>?
+    try onMain {
+      let controller = IOSRecoveryViewController(testMode: .restore, native: native,
+        committer: committer, capture: { .safe }) { value in
+          result = value; callbacks += 1
+          if case .failure(.storage) = value { root.block() }
+          use.close(); root.close()
+          done.fulfill()
+        }
+      ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
+    }
+    defer { release.signal(); use.close(); root.close(); onMain { ui?.hide() } }
+    wait(for: [shown], timeout: 8)
+    try onMain { try ui!.restoreAndConfirm() }
+    XCTAssertEqual(committer.submissions, 1)
+    worker.async {
+      entered.fulfill()
+      XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+      DispatchQueue.main.async {
+        // The real committer delivers its accepted terminal before its cleanup
+        // waiters. Model publication already past its cancellation point.
+        committer.submitted?(.success(()))
+        XCTAssertEqual(callbacks, 0, "Publication alone cannot release the root before exact cleanup")
+        committer.cleanup?(cleanupFails ? .failure(.storage) : .success(()))
+      }
+    }
+    wait(for: [entered], timeout: 8)
+    onMain { ui!.controller.close() }
+    XCTAssertEqual(committer.cancels, 1)
+    XCTAssertEqual(callbacks, 0)
+    XCTAssertThrowsError(try gate.reserveOwner()) { XCTAssertEqual($0 as? IOSVaultFailure, .busy) }
+    release.signal()
+    wait(for: [done], timeout: 8)
+    XCTAssertEqual(callbacks, 1)
+    if cleanupFails { assertFailure(try XCTUnwrap(result), .storage) }
+    else { assertSuccess(try XCTUnwrap(result)) }
+    if cleanupFails {
+      XCTAssertThrowsError(try gate.reserveOwner()) { XCTAssertEqual($0 as? IOSVaultFailure, .storage) }
+    } else { let successor = try gate.reserveOwner(); successor.close() }
+    onMain { XCTAssertNil(ui!.presenter.presentedViewController) }
   }
 
   func testCompactNoticeBadgeDoesNotCoverTheWarningText() throws {

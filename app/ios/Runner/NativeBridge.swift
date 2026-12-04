@@ -367,6 +367,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   private lazy var cameraPermission = IOSCameraPermissionOwner(gate: storageGate)
   private let recoveryAdmission = IOSRecoveryAdmission()
   private var recoveryPresenter: IOSRecoveryViewController?
+  private var setupFlow: IOSSetupFlowOwner?
+  private static var setupFlowGeneration: Int64 = 0
   #if DEBUG
   private var testRecoveryCommitter: IOSMultiWalletRecoveryCommitter?
   #endif
@@ -664,7 +666,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   var hasPhrasePresentation: Bool { phrasePresenter != nil }
   var hasPrivateAccountDisplay: Bool { accountDisplayId != nil || accountCleanup.isBusy }
   var hasAccountReveal: Bool { accountRevealId != nil || accountDisplayId != nil || accountCleanup.isBusy }
-  var hasPrivatePresentation: Bool { biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
+  var hasPrivatePresentation: Bool { setupFlow?.isTerminal == false || biometricSettings != nil || scanPreviewPresentation.hasWork || phraseAdmission.unavailable || passphraseAdmission.unavailable || hasAccountReveal || signingRounds.hasPrivatePresentation || signingRounds.hasCleanupFault || addressScans.hasOwner || addressScans.hasCleanupFault || unifiedScans.hasPrivatePresentation }
   var requiresPrivacyCover: Bool {
     multiWalletBackgroundLockPending || multiWalletRetirementRenderEpoch != nil ||
       biometricSettings?.requiresPrivacyCover == true ||
@@ -1021,9 +1023,10 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
   private var cameraAuthorized: Bool { cameraAuthorizationStatus == .authorized }
 
-  func presentRecovery(mode: IOSRecoverySession.Mode, from presenter: UIViewController,
+  private func prepareRecovery(mode: IOSRecoverySession.Mode, from presenter: UIViewController,
                        storageOwner suppliedOwner: IOSVaultStorageGate.Owner? = nil,
-                       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+                       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void)
+    -> (IOSRecoveryViewController, IOSMultiWalletRecoveryCommitter)? {
     precondition(Thread.isMainThread)
     let root: IOSVaultStorageGate.Owner
     do {
@@ -1031,22 +1034,22 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         guard suppliedOwner.belongs(to: storageGate), suppliedOwner.isCurrent else { throw IOSVaultFailure.cancelled }
         root = suppliedOwner
       } else { root = try storageGate.reserveOwner() }
-    } catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return }
+    } catch { completion(.failure((error as? IOSVaultFailure) ?? .storage)); return nil }
     var presentedOwner = false
     defer { if !presentedOwner { root.close() } }
-    guard lifecycleGate.ticketIfActive() != nil else { completion(.failure(.inactive)); return }
-    guard !vault.hasCleanupFault else { completion(.failure(.storage)); return }
+    guard lifecycleGate.ticketIfActive() != nil else { completion(.failure(.inactive)); return nil }
+    guard !vault.hasCleanupFault else { completion(.failure(.storage)); return nil }
     guard !custodyUnavailable, presenter.viewIfLoaded?.window != nil,
           presenter.presentedViewController == nil, !presenter.isBeingDismissed, !presenter.isBeingPresented
-    else { completion(.failure(.busy)); return }
-    if let failure = recoveryAdmission.reserve() { completion(.failure(failure)); return }
+    else { completion(.failure(.busy)); return nil }
+    if let failure = recoveryAdmission.reserve() { completion(.failure(failure)); return nil }
     let entryAuthorization: RecoveryEntryAuthorization
     do {
       entryAuthorization = try authorizeRecoveryEntry(inventory: inspectVaultInventory())
     } catch {
       recoveryAdmission.finish(.failure((error as? IOSVaultFailure) ?? .storage))
       completion(.failure((error as? IOSVaultFailure) ?? .storage))
-      return
+      return nil
     }
     cameraAdmissions.invalidate()?()
     let cleared = rustAdmission.transition {
@@ -1055,7 +1058,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     }
     guard cleared else {
       root.block()
-      recoveryAdmission.finish(.failure(.storage)); completion(.failure(.storage)); return
+      recoveryAdmission.finish(.failure(.storage)); completion(.failure(.storage)); return nil
     }
     let ownerTicket = rustAdmission.ticket()
     let directNative = IOSDirectRecoveryNative { [rustAdmission] in
@@ -1067,46 +1070,23 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     let native: IOSRecoveryNative = directNative
     #endif
     weak var presented: IOSRecoveryViewController?
+    weak var setupCommitter: IOSMultiWalletRecoveryCommitter?
     let concreteCommitter = IOSMultiWalletRecoveryCommitter(
       store: multiWallet, storageOwner: root, worker: rustQueue,
-      presentPIN: { purpose, feedback, completion in
+      presentPIN: { purpose, feedback, method, completion in
         guard let recovery = presented, recovery.viewIfLoaded?.window != nil,
               recovery.presentedViewController == nil, !recovery.isBeingDismissed else {
           throw IOSVaultFailure.inactive
         }
         let controller = IOSWalletPINViewController(
           purpose: purpose, feedback: feedback, showsSetupProgress: true,
-          allowsMethodSelection: purpose == .set,
-          setupBiometricAvailable: {
-            #if DEBUG
-            if self.testSetupBiometricPresentation != nil { return true }
-            #endif
-            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("--vault-setup-biometrics-available-e2e") {
-              return true
-            }
-            #endif
-            return nil
-          }(),
-          setupBiometricPresentation: {
-            #if DEBUG
-            if let testSetupBiometricPresentation = self.testSetupBiometricPresentation {
-              return testSetupBiometricPresentation
-            }
-            #endif
-            #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-            return ProcessInfo.processInfo.arguments.contains("--vault-setup-biometrics-available-e2e")
-              ? IOSVaultBiometrics.Presentation(
-                displayName: "Face ID", systemImageName: "faceid")
-              : IOSVaultBiometrics.presentation()
-            #else
-            return IOSVaultBiometrics.presentation()
-            #endif
-          }(),
+          credentialMethod: method,
+          setupMethodBackAction: { setupCommitter?.returnToSetupChoice() },
           completion: completion)
         recovery.present(controller, animated: false)
         return controller
       })
+    setupCommitter = concreteCommitter
     #if DEBUG
     concreteCommitter.testPrepareBiometricEnrollment = testPrepareSetupBiometricEnrollment
     #endif
@@ -1146,7 +1126,153 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     presented = controller
     recoveryPresenter = controller
     presentedOwner = true
-    presenter.present(controller, animated: false)
+    return (controller, concreteCommitter)
+  }
+
+  #if DEBUG
+  /// Direct native fixture entry; production setup always uses the public owner.
+  func presentRecovery(mode: IOSRecoverySession.Mode, from presenter: UIViewController,
+                       credentialMethod: IOSWalletCredentialMethod = .pin,
+                       useBiometrics: Bool = false,
+                       storageOwner: IOSVaultStorageGate.Owner? = nil,
+                       completion: @escaping (Result<Void, IOSVaultFailure>) -> Void) {
+    guard let (controller, committer) = prepareRecovery(
+      mode: mode, from: presenter, storageOwner: storageOwner, completion: completion) else { return }
+    do {
+      try committer.chooseSetupCredential(credentialMethod, useBiometrics: useBiometrics,
+        back: { [weak controller] in controller?.close() })
+      presenter.present(controller, animated: false)
+    } catch { controller.close() }
+  }
+  #endif
+
+  private func setupCapability() -> IOSVaultBiometrics.SetupCapability {
+    #if DEBUG
+    if let presentation = testSetupBiometricPresentation {
+      return .init(presentation: presentation, availability: .available)
+    }
+    #endif
+    #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
+    if ProcessInfo.processInfo.arguments.contains("--vault-setup-biometrics-available-e2e") {
+      return .init(presentation: .init(displayName: "Face ID", systemImageName: "faceid"),
+        availability: .available)
+    }
+    #endif
+    return IOSVaultBiometrics.setupCapability()
+  }
+
+  private func beginSetupFlow(_ request: IOSSetupFlowRequest, result: @escaping FlutterResult) {
+    precondition(Thread.isMainThread)
+    guard setupFlow?.isTerminal != false, setupFlow?.id != request.id,
+          Self.setupFlowGeneration < Int64.max else {
+      result(Self.flutterError(code: "vault_busy", message: "Setup already has an owner.")); return
+    }
+    guard let ticket = lifecycleGate.ticketIfActive(), accountDisplayIsSafe else {
+      result(Self.flutterError(code: "vault_inactive", message: "Setup is unavailable now.")); return
+    }
+    guard !vault.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault,
+          !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
+      result(Self.flutterError(code: "vault_storage", message: "Setup cleanup was not confirmed.")); return
+    }
+    guard !custodyUnavailable else {
+      result(Self.flutterError(code: "vault_busy", message: "Setup is unavailable now.")); return
+    }
+    let root: IOSVaultStorageGate.Owner
+    let preflight: IOSVaultStorageGate.Use
+    do {
+      root = try storageGate.reserveOwner()
+      do { preflight = try root.acquireUse() } catch { root.close(); throw error }
+    } catch {
+      result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
+        message: "Setup is unavailable now.")); return
+    }
+    let ownerTicket = rustAdmission.ticket()
+    rustQueue.async {
+      let inventory = preflight.isCurrent ? self.inspectVaultInventory() : .unavailable
+      DispatchQueue.main.async {
+        var transferred = false
+        defer { preflight.close(); if !transferred { root.close() } }
+        guard preflight.isCurrent, self.lifecycleGate.isCurrent(ticket),
+              self.rustAdmission.isCurrent(ownerTicket), self.accountDisplayIsSafe else {
+          result(Self.flutterError(code: "vault_inactive", message: "Setup was interrupted.")); return
+        }
+        guard !self.vault.hasCleanupFault, !self.addressScans.hasCleanupFault,
+              !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault,
+              !self.passphraseAdmission.hasFault else {
+          result(Self.flutterError(code: "vault_storage", message: "Setup cleanup was not confirmed.")); return
+        }
+        guard !self.custodyUnavailable else {
+          result(Self.flutterError(code: "vault_busy", message: "Setup is unavailable now.")); return
+        }
+        guard inventory == .empty || inventory == .locked else {
+          result(Self.flutterError(code: "vault_unavailable", message: "Setup requires usable storage.")); return
+        }
+        guard let mode = request.mode, let presenter = self.recoveryPresentationSource(),
+              let window = presenter.viewIfLoaded?.window, let scene = window.windowScene else {
+          result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
+        }
+        guard let initialCover = IOSSetupInitialFrameCover.install(over: presenter) else {
+          result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
+        }
+        weak var accepted: IOSSetupFlowOwner?
+        var preparationFailure: IOSVaultFailure?
+        guard let (controller, committer) = self.prepareRecovery(
+          mode: mode, from: presenter, storageOwner: root, completion: { [weak self] outcome in
+            guard let owner = accepted else {
+              if case .failure(let value) = outcome { preparationFailure = value }
+              else { preparationFailure = .native }
+              return
+            }
+            guard !owner.isTerminal else { return }
+            initialCover.finish()
+            if case .success = outcome { self?.securityLogObserver.recordCompletedSetup(mode: mode) }
+            owner.settle(outcome)
+          }) else {
+            // prepareRecovery has relinquished its root; release the preflight
+            // use before restoring the covered presentation or replying.
+            preflight.close(); root.close(); initialCover.finish()
+            let failure = preparationFailure ?? .native
+            result(Self.flutterError(code: Self.multiWalletChannelCode(failure == .cancelled ? .unavailable : failure),
+              message: "Setup did not begin."))
+            return
+          }
+        controller.retainInitialSetupCover(initialCover)
+        let generation = Self.setupFlowGeneration + 1
+        let owner = IOSSetupFlowOwner(id: request.id, generation: generation,
+          capability: self.setupCapability(),
+          start: { [weak self, weak presenter, weak window, weak scene] method, useBiometrics, returned in
+            guard let self, let presenter, let window, let scene, self.setupFlow?.generation == generation,
+                  self.setupFlow?.id == request.id, root.isCurrent,
+                  presenter.viewIfLoaded?.window === window,
+                  window.windowScene === scene,
+                  presenter.presentedViewController == nil,
+                  !presenter.isBeingPresented, !presenter.isBeingDismissed,
+                  self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe else {
+              throw IOSVaultFailure.inactive
+            }
+            try committer.chooseSetupCredential(method, useBiometrics: useBiometrics) {
+              controller.returnToSetupChoice(completion: returned)
+            }
+            presenter.present(controller, animated: false)
+          },
+          cancel: { controller.close() },
+          releaseFrameCover: { [weak self, weak presenter, weak window, weak scene] in
+            guard let self, let presenter, let window, let scene, root.isCurrent,
+                  self.setupFlow?.id == request.id, self.setupFlow?.generation == generation,
+                  presenter.viewIfLoaded?.window === window,
+                  window.windowScene === scene, presenter.presentedViewController == nil,
+                  !presenter.isBeingPresented, !presenter.isBeingDismissed,
+                  self.lifecycleGate.ticketIfActive() != nil, self.accountDisplayIsSafe else { return false }
+            return controller.acknowledgeSetupChoiceFrame()
+          })
+        accepted = owner
+        Self.setupFlowGeneration = generation
+        self.setupFlow = owner
+        transferred = true
+        owner.awaitPublicFrame()
+        result(owner.snapshot)
+      }
+    }
   }
 
   private func beginWalletAttempt(
@@ -1860,7 +1986,8 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if !unifiedRequest { signingRounds.interrupt() }
     if !unifiedAddress { addressScans.interrupt() }
     revokeAccountDisplay(cancelPending: true)
-    recoveryPresenter?.interrupt()
+    if let setupFlow, !setupFlow.isTerminal { setupFlow.interrupt(.recoveryInterrupted) }
+    else { recoveryPresenter?.interrupt() }
     selectedAuthorizationPresenter.cancel()
     phrasePresenter?.interrupt()
     passphrasePresenter?.close()
@@ -1953,6 +2080,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   }
 
   func revokePrivatePresentation() {
+    if setupFlow?.isPublicChoice == true { setupFlow?.interrupt(.screenCaptureActive) }
     revokePrivatePresentation(closePhrase: true)
     biometricSettings?.revoke()
   }
@@ -1960,6 +2088,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
   /// A capture-trait transition may arrive during the exact phrase OS handoff.
   /// Every other private owner retains its existing strict interruption policy.
   func captureProtectionChanged() {
+    // Secret editors retain their own OS-prompt inactivity handling. Public
+    // Lock still owns admission, and active capture revokes that exact owner.
+    if setupFlow?.isPublicChoice == true,
+       UIApplication.shared.applicationState == .active, !accountDisplayIsSafe {
+      setupFlow?.interrupt(.screenCaptureActive)
+    }
     revokePrivatePresentation(closePhrase: false)
     phrasePresenter?.captureProtectionChanged()
     biometricSettings?.captureProtectionChanged()
@@ -2977,61 +3111,33 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         case .failure: result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed."))
         }
       }
-    case "launchRecovery":
-      guard let launch = IOSRecoveryLaunch.parse(call.arguments) else {
-        result(Self.flutterError(code: "invalid_argument", message: "Invalid recovery launch.")); return
+    case "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame":
+      guard let request = IOSSetupFlowRequest.parse(call.method, call.arguments) else {
+        result(Self.flutterError(code: "invalid_argument", message: "Invalid setup request.")); return
       }
-      guard let ticket = lifecycleGate.ticketIfActive() else {
-        result(Self.flutterError(code: "vault_inactive", message: "Recovery is unavailable now.")); return
+      if call.method == "beginSetupFlow" { beginSetupFlow(request, result: result); return }
+      guard let flow = setupFlow, flow.matches(request) else {
+        if call.method == "readSetupFlow" || call.method == "cancelSetupFlow" { result(request.absent) }
+        else { result(Self.flutterError(code: "invalid_argument", message: "Setup owner does not match.")) }
+        return
       }
-      guard !vault.hasCleanupFault, !addressScans.hasCleanupFault, !recoveryAdmission.hasFault, !phraseAdmission.hasFault, !passphraseAdmission.hasFault else {
-        result(Self.flutterError(code: "vault_storage", message: "Recovery cleanup was not confirmed.")); return
-      }
-      guard !custodyUnavailable else {
-        result(Self.flutterError(code: "vault_busy", message: "Recovery is unavailable now.")); return
-      }
-      let root: IOSVaultStorageGate.Owner
-      let preflight: IOSVaultStorageGate.Use
-      do {
-        root = try storageGate.reserveOwner()
-        do { preflight = try root.acquireUse() } catch { root.close(); throw error }
-      } catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .storage).channelCode,
-        message: "Recovery is unavailable now.")); return }
-      let ownerTicket = rustAdmission.ticket()
-      rustQueue.async {
-        let inventory = preflight.isCurrent ? self.inspectVaultInventory() : .unavailable
-        DispatchQueue.main.async {
-          var transferred = false
-          defer { preflight.close(); if !transferred { root.close() } }
-          guard preflight.isCurrent, self.lifecycleGate.isCurrent(ticket), self.rustAdmission.isCurrent(ownerTicket) else {
-            result(Self.flutterError(code: "vault_inactive", message: "Recovery was interrupted.")); return
-          }
-          guard !self.vault.hasCleanupFault, !self.addressScans.hasCleanupFault, !self.recoveryAdmission.hasFault, !self.phraseAdmission.hasFault, !self.passphraseAdmission.hasFault else {
-            result(Self.flutterError(code: "vault_storage", message: "Recovery cleanup was not confirmed.")); return
-          }
-          guard !self.custodyUnavailable else {
-            result(Self.flutterError(code: "vault_busy", message: "Recovery is unavailable now.")); return
-          }
-          guard inventory == .empty || inventory == .locked else {
-            result(Self.flutterError(code: "vault_unavailable", message: "Wallet setup requires usable storage.")); return
-          }
-          guard let presenter = self.recoveryPresentationSource() else {
-            result(Self.flutterError(code: "vault_inactive", message: "Recovery presentation is unavailable.")); return
-          }
-          self.presentRecovery(mode: launch.mode, from: presenter, storageOwner: root) { completion in
-            if let value = IOSRecoveryLaunch.completed(completion) {
-              result(value)
-            }
-            else {
-              let failure: IOSVaultFailure
-              switch completion { case .failure(let value): failure = value; case .success: failure = .native }
-              result(Self.flutterError(
-                code: Self.multiWalletChannelCode(failure),
-                message: "Recovery did not complete."))
-            }
-          }
-          transferred = true
+      switch call.method {
+      case "readSetupFlow": result(flow.snapshot)
+      case "cancelSetupFlow": flow.cancel { result($0) }
+      case "acknowledgeSetupFrame":
+        guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe else {
+          result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
         }
+        do { result(try flow.acknowledge(request)) }
+        catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .native).channelCode,
+          message: "Setup frame was not acknowledged.")) }
+      default:
+        guard lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe else {
+          flow.interrupt(.inactive)
+          result(Self.flutterError(code: "vault_inactive", message: "Setup presentation is unavailable.")); return
+        }
+        do { try flow.proceed(request) { result($0) } }
+        catch { result(Self.flutterError(code: "invalid_argument", message: "Setup step was not admitted.")) }
       }
     case "beginWalletAddition":
       guard IOSPresentationRequest.read(call.arguments) else {

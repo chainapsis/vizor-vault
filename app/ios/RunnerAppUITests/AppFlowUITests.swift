@@ -2403,21 +2403,20 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.word.1").exists)
     tap(identifier: "native.wallet.pin.back")
+    leaveSetupLock()
     wait("Enter a vault’s PIN")
     enterFlowMotionPIN("123456")
     waitForLockedHome()
   }
 
   private func enterSetupPIN(_ pin: String, capture: Bool = false) {
-    let pinMethod = element(identifier: "native.wallet.setup.method.pin")
-    if pinMethod.waitForExistence(timeout: 2) {
-      if capture {
-        assertSetupLockProgress()
-        recordDesignScreen("pilot-pin-method")
-      }
-      pinMethod.tap()
-      tap(identifier: "native.wallet.setup.method.continue")
+    waitForScreen(identifier: "vault.screen.setup_lock", expectedText: "How do you want to unlock Vizor Vault?")
+    if capture {
+      assertSetupLockProgress()
+      recordDesignScreen("pilot-pin-method")
     }
+    tap(identifier: "vault.setup.lock.method.pin")
+    tap(identifier: "vault.setup.lock.continue")
     wait("Set a PIN")
     XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
@@ -4448,12 +4447,12 @@ final class AppFlowUITests: XCTestCase {
     runSetupReadinessCheck(expectedAction: "Create Wallet")
     tap(identifier: "vault.setup.create")
     wait("How do you want to unlock Vizor Vault?")
-    let toggle = element(identifier: "native.wallet.setup.biometrics.switch")
+    let toggle = element(identifier: "vault.setup.lock.biometrics.switch")
     XCTAssertTrue(toggle.isEnabled)
     recordDesignScreen("vault-biometric-method-available")
     toggle.tap()
     recordDesignScreen("vault-biometric-method-opt-in")
-    tap(identifier: "native.wallet.setup.method.continue")
+    tap(identifier: "vault.setup.lock.continue")
     wait("Set a PIN")
     enterFlowMotionPIN("123456")
     wait("Confirm PIN")
@@ -4479,20 +4478,20 @@ final class AppFlowUITests: XCTestCase {
       self.app.frame.width > self.app.frame.height
     }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 5), .completed)
-    XCTAssertTrue(element(identifier: "native.wallet.setup.method.pin").isHittable)
-    XCTAssertTrue(element(identifier: "native.wallet.setup.method.password").isHittable)
-    let extraSecurity = element(identifier: "native.wallet.setup.biometrics.switch")
+    XCTAssertTrue(element(identifier: "vault.setup.lock.method.pin").isHittable)
+    XCTAssertTrue(element(identifier: "vault.setup.lock.method.password").isHittable)
+    let extraSecurity = element(identifier: "vault.setup.lock.biometrics.switch")
     XCTAssertTrue(extraSecurity.isEnabled && extraSecurity.isHittable)
     recordDesignScreen("vault-unlock-method-landscape", fullDisplay: true)
-    tap(identifier: "native.wallet.setup.method.password")
-    tap(identifier: "native.wallet.setup.method.continue")
+    tap(identifier: "vault.setup.lock.method.password")
+    tap(identifier: "vault.setup.lock.continue")
     wait("Set a password")
     XCTAssertTrue(element(identifier: "native.wallet.password.input").isHittable)
     XCTAssertTrue(element(identifier: "native.wallet.password.confirmation").isHittable)
     recordDesignScreen("vault-password-landscape", fullDisplay: true)
     XCUIDevice.shared.orientation = .portrait
     tap(identifier: "native.wallet.pin.back")
-    tap(identifier: "native.wallet.pin.back")
+    leaveSetupLock()
   }
 
   func testPublicStandaloneUnlockMethodSwitch() {
@@ -4526,7 +4525,7 @@ final class AppFlowUITests: XCTestCase {
 
   private func assertStandaloneUnlockMethodSwitch() {
     wait("Enter a vault’s PIN")
-    XCTAssertFalse(element(identifier: "native.wallet.setup.method.continue").exists)
+    XCTAssertFalse(element(identifier: "vault.setup.lock.continue").exists)
     recordDesignScreen("vault-cold-unlock-pin", fullDisplay: true)
     tap(identifier: "native.wallet.unlock.switch_method")
     wait("Enter your password")
@@ -4649,10 +4648,10 @@ final class AppFlowUITests: XCTestCase {
     wait("How do you want to unlock Vizor Vault?")
     assertSetupLockProgress()
     recordDesignScreen("\(name)-method")
-    tap(identifier: "native.wallet.setup.method.password")
-    tap(identifier: "native.wallet.setup.method.continue")
+    tap(identifier: "vault.setup.lock.method.password")
+    tap(identifier: "vault.setup.lock.continue")
     wait("Set a password")
-    assertSetupLockProgress()
+    assertSetupLockProgress(native: true)
     let first = element(identifier: "native.wallet.password.input")
     let confirmation = element(identifier: "native.wallet.password.confirmation")
     first.tap()
@@ -4664,8 +4663,43 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "native.wallet.password.continue")
   }
 
-  private func assertSetupLockProgress() {
-    XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 2 of 3: Lock")
+  private func assertSetupLockProgress(native: Bool = false) {
+    if native {
+      XCTAssertEqual(element(identifier: "vault.native.setup.progress").label, "Step 2 of 3: Lock")
+    } else {
+      let screen = element(identifier: "vault.screen.setup_lock")
+      XCTAssertTrue(screen.exists)
+      let windows = app.windows.allElementsBoundByIndex.filter { window in
+        window.exists && window.descendants(matching: .any).matching(
+          NSPredicate(format: "identifier == %@", "vault.screen.setup_lock")).count == 1
+      }
+      XCTAssertEqual(windows.count, 1)
+      guard let window = windows.first else { return }
+      XCTAssertNotNil(resolvedAction(identifier: "vault.setup.lock.continue",
+        ownerScreen: "vault.screen.setup_lock", requireButton: true))
+      // Flutter can expose this read-only progress label as a native AX peer.
+      // Keep its exact screen/window and visible geometry instead of assuming ancestry.
+      let progress = window.descendants(matching: .any).matching(
+        NSPredicate(format: "label == %@", "Step 2 of 3: Lock"))
+        .allElementsBoundByIndex.filter { item in
+          guard item.exists else { return false }
+          let frame = item.frame
+          return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
+            screen.frame.contains(frame) && window.frame.contains(frame) && app.frame.contains(frame)
+        }
+      XCTAssertEqual(progress.count, 1)
+    }
+  }
+
+  private func leaveSetupLock() {
+    wait(identifier: "vault.screen.setup_lock")
+    let back = element(identifier: "vault.screen.setup_lock")
+      .descendants(matching: .any)["vault.action.back"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      back.exists && back.isEnabled && back.isHittable
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+    back.tap()
   }
 
   private func enterVaultPassword(_ password: String) {
@@ -6650,6 +6684,13 @@ final class AppFlowUITests: XCTestCase {
           screen.isEnabled
         let settingsTitleIsInActiveScreen =
           identifier == "vault.screen.settings" && expectedText == "Settings" && screen.isEnabled
+        // Lock's Flutter heading can also be a peer of its screen container.
+        // Require the exact active Continue button before accepting that copy.
+        let setupLockTitleIsInActiveScreen =
+          identifier == "vault.screen.setup_lock" &&
+          expectedText == "How do you want to unlock Vizor Vault?" && screen.isEnabled &&
+          resolvedAction(identifier: "vault.setup.lock.continue", ownerScreen: identifier,
+                         requireButton: true) != nil
         active = windows[0].descendants(matching: .any).matching(
           NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { candidate in
             guard candidate.exists, candidate.isEnabled, candidate.isHittable,
@@ -6659,7 +6700,8 @@ final class AppFlowUITests: XCTestCase {
             return !frame.isEmpty && !frame.isNull && !frame.isInfinite &&
               (frame.maxY <= screen.frame.minY ||
                 ((partialStatusIsInActiveScan || welcomeTitleIsInActiveScreen || accountHeaderIsInActiveScreen ||
-                    connectHeaderIsInActiveScreen || responseTitleIsInActiveScreen || settingsTitleIsInActiveScreen) &&
+                    connectHeaderIsInActiveScreen || responseTitleIsInActiveScreen || settingsTitleIsInActiveScreen ||
+                    setupLockTitleIsInActiveScreen) &&
                   screen.frame.contains(frame))) &&
               windows[0].frame.contains(frame) && app.frame.contains(frame)
           }

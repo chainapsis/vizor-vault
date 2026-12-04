@@ -130,9 +130,9 @@ class WalletSecurityLogTest {
 class SecurityLogSourceTest {
     @Test fun onlyAuthoritativeCompletionsGenerateProtectedActionEvents() {
         fun event(method: String, status: String) = SecurityLogSource.event(method, mapOf("mode" to "create"), mapOf("status" to status))
-        assertEquals(SecurityEventKind.CREATED, event("launchRecovery", "completed"))
+        assertNull(event("launchRecovery", "completed"))
         assertNull(event("launchRecovery", "cancelled"))
-        assertEquals(SecurityEventKind.RESTORED, SecurityLogSource.event("launchRecovery", mapOf("mode" to "restore"), mapOf("status" to "completed")))
+        assertNull(SecurityLogSource.event("launchRecovery", mapOf("mode" to "restore"), mapOf("status" to "completed")))
         assertEquals(SecurityEventKind.SIGNED, SecurityLogSource.event("finishSharedSpend", null, mapOf("phase" to "response")))
         for (method in listOf("redisplaySharedSpendResponse", "replaySigningRound", "openPassphraseWallet", "closePassphraseWallet"))
             assertNull(SecurityLogSource.event(method, null, mapOf("phase" to "response", "status" to "completed")))

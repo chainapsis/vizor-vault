@@ -1,3 +1,4 @@
+import 'support/setup_test_steps.dart';
 import 'support/vault_semantic_finders.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -141,7 +142,7 @@ void main() {
         rig.vault.profile = 'android-strongbox';
         return RecoveryOutcome.completed;
       };
-      await rig.app.launchRecovery(RecoveryMode.create);
+      await launchRecoveryThroughLock(rig.app, RecoveryMode.create);
       await t.pump();
       await t.pump(const Duration(milliseconds: 100));
       expect(find.byType(HomeScreen), findsOneWidget);

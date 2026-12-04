@@ -1,3 +1,5 @@
+import 'support/setup_test_steps.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -113,7 +115,7 @@ void main() {
               ..profile = RecoveryProfile.androidStrongBox.wireId;
             return RecoveryOutcome.completed;
           };
-          await controller.launchRecovery(mode);
+          await launchRecoveryThroughLock(controller, mode);
           expect(controller.stage, AppStage.shell);
           expect(controller.setupCompletionSerial, 1);
           expect(controller.accountDisplayName.customLabel, isNull);

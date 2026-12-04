@@ -34,7 +34,7 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             AppAppearance.write(actor.targetContext, AppAppearance.Theme.LIGHT)
             compactOnly = arguments.getString("states") == "compact-credentials"
             backupOnly = arguments.getString("states") == "backup-large"
-            val availabilityOnly = arguments.getString("states") == "biometric-availability"
+            check(arguments.getString("states") != "biometric-availability") { "Lock method is rendered by Flutter" }
             focusPurpose = arguments.getString("purpose")?.also { value ->
                 check(compactOnly && WalletPasscodePurpose.entries.any { it.name == value })
             }
@@ -66,23 +66,6 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
                 actor.finish(Activity.RESULT_OK, result)
                 return
             }
-            if (!compactOnly && !backupOnly) {
-            for (setup in if (availabilityOnly) listOf(false) else listOf(true, false)) {
-                main {
-                    activity.intent.putExtra("vaultBiometricVisualAvailable", true)
-                    val view = WalletCredentialChoiceOverlay(activity, setup, { _, _ -> }, {})
-                    view.present(root()); surface = view; cleanup = view::close
-                }
-                capture(if (setup) "01-method" else "02-change-method"); close()
-            }
-            main {
-                activity.intent.putExtra("vaultBiometricVisualAvailable", false)
-                val view = WalletCredentialChoiceOverlay(activity, true, { _, _ -> }, {})
-                view.present(root()); surface = view; cleanup = view::close
-            }
-            capture("01u-biometric-capability"); close()
-            }
-            if (!availabilityOnly) {
             for (purpose in WalletPasscodePurpose.entries.filter {
                 (!compactOnly || it in setOf(WalletPasscodePurpose.UNLOCK, WalletPasscodePurpose.OLD_PASSCODE)) && focusPurpose == null && !backupOnly
             }) {
@@ -175,7 +158,6 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             }
             capture("committing"); close()
             }
-            }
             File(directory, "receipt.json").writeText(JSONObject()
                 .put("publicFixtureOnly", true).put("protectedReadOrCommitInvoked", false)
                 .put("osAuthenticationEstablished", false).put("secureWindowRestoredAfterEachPublicScreenshot", true)
@@ -196,7 +178,6 @@ internal class NativeCredentialDesignFixture(private val actor: Instrumentation)
             val deadline = SystemClock.elapsedRealtime() + 10_000
             while (SystemClock.elapsedRealtime() < deadline) {
                 main {
-                    check(descendants(root()).none { it is WalletCredentialChoiceOverlay && it.isShown })
                     surface = descendants(root()).singleOrNull {
                         it.isShown && if (password) it is WalletPasswordOverlay else it is WalletPasscodeOverlay
                     }

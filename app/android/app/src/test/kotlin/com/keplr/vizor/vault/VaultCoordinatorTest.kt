@@ -45,6 +45,15 @@ private class ManualVaultScheduler : VaultScheduler {
     }
     fun takeWorker(): () -> Unit = workers.removeFirst()
     fun mainOne() { mains.removeFirst().invoke() }
+    fun until(predicate: () -> Boolean) {
+        repeat(100) {
+            if (predicate()) return
+            if (workers.isNotEmpty()) workerOne()
+            else if (mains.isNotEmpty()) mainOne()
+            else error("No queued work before expected boundary")
+        }
+        error("Expected coordinator boundary did not arrive")
+    }
     fun mainNow(body: () -> Unit) {
         val previous = isMain
         isMain = true
@@ -392,6 +401,7 @@ class VaultCoordinatorTest {
         val admission = AndroidRustAdmission()
         val cameras = CameraAdmissionRegistry()
         var retryableCreationFailures = 0
+        var reportDurableCreation = false
         var creationPrepareCount = 0
         var setupProbe: ((ByteArray) -> ByteArray)? = null
         val releasedSetupGrants = mutableListOf<ByteArray>()
@@ -431,7 +441,10 @@ class VaultCoordinatorTest {
                         passcode: ByteArray
                     ): VaultProtectedCreation {
                         creationPrepareCount++
-                        val prepared = base.prepareCreation(profile, passcode)
+                        val original = base.prepareCreation(profile, passcode)
+                        val prepared = object : VaultProtectedCreation by original {
+                            override val durableMutation get() = original.durableMutation || reportDurableCreation && blobs.contains()
+                        }
                         setupProbe?.let { probe ->
                             return object : VaultProtectedCreation by prepared {
                                 override fun authorizeSetupPIN(
@@ -2078,6 +2091,40 @@ class VaultCoordinatorTest {
         assertTrue(f.coordinator.hasCleanupFault)
         f.coordinator.exportAccount("01".repeat(32)) { f.results.add(it.map { pair -> pair.first }) }
         assertEquals(VaultFailureCode.STORAGE, f.failure())
+    }
+
+    @Test fun recoveryCancelJoinsQueuedCompletedPublicationAndRetainsActualSuccess() {
+        val f = fixture()
+        val submission = submission(f)
+        var ordinaryReplies = 0
+        var cleanup: Result<Unit>? = null
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { ordinaryReplies++ }
+        val operation = AndroidVaultCoordinator::class.java.getDeclaredField("operation").apply { isAccessible = true }
+        f.scheduler.until { operation.get(f.coordinator) == null }
+        assertTrue(f.blobs.contains())
+        assertNull(submission.terminalOutcome)
+        submission.cancel { cleanup = it }
+        assertNull(cleanup)
+        f.scheduler.drain()
+        assertTrue(checkNotNull(cleanup).isSuccess)
+        assertTrue(checkNotNull(submission.terminalOutcome).isSuccess)
+        assertEquals(0, ordinaryReplies)
+        assertFalse(f.coordinator.hasCleanupFault)
+    }
+
+    @Test fun recoveryCancelDuringUnsettledDurableMutationRetainsStorageUncertainty() {
+        val f = fixture()
+        f.reportDurableCreation = true
+        val submission = submission(f)
+        var cleanup: Result<Unit>? = null
+        submission.submit(byteArrayOf(49,50,51,52,53,54)) { fail("Cancellation owns delivery") }
+        f.scheduler.until { f.blobs.contains() }
+        submission.cancel { cleanup = it }
+        f.scheduler.drain()
+        assertEquals(VaultFailureCode.STORAGE, (checkNotNull(cleanup).exceptionOrNull() as VaultFailure).code)
+        assertEquals(VaultFailureCode.STORAGE,
+            (checkNotNull(submission.terminalOutcome).exceptionOrNull() as VaultFailure).code)
+        assertTrue(f.coordinator.hasCleanupFault)
     }
 
 }

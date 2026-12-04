@@ -547,20 +547,9 @@ class CreationModeInstrumentation : Instrumentation() {
 
     private fun enterPIN(owned: E2EMainActivity, setup: Boolean = false) {
         val window = owned.window.decorView
-        await { descendants(window).any {
-            it.isShown && (it is WalletCredentialChoiceOverlay || it is WalletPasscodeOverlay)
-        } }
-        mainNow {
-            descendants(window).filterIsInstance<WalletCredentialChoiceOverlay>()
-                .singleOrNull { it.isShown }?.let { chooser ->
-                    check(descendants(chooser).single {
-                        it.isShown && it.isClickable &&
-                            it.contentDescription?.toString()?.startsWith("6-digit PIN.") == true
-                    }.performClick())
-                    check(descendants(chooser).filterIsInstance<Button>()
-                        .single { it.isShown && it.text.toString() == "Continue" }.performClick())
-                }
-        }
+        val setupLock = SetupLockUi(this)
+        await { setupLock.isVisible() || descendants(window).any { it.isShown && it is WalletPasscodeOverlay } }
+        if (setupLock.isVisible()) setupLock.select()
         for (title in if (setup) listOf("Set a PIN", "Confirm PIN") else listOf<String?>(null)) {
             await { descendants(owned.window.decorView).filterIsInstance<WalletPasscodeOverlay>().any { overlay ->
                 overlay.isShown && (title == null || descendants(overlay).filterIsInstance<TextView>().any {
