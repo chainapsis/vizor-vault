@@ -1997,7 +1997,11 @@ open class MainActivity : FlutterActivity() {
             publishWalletLockFailureGuidance()
             return
         }
-        val waiting = walletEntryWaiting?.takeIf { it.credential === presentation }
+        // Inactivity retires the inspection epoch before its drained credential
+        // can finish the visual handoff. Only the current entry may publish its
+        // final Home/failure; a revoked entry needs the generic opaque handoff.
+        val waiting = walletEntryWaiting?.takeIf { it.credential === presentation &&
+            it.requestEpoch == vaultInspectEpoch && it.mutationGeneration == walletEntryMutationGeneration }
         if (waiting != null) {
             waiting.gate.concealed()
             emitWalletEntryWaiting(waiting)

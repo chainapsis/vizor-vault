@@ -345,6 +345,62 @@ class MainActivityWalletEntryPresentationTest {
         } finally { f.close() }
     }
 
+    @Test fun foregroundReadinessDrainsRevokedEntryAfterItsInspectionEpochWasRetired() {
+        val messenger = Messenger()
+        val f = Fixture(messenger)
+        var cancellations = 0
+        var completions = 0
+        var releases = 0
+        try {
+            f.call("retireWalletEntryWaiting")
+            messenger.calls.clear()
+            val credential = f.renderer.present(FlutterCredentialRequest(
+                CredentialFlow.UNLOCK, WalletPasscodePurpose.UNLOCK, WalletCredentialMethod.PASSWORD,
+                setOf(CredentialAction.BACK), deadline = { null }, current = { true },
+                attempt = { _, _ -> error("An unsubmitted revoked owner cannot authenticate") },
+                cancel = { done -> cancellations++; done(Result.success(Unit)) },
+                completed = { completions++ },
+            ))
+            val entry = f.type.declaredConstructors.single().apply { isAccessible = true }
+                .newInstance(1L, f.activity.window)
+            f.type.getDeclaredField("credential").apply { isAccessible = true }.set(entry, credential)
+            f.call("publishWalletEntryWaiting", entry)
+            assertSame(entry, f.waiting)
+            credential.afterReleased { releases++ }
+            f.renderer.idle()
+            assertTrue(f.renderer.inputActive)
+
+            // The exact hidden reply may already be in flight when Android
+            // retires the inspect epoch. Native cleanup still completes once.
+            f.set("isForeground", false)
+            f.set("vaultInspectEpoch", 2L)
+            credential.interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+            f.renderer.idle()
+            credential.nativeHandoffCompleted()
+            f.renderer.idle()
+            assertEquals(1, cancellations)
+            assertEquals(1, completions)
+            assertEquals(0, releases)
+            assertTrue(messenger.calls.isEmpty())
+
+            f.set("isForeground", true)
+            f.renderer.host.receive(SecretCredentialRequest.Attach).afterReply?.invoke()
+            (f.get("walletPublicPresentationHost") as WalletPublicPresentationHost)
+                .attach(mapOf("version" to 2), Reply())
+            f.renderer.idle()
+            assertEquals("A fresh public handoff must not depend on the retired inspect epoch", 1, messenger.calls.size)
+            assertEquals("waiting", (messenger.calls.single().arguments as Map<*, *>)["surface"])
+            assertEquals(0, releases)
+            messenger.replySurface()
+            f.renderer.idle()
+            assertEquals(1, releases)
+            assertFalse(credential.isCurrentPresentation())
+            assertEquals(1, cancellations)
+            assertEquals(1, completions)
+            assertEquals(1, f.renderer.calls.count { it.method == "presentCredential" })
+        } finally { f.close() }
+    }
+
     @Test fun emptyWelcomeCannotUncoverAfterInspectionStorageForegroundEngineFaultOrCredentialChanges() {
         for (change in listOf("inspection", "storage", "background", "engine", "fault", "credential")) {
             val messenger = Messenger()
