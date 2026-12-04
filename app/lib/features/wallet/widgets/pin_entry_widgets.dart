@@ -135,6 +135,9 @@ class VaultPinKeypad extends StatelessWidget {
     final label = value == -1 ? 'Delete' : '$value';
     final action = value == -1 ? onDelete : () => onDigit(value);
     return Semantics(
+      identifier: value == -1
+          ? 'vault.credential.pin.delete'
+          : 'vault.credential.pin.key.$value',
       label: label,
       button: true,
       enabled: enabled,

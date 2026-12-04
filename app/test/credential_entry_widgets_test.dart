@@ -141,6 +141,148 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '${platform.name} static PIN identifiers activate only public key roles',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final digits = <int>[];
+        var deletes = 0;
+        var enabled = true;
+        late StateSetter update;
+        try {
+          await mount(
+            tester,
+            platform,
+            StatefulBuilder(
+              builder: (_, setState) {
+                update = setState;
+                return VaultPinKeypad(
+                  enabled: enabled,
+                  canDelete: true,
+                  onDigit: digits.add,
+                  onDelete: () => deletes++,
+                );
+              },
+            ),
+          );
+          for (var i = 0; i < 10; i++) {
+            final role = 'vault.credential.pin.key.$i';
+            final finder = find.bySemanticsIdentifier(role);
+            expect(finder, findsOneWidget);
+            final data = tester.getSemantics(finder).getSemanticsData();
+            expect(data.identifier, role);
+            expect(data.label, '$i');
+            expect(data.value, isEmpty);
+          }
+          final owner = tester
+              .renderObject(find.byType(Scaffold))
+              .owner!
+              .semanticsOwner!;
+          final zero = tester.getSemantics(
+            find.bySemanticsIdentifier('vault.credential.pin.key.0'),
+          );
+          owner.performAction(zero.id, SemanticsAction.tap);
+          final delete = tester.getSemantics(
+            find.bySemanticsIdentifier('vault.credential.pin.delete'),
+          );
+          owner.performAction(delete.id, SemanticsAction.tap);
+          expect(digits, [0]);
+          expect(deletes, 1);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+          expect(
+            events.where(
+              (dynamic event) =>
+                  event is Map &&
+                  ['tap', 'focus', 'selected'].contains(event['type']),
+            ),
+            isEmpty,
+          );
+          update(() => enabled = false);
+          await tester.pump();
+          expect(
+            tester
+                .getSemantics(
+                  find.bySemanticsIdentifier('vault.credential.pin.key.0'),
+                )
+                .getSemanticsData()
+                .hasAction(SemanticsAction.tap),
+            isFalse,
+          );
+          expect(
+            tester
+                .getSemantics(
+                  find.bySemanticsIdentifier('vault.credential.pin.delete'),
+                )
+                .getSemanticsData()
+                .value,
+            isEmpty,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      '${platform.name} password identifier keeps value excluded and secure input unchanged',
+      (tester) async {
+        const role = 'vault.test.credential.password';
+        final input = VaultPasswordController();
+        final semantics = tester.ensureSemantics();
+        try {
+          await mount(
+            tester,
+            platform,
+            VaultSecretTextField(
+              label: 'Password',
+              controller: input,
+              enabled: true,
+              identifier: role,
+            ),
+          );
+          final finder = find.bySemanticsIdentifier(role);
+          expect(finder, findsOneWidget);
+          final owner = tester
+              .renderObject(find.byType(Scaffold))
+              .owner!
+              .semanticsOwner!;
+          owner.performAction(
+            tester.getSemantics(finder).id,
+            SemanticsAction.tap,
+          );
+          await tester.pump();
+          expect(tester.testTextInput.hasAnyClients, isTrue);
+          tester.testTextInput.enterText(_fixture);
+          await tester.pump();
+          final data = tester.getSemantics(finder).getSemanticsData();
+          expect(data.identifier, role);
+          expect(data.label, 'Password');
+          expect(data.value, isEmpty);
+          expect(_semanticText(tester), isNot(contains(_fixture)));
+          expect(input.length, _fixture.length);
+          final config = tester.testTextInput.setClientArgs!;
+          expect(config['obscureText'], isTrue);
+          expect(config['autofill'], isNull);
+          expect(config['enableSuggestions'], isFalse);
+          expect(config['autocorrect'], isFalse);
+          expect(config['enableIMEPersonalizedLearning'], isFalse);
+          final bytes = input.takeBytes();
+          bytes.fillRange(0, bytes.length, 0);
+          await tester.pump();
+          expect(
+            tester.getSemantics(finder).getSemanticsData().identifier,
+            role,
+          );
+          expect(tester.getSemantics(finder).getSemanticsData().value, isEmpty);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          input.dispose();
+          semantics.dispose();
+        }
+      },
+    );
+
     for (final brightness in Brightness.values) {
       testWidgets(
         '${platform.name} ${brightness.name} PIN restores native empty slots and raised keys',
