@@ -15,7 +15,10 @@ Widget _host(Widget child, {double scale = 2, double width = 272}) =>
     MaterialApp(
       theme: buildAppTheme(Brightness.light),
       home: MediaQuery(
-        data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+        data: MediaQueryData(
+          textScaler: TextScaler.linear(scale),
+          padding: const EdgeInsets.only(top: 47, bottom: 34),
+        ),
         child: Scaffold(
           body: Center(
             child: SizedBox(width: width, child: child),
