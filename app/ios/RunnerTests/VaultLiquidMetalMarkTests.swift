@@ -46,12 +46,18 @@ final class VaultLiquidMetalMarkTests: XCTestCase {
     XCTAssertEqual(poster.image?.size, CGSize(width: 56, height: 56))
     XCTAssertEqual(poster.image?.cgImage?.width, 168)
     mark.frame = CGRect(x: 0, y: 0, width: 56, height: 56)
-    if #available(iOS 17.0, *) { mark.traitOverrides.userInterfaceStyle = .light }
+    if #available(iOS 17.0, *) {
+      mark.traitOverrides.userInterfaceStyle = .light
+      mark.updateTraitsIfNeeded()
+    }
     else { mark.overrideUserInterfaceStyle = .light }
     mark.setNeedsLayout()
     mark.layoutIfNeeded()
     let light = try XCTUnwrap(poster.image)
-    if #available(iOS 17.0, *) { mark.traitOverrides.userInterfaceStyle = .dark }
+    if #available(iOS 17.0, *) {
+      mark.traitOverrides.userInterfaceStyle = .dark
+      mark.updateTraitsIfNeeded()
+    }
     else { mark.overrideUserInterfaceStyle = .dark }
     mark.setNeedsLayout()
     mark.layoutIfNeeded()
