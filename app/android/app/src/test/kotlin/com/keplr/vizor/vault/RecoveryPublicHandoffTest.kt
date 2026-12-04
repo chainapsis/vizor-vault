@@ -1,6 +1,7 @@
 package com.keplr.vizor.vault
 
 import android.app.Activity
+import android.graphics.Rect
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
@@ -64,11 +65,13 @@ class RecoveryPublicHandoffTest {
                 }, completion = results::add)
         }
         fun show() { overlay.present(root); settle() }
-        fun settle() {
-            root.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(844, View.MeasureSpec.EXACTLY))
-            root.layout(0, 0, 390, 844)
+        fun settle(width: Int = 390) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
+            repeat(3) {
+                root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(844, View.MeasureSpec.EXACTLY))
+                root.layout(0, 0, width, 844)
+            }
         }
         fun action(value: String) { assertTrue(cover!!.acknowledge()); overlay.continuePublicBackup(value); settle() }
         fun answer(option: Int) {
@@ -82,6 +85,44 @@ class RecoveryPublicHandoffTest {
             cover?.close()
             controller.pause().stop().destroy()
             check(fonts.delete())
+        }
+    }
+
+    @Test fun publicRevealKeepsChromeVisibleAndCentersTheSameBoundedCardAndActionAfterResize() {
+        Fixture(AndroidRecoverySession.Mode.CREATE).use { f ->
+            f.show()
+            assertTrue(f.overlay.isPubliclyDetached)
+            assertTrue(descendants(f.root).none { it is NativeSecretWordCell })
+            assertTrue(f.cover!!.acknowledge())
+            f.overlay.continuePublicBackup("revealWords")
+            // Check before advancing any animator clock: only the native cells
+            // unmask here, while the already visible public chrome stays put.
+            assertEquals(1f, f.overlay.alpha, 0f)
+            assertEquals(0f, f.overlay.translationY, 0f)
+            repeat(f.overlay.childCount) { index ->
+                val chrome = f.overlay.getChildAt(index)
+                assertEquals(1f, chrome.alpha, 0f)
+                assertEquals(0f, chrome.translationY, 0f)
+            }
+            for (width in listOf(393, 1024, 393)) {
+                f.settle(width)
+                assertEquals(width, f.root.width)
+                val views = descendants(f.overlay)
+                val card = views.filterIsInstance<NativeSeedPhraseCard>().single()
+                val action = f.overlay.findViewById<Button>(R.id.vault_native_recovery_primary)
+                val cap = 520 * f.activity.resources.displayMetrics.density
+                assertTrue(card.width > 0 && card.width <= cap + 1)
+                assertEquals(card.width.toFloat(), action.width.toFloat(), 1f)
+                fun bounds(view: View) = Rect(0, 0, view.width, view.height).also {
+                    f.root.offsetDescendantRectToMyCoords(view, it)
+                }
+                assertEquals(width / 2f, bounds(card).exactCenterX(), 1f)
+                assertEquals(width / 2f, bounds(action).exactCenterX(), 1f)
+                assertEquals(24, views.filterIsInstance<NativeSecretWordCell>().size)
+                assertTrue(views.none { it is EditText })
+            }
+            assertEquals(1, f.native.creates)
+            assertTrue(f.results.isEmpty())
         }
     }
 
