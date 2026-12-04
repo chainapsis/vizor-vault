@@ -657,7 +657,10 @@ class RecoveryInputPresentationTest {
     @Test fun thirdCorrectWordWaitsForExplicitBackupConfirmation() =
         checkPresentation(true, false, completeConfirmation = true)
 
-    @Test fun passphraseOverlayUsesAlignedCopySurfaceAndPrivateFields() {
+    @Test fun passphraseOverlayUsesAlignedCopySurfaceAndPrivateFields() = checkPassphrasePresentation(false)
+    @Test fun passphraseOverlayKeepsPrivateFieldsAndHintsInDarkAppearance() = checkPassphrasePresentation(true)
+
+    private fun checkPassphrasePresentation(dark: Boolean) {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val fontAssets = repositoryFontAssets()
@@ -665,7 +668,11 @@ class RecoveryInputPresentationTest {
             .invoke(activity.assets, fontAssets.absolutePath) as Int) != 0)
         @Suppress("DEPRECATION")
         activity.resources.updateConfiguration(
-            Configuration(activity.resources.configuration).apply { fontScale = 2f },
+            Configuration(activity.resources.configuration).apply {
+                fontScale = 2f
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                    if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            },
             activity.resources.displayMetrics,
         )
         var completions = 0
@@ -707,9 +714,10 @@ class RecoveryInputPresentationTest {
             assertFalse(descendants(overlay).filterIsInstance<TextView>().any {
                 it.text.toString() == "Any extra word opens a vault. A typo opens an empty one."
             })
-            assertTrue(descendants(overlay).filterIsInstance<TextView>().any {
+            val introduction = descendants(overlay).filterIsInstance<TextView>().single {
                 it.text.toString() == "Your 24 words plus an extra word open a hidden vault. The extra word isn't stored, and a typo opens an empty vault."
-            })
+            }
+            assertEquals(Gravity.CENTER, introduction.gravity)
             val fields = descendants(overlay).filterIsInstance<EditText>()
             assertEquals(View.GONE, warning.visibility)
             fields[0].setText(" alpha")
@@ -725,11 +733,25 @@ class RecoveryInputPresentationTest {
             assertEquals(2, announcements.size)
             fields.forEach { it.editableText.clear() }
             assertEquals(View.GONE, warning.visibility)
-            assertEquals(listOf("Extra word", "Enter it again"), fields.map {
+            assertEquals(listOf("Passphrase", "Confirm passphrase"), fields.map {
                 ((it.parent as ViewGroup).getChildAt(0) as TextView).text.toString()
             })
+            assertEquals(listOf("Extra word", "Enter it again"), fields.map { it.hint.toString() })
+            assertEquals(listOf("Extra word", "Enter it again"), fields.map { it.contentDescription.toString() })
+            assertEquals(28, (fields[0].parent as View).top - introduction.bottom)
+            assertEquals(12, (fields[1].parent as View).top - (fields[0].parent as View).bottom)
             fields.forEach { field ->
-                assertNull(field.hint)
+                val label = (field.parent as ViewGroup).getChildAt(0) as NativeVizorText
+                assertEquals(field.id, label.labelFor)
+                assertEquals(21f, label.lineBoxSp, 0f)
+                val purpose = field.contentDescription
+                field.setText("public-test-input")
+                val accessibility = field.createAccessibilityNodeInfo()
+                assertNull(accessibility.text)
+                assertEquals(purpose, accessibility.contentDescription)
+                assertEquals(purpose, accessibility.hintText)
+                assertTrue(accessibility.isPassword)
+                field.editableText.clear()
                 assertTrue(field.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD != 0)
                 assertTrue(field.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
                 assertTrue(field.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
@@ -802,7 +824,7 @@ class RecoveryInputPresentationTest {
             assertEquals(0, (status.layoutParams as FrameLayout.LayoutParams).marginStart)
             assertNull(status.background)
             assertNotNull(status.compoundDrawablesRelative[0])
-            assertEquals(Color.parseColor("#963E49"), status.currentTextColor)
+            assertEquals(Color.parseColor(if (dark) "#ED9FA7" else "#963E49"), status.currentTextColor)
             assertTrue(fields[0].hasFocus())
             assertTrue(shadowOf(activity.getSystemService(InputMethodManager::class.java)).isSoftInputVisible)
             assertEquals(0, completions)

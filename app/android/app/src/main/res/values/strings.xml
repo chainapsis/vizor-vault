@@ -21,9 +21,11 @@
     <string name="native_passphrase_body">Your 24 words plus an extra word open a hidden vault. The extra word isn\'t stored, and a typo opens an empty vault.</string>
     <string name="native_passphrase_confirmation_field">Enter it again</string>
     <string name="native_passphrase_confirmation_hint">Enter it again</string>
+    <string name="native_passphrase_confirmation_label">Confirm passphrase</string>
     <string name="native_passphrase_field">Extra word</string>
     <string name="native_passphrase_finish_typing">Finish typing before continuing.</string>
     <string name="native_passphrase_hint">Extra word</string>
+    <string name="native_passphrase_label">Passphrase</string>
     <string name="native_passphrase_required">Enter an extra word.</string>
     <string name="native_passphrase_space_warning">The extra word has a space at the start or end, or two spaces in a row. Spaces are part of the extra word.</string>
     <string name="native_passphrase_invalid">This extra word cannot be used. Enter it again.</string>
