@@ -136,21 +136,12 @@ private enum IOSR3RecoveryRelay {
     if !ready {
       let ticket = epoch
       awaitCondition(ticket: ticket, condition: {
-        hasWords && control(IOSNativeAccessibilityID.recoveryShowWords) != nil
+        hasWords && control(IOSNativeAccessibilityID.recoveryBackupWritten) != nil
       }) {
-        guard let show = control(IOSNativeAccessibilityID.recoveryShowWords) as? UIButton else {
-          contain("show-words-unavailable")
-          return
-        }
-        show.sendActions(for: .touchUpInside)
-        awaitCondition(ticket: ticket, condition: {
-          hasWords && control(IOSNativeAccessibilityID.recoveryBackupWritten) != nil
-        }) {
-          guard UIApplication.shared.isIdleTimerDisabled else { contain("word-wake-missing"); return }
-          ready = true
-          record("words-ready", ["idleTimerDisabled": true])
-          signal("words-ready")
-        }
+        guard UIApplication.shared.isIdleTimerDisabled else { contain("word-wake-missing"); return }
+        ready = true
+        record("words-ready", ["idleTimerDisabled": true])
+        signal("words-ready")
       }
     }
   }
@@ -1960,11 +1951,6 @@ private final class IOSCreationModeRecoveryNative: IOSRecoveryNative {
       let signal = "com.keplr.vizor.vault.created-quiz.\(Self.runId)"
       CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         CFNotificationName(signal as CFString), nil, nil, true)
-      return
-    }
-    if start, let show = IOSR3RecoveryRelay.control(IOSNativeAccessibilityID.recoveryShowWords) as? UIButton {
-      show.sendActions(for: .touchUpInside)
-      DispatchQueue.main.async { [weak self] in self?.drive(deadline: deadline, start: true) }
       return
     }
     let id = start ? IOSNativeAccessibilityID.recoveryBackupWritten
