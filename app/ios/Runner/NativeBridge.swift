@@ -1414,11 +1414,11 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         credentialAttemptStarted?()
         return try store.perform(
           kind: kind, pin: pin,
-          willPromptBiometrics: kind == .unlock ? { presentation in
+          willPromptBiometrics: kind == .unlock ? { _ in
             try DispatchQueue.main.sync {
               guard use.isCurrent, current(),
                     let controller = unlockController else { throw IOSVaultFailure.cancelled }
-              try controller.beginUnlockBiometricPrompt(presentation)
+              try controller.beginUnlockBiometricPrompt()
             }
           } : nil,
           current: { use.isCurrent && current() })

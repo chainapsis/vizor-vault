@@ -2765,6 +2765,7 @@ final class IOSNativeEntryAppearance: NSObject {
   private var revealRequested = false
   private var coveredFrameDrawn = false
   private var revealGeneration: UInt = 0
+  private var onVisible: (() -> Void)?
   private var observer: NSObjectProtocol?
 
   override init() {
@@ -2800,17 +2801,20 @@ final class IOSNativeEntryAppearance: NSObject {
     probe.setNeedsDisplay()
   }
 
-  func reveal(_ views: [UIView], reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) {
+  func reveal(_ views: [UIView], reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled,
+              onVisible: (() -> Void)? = nil) {
     precondition(Thread.isMainThread)
     guard !hasRevealed else { return }
     hasRevealed = true
     guard !reduceMotion else {
       views.forEach { $0.alpha = 1; $0.transform = .identity }
+      onVisible?()
       cancelFrameBoundary()
       content.removeAll()
       return
     }
     guard !content.isEmpty else { return }
+    self.onVisible = onVisible
     revealRequested = true
     armDisplayBoundaryIfReady()
   }
@@ -2841,6 +2845,9 @@ final class IOSNativeEntryAppearance: NSObject {
     coveredFrameProbe = nil
     let animator = UIViewPropertyAnimator(duration: Self.duration, curve: .easeOut) {
       self.content.forEach { $0.alpha = 1; $0.transform = .identity }
+      let callback = self.onVisible
+      self.onVisible = nil
+      callback?()
     }
     self.animator = animator
     animator.addCompletion { [weak self] _ in
@@ -2858,6 +2865,7 @@ final class IOSNativeEntryAppearance: NSObject {
     coveredFrameProbe = nil
     revealRequested = false
     coveredFrameDrawn = false
+    onVisible = nil
   }
 
   func conceal() {
