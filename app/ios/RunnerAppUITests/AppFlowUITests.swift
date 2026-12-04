@@ -1339,10 +1339,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.phrase.entry")
     slideToApprove(identifier: "vault.phrase.approve")
     waitForScreen(identifier: "vault.screen.credential", expectedText: "To view your secret passphrase.")
-    let credential = element(identifier: "vault.screen.credential")
-    XCTAssertTrue(credential.descendants(matching: .any).matching(
-      NSPredicate(format: "label == %@", walletName)).firstMatch.exists,
-      "The current credential surface must name the selected vault")
+    waitForCredentialCopy(walletName)
     recordDesignScreen("phrase-pin-selected-wallet.png")
     exitCredential()
     wait(identifier: "vault.phrase.entry")
@@ -6560,8 +6557,59 @@ final class AppFlowUITests: XCTestCase {
                     "The active Settings screen must have its own enabled Back action")
   }
 
+  private func waitForCredentialCopy(_ expectedText: String) {
+    let screen = element(identifier: "vault.screen.credential")
+    func ownedWindow() -> XCUIElement? {
+      let windows = app.windows.allElementsBoundByIndex.filter { window in
+        window.exists && window.descendants(matching: .any).matching(
+          NSPredicate(format: "identifier == %@", "vault.screen.credential")).count == 1
+      }
+      guard windows.count == 1, let window = windows.first,
+            window.frame.contains(screen.frame), app.frame.contains(screen.frame) else { return nil }
+      return window
+    }
+    func activeInputs(in window: XCUIElement) -> [XCUIElement] {
+      ["vault.credential.pin.key.1", "vault.credential.password.primary"].flatMap { identifier in
+        window.descendants(matching: .any).matching(
+          NSPredicate(format: "identifier == %@", identifier)).allElementsBoundByIndex
+      }.filter { input in
+        input.exists && input.isEnabled && input.isHittable &&
+          !input.frame.isEmpty && window.frame.contains(input.frame) && app.frame.intersects(input.frame)
+      }
+    }
+    let inputReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      ownedWindow().map { activeInputs(in: $0).count == 1 } == true
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [inputReady], timeout: 10), .completed,
+      "A credential copy witness requires one real active input method")
+    if expectedText == "Vizor Vault", let window = ownedWindow(), activeInputs(in: window).count == 1 {
+      // These callers have not entered any input; capture only this public form.
+      let password = element(identifier: "vault.credential.password.primary").exists
+      recordDesignScreen(password ? "credential-window-password-empty" : "credential-window-pin-empty")
+    }
+    func copyWitnesses() -> [XCUIElement] {
+      guard let window = ownedWindow(), activeInputs(in: window).count == 1 else { return [] }
+      // As with review headings, a static Flutter header may be a flat peer
+      // with no native hit point. The input, not the title, proves interaction.
+      return window.descendants(matching: .any).matching(
+        NSPredicate(format: "label == %@", expectedText)).allElementsBoundByIndex.filter { copy in
+          copy.exists && !copy.frame.isEmpty && !copy.frame.isNull && !copy.frame.isInfinite &&
+            window.frame.contains(copy.frame) && app.frame.contains(copy.frame)
+        }
+    }
+    let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      copyWitnesses().count == 1
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 10), .completed,
+      "The current credential window must have one visible exact copy witness")
+  }
+
   private func waitForScreen(identifier: String, expectedText: String) {
     wait(identifier: identifier)
+    if identifier == "vault.screen.credential" {
+      waitForCredentialCopy(expectedText)
+      return
+    }
     if identifier == "vault.screen.review" { attachFirstScanProbe(reviewVisible: true) }
     let screen = element(identifier: identifier)
     if identifier == "vault.screen.review",
