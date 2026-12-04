@@ -83,10 +83,12 @@ storage boundary.
 An additional iOS Secure Enclave wrapper requires evidence of a concrete
 benefit. Do not infer interchangeable platform guarantees from chip names.
 
-No PIN, password, root, slot key, entropy, recovery word, passphrase or read
-grant crosses Dart. Kotlin/Swift passes secret bytes or opaque native sessions
-directly across the JNI/C ABI to Rust. Dart receives opaque handles, fixed
-statuses, non-secret review data and selected-vault display metadata only.
+No root, slot key, entropy, seed, derived key or read grant crosses Dart. A
+PIN, password, recovery word or passphrase crosses Dart only as
+[Secret screens in Flutter](#secret-screens-in-flutter) allows. Kotlin/Swift
+passes secret bytes or opaque native sessions directly across the JNI/C ABI to
+Rust. Otherwise Dart receives opaque handles, fixed statuses, non-secret review
+data and selected-vault display metadata only.
 Entry and inventory responses expose no slot count, vault names, IDs or
 credentials; unauthenticated addition reports only `locked` or `full`.
 
@@ -328,6 +330,39 @@ secrets. Seed generation and signing randomness come from the native OS CSPRNG;
 QR input and request IDs cannot select them. Deterministic seeds/RNGs are test
 only.
 
+### Secret screens in Flutter
+
+A PIN, password, recovery word or passphrase may be present in Dart only while
+the Flutter screen that enters, confirms or displays it is shown. This lowers
+memory assurance compared with native-only secret screens: Dart strings and
+typed data cannot be zeroized, and garbage collection, the text-input channel,
+engine text buffers and the keyboard keep copies. Do not promise erasure of
+those copies. Root, slot key, entropy, seed, derived keys and read grants never
+reach Dart.
+
+- Before a secret reaches Dart, native code registers the Flutter secret
+  presentation for the exact operation and confirms a safe capture state. The
+  native window protection, privacy cover, capture revocation, screenshot
+  handling and keyboard-extension refusal then apply to that screen as they do
+  to native secret screens. Flutter hides the secret and acknowledges
+  revocation before native releases the cover.
+- Collect a PIN with a Flutter keypad, not a text field. PIN digits never
+  become a Dart `String`, and keypad buttons send no tap-feedback semantics
+  events.
+- Secret text fields disable personalized learning, suggestions, autocorrect,
+  smart punctuation, autofill and stylus handwriting; password fields are
+  obscured. Semantics never publish typed recovery words or passphrase
+  content. Word cells, suggestions and quiz options carry position or purpose
+  labels only. On Android API 34 and later, mark the hosting Flutter view as
+  accessibility-data-sensitive.
+- Never assemble a phrase string in Dart. Secrets reach native code as bytes in
+  the request for the exact operation, through the native request/session
+  owner; never as a `String` channel argument and never through Dart FRB
+  serialization.
+- Dispose secret fields, controllers and display state on submit, hide, cancel,
+  background, capture and owner replacement. Clearing a text controller alone
+  leaves earlier input in its undo history.
+
 ## Bootstrap inventory and custody faults
 
 `vaultInventory` returns only `empty`, `locked`, `missing`, `inconsistent`,
@@ -544,7 +579,9 @@ Upstream Orchard `SpendingKey`/`SpendAuthorizingKey` and transparent `AccountPri
 Creation uses 256 OS-CSPRNG bits, English BIP-39 with 24 words and an empty
 BIP-39 passphrase, deriving a 64-byte seed and ZIP32 account 0. Words are native
 bounded dictionary indices; never assemble or pass a phrase string through
-Flutter. Validate every word and checksum. The canonical operation-local
+Flutter. Individual words reach Dart only as
+[Secret screens in Flutter](#secret-screens-in-flutter) allows. Validate every
+word and checksum. The canonical operation-local
 plaintext record is exactly 80 bytes: 8-byte domain, 2-byte version, 1-byte
 network, 4-byte account, 1-byte backup flag, 32-byte entropy and 32-byte account
 commitment. Validate length, version, profile, backup and rederived commitment
@@ -576,7 +613,8 @@ excludes autofill, content capture and view restoration. iOS blocks third-party
 keyboards; disables correction, spelling, smart punctuation, OS autocomplete,
 autofill and restoration; and keeps BIP-39 suggestions and active-prefix
 drawing native. Both request password semantics to discourage dictation, block
-clipboard export, conceal on lifecycle/capture and keep word buffers native.
+clipboard export, conceal on lifecycle/capture and keep word buffers native
+outside [Secret screens in Flutter](#secret-screens-in-flutter).
 Keyboard private options and iOS one-time-code content type are hints, not
 guarantees; OS keyboards, voice services, accessibility and compromised OS
 remain residual exposure.
