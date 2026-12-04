@@ -339,8 +339,16 @@ final class NativeRecoveryTestUI {
         self.publicBackupPhases.append(phase)
         if phase == .backupIntroduction {
           if automaticallyReveal {
-            do { try self.resumePublicBackup(.revealWords, completion: notifyShown) }
-            catch { XCTFail("Public backup fixture could not reveal: \(error)"); notifyShown() }
+            // Model the public frame's next turn, outside UIKit's dismissal callback.
+            DispatchQueue.main.async {
+              do {
+                try self.resumePublicBackup(.revealWords)
+                try self.waitForNativeWords()
+              } catch {
+                if !controller.testIsClosed { XCTFail("Public backup fixture could not reveal: \(error)") }
+              }
+              notifyShown()
+            }
           } else { notifyShown() }
         }
       })
@@ -373,26 +381,33 @@ final class NativeRecoveryTestUI {
     XCTAssertTrue(button.isEnabled)
     button.sendActions(for: .touchUpInside)
   }
-  private func resumePublicBackup(_ action: IOSSetupBackupAction, waitForUnmask: Bool = true,
-                                  completion: (() -> Void)? = nil) throws {
+  private func resumePublicBackup(_ action: IOSSetupBackupAction) throws {
     guard controller.acknowledgeSetupChoiceFrame() else { throw IOSVaultFailure.unavailable }
     try controller.continuePublicBackup(action)
-    if action == .save { completion?(); return }
+    if action == .save { return }
     publicBackupPhase = nil
-    presenter.present(controller, animated: false) {
-      if waitForUnmask { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
-      completion?()
-    }
+    presenter.present(controller, animated: false)
+  }
+  func waitForNativeWords(waitForUnmask: Bool = true) throws {
+    let deadline = Date().addingTimeInterval(1.5)
+    repeat {
+      controller.view.layoutIfNeeded()
+      let cells = Self.descendants(controller.view).compactMap { $0 as? IOSSecretWordCell }
+      if presenter.presentedViewController === controller, controller.view.window === window,
+         cells.count == 24, !waitForUnmask || cells.allSatisfy({ $0.accessibilityValue != nil }) { return }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+    } while Date() < deadline
+    throw IOSVaultFailure.unavailable
   }
   func showSetupWordsIfNeeded(waitForUnmask: Bool = true) throws {
     if publicBackupPhase == .backupIntroduction {
-      try resumePublicBackup(.revealWords, waitForUnmask: waitForUnmask)
-      if waitForUnmask { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) }
+      try resumePublicBackup(.revealWords)
+      try waitForNativeWords(waitForUnmask: waitForUnmask)
     }
   }
   func showBackupWordsAgain() throws {
     try resumePublicBackup(.showWordsAgain)
-    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    try waitForNativeWords()
   }
   func savePublicBackup() throws {
     try resumePublicBackup(.save)
@@ -1276,7 +1291,7 @@ final class RecoveryTests: XCTestCase {
         let introTitle = try XCTUnwrap(NativeRecoveryTestUI.descendants(intro)
           .compactMap { $0 as? UILabel }.first { $0.text == IOSNativeCopy.setupPhraseTitle })
         XCTAssertEqual(introTitle.font.fontName,
-          IOSVaultFoundation.title2.font(compatibleWith: introTitle.traitCollection).fontName)
+          IOSVaultFoundation.title.font(compatibleWith: introTitle.traitCollection).fontName)
         XCTAssertTrue(introTitle.font.fontDescriptor.symbolicTraits.contains(.traitBold))
         ui.controller.view.layoutIfNeeded()
         let notice = try XCTUnwrap(NativeRecoveryTestUI.descendants(ui.controller.view)
@@ -1351,6 +1366,7 @@ final class RecoveryTests: XCTestCase {
         controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 740)
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
+        try ui.waitForNativeWords()
         let descendants = NativeRecoveryTestUI.descendants(controller.view)
         let ids = (1...24).map(IOSNativeAccessibilityID.recoveryWord)
         let cells = descendants.compactMap { $0 as? IOSSecretWordCell }
@@ -1456,7 +1472,13 @@ final class RecoveryTests: XCTestCase {
     // Retain the native gate ID; Flutter owns public result title scaling.
     try IOSRecoveryStyle.registerFonts()
     try onMain {
-      let host = UIViewController()
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      let previous = scene.windows.first { $0.isKeyWindow }
+      let window = UIWindow(windowScene: scene), parent = UIViewController(), host = UIViewController()
+      window.rootViewController = parent; window.makeKeyAndVisible()
+      defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKey() }
+      parent.addChild(host); parent.view.addSubview(host.view); host.didMove(toParent: parent)
       if #available(iOS 17.0, *) {
         host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
       }
@@ -3112,7 +3134,7 @@ final class RecoveryTests: XCTestCase {
       case .background: expected = .inactive
       case .capture: expected = .screenCaptureActive
       }
-      if case .failure(let failure)? = outcome { XCTAssertEqual(failure, expected) }
+      if case .failure(let failure)? = outcome { XCTAssertEqual(failure, expected, "Setup exit: \(exit)") }
       else { XCTFail("Setup must publish its exact terminal failure after cleanup") }
     }
   }
@@ -3193,20 +3215,23 @@ final class RecoveryTests: XCTestCase {
     let native = RecoveryFaultNative(); native.publicDisplay = true
     let shown = expectation(description: "native presentation completed")
     let done = expectation(description: "unsafe render retired")
-    var reads = 0
     var unsafeCaptureObserved = false
     var callbacks = 0
     var ui: NativeRecoveryTestUI?
     try onMain {
+      weak var renderedController: IOSRecoveryViewController?
       let controller = IOSRecoveryViewController(testMode: .create, native: native,
         committer: ManualRecoveryCommitter(), capture: {
-          reads += 1
-          unsafeCaptureObserved = unsafeCaptureObserved || reads > 2
-          return reads <= 2 ? .safe : .captured
+          let rendered = renderedController?.viewIfLoaded.map {
+            NativeRecoveryTestUI.descendants($0).contains { $0 is IOSSecretWordCell }
+          } ?? false
+          unsafeCaptureObserved = unsafeCaptureObserved || rendered
+          return rendered ? .captured : .safe
         }) { result in
           callbacks += 1
           self.assertFailure(result, .screenCaptureActive); done.fulfill()
         }
+      renderedController = controller
       ui = try NativeRecoveryTestUI(controller, scene: scene, shown: { shown.fulfill() })
     }
     defer { onMain { ui?.hide() } }
@@ -3215,7 +3240,7 @@ final class RecoveryTests: XCTestCase {
       XCTAssertTrue(ui!.controller.testShieldVisible)
       XCTAssertTrue(NativeRecoveryTestUI.descendants(ui!.controller.view).compactMap { $0 as? UIButton }.isEmpty)
     }
-    // Additional display-safety guards may read capture state before reveal.
+    // Capture becomes unsafe only after the real word controls are built under the shield.
     XCTAssertTrue(unsafeCaptureObserved)
     XCTAssertEqual(callbacks, 1)
     XCTAssertEqual(native.creates, 1, "The capture change must happen after draft creation")
