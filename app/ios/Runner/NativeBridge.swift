@@ -3389,19 +3389,23 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         case .failure: result(Self.flutterError(code: "vault_storage", message: "Custody cleanup was not confirmed."))
         }
       }
-    case "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame", "awaitSetupCompletion":
+    case "beginSetupFlow", "continueSetupFlow", "readSetupFlow", "cancelSetupFlow", "acknowledgeSetupFrame", "awaitSetupCompletion", "awaitSetupTermination":
       guard let request = IOSSetupFlowRequest.parse(call.method, call.arguments) else {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid setup request.")); return
       }
       if call.method == "beginSetupFlow" { beginSetupFlow(request, result: result); return }
       guard let flow = setupFlow, flow.matches(request) else {
-        if ["readSetupFlow", "cancelSetupFlow", "awaitSetupCompletion"].contains(call.method) { result(request.absent) }
+        if ["readSetupFlow", "cancelSetupFlow", "awaitSetupCompletion", "awaitSetupTermination"].contains(call.method) { result(request.absent) }
         else { result(Self.flutterError(code: "invalid_argument", message: "Setup owner does not match.")) }
         return
       }
       switch call.method {
       case "readSetupFlow": result(flow.snapshot)
       case "cancelSetupFlow": flow.cancel { result($0) }
+      case "awaitSetupTermination":
+        do { try flow.awaitTermination(request) { result($0) } }
+        catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .native).channelCode,
+          message: "Setup termination wait was not admitted.")) }
       case "awaitSetupCompletion":
         do { try flow.awaitCompletion(request) { result($0) } }
         catch { result(Self.flutterError(code: ((error as? IOSVaultFailure) ?? .native).channelCode,

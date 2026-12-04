@@ -2615,7 +2615,15 @@ final class VaultTests: XCTestCase {
     try checkSetupFlowPublicOwner(background: true)
   }
 
+  func testSetupIdleBackupBackgroundDeliversExactTermination() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: true)
+  }
+
   func testSetupCreateCredentialsReturnDetachedPublicIntroductionBeforeWordReveal() throws {
+    try checkSetupCreatePublicIntroduction(interruptBackup: false)
+  }
+
+  private func checkSetupCreatePublicIntroduction(interruptBackup: Bool) throws {
     let (store, _, directory) = try actualMultiWalletStore(installWallet: false)
     defer { try? store.lockUntilSettled(); try? FileManager.default.removeItem(at: directory) }
     let admission = IOSRustAdmission()
@@ -2672,6 +2680,26 @@ final class VaultTests: XCTestCase {
     let publicFrame = owner.merging(["revision": 3]) { _, new in new }
     XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", publicFrame) as? [String: Any])?["acknowledged"] as? Bool, true)
     onMain { XCTAssertFalse(presenter.view.accessibilityElementsHidden) }
+    if interruptBackup {
+      let terminated = expectation(description: "Idle acknowledged Backup receives exact terminal delivery")
+      var receipt: [String: Any]?
+      onMain {
+        messenger.call("awaitSetupTermination", arguments: owner) {
+          receipt = $0 as? [String: Any]; terminated.fulfill()
+        }
+        bridge.resetSensitiveState()
+      }
+      wait(for: [terminated], timeout: 8)
+      XCTAssertEqual(receipt?["id"] as? String, id)
+      XCTAssertEqual((receipt?["generation"] as? NSNumber)?.int64Value,
+        (begun["generation"] as? NSNumber)?.int64Value)
+      XCTAssertEqual((receipt?["revision"] as? NSNumber)?.int64Value, 4)
+      XCTAssertEqual(receipt?["phase"] as? String, "failed")
+      XCTAssertEqual(receipt?["code"] as? String, "vault_recovery_interrupted")
+      XCTAssertFalse(coordinator.hasCleanupFault)
+      let removal = try coordinator.storageGate.reserveRemoval(); removal.close()
+      return
+    }
     let nativeReturned = expectation(description: "Revealed native words return only on terminal cancellation")
     var nativeResult: [String: Any]?
     onMain {
@@ -2851,8 +2879,21 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual((begun["revision"] as? NSNumber)?.int64Value, 1)
     onMain { XCTAssertNil(presenter.presentedViewController); XCTAssertTrue(bridge.hasPrivatePresentation) }
     expectRemovalBlocked(coordinator.storageGate, by: .busy)
+    let terminated = expectation(description: "Exact setup termination is delivered without a pending Continue")
+    var termination: [String: Any]?
+    onMain {
+      messenger.call("awaitSetupTermination", arguments: owner) {
+        termination = $0 as? [String: Any]; terminated.fulfill()
+      }
+    }
     if background {
+      let ack = owner.merging(["revision": Int64(1)]) { _, new in new }
+      XCTAssertEqual((bridgeCall(messenger, "acknowledgeSetupFrame", ack) as? [String: Any])?["acknowledged"] as? Bool, true)
       onMain { bridge.resetSensitiveState() }
+      wait(for: [terminated], timeout: 8)
+      XCTAssertEqual(termination?["id"] as? String, id)
+      XCTAssertEqual((termination?["generation"] as? NSNumber)?.int64Value, generation)
+      XCTAssertEqual(termination?["code"] as? String, "vault_recovery_interrupted")
       let terminal = try XCTUnwrap(bridgeCall(messenger, "cancelSetupFlow", owner) as? [String: Any])
       XCTAssertEqual(terminal["phase"] as? String, "failed")
       XCTAssertEqual(terminal["code"] as? String, "vault_recovery_interrupted")
@@ -2910,6 +2951,8 @@ final class VaultTests: XCTestCase {
       // Cancellation is valid before the returned public frame has been ACKed.
       let terminal = try XCTUnwrap(bridgeCall(messenger, "cancelSetupFlow", owner) as? [String: Any])
       XCTAssertEqual(terminal["phase"] as? String, "cancelled")
+      wait(for: [terminated], timeout: 8)
+      XCTAssertEqual(termination?["phase"] as? String, "cancelled")
       let nextID = String(repeating: "8", count: 64)
       let successor = try XCTUnwrap(bridgeCall(messenger, "beginSetupFlow", ["version": 1, "id": nextID,
         "mode": "create", "profile": "ios-keychain-device-passcode"]) as? [String: Any])

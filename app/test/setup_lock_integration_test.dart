@@ -21,9 +21,15 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  for (final back in [false, true]) {
+  for (final action in ['continue', 'back', 'nativeInterrupt']) {
+    final back = action == 'back';
+    final interrupted = action == 'nativeInterrupt';
     testWidgets(
-      'actual Lock frame precedes native ACK and ${back ? 'Back drains owner' : 'Continue records exact choices'}',
+      'actual Lock frame precedes native ACK and ${interrupted
+          ? 'native interruption settles without user action'
+          : back
+          ? 'Back drains owner'
+          : 'Continue records exact choices'}',
       (tester) async {
         final rig = RetirementRig(recoveryClient: PlatformRecoveryClient())
           ..empty();
@@ -35,6 +41,7 @@ void main() {
         final terminal = Completer<Map<String, Object>>();
         final commands = <String>[];
         late String id;
+        Map? terminationArguments;
         Map<String, Object> frame({
           String phase = 'lockChoice',
           int revision = 1,
@@ -44,6 +51,7 @@ void main() {
           'generation': 9,
           'revision': revision,
           'phase': phase,
+          if (phase == 'failed') 'code': 'vault_recovery_interrupted',
           if (phase == 'lockChoice') ...{
             'method': 'pin',
             'useBiometrics': false,
@@ -60,6 +68,10 @@ void main() {
           if (call.method == 'beginSetupFlow') {
             id = arguments['id'] as String;
             return frame();
+          }
+          if (call.method == 'awaitSetupTermination') {
+            terminationArguments = Map<Object?, Object?>.from(arguments);
+            return terminal.future;
           }
           if (call.method == 'acknowledgeSetupFrame') {
             expect(find.byType(SetupLockScreen), findsOneWidget);
@@ -95,14 +107,35 @@ void main() {
         // A native modal may return a public frame before Flutter resumes.
         rig.app.onLifecycle(AppLifecycleState.inactive);
         await tester.pumpAndSettle();
-        expect(commands, ['beginSetupFlow']);
+        expect(commands, ['beginSetupFlow', 'awaitSetupTermination']);
+        expect(terminationArguments, {'version': 1, 'id': id, 'generation': 9});
         expect(rig.app.setupFlow.canContinue, isFalse);
         rig.app.onLifecycle(AppLifecycleState.resumed);
         await tester.pumpAndSettle();
         expect(find.byType(SetupLockScreen), findsOneWidget);
         expect(rig.app.recoveryBusy, isTrue);
         expect(rig.app.nativePresentationCovered, isFalse);
-        expect(commands, ['beginSetupFlow', 'acknowledgeSetupFrame']);
+        expect(commands, [
+          'beginSetupFlow',
+          'awaitSetupTermination',
+          'acknowledgeSetupFrame',
+        ]);
+        if (interrupted) {
+          terminal.complete(frame(phase: 'failed', revision: 2));
+          await tester.pumpAndSettle();
+          await launched;
+          expect(find.byType(SetupLockScreen), findsNothing);
+          expect(rig.app.recoveryBusy, isFalse);
+          expect(rig.app.setupFlow.active, isFalse);
+          expect(
+            commands.where(
+              (c) => c == 'continueSetupFlow' || c == 'cancelSetupFlow',
+            ),
+            isEmpty,
+          );
+          expect(tester.takeException(), isNull);
+          return;
+        }
         if (back) {
           await tester.tap(vaultControl(VaultSemanticIds.actionBack));
         } else {

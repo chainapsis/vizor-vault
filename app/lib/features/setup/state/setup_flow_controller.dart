@@ -78,6 +78,7 @@ final class SetupFlowController extends ChangeNotifier {
           profile,
         );
         _owner = frame;
+        if (!frame.phase.terminal) unawaited(_awaitTermination(frame));
         if (_cancelRequested) {
           await _cancelOwner();
         } else {
@@ -185,6 +186,20 @@ final class SetupFlowController extends ChangeNotifier {
       } else {
         _accept(next);
       }
+    } catch (error) {
+      if (identical(_terminal, terminal) && !terminal!.isCompleted) {
+        await _failAfterCleanup(error);
+      }
+    }
+  }
+
+  Future<void> _awaitTermination(SetupFlowSnapshot owner) async {
+    final terminal = _terminal;
+    try {
+      final receipt = await _client.awaitTermination(owner);
+      if (!identical(_terminal, terminal) || terminal!.isCompleted) return;
+      if (!receipt.phase.terminal) throw const NativeFailure('vault_storage');
+      _accept(receipt);
     } catch (error) {
       if (identical(_terminal, terminal) && !terminal!.isCompleted) {
         await _failAfterCleanup(error);

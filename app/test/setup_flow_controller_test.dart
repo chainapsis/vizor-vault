@@ -10,6 +10,8 @@ final class ControlledSetupClient implements RecoveryClient {
   int generation = 0;
   int continues = 0;
   int cancellations = 0;
+  int terminationWaits = 0;
+  final terminations = <int, Completer<SetupFlowSnapshot>>{};
   final acks = <SetupFlowSnapshot>[];
   Completer<SetupFlowSnapshot>? beginReply, continueReply, cancelReply;
   SetupFlowSnapshot? owner;
@@ -81,6 +83,14 @@ final class ControlledSetupClient implements RecoveryClient {
 
   @override
   Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner) async => owner;
+
+  @override
+  Future<SetupFlowSnapshot> awaitTermination(SetupFlowSnapshot owner) {
+    terminationWaits++;
+    return terminations
+        .putIfAbsent(owner.generation, Completer<SetupFlowSnapshot>.new)
+        .future;
+  }
 }
 
 Future<void> nextMicrotasks() async {
@@ -90,6 +100,87 @@ Future<void> nextMicrotasks() async {
 }
 
 void main() {
+  test(
+    'idle acknowledged Lock receives exact native termination without Continue',
+    () async {
+      final native = ControlledSetupClient();
+      final flow = SetupFlowController(native);
+      addTearDown(flow.dispose);
+      Object? failure;
+      final running = flow.run(
+        RecoveryMode.create,
+        RecoveryProfile.iosKeychain,
+      );
+      unawaited(
+        running.then<void>(
+          (_) {},
+          onError: (Object error) {
+            failure = error;
+          },
+        ),
+      );
+      await nextMicrotasks();
+      await flow.acknowledgeFrame(flow.publicFrame!);
+      final owner = native.owner!;
+      final terminal = SetupFlowSnapshot(
+        id: owner.id,
+        generation: owner.generation,
+        revision: 2,
+        phase: SetupFlowPhase.failed,
+        code: 'vault_recovery_interrupted',
+      );
+      native.terminations
+          .putIfAbsent(owner.generation, Completer<SetupFlowSnapshot>.new)
+          .complete(terminal);
+      await nextMicrotasks();
+      expect(native.terminationWaits, 1);
+      expect(
+        failure,
+        isA<NativeFailure>().having(
+          (e) => e.code,
+          'code',
+          'vault_recovery_interrupted',
+        ),
+      );
+      expect(flow.active, isFalse);
+      expect(flow.publicFrame, isNull);
+      expect(native.continues, 0);
+      expect(native.cancellations, 0);
+    },
+  );
+
+  test(
+    'late termination from a cancelled owner cannot settle its successor',
+    () async {
+      final native = ControlledSetupClient();
+      final flow = SetupFlowController(native);
+      addTearDown(flow.dispose);
+      final first = flow.run(RecoveryMode.create, RecoveryProfile.iosKeychain);
+      await nextMicrotasks();
+      final oldOwner = native.owner!;
+      final oldTerminal = native.receipt(SetupFlowPhase.cancelled, revision: 2);
+      await flow.cancel();
+      expect(await first, RecoveryOutcome.cancelled);
+      final second = flow.run(
+        RecoveryMode.restore,
+        RecoveryProfile.iosKeychain,
+      );
+      await nextMicrotasks();
+      final current = flow.publicFrame;
+      native.terminations[oldOwner.generation]!.complete(oldTerminal);
+      await nextMicrotasks();
+      expect(flow.active, isTrue);
+      expect(flow.publicFrame, same(current));
+      expect(native.cancellations, 1);
+      native.terminations[native.owner!.generation]!.complete(
+        native.receipt(SetupFlowPhase.cancelled, revision: 2),
+      );
+      await nextMicrotasks();
+      expect(await second, RecoveryOutcome.cancelled);
+      expect(native.cancellations, 1);
+    },
+  );
+
   test(
     'retained public owner enables Continue only after exact rendered ACK',
     () async {
