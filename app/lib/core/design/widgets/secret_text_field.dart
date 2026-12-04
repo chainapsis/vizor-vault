@@ -80,6 +80,7 @@ class VaultSecretTextField extends StatefulWidget {
     required this.controller,
     required this.enabled,
     this.error = false,
+    this.identifier,
     this.focusNode,
     this.onChanged,
     this.onSubmitted,
@@ -90,6 +91,9 @@ class VaultSecretTextField extends StatefulWidget {
   final VaultPasswordController controller;
   final bool enabled;
   final bool error;
+
+  /// A static public control role, never an input or operation identity.
+  final String? identifier;
   final FocusNode? focusNode;
   final VoidCallback? onChanged, onSubmitted;
   final TextInputAction textInputAction;
@@ -377,6 +381,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
           children: [
             Expanded(
               child: Semantics(
+                identifier: widget.identifier,
                 label: widget.label,
                 textField: true,
                 obscured: true,

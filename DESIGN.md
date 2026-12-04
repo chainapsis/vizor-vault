@@ -408,6 +408,12 @@ format guidance without a credential value. Native admission, validation and
 cleanup remain the route owner's responsibility. Recovery and extra-word UI
 remain native.
 
+Credential automation roles are static public semantics identifiers. PIN keys
+use `vault.credential.pin.key.0` through `.9`, and Delete uses
+`vault.credential.pin.delete`. The password field's optional `identifier` names
+only its value-excluded control node. Never derive these roles from an input,
+wallet, flow or native operation identity. The route owns its role registry.
+
 Keep PINs, passwords, all 24 words and extra words in the native views.
 The setup method and Extra security choices use the shared Flutter Lock page,
 with the existing StepScaffold, three-segment progress, fixed Continue dock and
