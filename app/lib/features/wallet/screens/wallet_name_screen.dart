@@ -100,22 +100,37 @@ class _WalletNamePageState extends State<WalletNamePage> {
     var writingPicture = false;
     try {
       final input = _name.text.trim();
-      if (_nameChanged) {
+      final nameChanged = _nameChanged;
+      final pictureChanged = _pictureChanged;
+      final avatar = _avatar;
+      if (nameChanged) {
         final edit = _nameEdit;
         if (edit == null) {
           throw StateError('The wallet name edit was not bound');
         }
-        await controller.accountNames.saveLocalInput(input, edit: edit);
+        if (pictureChanged) {
+          // One native write advances selection once. A second write using
+          // the avatar editor captured on entry would already be stale.
+          await controller.accountNames.saveLocalProfile(
+            input,
+            edit: edit,
+            avatarId: avatar.id,
+          );
+        } else {
+          await controller.accountNames.saveLocalInput(input, edit: edit);
+        }
         if (_current && !controller.accountNameAvailable) {
           await controller.refreshAccountName();
         }
       }
       if (!_current) return;
-      if (_pictureChanged) {
+      if (pictureChanged && nameChanged) {
+        await controller.refreshAccountAvatar();
+      } else if (pictureChanged) {
         writingPicture = true;
         final edit = _avatarEdit;
         if (edit == null) throw StateError('The picture edit was not bound');
-        await edit(_avatar);
+        await edit(avatar);
       }
       if (!mounted || !_current) return;
       _focus.unfocus();

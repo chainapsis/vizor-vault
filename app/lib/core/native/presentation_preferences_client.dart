@@ -55,7 +55,10 @@ final class PlatformPresentationActivityClient
 /// Native storage is authoritative. This adapter intentionally keeps no cache
 /// and sends only the opaque selection generation acknowledged by native code.
 final class PlatformAccountDisplayNameClient
-    implements AccountDisplayNameClient, SelectedAccountNameClient {
+    implements
+        AccountDisplayNameClient,
+        SelectedAccountNameClient,
+        AccountProfileClient {
   PlatformAccountDisplayNameClient({
     this.expectedNetwork,
     this.selectedSession,
@@ -106,6 +109,33 @@ final class PlatformAccountDisplayNameClient
   }
 
   @override
+  Future<void> saveProfile(
+    AccountDisplayName name, {
+    required String avatarId,
+  }) async {
+    final requested = name.customLabel;
+    final avatar = int.tryParse(avatarId);
+    if (requested == null ||
+        avatar == null ||
+        avatar < 1 ||
+        avatar > 15 ||
+        avatarId != avatar.toString().padLeft(2, '0')) {
+      throw const NativeFailure('invalid_account_display_name');
+    }
+    final reply = await _invoke('vaultPresentationWrite', {
+      'version': 2,
+      'session': WalletSelectionController.parse(
+        selectedSession ?? WalletSelectionController.latest,
+      ),
+      'name': requested,
+      'avatar': avatarId,
+    });
+    if (_parseReply(reply, expectedAvatar: avatarId) != requested) {
+      throw const NativeFailure('invalid_presentation_response');
+    }
+  }
+
+  @override
   Future<void> clear() async {
     final reply = await _invoke('vaultPresentationWrite', {
       'version': 2,
@@ -137,12 +167,22 @@ final class PlatformAccountDisplayNameClient
     }
   }
 
-  String? _parseReply(Object? value, {String? expectedSession}) {
+  String? _parseReply(
+    Object? value, {
+    String? expectedSession,
+    String? expectedAvatar,
+  }) {
+    final keys = {
+      'version',
+      'network',
+      'accountName',
+      'session',
+      if (expectedAvatar != null) 'avatar',
+    };
     if (value is! Map ||
-        value.length != 4 ||
-        !value.keys.every(
-          const {'version', 'network', 'accountName', 'session'}.contains,
-        ) ||
+        value.length != keys.length ||
+        !value.keys.every(keys.contains) ||
+        (expectedAvatar != null && value['avatar'] != expectedAvatar) ||
         value['version'] is! int ||
         value['version'] != 2 ||
         value['network'] is! int) {

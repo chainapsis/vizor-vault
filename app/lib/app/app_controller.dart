@@ -214,7 +214,10 @@ final class _UnavailableAccountDisplayNameStore
 }
 
 final class _ObservedAccountDisplayNameStore
-    implements AccountDisplayNameClient, SelectedAccountNameClient {
+    implements
+        AccountDisplayNameClient,
+        SelectedAccountNameClient,
+        AccountProfileClient {
   _ObservedAccountDisplayNameStore(
     this._delegate,
     this._onMutationFailure,
@@ -247,6 +250,24 @@ final class _ObservedAccountDisplayNameStore
     final epoch = _sessionEpoch();
     try {
       await _delegate.save(name);
+    } catch (_) {
+      if (epoch == _sessionEpoch()) _onMutationFailure();
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> saveProfile(
+    AccountDisplayName name, {
+    required String avatarId,
+  }) async {
+    final epoch = _sessionEpoch();
+    try {
+      final delegate = _delegate;
+      if (delegate is! AccountProfileClient) {
+        throw StateError('The profile edit was not bound');
+      }
+      await delegate.saveProfile(name, avatarId: avatarId);
     } catch (_) {
       if (epoch == _sessionEpoch()) _onMutationFailure();
       rethrow;
