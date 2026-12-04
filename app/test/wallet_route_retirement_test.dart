@@ -125,7 +125,7 @@ void main() {
   }
 
   testWidgets(
-    'Android system Back returns from untouched addition Welcome to Settings',
+    'Android system Back from untouched addition Welcome requires fresh entry',
     (tester) async {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
@@ -140,11 +140,13 @@ void main() {
       await tester.pumpAndSettle();
       await rig.app.addWallet();
       await tester.pumpAndSettle();
+      rig.vault.onEntry = () async => const VaultEntryCancelled();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.section, AppSection.settings);
-      expect(rig.vault.walletLocks, 0);
+      expect(rig.app.stage, AppStage.storageBlocked);
+      expect(rig.app.hasLockedVault, isFalse);
+      expect(rig.vault.authenticatedInspections, 2);
+      expect(rig.vault.walletLocks, 1);
       expect(rig.vault.walletAdditions, 0);
     },
   );

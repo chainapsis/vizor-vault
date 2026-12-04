@@ -412,6 +412,7 @@ class MultiWalletInstrumentation : Instrumentation() {
             // Settings owns the real Dart addition route and its single native transfer.
             clickFlutter("vault.settings.entry")
             clickFlutter("vault.settings.add_wallet", scrollToReveal = true)
+            clickFlutter("vault.setup.create")
             continueSetupPreparation(create = true)
             enterSetAndConfirmPasscode(activity)
             awaitCondition("setup-duplicate-before-words") {

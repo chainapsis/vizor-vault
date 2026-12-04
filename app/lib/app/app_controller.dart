@@ -1905,13 +1905,12 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> lockWallet() => _lockAndEnterWallet();
-  Future<void> addWallet({bool startCreate = false}) async {
+  Future<void> addWallet() async {
     if (!canManageWallet) return;
     _consumeSetupCompletedMessage();
     _additionWelcome = true;
     section = AppSection.home;
     _dispatch(AppEvent.walletSetup);
-    if (startCreate) await begin();
     notifyListeners();
   }
 
@@ -1923,6 +1922,13 @@ class AppController extends ChangeNotifier {
                 _privateOwner.isIdle)) ||
         (stage != AppStage.walletFull &&
             !(stage == AppStage.welcome && hasWalletAdditionRoute))) {
+      return;
+    }
+    if (stage == AppStage.welcome &&
+        _additionWelcome &&
+        _walletEntryState == WalletEntryState.opened) {
+      _walletLockPending = true;
+      await _lockAndEnterWallet();
       return;
     }
     if (_additionWelcome && _walletEntryState == WalletEntryState.opened) {
@@ -2699,6 +2705,9 @@ class AppController extends ChangeNotifier {
     }
     final lease = _beginOperation(PrivateOperationKind.passphrase);
     if (lease == null) return;
+    if (close) {
+      _retainHomePresentationForForegroundRefresh(endsPassphraseContext: false);
+    }
     final epoch = ++_passphraseEpoch;
     ++_walletContextEpoch;
     ++_accountNameEpoch;
@@ -4550,10 +4559,8 @@ class AppController extends ChangeNotifier {
         _capacityBusy &&
         _walletEntryState == WalletEntryState.opened) {
       ++_capacityEpoch;
-      _additionWelcome = false;
-      section = AppSection.settings;
-      _dispatch(AppEvent.walletSetupReturned);
-      notifyListeners();
+      _walletLockPending = true;
+      await _lockAndEnterWallet();
       return;
     }
     if (_additionTransferInFlight) {
