@@ -32,7 +32,9 @@ final class IOSWalletSecurityLogObserver {
       if initial != nil, let before = bridge.securityLogSelectedPresentation(),
          let args = call.arguments as? [String: Any] {
         metadataChanged = call.method == "vaultPresentationWrite"
-          ? before.name != args["name"] as? String
+          ? (before.name != (args["name"] as? String)) ||
+            (args.keys.contains("avatar") &&
+              (before.avatar == 0 ? nil : String(format: "%02d", before.avatar)) != (args["avatar"] as? String))
           : (before.avatar == 0 ? nil : String(format: "%02d", before.avatar)) != args["avatar"] as? String
       }
     }

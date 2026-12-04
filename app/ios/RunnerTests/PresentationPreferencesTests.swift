@@ -126,6 +126,29 @@ final class PresentationPreferencesTests: XCTestCase {
     XCTAssertFalse(IOSVaultSetupMonth.isCanonical("＋026-01"))
   }
 
+  func testCombinedProfileWriteKeepsExactSessionAndRejectsMalformedFields() {
+    let request: [String: Any] = [
+      "version": 2, "name": "Local", "session": "0807060504030201", "avatar": "02",
+    ]
+    let codec = FlutterStandardMessageCodec.sharedInstance()
+    let parsed = IOSPresentationRequest.selectedWrite(codec.decode(codec.encode(request)))
+    XCTAssertEqual(parsed?.0, "Local")
+    XCTAssertEqual(parsed?.1.wire, "0807060504030201")
+    XCTAssertEqual(parsed?.2?.rawValue, "02")
+    let invalidAvatars: [Any] = [NSNull(), 2, "2", "00", "16"]
+    for avatar in invalidAvatars {
+      var invalid = request; invalid["avatar"] = avatar
+      XCTAssertNil(IOSPresentationRequest.selectedWrite(invalid))
+    }
+    let invalidFields: [(String, Any)] = [
+      ("version", true), ("session", "stale"), ("name", " Local "), ("extra", 1),
+    ]
+    for (key, value) in invalidFields {
+      var invalid = request; invalid[key] = value
+      XCTAssertNil(IOSPresentationRequest.selectedWrite(invalid))
+    }
+  }
+
   func testStrictRequestParsersAcceptFoundationCodecTypesWithoutCoercion() {
     let id = String(repeating: "a", count: 64)
     let session = "abcdef0102030405"

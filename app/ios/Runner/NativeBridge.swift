@@ -3554,16 +3554,18 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
         result(Self.flutterError(code: "invalid_argument", message: "Invalid account name.")); return
       }
       updateSelectedWalletPresentation(
-        name: request.0, avatar: nil, expectedSession: request.1
+        name: request.0, avatar: request.2.flatMap { UInt8($0.rawValue) }, expectedSession: request.1
       ) { outcome in
         switch outcome {
         case .success(let saved):
           #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
           IOSAppE2E.recordPresentationName(operation: "write", name: saved.name)
           #endif
-          result(["version": 2, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
+          var reply: [String: Any] = ["version": 2, "network": IOSVaultNetwork.selected == .mainnet ? 0 : 1,
                   "accountName": IOSAccountNameChannelValue.encode(saved.name),
-                  "session": saved.session.wire])
+                  "session": saved.session.wire]
+          if request.2 != nil { reply["avatar"] = String(format: "%02d", saved.avatar) }
+          result(reply)
         case .failure(let failure):
           result(Self.flutterError(code: failure.channelCode, message: "Account name could not be saved."))
         }

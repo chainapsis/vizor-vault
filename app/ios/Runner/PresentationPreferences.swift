@@ -583,14 +583,21 @@ enum IOSPresentationRequest {
           isVersionTwo(source["version"]) else { return false }
     return true
   }
-  static func selectedWrite(_ value: Any?) -> (String, IOSWalletSelectionSession)? {
+  static func selectedWrite(_ value: Any?) -> (String, IOSWalletSelectionSession, IOSVaultAvatar?)? {
     guard let source = value as? [String: Any],
-          Set(source.keys) == ["version", "session", "name"],
+          Set(source.keys) == ["version", "session", "name"] ||
+            Set(source.keys) == ["version", "session", "name", "avatar"],
           isVersionTwo(source["version"]), let name = source["name"] as? String,
           let canonical = IOSVaultAccountName.canonical(name),
           let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:))
     else { return nil }
-    return (canonical, session)
+    var avatar: IOSVaultAvatar?
+    if source.keys.contains("avatar") {
+      guard let raw = source["avatar"] as? String,
+            let parsed = IOSVaultAvatar(rawValue: raw) else { return nil }
+      avatar = parsed
+    }
+    return (canonical, session, avatar)
   }
   static func selectedAvatarWrite(_ value: Any?) -> (IOSVaultAvatar, IOSWalletSelectionSession)? {
     guard let source = value as? [String: Any],

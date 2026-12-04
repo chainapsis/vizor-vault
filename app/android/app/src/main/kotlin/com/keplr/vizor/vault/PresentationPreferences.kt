@@ -48,13 +48,17 @@ internal object PresentationRequest {
         return source.keys == setOf("version") && source["version"] is Int && source["version"] == 2
     }
 
-    fun slotWrite(arguments: Any?): Pair<String, String>? {
+    fun slotWrite(arguments: Any?): Triple<String, String, VaultAvatarId?>? {
         val source = arguments as? Map<*, *> ?: return null
-        if (source.keys != setOf("version", "name", "session") ||
+        if ((source.keys != setOf("version", "name", "session") &&
+             source.keys != setOf("version", "name", "session", "avatar")) ||
             source["version"] !is Int || source["version"] != 2) return null
         val name = (source["name"] as? String)?.let(VaultAccountName::canonical) ?: return null
         val session = (source["session"] as? String)?.takeIf(sessionPattern::matches) ?: return null
-        return name to session
+        val avatar = if (source.containsKey("avatar")) {
+            VaultAvatarId.parse(source["avatar"] as? String ?: return null) ?: return null
+        } else null
+        return Triple(name, session, avatar)
     }
 
     fun session(arguments: Any?, expectedKeys: Set<String>): String? {
