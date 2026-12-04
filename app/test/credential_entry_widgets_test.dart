@@ -912,49 +912,68 @@ void main() {
       },
     );
 
-    testWidgets(
-      '${platform.name} password semantics retain activation but exclude value',
-      (tester) async {
-        final semantics = tester.ensureSemantics();
-        final input = VaultPasswordController();
-        try {
-          await mount(
-            tester,
-            platform,
-            VaultSecretTextField(
-              label: 'Password',
-              controller: input,
-              enabled: true,
-            ),
-          );
-          final node = tester.getSemantics(find.bySemanticsLabel('Password'));
-          final data = node.getSemanticsData();
-          expect(data.flagsCollection.isObscured, isTrue);
-          expect(data.value, isEmpty);
-          tester
-              .renderObject(find.byType(Scaffold))
-              .owner!
-              .semanticsOwner!
-              .performAction(node.id, SemanticsAction.tap);
-          await tester.pump();
-          expect(tester.testTextInput.hasAnyClients, isTrue);
-          tester.testTextInput.enterText(_fixture);
-          await tester.pump();
-          expect(_semanticText(tester), isNot(contains(_fixture)));
-          expect(
+    for (final reveal in ['masked', 'shown', 'hidden']) {
+      testWidgets(
+        '${platform.name} focused password purpose semantics stay value-free when $reveal',
+        (tester) async {
+          final semantics = tester.ensureSemantics();
+          final input = VaultPasswordController();
+          try {
+            await mount(
+              tester,
+              platform,
+              VaultSecretTextField(
+                label: 'Password',
+                controller: input,
+                enabled: true,
+                identifier: 'fixture.password',
+              ),
+            );
+            final node = tester.getSemantics(find.bySemanticsLabel('Password'));
+            final data = node.getSemanticsData();
+            expect(data.value, isEmpty);
             tester
+                .renderObject(find.byType(Scaffold))
+                .owner!
+                .semanticsOwner!
+                .performAction(node.id, SemanticsAction.tap);
+            await tester.pump();
+            expect(tester.testTextInput.hasAnyClients, isTrue);
+            tester.testTextInput.enterText(_fixture);
+            await tester.pump();
+            for (final label in [
+              if (reveal != 'masked') 'Show password',
+              if (reveal == 'hidden') 'Hide password',
+            ]) {
+              final control = tester.getSemantics(find.bySemanticsLabel(label));
+              tester
+                  .renderObject(find.byType(Scaffold))
+                  .owner!
+                  .semanticsOwner!
+                  .performAction(control.id, SemanticsAction.tap);
+              await tester.pump();
+            }
+            final active = tester
                 .getSemantics(find.bySemanticsLabel('Password'))
-                .getSemanticsData()
-                .value,
-            isEmpty,
-          );
-        } finally {
-          await tester.pumpWidget(const SizedBox());
-          input.dispose();
-          semantics.dispose();
-        }
-      },
-    );
+                .getSemanticsData();
+            // iOS delegates a focused text-field node to the native input view,
+            // whose value can bypass an empty Dart semantics value.
+            expect(active.flagsCollection.isTextField, isFalse);
+            expect(active.flagsCollection.isButton, isTrue);
+            expect(active.flagsCollection.isFocused, ui.Tristate.isTrue);
+            expect(active.hasAction(SemanticsAction.tap), isTrue);
+            expect(active.identifier, 'fixture.password');
+            expect(active.value, isEmpty);
+            expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
+            expect(_semanticText(tester), isNot(contains(_fixture)));
+          } finally {
+            await tester.pumpWidget(const SizedBox());
+            input.dispose();
+            semantics.dispose();
+          }
+        },
+      );
+    }
 
     testWidgets(
       '${platform.name} rejects oversized/non-ASCII input without repair',
