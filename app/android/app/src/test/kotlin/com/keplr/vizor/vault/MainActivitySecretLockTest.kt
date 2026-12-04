@@ -271,6 +271,66 @@ class MainActivitySecretLockTest {
         assertFalse(f.activity.isFinishing)
     }
 
+    @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
+    fun legacyBackForwardsEveryDetachedPublicBackupPhaseToFlutter() {
+        for (phase in listOf(SetupBackupPhase.INTRODUCTION, SetupBackupPhase.CONFIRMED, SetupBackupPhase.EXHAUSTED)) {
+            val f = Fixture()
+            val native = SyntheticRecoveryNative()
+            val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.CREATE)
+            if (phase != SetupBackupPhase.INTRODUCTION) {
+                session.startQuiz()
+                repeat(if (phase == SetupBackupPhase.CONFIRMED) 24 else 3) {
+                    session.chooseQuiz(session.quizGeneration, if (phase == SetupBackupPhase.CONFIRMED) 0 else 1)
+                }
+            }
+            var cover: SetupFrameCover? = null
+            lateinit var overlay: AndroidRecoveryOverlay
+            overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator,
+                publicPhase = { actual, _ ->
+                    assertEquals(phase, actual)
+                    cover = SetupFrameCover(f.parent) { overlay.detachForPublic() }
+                }) {}
+            try {
+                overlay.present(f.parent)
+                set(f.activity, "recoveryOverlay", overlay)
+                assertTrue(overlay.isPubliclyDetached)
+                RecoveryFlutterBackShadow.forwarded = 0
+                f.activity.onBackPressed()
+                assertEquals(1, RecoveryFlutterBackShadow.forwarded)
+                assertEquals(0, native.aborts)
+            } finally { overlay.close(); cover?.close() }
+        }
+    }
+
+    @Test @Config(sdk = [31, 32], shadows = [RecoveryFlutterBackShadow::class])
+    fun legacyBackStillBlocksPublicSavingAndLetsAttachedRecoveryConsumeBack() {
+        val f = Fixture()
+        val owner = SetupFlowOwner("ab".repeat(32), "Biometrics", AndroidVaultBiometrics.Availability.NO_HARDWARE,
+            { true }, { _, _ -> }, {})
+        val request = SetupFlowRequest(owner.id, owner.generation, 1,
+            method = WalletCredentialMethod.PIN)
+        owner.acknowledge(request)
+        owner.continueFlow(request) {}
+        owner.publishPublic(SetupBackupPhase.SAVING)
+        set(f.activity, "setupFlow", owner)
+        RecoveryFlutterBackShadow.forwarded = 0
+        f.activity.onBackPressed()
+        assertEquals(0, RecoveryFlutterBackShadow.forwarded)
+        assertTrue(owner.isSaving)
+
+        owner.finish(Result.success(Unit))
+        val native = SyntheticRecoveryNative()
+        val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE)
+        val overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator,
+            publicPhase = { _, _ -> fail("Restore must stay native") }) {}
+        overlay.present(f.parent)
+        set(f.activity, "recoveryOverlay", overlay)
+        f.activity.onBackPressed()
+        assertEquals(0, RecoveryFlutterBackShadow.forwarded)
+        assertEquals(1, native.aborts)
+        assertNull(overlay.parent)
+    }
+
     @Test fun signingPolicySaveWithEnrolledBiometricCancellationDoesNotWritePolicy() {
         for (method in WalletCredentialMethod.entries) {
             val f = Fixture()
@@ -774,6 +834,13 @@ class MainActivitySecretLockTest {
         assertNull(overlay.parent)
         f.lock()
     }
+}
+
+/** Observes only the final FlutterActivity Back dispatch, without starting an engine. */
+@Implements(value = io.flutter.embedding.android.FlutterActivity::class, isInAndroidSdk = false)
+class RecoveryFlutterBackShadow {
+    @Implementation fun onBackPressed() { forwarded++ }
+    companion object { var forwarded = 0 }
 }
 
 /** Replaces only the native dictionary in this isolated view test. */
