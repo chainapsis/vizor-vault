@@ -146,7 +146,7 @@ def codex_check(comments, head):
                  and code.get("has_any_findings") is False
                  and code.get("has_unresolved_findings") is False)
         security = state.get("security_review")
-        if isinstance(security, dict) and security.get("commit_sha") == head and security.get("status") is not None:
+        if isinstance(security, dict) and security.get("commit_sha") == head:
             clean = clean and (security.get("status") == "completed"
                                and security.get("has_any_findings") is False
                                and security.get("has_unresolved_findings") is False)
@@ -191,22 +191,49 @@ def orca_cli():
 
 
 def verify_provenance(receipts):
-    """Match the same receipt against Orca's original sender, never body labels alone."""
+    """Use each reviewer's latest original decision; an old match is not approval."""
     try:
         data = run_json([orca_cli(), "orchestration", "inbox", "--full", "--limit", "1000", "--json"])
         require(isinstance(data, dict) and data.get("ok") is True, "Orca inbox unavailable")
         messages = data["result"]["messages"]
         require(isinstance(messages, list), "missing Orca messages")
-        for receipt in receipts:
-            for message in messages:
-                if not isinstance(message, dict):
+        wanted = {(r["lane"].lower(), r["handle"]) for r in receipts}
+        latest = {}
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            sender, body = message.get("from_handle"), message.get("body")
+            if (not isinstance(sender, str) or not re.fullmatch(
+                    r"term_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", sender)
+                    or not isinstance(body, str)):
+                continue
+            matches = [RECEIPT.fullmatch(line.strip()) for line in body.splitlines()]
+            matches = [match for match in matches if match]
+            for match in matches:
+                lane, handle, sha, verdict = match.groups()
+                key = (lane.lower(), handle)
+                if key not in wanted or sender[:13] != handle:
                     continue
-                sender, body = message.get("from_handle"), message.get("body")
-                if (isinstance(sender, str) and re.fullmatch(r"term_[0-9a-f]{8}-[0-9a-f-]{27}", sender)
-                        and sender[:13] == receipt["handle"] and isinstance(body, str)
-                        and receipt["line"] in [line.strip() for line in body.splitlines()]
-                        and isinstance(message.get("id"), str)):
-                    return check(True, f"Orca {message['id']} matches reviewer sender and exact receipt")
+                require(len(matches) == 1, "ambiguous Orca review receipt")
+                require(type(message.get("sequence")) is int and message["sequence"] > 0,
+                        "missing authoritative Orca message sequence")
+                require(isinstance(message.get("id"), str) and message["id"], "missing Orca message id")
+                previous = latest.get(key)
+                if previous and previous["sequence"] == message["sequence"]:
+                    require(previous["id"] == message["id"], "ambiguous Orca message ordering")
+                if previous is None or message["sequence"] > previous["sequence"]:
+                    latest[key] = dict(message, line=match[0], head=sha, verdict=verdict)
+        confirmed = None
+        for receipt in receipts:
+            message = latest.get((receipt["lane"].lower(), receipt["handle"]))
+            if message is None:
+                continue
+            if message["head"] == receipt["head"] and message["verdict"] == "changes":
+                return check(False, f"Orca {message['id']}: latest original reviewer decision requests changes")
+            if message["line"] == receipt["line"]:
+                confirmed = message["id"]
+        if confirmed:
+            return check(True, f"Orca {confirmed} matches latest reviewer sender and exact receipt")
     except (EvidenceError, KeyError, TypeError):
         pass
     return check(False, "MANUAL REQUIRED: Patrol must compare this receipt with the same-head review from its original Orca sender; unavailable/unstructured/older-than-1000 records are not a pass")

@@ -68,6 +68,9 @@ class CodexTests(unittest.TestCase):
     def test_active_same_head_security_review_must_also_be_clean(self):
         original = summary()
         for security in [{"commit_sha": HEAD, "status": "running"},
+                         {"commit_sha": HEAD, "status": None, "has_any_findings": True,
+                          "has_unresolved_findings": True},
+                         {"commit_sha": HEAD, "status": None},
                          {"commit_sha": HEAD, "status": "completed", "has_any_findings": True},
                          {"commit_sha": OLD, "status": "completed"}]:
             state = json.loads(GATE.STATE.search(original["body"])[1])
@@ -143,13 +146,44 @@ class SourceTests(unittest.TestCase):
         for sender, body, expected in [(SENDER, RECEIPT, True),
                                        ("term_6dfbb8df-afe7-407d-b85d-599989474ac6", RECEIPT, False),
                                        (SENDER, RECEIPT.replace(HEAD, OLD), False)]:
-            data = {"ok": True, "result": {"messages": [{"id": "msg_original", "from_handle": sender, "body": body}]}}
+            data = {"ok": True, "result": {"messages": [{"id": "msg_original", "sequence": 10,
+                    "from_handle": sender, "body": body}]}}
             with self.subTest(sender=sender, body=body), patch.object(GATE, "run_json", return_value=data):
                 self.assertEqual(GATE.verify_provenance(receipts)["ok"], expected)
 
     def test_unavailable_orca_never_confirms_provenance(self):
         with patch.object(GATE, "run_json", side_effect=GATE.EvidenceError("unavailable")):
             self.assertFalse(GATE.verify_provenance([{}])["ok"])
+
+    def test_newer_original_sender_revocation_cannot_reuse_older_clean_receipt(self):
+        receipts = GATE.lane_check([comment(RECEIPT)], AUTHOR, HEAD)[1]
+        messages = [{"id": "msg_new", "sequence": 20, "from_handle": SENDER,
+                     "body": RECEIPT.replace("clean", "changes")},
+                    {"id": "msg_old", "sequence": 10, "from_handle": SENDER, "body": RECEIPT}]
+        for order in [messages, list(reversed(messages))]:
+            data = {"ok": True, "result": {"messages": order}}
+            with self.subTest(order=order), patch.object(GATE, "run_json", return_value=data):
+                self.assertFalse(GATE.verify_provenance(receipts)["ok"])
+
+    def test_newer_original_sender_stale_head_cannot_reuse_old_clean(self):
+        receipts = GATE.lane_check([comment(RECEIPT)], AUTHOR, HEAD)[1]
+        data = {"ok": True, "result": {"messages": [
+            {"id": "msg_new", "sequence": 20, "from_handle": SENDER, "body": RECEIPT.replace(HEAD, OLD)},
+            {"id": "msg_old", "sequence": 10, "from_handle": SENDER, "body": RECEIPT},
+        ]}}
+        with patch.object(GATE, "run_json", return_value=data):
+            self.assertFalse(GATE.verify_provenance(receipts)["ok"])
+
+    def test_fresh_original_clean_can_supersede_changes_but_missing_sequence_cannot(self):
+        receipts = GATE.lane_check([comment(RECEIPT)], AUTHOR, HEAD)[1]
+        messages = [{"id": "msg_old", "sequence": 10, "from_handle": SENDER,
+                     "body": RECEIPT.replace("clean", "changes")},
+                    {"id": "msg_new", "sequence": 20, "from_handle": SENDER, "body": RECEIPT}]
+        data = {"ok": True, "result": {"messages": messages}}
+        with patch.object(GATE, "run_json", return_value=data):
+            self.assertTrue(GATE.verify_provenance(receipts)["ok"])
+            del messages[0]["sequence"]
+            self.assertFalse(GATE.verify_provenance(receipts)["ok"])
 
     def test_orca_cli_honors_host_selection_and_avoids_linux_screen_reader(self):
         cases = [({"ORCA_CLI_COMMAND": "/opt/Orca CLI/orca"}, "linux", "/opt/Orca CLI/orca"),
@@ -190,6 +224,19 @@ class IntegratedGateTests(unittest.TestCase):
 
     def test_unverified_provenance_exits_two_even_with_all_github_checks_passed(self):
         self.assertEqual(self.inspect(provenance=False)["exit_code"], 2)
+
+    def test_complete_inspect_rejects_clean_github_receipt_revoked_in_orca(self):
+        pr = {"head": HEAD, "base": GATE.DEFAULT_BASE, "body": AUTHOR}
+        data = {"ok": True, "result": {"messages": [
+            {"id": "msg_new", "sequence": 20, "from_handle": SENDER,
+             "body": RECEIPT.replace("clean", "changes")},
+            {"id": "msg_old", "sequence": 10, "from_handle": SENDER, "body": RECEIPT},
+        ]}}
+        with patch.object(GATE, "read_pr", return_value=pr), \
+                patch.object(GATE, "read_comments", return_value=[summary(), comment(RECEIPT, 2)]), \
+                patch.object(GATE, "read_threads", return_value=[]), \
+                patch.object(GATE, "run_json", return_value=data):
+            self.assertEqual(GATE.inspect(167, GATE.DEFAULT_BASE)["exit_code"], 2)
 
     def test_head_base_or_author_declaration_changes_abort_the_snapshot(self):
         for key, value in [("head", OLD), ("base", "develop"), ("body", AUTHOR + " altered")]:
