@@ -516,6 +516,137 @@ void main() {
       },
     );
 
+    for (final visibility in ['masked', 'shown', 'hidden again']) {
+      testWidgets(
+        '${platform.name} editing-key deletion works while $visibility',
+        (tester) async {
+          const sample = 'Public123!';
+          final input = VaultPasswordController();
+          var changes = 0;
+          try {
+            await mount(
+              tester,
+              platform,
+              VaultSecretTextField(
+                label: 'Password',
+                controller: input,
+                enabled: true,
+                onChanged: () => changes++,
+              ),
+            );
+            await type(tester, sample);
+            if (visibility != 'masked') {
+              await tester.tap(find.bySemanticsLabel('Show password'));
+              await tester.pump();
+            }
+            if (visibility == 'hidden again') {
+              await tester.tap(find.bySemanticsLabel('Hide password'));
+              await tester.pump();
+            }
+            final before = changes;
+            for (var i = 0; i < 5; i++) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+            }
+            await tester.pump();
+            expect(input.length, 5);
+            expect(changes - before, 5);
+            expect(tester.testTextInput.editingState!['selectionBase'], 5);
+            final bytes = input.takeBytes();
+            try {
+              expect(bytes, sample.substring(0, 5).codeUnits);
+            } finally {
+              bytes.fillRange(0, bytes.length, 0);
+            }
+          } finally {
+            await tester.pumpWidget(const SizedBox());
+            input.dispose();
+          }
+        },
+      );
+    }
+
+    testWidgets(
+      '${platform.name} editing-key deletion honors platform edits and selection',
+      (tester) async {
+        const sample = 'Public123!';
+        final input = VaultPasswordController();
+        var changes = 0;
+        try {
+          await mount(
+            tester,
+            platform,
+            VaultSecretTextField(
+              label: 'Password',
+              controller: input,
+              enabled: true,
+              onChanged: () => changes++,
+            ),
+          );
+          await type(tester, sample);
+          // IMEs may send complete replacement values instead of edit keys.
+          tester.testTextInput.updateEditingValue(
+            const TextEditingValue(
+              text: 'Public123',
+              selection: TextSelection.collapsed(offset: 9),
+            ),
+          );
+          await tester.pump();
+          expect(input.length, 9);
+          await tester.tap(find.bySemanticsLabel('Show password'));
+          await tester.pump();
+          tester.testTextInput.updateEditingValue(
+            const TextEditingValue(
+              text: 'Public123',
+              selection: TextSelection(baseOffset: 2, extentOffset: 6),
+            ),
+          );
+          final before = changes;
+          await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+          await tester.pump();
+          expect(input.length, 5);
+          expect(changes - before, 1);
+          expect(tester.testTextInput.editingState!['text'], 'Pu123');
+          tester.testTextInput.updateEditingValue(
+            const TextEditingValue(
+              text: 'Pu123',
+              selection: TextSelection.collapsed(offset: 0),
+            ),
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+          expect(input.length, 5, reason: 'Backspace at the start is a no-op');
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.delete);
+          await tester.sendKeyRepeatEvent(LogicalKeyboardKey.delete);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.delete);
+          await tester.pump();
+          expect(input.length, 3);
+          expect(tester.testTextInput.editingState!['text'], '123');
+          await tester.tap(find.bySemanticsLabel('Hide password'));
+          await tester.pump();
+          // A masked IME replacement must still work after key-based edits.
+          tester.testTextInput.updateEditingValue(
+            const TextEditingValue(
+              text: '12',
+              selection: TextSelection.collapsed(offset: 2),
+            ),
+          );
+          await tester.pump();
+          expect(input.length, 2);
+          final bytes = input.takeBytes();
+          try {
+            expect(bytes, '12'.codeUnits);
+            await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+            expect(input.isEmpty, isTrue);
+            expect(tester.testTextInput.hasAnyClients, isFalse);
+          } finally {
+            bytes.fillRange(0, bytes.length, 0);
+          }
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          input.dispose();
+        }
+      },
+    );
+
     testWidgets(
       '${platform.name} deliberate Show/Hide preserves password input privacy',
       (tester) async {

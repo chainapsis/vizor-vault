@@ -402,6 +402,8 @@ fixed field semantics always exclude the value. Its optional `error` flag
 paints the existing danger outline without changing input validation, focus or
 ownership. It mounts no EditableText or UndoHistory and disables autofill,
 suggestions, personalization, clipboard actions, handwriting or restoration.
+Platform replacement edits and focused Backspace/Delete share the same bounded
+current value and selection; key repeats never add editing history.
 Its route-owned controller transfers bytes once and retires; interrupted entry
 requires a fresh controller. Its read-only `rules` record exposes live boolean
 format guidance without a credential value. Native admission, validation and
