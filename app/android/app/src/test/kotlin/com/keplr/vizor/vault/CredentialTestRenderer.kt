@@ -91,12 +91,16 @@ internal class CredentialTestRenderer private constructor(val activity: Activity
             MainActivity::class.java.getDeclaredField("walletPublicPresentationHost").apply { isAccessible = true }.set(activity, public)
         }
         request("attach", mapOf("version" to 1))
+        publicReady()
+        idle()
+    }
+
+    fun publicReady() {
         public.attach(mapOf("version" to 2), object : MethodChannel.Result {
             override fun success(result: Any?) = Unit
             override fun error(code: String, message: String?, details: Any?) = error("Public test renderer did not attach")
             override fun notImplemented() = error("Public test renderer is required")
         })
-        idle()
     }
 
     fun present(request: FlutterCredentialRequest): FlutterCredentialHost.Presentation = host.present(request)
