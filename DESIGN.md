@@ -741,7 +741,7 @@ even when every personal checkbox is checked.
   eight points below the QR/control card. The existing timer caption may wrap
   at full system scale so a narrow pill still exposes the complete lifetime.
   Its full warning retains the outlined amber mark and ordinary text wrapping;
-  designed QR pages keep the filled warning and balanced copy.
+  designed QR pages keep the dashed warning and balanced copy.
 - **My address** shows the receive QR with the full address and offers
   rotation where authorized. **Check an address** opens the scanner for
   address verification. Results lead with the verdict, then show the
