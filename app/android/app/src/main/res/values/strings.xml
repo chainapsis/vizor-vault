@@ -15,7 +15,6 @@
     <string name="native_recovery_quiz_tries">%1$d wrong picks left</string>
     <string name="native_recovery_quiz_check_paper">Check your paper</string>
     <string name="native_recovery_quiz_check_paper_body">Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1.</string>
-    <string name="native_recovery_quiz_show_words">Show my words</string>
     <string name="native_recovery_retry_action">Try again</string>
     <string name="native_cancel">Cancel</string>
     <string name="native_passphrase_body">Your 24 words plus an extra word open a hidden vault. The extra word isn\'t stored, and a typo opens an empty vault.</string>
@@ -39,15 +38,12 @@
     <string name="native_phrase_hide">Hide secret passphrase</string>
     <string name="native_phrase_title">Your Secret Passphrase</string>
     <string name="native_phrase_warning">Anyone who sees these words can take your funds.</string>
-    <string name="native_recovery_backup_confirmed">Backup confirmed</string>
-    <string name="native_recovery_backup_confirmed_body">Protect your vault on this device to finish setup. Keep your written backup somewhere safe.</string>
     <string name="native_recovery_entry_progress">%1$d of 24 words entered · Word %2$d</string>
     <string name="native_recovery_all_words_entered">All 24 words entered.</string>
     <string name="native_recovery_start_over">Start over</string>
     <string name="native_recovery_input_error">Type a full word, or choose a suggestion.</string>
     <string name="native_recovery_invalid_phrase">These words don\'t form a valid secret passphrase.</string>
     <string name="native_recovery_protecting_title">Protecting your vault</string>
-    <string name="native_recovery_save_wallet">Save vault</string>
     <string name="native_recovery_setup_pane">Vault setup</string>
     <string name="native_recovery_time_remaining">Time remaining %1$d:%2$02d</string>
     <string name="native_recovery_type_word">Type a word</string>
@@ -57,7 +53,6 @@
     <string name="native_recovery_words">Secret passphrase</string>
     <string name="native_recovery_write_paper">Keep all 24 words in order on paper.</string>
     <string name="native_recovery_write_done">I wrote them down</string>
-    <string name="native_recovery_setup_show_words">Show words</string>
     <string name="native_recovery_step_lock">Lock</string>
     <string name="native_recovery_step_backup">Back up</string>
     <string name="native_recovery_step_progress">Step %1$d of %2$d: %3$s</string>
@@ -99,9 +94,7 @@
     <string name="native_wallet_current_pin">Enter your current PIN</string>
     <string name="native_wallet_current_password">Enter your current password</string>
     <string name="native_wallet_current_detail">To change this vault\'s unlock method.</string>
-    <string name="native_biometric_not_enrolled">Set up a strong fingerprint or face on this phone first.</string>
     <string name="native_biometric_locked_out_setup_later">Biometrics are locked. Turn them on later in Settings › Unlock method.</string>
-    <string name="native_biometric_unavailable">Biometrics aren\'t available right now. Continue with your PIN or password.</string>
     <string name="native_biometric_setup_settings_later">You can turn this on later in Settings › Unlock method.</string>
     <string name="native_biometric_setup_later">Biometrics are off. You can turn them on later in Settings › Unlock method.</string>
 </resources>

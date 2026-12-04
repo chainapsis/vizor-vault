@@ -124,7 +124,6 @@ internal class AndroidRecoveryOverlay(
     private var departingPosition: Int? = null
     private var stackPosition = 0.0
     private var stackVelocity = 0.0
-    private var backupStatusPresentation = false
     private var wordStack: FrameLayout? = null
     private var previousWord: View? = null
     private var viewEntered: View? = null
@@ -195,7 +194,6 @@ internal class AndroidRecoveryOverlay(
             post { keepRecoveryControlVisible() }
             insets
         }
-        backupStatusPresentation = false
         column.setPadding(dp(24), dp(20), dp(24), dp(24))
         column.id = View.generateViewId()
         scroll.isSaveEnabled = false
@@ -1020,10 +1018,10 @@ internal class AndroidRecoveryOverlay(
         }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
 
-    private fun updateEntryLayout() {
+    private fun updateEntryLayout(layoutWidth: Int = width) {
         val backupReveal = mode == AndroidRecoverySession.Mode.CREATE &&
             recoverySession?.phase == AndroidRecoverySession.Phase.REVEALING
-        val available = (width - paddingLeft - paddingRight).coerceAtLeast(0)
+        val available = (layoutWidth - paddingLeft - paddingRight).coerceAtLeast(0)
         val columnParams = column.layoutParams as LayoutParams
         val columnWidth = if (backupReveal && available > 0) minOf(available, dp(568)) else LayoutParams.MATCH_PARENT
         if (columnParams.width != columnWidth || columnParams.gravity != Gravity.CENTER_HORIZONTAL) {
@@ -1046,7 +1044,7 @@ internal class AndroidRecoveryOverlay(
         val params = scroll.layoutParams as LayoutParams
         val top = entryHeader?.height ?: 0
         val pinned = (0 until childCount).map { getChildAt(it) }.filterIsInstance<Button>().firstOrNull()
-        val dockHeight = pinned?.let { it.height + dp(if (backupStatusPresentation) 4 else 16) + dockBottomMargin() } ?: 0
+        val dockHeight = pinned?.let { it.height + dp(16) + dockBottomMargin() } ?: 0
         val bottom = dockHeight
         if (params.topMargin != top || params.bottomMargin != bottom) {
             params.topMargin = top
@@ -1055,9 +1053,11 @@ internal class AndroidRecoveryOverlay(
         }
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        updateEntryLayout()
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Set the viewport-dependent bounds before measuring children. A
+        // post-layout width change leaves the word grid one traversal behind.
+        updateEntryLayout(MeasureSpec.getSize(widthMeasureSpec))
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     private fun acceptTypedWord(word: String) {
@@ -1462,7 +1462,6 @@ internal class AndroidRecoveryOverlay(
         scroll.requestLayout()
         column.removeAllViews()
         enteredAccessibilityToRestore.forEach { (view, state) -> view.importantForAccessibility = state }
-        backupStatusPresentation = false
         if (usesNativeResultLayout) column.setPadding(dp(16), dp(20), dp(16), dp(32))
         else column.setPadding(dp(24), dp(20), dp(24), dp(24))
         column.gravity = Gravity.TOP
@@ -1666,20 +1665,17 @@ internal class AndroidRecoveryOverlay(
 
     private fun renderStatus(
         title: String, message: String?, glyph: NativeVizorGlyph, ink: Int,
-        backupPresentation: Boolean = false, backupProgress: Float? = null, committing: Boolean = false,
+        committing: Boolean = false,
     ) {
-        val separatesBadgeFromText = backupPresentation && !usesNativeResultLayout
-        backupStatusPresentation = separatesBadgeFromText
-        if (separatesBadgeFromText) column.setPadding(dp(24), 0, dp(24), 0)
-        if (backupProgress != null) mountBackupProgressBar(backupProgress) else mountHeader(null)
+        mountHeader(null)
         column.gravity = Gravity.CENTER
         (column.layoutParams as LayoutParams).height = LayoutParams.MATCH_PARENT
-        val badgeSize = if (backupPresentation) 72 else 64
+        val badgeSize = 64
         val badge: View = if (committing) android.widget.ProgressBar(context).apply {
             isIndeterminate = true
             bindAppearance { indeterminateTintList = ColorStateList.valueOf(heading) }
-        } else nativeVizorGlyph(context, glyph, ink, circled = !backupPresentation)
-        if (!committing && !backupPresentation) (badge as ImageView).bindAppearance {
+        } else nativeVizorGlyph(context, glyph, ink, circled = true)
+        if (!committing) (badge as ImageView).bindAppearance {
             imageTintList = ColorStateList.valueOf(heading)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -1687,70 +1683,23 @@ internal class AndroidRecoveryOverlay(
                 setStroke(dp(1), style.raised)
             }
         }
-        if (backupPresentation) {
-            (badge as android.widget.ImageView).bindAppearance {
-                if (glyph != NativeVizorGlyph.CHECK) imageTintList = ColorStateList.valueOf(
-                    if (dark) VaultFoundationTokens.Dark.onWarn else VaultFoundationTokens.Light.onWarn)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(if (glyph == NativeVizorGlyph.CHECK) {
-                        if (dark) VaultFoundationTokens.Dark.okSoft else VaultFoundationTokens.Light.okSoft
-                    } else if (dark) VaultFoundationTokens.Dark.warn else VaultFoundationTokens.Light.warn)
-                }
-            }
-            badge.setPadding(dp(18), dp(18), dp(18), dp(18))
-        }
         column.addView(badge,
             LinearLayout.LayoutParams(dp(badgeSize), dp(badgeSize)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        val headingView = if (backupPresentation || committing) {
+        val headingView = if (committing) {
             NativeVizorText(context, VaultFoundationTokens.title, wholeWordFloorSp = 16f, trackingScalesWithText = usesNativeResultLayout)
         } else {
             NativeVizorTitle(context, 28f, NativeVizorTitleRole.STATUS, trackingScalesWithText = usesNativeResultLayout).apply { typeface = style.title }
         }
         column.addView(headingView.apply {
             text = title; bindAppearanceText { heading }; gravity = Gravity.CENTER
-            if (separatesBadgeFromText) (this as NativeVizorText).balancePublicCopy()
             isAccessibilityHeading = true; isSaveEnabled = false
             id = R.id.vault_native_recovery_title
         }, rowParams(20))
         message?.let {
-            val detail = if (separatesBadgeFromText) NativeVizorText(context, 20f, 26f).apply {
-                text = it; typeface = VaultFoundationTokens.word.typeface(); setLogicalTracking(-0.3f)
-                bindAppearanceText { heading }; isSaveEnabled = false; balancePublicCopy()
-            } else if (backupPresentation) NativeVizorText(context, VaultFoundationTokens.body).apply {
-                text = it; bindAppearanceText { secondary }; isSaveEnabled = false
-            } else text(it, 16f, regular, body, 0)
+            val detail = text(it, 16f, regular, body, 0)
             column.addView(detail.apply {
                 gravity = Gravity.CENTER; accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             }, rowParams(12))
-        }
-        if (separatesBadgeFromText) {
-            val words = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; isSaveEnabled = false }
-            column.removeView(badge)
-            column.removeView(headingView)
-            words.addView(headingView, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-            if (column.childCount > 0) {
-                val detail = column.getChildAt(0); column.removeView(detail)
-                words.addView(detail, rowParams(20))
-            }
-            val stage = object : FrameLayout(context) {
-                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                    val width = MeasureSpec.getSize(widthMeasureSpec)
-                    words.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-                    badge.measure(MeasureSpec.makeMeasureSpec(dp(72), MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(dp(72), MeasureSpec.EXACTLY))
-                    setMeasuredDimension(width, maxOf(MeasureSpec.getSize(heightMeasureSpec), words.measuredHeight + dp(240)))
-                }
-                override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-                    val x = (width - dp(72)) / 2
-                    badge.layout(x, dp(24), x + dp(72), dp(96))
-                    val y = (height - words.measuredHeight) / 2
-                    words.layout(0, y, width, y + words.measuredHeight)
-                }
-            }
-            stage.addView(badge); stage.addView(words)
-            column.addView(stage, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
     }
 

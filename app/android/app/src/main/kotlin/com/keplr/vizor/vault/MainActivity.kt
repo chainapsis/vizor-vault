@@ -1929,8 +1929,8 @@ open class MainActivity : FlutterActivity() {
         walletFlow?.let { handleWalletFlowBack(it); return }
         passphraseOverlay?.let { it.close(); return }
         phraseOverlay?.let { it.cancelByUser(); return }
-        val overlay = recoveryOverlay
-        if (overlay != null) overlay.handleBack() else super.onBackPressed()
+        if (setupFlow?.isSaving == true) return
+        if (recoveryOverlay?.handleBack() != true) super.onBackPressed()
     }
 
     private fun passcodeAttemptBlocksBack(): Boolean {
