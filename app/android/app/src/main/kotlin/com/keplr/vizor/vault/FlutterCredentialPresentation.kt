@@ -36,7 +36,6 @@ internal class CredentialNativeCover(private val activity: Activity) {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (generation < owner) return
         owner = generation
-        pendingNativeDrains += generation
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val parent = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
         cover?.let { if (it.parent === parent) { it.bringToFront(); return } }
@@ -58,6 +57,13 @@ internal class CredentialNativeCover(private val activity: Activity) {
             filterTouchesWhenObscured = true
             parent.addView(this, ViewGroup.LayoutParams(-1, -1))
         }
+    }
+
+    /** Visual covers can exist without a native credential owner. */
+    fun nativePending(generation: Long) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        check(generation == owner)
+        pendingNativeDrains += generation
     }
 
     fun release(generation: Long) {
@@ -174,6 +180,7 @@ internal class FlutterCredentialHost(
         safePublicSuccessor = false
         return Presentation(request).also {
             route = it
+            nativeCover.nativePending(generation)
             it.scheduleOriginalExpiry()
             if (attached) main.post { if (route === it) it.publish() }
         }
@@ -551,7 +558,7 @@ internal class FlutterCredentialHost(
             hiddenContinuation = afterHidden
             concealReason = reason
             val identity = lease.conceal() ?: return
-            if (!attached) return
+            if (!attached) { visualPending = true; return }
             val ready = readiness
             channel.conceal(identity, reason) { reply ->
                 if (route !== this || lease.identity != identity) return@conceal

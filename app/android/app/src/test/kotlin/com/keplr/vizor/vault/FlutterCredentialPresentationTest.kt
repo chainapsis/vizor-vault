@@ -67,7 +67,7 @@ class FlutterCredentialPresentationTest {
         val host = FlutterCredentialHost(activity, messenger, { foreground }, cover)
         lateinit var route: FlutterCredentialHost.Presentation
         init { parent.addView(underlay, ViewGroup.LayoutParams(-1, -1)) }
-        fun begin() {
+        fun begin(attach: Boolean = true) {
             route = host.present(FlutterCredentialRequest(
                 if (purpose == WalletPasscodePurpose.SET) CredentialFlow.CREATE else CredentialFlow.UNLOCK,
                 purpose, WalletCredentialMethod.PIN, setOf(CredentialAction.BACK, CredentialAction.CANCEL),
@@ -79,8 +79,10 @@ class FlutterCredentialPresentationTest {
                 }, cancel = { done -> cancelled++; done(Result.success(Unit)) },
                 completed = { completions++; it.getOrNull()?.fill(0) },
             ))
-            assertEquals(SecretCredentialStatus.ACCEPTED, messenger.request("attach", mapOf("version" to 1)))
-            idle()
+            if (attach) {
+                assertEquals(SecretCredentialStatus.ACCEPTED, messenger.request("attach", mapOf("version" to 1)))
+                idle()
+            }
         }
         fun activate() {
             messenger.last("presentCredential").rendered("pin")
@@ -294,6 +296,48 @@ class FlutterCredentialPresentationTest {
         } finally { f.stop() }
     }
 
+    @Test fun cancelledOrExpiredBeforeFirstAttachReconcilesOnlyAHiddenReleaseBarrier() {
+        for (expired in listOf(false, true)) {
+            val f = Fixture()
+            try {
+                f.deadline = SystemClock.elapsedRealtime() + 1000
+                f.begin(attach = false)
+                if (expired) shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1001))
+                else { f.host.interrupt(VaultFailure(VaultFailureCode.INACTIVE)); idle() }
+                assertEquals(1, f.cancelled)
+                assertEquals(1, f.completions)
+                f.route.nativeHandoffCompleted()
+                assertTrue(f.messenger.calls.isEmpty())
+                assertEquals(SecretCredentialStatus.ACCEPTED, f.messenger.request("attach", mapOf("version" to 1)))
+                idle()
+                val hidden = f.messenger.last("concealCredential")
+                assertTrue(hidden.identity.revision >= 3)
+                assertTrue(f.messenger.calls.none { it.call.method == "presentCredential" })
+                hidden.rendered("hidden")
+                f.route.publicOpaqueFrameAccepted()
+                f.messenger.last("releaseCredential").rendered("released")
+                assertEquals(1, f.parent.childCount)
+                assertNull(f.nativeBorrow)
+            } finally { f.stop() }
+        }
+    }
+
+    @Test fun engineWithoutCredentialOwnerCannotLeaveAPhantomDrainOnItsSuccessor() {
+        val f = Fixture()
+        var next: FlutterCredentialHost? = null
+        try {
+            f.host.close()
+            assertEquals(2, f.parent.childCount)
+            next = FlutterCredentialHost(f.activity, Messenger(), { true }, f.cover)
+            // Only the replacement engine's actual public frame receipt can
+            // release its cover. Closing an empty old host owns no native work.
+            f.host.publicSuccessorAccepted()
+            assertEquals(2, f.parent.childCount)
+            next.publicSuccessorAccepted()
+            assertEquals(1, f.parent.childCount)
+        } finally { next?.close(); f.stop() }
+    }
+
     @Test fun nativeSurfaceCannotRestoreAnotherOwnerAndOldEngineCannotRemoveSuccessorCover() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
@@ -305,6 +349,7 @@ class FlutterCredentialPresentationTest {
         val surface = CredentialNativeSurface(native, listOf(flutter to View.IMPORTANT_FOR_ACCESSIBILITY_YES)) { current }
         val cover = CredentialNativeCover(activity)
         cover.hold(1)
+        cover.nativePending(1)
         assertTrue(surface.suspend())
         cover.release(1)
         assertEquals(View.INVISIBLE, native.visibility)
