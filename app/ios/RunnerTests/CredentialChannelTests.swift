@@ -651,7 +651,8 @@ extension CredentialChannelTests {
       window.isHidden = true; window.rootViewController = nil; previous?.makeKey()
     }
     let completed = expectation(description: "native opaque successor survives repeated release NACK")
-    root.present(parent, animated: false) {
+    root.present(parent, animated: false) { completed.fulfill() }
+    wait(for: [completed], timeout: 3)
       do {
         var currentRoot = true
         let surface = try IOSCredentialNativeSurface(root: root, parent: parent,
@@ -709,9 +710,6 @@ extension CredentialChannelTests {
         XCTAssertEqual(completions, 1)
         XCTAssertEqual(parent.resumes, 1)
       } catch { XCTFail("Native successor retry must retain its exact parent: \(error)") }
-      completed.fulfill()
-    }
-    wait(for: [completed], timeout: 3)
   }
 
   func testUnlockHasOnlyTheNativeMethodSwitchAndNoInventoryOrSetupAction() throws {
