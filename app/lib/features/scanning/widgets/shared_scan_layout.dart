@@ -10,8 +10,6 @@ import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/balanced_title.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
-import '../../../core/design/theme/tokens.dart';
-import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart' as foundation;
@@ -22,8 +20,6 @@ import '../../../core/design/motion/scan_card_transition.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
-import '../../../core/design/widgets/vault_components.dart'
-    show VaultCautionCard;
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
@@ -69,7 +65,6 @@ class SharedScanPresentation extends StatelessWidget {
     this.trailing,
     this.cancelEnabled = true,
     this.bottomNavigationBar,
-    this.connectionWarningIgnored = false,
     this.title = ScreenCopy.scanRequest,
     this.permissionRequired = false,
     this.permissionPending = false,
@@ -94,7 +89,6 @@ class SharedScanPresentation extends StatelessWidget {
       addressViewfinder,
       viewfinderNotice,
       cameraDenied;
-  final bool connectionWarningIgnored;
   final double progressStrokeWidth;
   final VoidCallback? onProgressComplete;
   final ScanCompletionVisual? completionVisual;
@@ -207,7 +201,6 @@ class SharedScanPresentation extends StatelessWidget {
                           ? ScreenCopy.scanReceiveAddressInVizor
                           : ScreenCopy.scanARequest,
                       extraActions: bottomNavigationBar,
-                      connectionWarningIgnored: connectionWarningIgnored,
                       closeControl:
                           trailing ??
                           _ScanCloseControl(
@@ -277,8 +270,6 @@ class SharedScanPresentation extends StatelessWidget {
                                     completionVisual: completionVisual,
                                     title: title,
                                     extraActions: bottomNavigationBar,
-                                    connectionWarningIgnored:
-                                        connectionWarningIgnored,
                                     torchControl: _ScanTorchControl(
                                       controller: torch,
                                       enabled: cancelEnabled && !verifying,
@@ -329,7 +320,6 @@ class SharedScanViewport extends StatelessWidget {
     this.closeControl,
     this.torchControl,
     this.extraActions,
-    this.connectionWarningIgnored = false,
     this.fullScreen = false,
     this.addressViewfinder = false,
     this.viewfinderNotice = false,
@@ -345,10 +335,7 @@ class SharedScanViewport extends StatelessWidget {
   final ScanCompletionVisual? completionVisual;
   final double maxSide, maxHeight;
   final Widget? closeControl, torchControl, extraActions;
-  final bool connectionWarningIgnored,
-      fullScreen,
-      addressViewfinder,
-      viewfinderNotice;
+  final bool fullScreen, addressViewfinder, viewfinderNotice;
   double? get effectiveProgress =>
       verifying || completionVisual?.received == true ? 1 : progress;
 
@@ -404,29 +391,7 @@ class SharedScanViewport extends StatelessWidget {
     final insets = fullScreen
         ? MediaQuery.viewPaddingOf(context)
         : EdgeInsets.zero;
-    final baseTitleTop = height >= 650 ? 84.0 : 24.0;
-    final warningStyle = fullScreen
-        ? context.type.callout.copyWith(
-            color: Colors.white,
-            fontWeight: FontWeight.w500,
-          )
-        : Theme.of(context).textTheme.bodyMedium!.copyWith(
-            fontSize: 16,
-            height: 21 / 16,
-            fontWeight: FontWeight.w500,
-          );
-    final warningHeight = connectionWarningIgnored
-        ? (fullScreen ? 24 : 28) +
-              _height(
-                context,
-                ScreenCopy.offlineWarningIgnored,
-                warningStyle,
-                width - (fullScreen ? 106 : 112),
-              )
-        : 0.0;
-    final titleTop = connectionWarningIgnored
-        ? math.max(baseTitleTop, 24 + warningHeight)
-        : baseTitleTop;
+    final titleTop = height >= 650 ? 84.0 : 24.0;
     final scaler = MediaQuery.textScalerOf(context);
     final headingInset = fullScreen ? 24.0 : 32.0;
     final headingWidth = width - 2 * headingInset;
@@ -478,7 +443,7 @@ class SharedScanViewport extends StatelessWidget {
         : height - 72;
     final statusBottom =
         controlsTop - 16 - (fullScreen ? safetyHeight + 16 : 0);
-    final fullScreenMinTop = insets.top + 12 + warningHeight;
+    final fullScreenMinTop = insets.top + 12;
     final viewfinderStatusBudget = scaler.scale(22) + 22;
     final fullScreenSide = math.min(
       math.min(width * .65, 300.0),
@@ -557,18 +522,6 @@ class SharedScanViewport extends StatelessWidget {
             if (completionVisual == null && verifying)
               const IgnorePointer(
                 child: ColoredBox(color: AppColors.cameraBusyShade),
-              ),
-            if (connectionWarningIgnored)
-              Positioned(
-                top: insets.top + 12,
-                left: 24,
-                right: 24,
-                child: fullScreen
-                    ? _ViewfinderConnectionNote(style: warningStyle)
-                    : const VaultCautionCard(
-                        key: ValueKey('scan-connection-warning'),
-                        text: ScreenCopy.offlineWarningIgnored,
-                      ),
               ),
             Positioned(
               top: fullScreen ? window.center.dy - titleHeight / 2 : titleTop,
@@ -1041,34 +994,6 @@ class _RequestViewfinderMotionState extends State<_RequestViewfinderMotion>
     _lock.dispose();
     super.dispose();
   }
-}
-
-class _ViewfinderConnectionNote extends StatelessWidget {
-  const _ViewfinderConnectionNote({required this.style});
-  final TextStyle style;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    liveRegion: true,
-    child: Container(
-      key: const ValueKey('scan-connection-warning'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: ShapeDecoration(
-        color: Colors.white.withValues(alpha: .14),
-        shape: const RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.all(Radius.circular(18)),
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(VaultIcons.warnFill, size: 20, color: VaultColors.dark.warn),
-          const SizedBox(width: 10),
-          Expanded(child: Text(ScreenCopy.offlineWarningIgnored, style: style)),
-        ],
-      ),
-    ),
-  );
 }
 
 class _ScanCardShade extends CustomPainter {

@@ -72,7 +72,6 @@ class SharedRequestScreen extends StatefulWidget {
     this.onOpenVaultSettings,
     this.onLockWallet,
     this.connectionWarning,
-    this.connectionWarningIgnored = false,
     this.onOpenApplicationSettings,
   });
 
@@ -81,7 +80,6 @@ class SharedRequestScreen extends StatefulWidget {
   final Future<void> Function()? onResponseDone;
   final Key? responsePlateKey;
   final Widget? connectionWarning;
-  final bool connectionWarningIgnored;
   final AccountDisplayName accountName;
   final String? walletName;
   final Widget? accountAvatar;
@@ -471,7 +469,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               ? VaultSemanticIds.actionClose
               : VaultSemanticIds.requestCancel,
           onCancel: widget.onExit,
-          connectionWarningIgnored: widget.connectionWarningIgnored,
         ),
       );
     }

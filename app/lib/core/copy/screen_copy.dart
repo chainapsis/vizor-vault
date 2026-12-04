@@ -44,7 +44,6 @@ abstract final class ScreenCopy {
       'Location Services is in Settings › Privacy & Security.';
   static const turnOffLocationServices = 'Turn off Location Services.';
   static const ignoreAndProceed = 'Ignore until Vizor Vault locks';
-  static const offlineWarningIgnored = 'Ignored until your wallet locks.';
   static const locationServices = 'Location Services';
   static const checkAgain = 'Check again';
   static const vaultQrCode = 'Scan with Vizor Wallet';

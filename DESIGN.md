@@ -635,6 +635,9 @@ design and keep their recovery presentation.
   Use the slim 14 × 6 pt strip with a 16 pt radius. A blocking warning
   occupies Scan's place. **Ignore until Vizor Vault locks** restores Scan and
   hides the Online badge for that opened-vault session; Lock resets the choice.
+  Do not add a receipt strip or status note that repeats this choice on Home,
+  scanners or subsequent tasks. Preserve blocking connection facts, corrective
+  actions and security-log history.
 - The app runs on Zcash Mainnet. Settings has no network selector, and
   Welcome and Home have no network badge. Keep the verified network fact
   on transaction and account QR screens where it identifies what is reviewed

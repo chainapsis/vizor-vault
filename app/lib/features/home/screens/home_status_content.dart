@@ -54,7 +54,8 @@ class HomeStatusContent extends StatelessWidget {
     final availableHeight =
         MediaQuery.sizeOf(context).height -
         MediaQuery.paddingOf(context).vertical;
-    final compactNotices = availableHeight <= 812 && warning != null;
+    final showsWarning = warning != null && !admittedWithRisk;
+    final compactNotices = availableHeight <= 812 && showsWarning;
     return ColoredBox(
       color: colors.canvas,
       child: Stack(
@@ -202,13 +203,10 @@ class HomeStatusContent extends StatelessWidget {
                                         ),
                                       ],
                                     ),
-                                  if (warning != null) ...[
-                                    SizedBox(
-                                      height: admittedWithRisk ? 14 : 16,
-                                    ),
+                                  if (showsWarning) ...[
+                                    const SizedBox(height: 16),
                                     _NetworkNotice(
                                       onPressed: warning!,
-                                      admitted: admittedWithRisk,
                                       hasNetworkPath: hasNetworkPath,
                                     ),
                                   ],
@@ -218,9 +216,9 @@ class HomeStatusContent extends StatelessWidget {
                             SizedBox(
                               height: compactNotices
                                   ? 16
-                                  : warning == null
-                                  ? 36
-                                  : 24,
+                                  : showsWarning
+                                  ? 24
+                                  : 36,
                             ),
                             if (unavailable != null)
                               SizedBox(height: 320, child: unavailable)
@@ -383,43 +381,29 @@ class _ActionCard extends StatelessWidget {
 }
 
 class _NetworkNotice extends StatelessWidget {
-  const _NetworkNotice({
-    required this.onPressed,
-    required this.admitted,
-    required this.hasNetworkPath,
-  });
+  const _NetworkNotice({required this.onPressed, required this.hasNetworkPath});
   final VoidCallback onPressed;
-  final bool admitted;
   final bool hasNetworkPath;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final title = hasNetworkPath
-        ? (admitted
-              ? 'Connected to a network'
-              : 'This phone is connected to a network')
+        ? 'This phone is connected to a network'
         : 'Turn off active connections first';
-    final subtitle = admitted
-        ? 'Until Vault locks'
-        : 'Turn on Airplane mode before you sign.';
+    const subtitle = 'Turn on Airplane mode before you sign.';
     return Pressable(
-      identifier: admitted
-          ? VaultSemanticIds.homeConnectionNotice
-          : VaultSemanticIds.homeConnectionWarning,
+      identifier: VaultSemanticIds.homeConnectionWarning,
       semanticLabel: '$title. $subtitle',
-      scale: admitted ? .97 : .98,
+      scale: .98,
       onPressed: onPressed,
       child: Container(
-        width: admitted ? null : double.infinity,
-        padding: EdgeInsets.symmetric(
-          horizontal: admitted ? 14 : 16,
-          vertical: admitted ? 6 : 12,
-        ),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: ShapeDecoration(
           color: c.warnSoft,
           shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(admitted ? 16 : 20),
+            borderRadius: BorderRadius.circular(20),
           ),
         ),
         child: Text.rich(
@@ -444,7 +428,7 @@ class _NetworkNotice extends StatelessWidget {
                 text: title,
                 style: TextStyle(color: c.ink, fontWeight: FontWeight.w600),
               ),
-              TextSpan(text: admitted ? ' · $subtitle' : '\n$subtitle'),
+              const TextSpan(text: '\n$subtitle'),
             ],
             style: context.type.callout.copyWith(color: c.inkSecondary),
           ),

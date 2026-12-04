@@ -22,7 +22,6 @@ final class UnifiedScanScreen extends StatelessWidget {
     required this.onExit,
     this.cameraBuilder,
     this.selectedController,
-    this.connectionWarningIgnored = false,
     this.cancelIdentifier = VaultSemanticIds.requestCancel,
     this.onOpenApplicationSettings,
   });
@@ -32,7 +31,6 @@ final class UnifiedScanScreen extends StatelessWidget {
   final CameraBuilder? cameraBuilder;
   final SharedRequestController? selectedController;
   final String cancelIdentifier;
-  final bool connectionWarningIgnored;
   final Future<void> Function()? onOpenApplicationSettings;
 
   @override
@@ -115,7 +113,6 @@ final class UnifiedScanScreen extends StatelessWidget {
                 ],
               )
             : null,
-        connectionWarningIgnored: connectionWarningIgnored,
       );
     },
   );
@@ -171,7 +168,6 @@ final class UnifiedScanScreen extends StatelessWidget {
       cancelIdentifier: cancelIdentifier,
       onCancel: onExit,
       cancelEnabled: selected.phase != RequestPhase.closing,
-      connectionWarningIgnored: connectionWarningIgnored,
     );
   }
 }
