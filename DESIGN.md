@@ -855,10 +855,12 @@ decorative clocks when inactive, concealed or reduced. Ignore until Vizor Vault
 locks retains the captured wallet epoch; unknown never becomes observed-off.
 The source check-result notice swaps in after the actual native refresh.
 
-Designed Settings switches preserve adaptive platform controls and native preference
-commit/readback. Row taps and Android flips use source directional toggle
-feedback, or a warning when enabling Experimental. iOS switch taps and drag steps
-already emit SDK feedback; do not add a second haptic in that callback. Initial removal confirmation
+Switch and checkbox changes use one light impact on either platform, equally on
+and off and wherever the person taps the row or control. Preserve adaptive
+controls and native preference commit/readback. A control that emits its own
+light feedback, such as CupertinoSwitch, owns that effect; add no second impact.
+The pinned Material UI adaptive switch emits no haptic, so its row and control
+callbacks share the app's light toggle feedback. Initial removal confirmation
 uses top-aligned source hero/title spacing of 24 pt, subtitle gap of 10 pt,
 card gap of 28 pt, a raised 24 pt selected-vault card and full 24 pt page sides.
 Its existing exact selected-PIN and attempt-bound slider remain unchanged.

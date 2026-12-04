@@ -11,7 +11,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import java.io.File
-import java.lang.reflect.Proxy
 import java.time.Duration
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -43,20 +42,22 @@ class RecoveryPublicHandoffTest {
             }
         }
         val native = SyntheticRecoveryNative()
-        val session = AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode)
+        var prepareSession: (AndroidRecoverySession) -> Unit = {}
+        val session by lazy {
+            AndroidRecoverySession(native, SystemClock::elapsedRealtime, mode).also(prepareSession)
+        }
         val phases = mutableListOf<SetupBackupPhase>()
         val results = mutableListOf<Result<Unit>>()
         var cover: SetupFrameCover? = null
-        val coordinator = AndroidVaultCoordinator({ error("No storage publication in component fixture") },
-            AndroidRustAdmission(), RoundScheduler(), Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
-                arrayOf(VaultNativeSessions::class.java)) { _, _, _ -> error("No protected read") } as VaultNativeSessions,
-            { error("No custody admission") }, {})
+        val checkedSetup = CheckedRecoverySetup()
+        val coordinator = checkedSetup.coordinator
         lateinit var overlay: AndroidRecoveryOverlay
         init {
             activity.assets.javaClass.getMethod("addAssetPath", String::class.java).invoke(activity.assets, fonts.absolutePath)
             root.addView(flutter)
             activity.setContentView(root)
-            overlay = AndroidRecoveryOverlay(activity, session, AndroidVaultProfile.TEE, coordinator,
+            overlay = AndroidRecoveryOverlay(activity, { session }, AndroidVaultProfile.TEE, coordinator,
+                mode = mode,
                 publicPhase = { phase, _ ->
                     cover?.close()
                     cover = SetupFrameCover(root) { overlay.detachForPublic() }
@@ -64,7 +65,7 @@ class RecoveryPublicHandoffTest {
                     phases.add(phase)
                 }, completion = results::add)
         }
-        fun show() { overlay.present(root); settle() }
+        fun show() { checkedSetup.present(overlay, root); settle() }
         fun settle(width: Int = 390) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
             repeat(3) {
@@ -83,6 +84,7 @@ class RecoveryPublicHandoffTest {
             overlay.close()
             shadowOf(Looper.getMainLooper()).idle()
             cover?.close()
+            checkedSetup.close()
             controller.pause().stop().destroy()
             check(fonts.delete())
         }
@@ -174,7 +176,9 @@ class RecoveryPublicHandoffTest {
 
     @Test fun restoreFinalWordChecksumFailureAndSingleContinueRemainNative() {
         Fixture(AndroidRecoverySession.Mode.RESTORE).use { f ->
-            repeat(24) { f.session.replacePrefix(f.native.dictionaryWords[0]); f.session.select(0) }
+            f.prepareSession = { session ->
+                repeat(24) { session.replacePrefix(f.native.dictionaryWords[0]); session.select(0) }
+            }
             f.native.restoreStatus = 1
             f.show()
             assertTrue(f.phases.isEmpty())

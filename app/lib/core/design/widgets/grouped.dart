@@ -344,7 +344,7 @@ class ConfirmRow extends StatelessWidget {
       onPressed: onChanged == null
           ? null
           : () {
-              Haptics.toggle(!checked);
+              Haptics.toggle();
               onChanged!(!checked);
             },
       builder: (context, pressed) => AnimatedContainer(

@@ -24,7 +24,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 
-/** Public synthetic views/packets; no JNI, credential UI or physical lock evidence. */
+/** Synthetic component views/packets and credential entry; no JNI or physical lock evidence. */
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [LockTestDictionaryBridge::class])
 class MainActivitySecretLockTest {
@@ -43,7 +43,8 @@ class MainActivitySecretLockTest {
     }
 
     private class Fixture(activityClass: Class<out MainActivity> = MainActivity::class.java) {
-        val activity = Robolectric.buildActivity(activityClass).get()
+        private val controller = Robolectric.buildActivity(activityClass)
+        val activity = controller.get()
         val parent = FrameLayout(activity)
         val scheduler = RoundScheduler()
         val coordinator = AndroidVaultCoordinator({ error("No protected storage") }, AndroidRustAdmission(),
@@ -73,6 +74,11 @@ class MainActivitySecretLockTest {
             val receiver = MainActivity::class.java.getDeclaredField("screenOffReceiver")
                 .apply { isAccessible = true }.get(activity) as BroadcastReceiver
             receiver.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
+        }
+        fun showRecovery(overlay: AndroidRecoveryOverlay, checkedSetup: CheckedRecoverySetup) {
+            // Credential transitions wait for a drawn frame on an attached window.
+            controller.visible()
+            checkedSetup.present(overlay, parent)
         }
     }
 
@@ -276,29 +282,34 @@ class MainActivitySecretLockTest {
         for (phase in listOf(SetupBackupPhase.INTRODUCTION, SetupBackupPhase.CONFIRMED, SetupBackupPhase.EXHAUSTED)) {
             val f = Fixture()
             val native = SyntheticRecoveryNative()
-            val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.CREATE)
-            if (phase != SetupBackupPhase.INTRODUCTION) {
-                session.startQuiz()
-                repeat(if (phase == SetupBackupPhase.CONFIRMED) 24 else 3) {
-                    session.chooseQuiz(session.quizGeneration, if (phase == SetupBackupPhase.CONFIRMED) 0 else 1)
+            val checkedSetup = CheckedRecoverySetup()
+            val session by lazy {
+                AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.CREATE).also { session ->
+                    if (phase != SetupBackupPhase.INTRODUCTION) {
+                        session.startQuiz()
+                        repeat(if (phase == SetupBackupPhase.CONFIRMED) 24 else 3) {
+                            session.chooseQuiz(session.quizGeneration, if (phase == SetupBackupPhase.CONFIRMED) 0 else 1)
+                        }
+                    }
                 }
             }
             var cover: SetupFrameCover? = null
             lateinit var overlay: AndroidRecoveryOverlay
-            overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator,
+            overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+                mode = AndroidRecoverySession.Mode.CREATE,
                 publicPhase = { actual, _ ->
                     assertEquals(phase, actual)
                     cover = SetupFrameCover(f.parent) { overlay.detachForPublic() }
                 }) {}
             try {
-                overlay.present(f.parent)
+                f.showRecovery(overlay, checkedSetup)
                 set(f.activity, "recoveryOverlay", overlay)
                 assertTrue(overlay.isPubliclyDetached)
                 RecoveryFlutterBackShadow.forwarded = 0
                 f.activity.onBackPressed()
                 assertEquals(1, RecoveryFlutterBackShadow.forwarded)
                 assertEquals(0, native.aborts)
-            } finally { overlay.close(); cover?.close() }
+            } finally { overlay.close(); cover?.close(); checkedSetup.close() }
         }
     }
 
@@ -320,10 +331,12 @@ class MainActivitySecretLockTest {
 
         owner.finish(Result.success(Unit))
         val native = SyntheticRecoveryNative()
-        val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE)
-        val overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator,
+        val checkedSetup = CheckedRecoverySetup()
+        val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
+        val overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+            mode = AndroidRecoverySession.Mode.RESTORE,
             publicPhase = { _, _ -> fail("Restore must stay native") }) {}
-        overlay.present(f.parent)
+        f.showRecovery(overlay, checkedSetup)
         set(f.activity, "recoveryOverlay", overlay)
         f.activity.onBackPressed()
         assertEquals(0, RecoveryFlutterBackShadow.forwarded)
@@ -331,6 +344,7 @@ class MainActivitySecretLockTest {
         assertEquals(0, native.creates)
         assertEquals("An empty restore editor has no custody token to abort", 0, native.aborts)
         assertNull(overlay.parent)
+        checkedSetup.close()
     }
 
     @Test fun signingPolicySaveWithEnrolledBiometricCancellationDoesNotWritePolicy() {
@@ -748,13 +762,15 @@ class MainActivitySecretLockTest {
     @Test fun screenOffRevokesCredentialThenClearsRecoveryWithoutActivityPause() {
         val f = Fixture()
         val native = SyntheticRecoveryNative()
-        val session = AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE)
+        val checkedSetup = CheckedRecoverySetup()
+        val session by lazy { AndroidRecoverySession(native, { 100L }, AndroidRecoverySession.Mode.RESTORE) }
         var completions = 0
-        val overlay = AndroidRecoveryOverlay(f.activity, session, AndroidVaultProfile.TEE, f.coordinator, publicPhase = { _, _ -> }) {
+        val overlay = AndroidRecoveryOverlay(f.activity, { session }, AndroidVaultProfile.TEE, checkedSetup.coordinator,
+            mode = AndroidRecoverySession.Mode.RESTORE, publicPhase = { _, _ -> }) {
             assertEquals(VaultFailureCode.RECOVERY_INTERRUPTED, (it.exceptionOrNull() as VaultFailure).code)
             completions++
         }
-        overlay.present(f.parent)
+        f.showRecovery(overlay, checkedSetup)
         set(f.activity, "recoveryOverlay", overlay)
         val input = descendants(overlay).filterIsInstance<EditText>().single()
         input.setText("aaaa")
@@ -764,6 +780,7 @@ class MainActivitySecretLockTest {
         assertNull(overlay.parent)
         f.lock()
         assertEquals(1, completions)
+        checkedSetup.close()
     }
 
     @Test fun screenOffClearsBothPassphraseFieldsWithoutActivityPause() {

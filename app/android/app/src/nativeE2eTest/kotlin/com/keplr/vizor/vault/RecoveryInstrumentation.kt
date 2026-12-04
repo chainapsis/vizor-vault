@@ -3972,6 +3972,39 @@ class RecoveryInstrumentation : Instrumentation() {
         captureLogScreen("security-log")
     }
 
+    /** Catalogs use actual public setup admission and the native credential check, never a prebuilt draft. */
+    internal fun startCheckedRecoveryComponent(
+        activity: E2EMainActivity, mode: AndroidRecoverySession.Mode,
+    ): AndroidRecoveryOverlay {
+        check(activity.multiWalletStoreMode && activity.intent.getBooleanExtra("vaultPublicRecoveryFixture", false))
+        currentActivity = activity
+        try {
+            val action = if (mode == AndroidRecoverySession.Mode.CREATE)
+                FlutterControlId.SETUP_CREATE else FlutterControlId.SETUP_RESTORE
+            clickFlutter(action)
+            continueFlutterPreparation(action)
+            clickFlutter(action)
+            enterPublicTestWalletPasscode(activity)
+            if (mode == AndroidRecoverySession.Mode.CREATE) SetupBackupUi(this).revealWords()
+            await { descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>()
+                .any { it.isShown } }
+            return mainNowResult {
+                descendants(activity.window.decorView).filterIsInstance<AndroidRecoveryOverlay>().single { it.isShown }
+            }
+        } catch (failure: Throwable) {
+            val cleanup = runCatching {
+                mainNow { activity.finish() }
+                awaitRecoveryComponentClosed(activity)
+            }
+            cleanup.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
+        }
+    }
+
+    internal fun awaitRecoveryComponentClosed(activity: E2EMainActivity) {
+        await { !recoveryOwnerActive(activity) }
+    }
+
     private fun runVaultUnlockCapture(
         appearance: SystemAppearance, creating: Boolean, usePIN: Boolean,
         malformedExpectedEnabled: Boolean?, report: Bundle,

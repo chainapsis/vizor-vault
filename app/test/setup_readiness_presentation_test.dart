@@ -266,9 +266,7 @@ void main() {
     );
   }
 
-  testWidgets('confirmation direction emits one on/off impact per action', (
-    t,
-  ) async {
+  testWidgets('confirmation emits the same light impact on and off', (t) async {
     final impacts = <Object?>[];
     final messenger = t.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -297,12 +295,12 @@ void main() {
     );
     await t.tap(find.text('Have pen and paper'));
     await t.pump();
-    expect(impacts, ['HapticFeedbackType.heavyImpact']);
+    expect(impacts, ['HapticFeedbackType.lightImpact']);
     await t.tap(find.text('Have pen and paper'));
     await t.pump();
     expect(impacts, [
-      'HapticFeedbackType.heavyImpact',
-      'HapticFeedbackType.mediumImpact',
+      'HapticFeedbackType.lightImpact',
+      'HapticFeedbackType.lightImpact',
     ]);
     await t.pumpWidget(const SizedBox());
   });

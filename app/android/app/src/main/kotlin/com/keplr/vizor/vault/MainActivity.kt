@@ -1671,7 +1671,7 @@ open class MainActivity : FlutterActivity() {
                         overlay = AndroidRecoveryOverlay(this, {
                             AndroidRecoverySession(recoveryNative, android.os.SystemClock::elapsedRealtime, mode)
                                 .also { session = it }
-                        }, profile, nativeVault, idle = idlePreferences, pinFirst = true, mode = mode,
+                        }, profile, nativeVault, idle = idlePreferences, mode = mode,
                             setupMethod = method, setupUseBiometrics = biometrics,
                             publicPhase = { phase, later ->
                                 val current = checkNotNull(owner)

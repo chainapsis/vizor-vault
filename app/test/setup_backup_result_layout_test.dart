@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
@@ -125,6 +127,38 @@ void main() {
                 );
               }
               expect(badge.size, const Size(72, 72));
+              // Migrated from the retired native public-status renderer:
+              // assert the mark on the actual shared result screen.
+              final badgeFinder = find.byType(ResultBadge);
+              final mark = tester.widget<Icon>(
+                find.descendant(of: badgeFinder, matching: find.byType(Icon)),
+              );
+              final colors = tester.element(badgeFinder).colors;
+              expect(mark.size, 36);
+              expect(
+                mark.icon,
+                state == 'exhausted' ? VaultIcons.alert : VaultIcons.check,
+              );
+              expect(
+                mark.color,
+                state == 'exhausted' ? colors.onWarn : colors.ok,
+              );
+              final plate =
+                  tester
+                          .widget<AnimatedContainer>(
+                            find.descendant(
+                              of: badgeFinder,
+                              matching: find.byType(AnimatedContainer),
+                            ),
+                          )
+                          .decoration!
+                      as BoxDecoration;
+              expect(plate.shape, BoxShape.circle);
+              expect(plate.border, isNull);
+              expect(
+                plate.color,
+                state == 'exhausted' ? colors.warn : colors.okSoft,
+              );
               expect(badge.bottom, lessThan(heading.top));
               expect(heading.bottom, lessThan(description.top));
               if (scale == 1) {
