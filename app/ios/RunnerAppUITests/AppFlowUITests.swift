@@ -2131,7 +2131,7 @@ final class AppFlowUITests: XCTestCase {
       recordDesignScreen("pilot-pin-set")
     }
     enterFlowMotionPIN(pin)
-    wait("Confirm PIN")
+    wait("Confirm your PIN")
     XCTAssertFalse(element(identifier: "vault.native.recovery.word_input").exists)
     XCTAssertFalse(element(identifier: "vault.native.recovery.show_words").exists)
     if capture {
@@ -4208,7 +4208,7 @@ final class AppFlowUITests: XCTestCase {
     tap(identifier: "vault.setup.lock.continue")
     wait("Set a PIN")
     enterFlowMotionPIN("123456")
-    wait("Confirm PIN")
+    wait("Confirm your PIN")
     enterFlowMotionPIN("123456")
     let faceID = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
     if faceID.waitForExistence(timeout: 3) {
@@ -5308,7 +5308,7 @@ final class AppFlowUITests: XCTestCase {
     flowMotionEvent("set-pin-ready")
     flowMotionEvent("set-pin-action-start")
     enterFlowMotionPIN("123456")
-    wait("Confirm PIN")
+    wait("Confirm your PIN")
     flowMotionEvent("repeat-pin-ready")
     if isWalkthroughFlowMotionCapture {
       flowMotionEvent("confirmation-back-action-start")
@@ -5316,14 +5316,14 @@ final class AppFlowUITests: XCTestCase {
       wait("Set a PIN")
       flowMotionEvent("confirmation-back-to-set")
       enterFlowMotionPIN("123456")
-      wait("Confirm PIN")
+      wait("Confirm your PIN")
       flowMotionEvent("repeat-pin-wrong-action-start")
       enterFlowMotionPIN("654321")
       wait("Set a PIN")
       flowMotionEvent("confirmation-mismatch-returned-to-set")
       flowMotionEvent("set-pin-retry-action-start")
       enterFlowMotionPIN("123456")
-      wait("Confirm PIN")
+      wait("Confirm your PIN")
       flowMotionEvent("repeat-pin-retry-ready")
     }
     flowMotionEvent("repeat-pin-action-start")
