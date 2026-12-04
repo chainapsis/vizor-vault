@@ -21,7 +21,7 @@ internal class DirectPassphraseInput private constructor(
     }
 
     companion object {
-        private const val MAX_PLATFORM_UTF16_UNITS = 1024
+        internal const val MAX_PLATFORM_UTF16_UNITS = 1024
 
         fun encode(editable: Editable): DirectPassphraseInput {
             val length = editable.length

@@ -191,6 +191,7 @@ internal class AndroidPassphraseOverlay(
         column.setPadding(dp(24), dp(16), dp(24), dp(40))
         scroll.isSaveEnabled = false
         scroll.isFillViewport = true
+        scroll.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         scroll.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(
@@ -284,7 +285,8 @@ internal class AndroidPassphraseOverlay(
     }
 
     private fun updateSubmitEnabled() {
-        submit.isEnabled = !closing && !accepted && hasRequiredInput()
+        submit.isEnabled = !closing && !accepted && hasRequiredInput() &&
+            matchingExtraWordInputs(first.editableText, confirmation.editableText)
     }
 
     fun present(parent: ViewGroup) {
@@ -323,6 +325,10 @@ internal class AndroidPassphraseOverlay(
         }
         if (first.hasComposition() || confirmation.hasComposition()) {
             showStatus(resources.getString(R.string.native_passphrase_finish_typing), error = true)
+            return
+        }
+        if (!matchingExtraWordInputs(first.editableText, confirmation.editableText)) {
+            showStatus(resources.getString(R.string.native_passphrase_mismatch), error = true, prototypeMismatch = true)
             return
         }
         var firstInput: DirectPassphraseInput? = null
@@ -780,4 +786,57 @@ internal fun passphraseFocusReveal(
         else -> 0
     }
     return PassphraseFocusReveal(delta, cardFits, lineFits)
+}
+
+/** Keep the native BIP39 NFKD equivalence contract; no secret String or Dart copy. */
+internal fun matchingExtraWordInputs(first: CharSequence, confirmation: CharSequence): Boolean {
+    if (first.isEmpty() || confirmation.isEmpty() ||
+        first.length > DirectPassphraseInput.MAX_PLATFORM_UTF16_UNITS ||
+        confirmation.length > DirectPassphraseInput.MAX_PLATFORM_UTF16_UNITS) return false
+    if (first.length == confirmation.length) {
+        var difference = 0
+        for (index in first.indices) difference = difference or (first[index].code xor confirmation[index].code)
+        if (difference == 0) return true
+    }
+    val left = ExtraWordComparisonBuffer()
+    val right = ExtraWordComparisonBuffer()
+    return try {
+        val normalizer = android.icu.text.Normalizer2.getNFKDInstance()
+        normalizer.normalize(first, left as Appendable)
+        normalizer.normalize(confirmation, right as Appendable)
+        left.matches(right)
+    } catch (_: ExtraWordComparisonLimit) {
+        false
+    } finally {
+        left.close(); right.close()
+    }
+}
+
+private class ExtraWordComparisonLimit : RuntimeException()
+
+/** A valid native normalized value is at most 1024 UTF8 bytes, hence at most 1024 UTF16 units. */
+private class ExtraWordComparisonBuffer : Appendable, AutoCloseable {
+    private val chars = CharArray(1024)
+    private var length = 0
+    override fun append(value: Char): Appendable {
+        if (length == chars.size) throw ExtraWordComparisonLimit()
+        chars[length++] = value
+        return this
+    }
+    override fun append(value: CharSequence?): Appendable {
+        val source = value ?: "null"
+        return append(source, 0, source.length)
+    }
+    override fun append(value: CharSequence?, start: Int, end: Int): Appendable {
+        val source = value ?: "null"
+        for (index in start until end) append(source[index])
+        return this
+    }
+    fun matches(other: ExtraWordComparisonBuffer): Boolean {
+        if (length == 0 || length != other.length) return false
+        var difference = 0
+        for (index in 0 until length) difference = difference or (chars[index].code xor other.chars[index].code)
+        return difference == 0
+    }
+    override fun close() { chars.fill('\u0000'); length = 0 }
 }
