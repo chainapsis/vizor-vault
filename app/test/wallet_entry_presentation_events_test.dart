@@ -106,6 +106,31 @@ void main() {
   });
 
   test(
+    'Welcome has no cross-surface substitution in either direction',
+    () async {
+      var actual = WalletEntrySurface.home;
+      final subscription = client.walletEntryPresentations.listen((event) {
+        event.acknowledgeFrame(surface: actual);
+      });
+      addTearDown(subscription.cancel);
+      for (final other in WalletEntrySurface.values) {
+        if (other == WalletEntrySurface.welcome) continue;
+        for (final pair in [
+          (WalletEntrySurface.welcome, other),
+          (other, WalletEntrySurface.welcome),
+        ]) {
+          actual = pair.$2;
+          final packet = _packet(19, surface: pair.$1.name);
+          expect(await _invoke('walletEntryPresentation', packet), {
+            ...packet,
+            'rendered': false,
+          });
+        }
+      }
+    },
+  );
+
+  test(
     'Home may render only the closed actual entryFailure downgrade',
     () async {
       final subscription = client.walletEntryPresentations.listen((event) {

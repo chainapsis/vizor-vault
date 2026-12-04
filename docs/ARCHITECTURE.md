@@ -224,7 +224,7 @@ general provider/cache.
 
 Upgrade the shared-channel `walletEntryPresentation` to current-only version 2:
 exactly `{version:2,epoch,revision,surface}`, with positive int64 epoch/revision
-and `surface:waiting|home|entryFailure|lockFailure`. Reply exactly
+and `surface:waiting|home|welcome|entryFailure|lockFailure`. Reply exactly
 `{version:2,epoch,revision,surface,rendered:bool}` after that full opaque frame.
 The reply surface matches the request, with one closed safe downgrade: a
 requested `home` may acknowledge `entryFailure` on the same epoch/revision when
@@ -272,6 +272,18 @@ not wait for that final ACK before releasing the credential barrier. Waiting is
 the already-painted safe handoff, never a final setup/Home proof. A changed
 route/selection, retired caller or custody fault cannot reuse an old proof. The
 entry inventory/context checks and final `home`/`entryFailure` ACK stay separate.
+
+An exact `welcome` successor is separate from Home and entry failure. Native
+binds it to a successful EMPTY inspection and the same current inspection,
+window, owner and storage guards. Dart acknowledges only after that inspection
+has settled as EMPTY without cleanup/custody failure and the actual Welcome
+screen has painted. An inventory hint, readiness attach or setup cancellation
+alone is insufficient. Welcome cannot substitute for any other surface in
+either direction, including entry failure; it grants no setup, wallet or
+protected-action authority and never forces navigation to Welcome.
+After a completed Lock, a current EMPTY hint therefore enters native inspection
+before that proof is eligible; busy hints and LOCKED admission keep their
+existing observation and retry rules.
 
 ## Validation and signing
 
