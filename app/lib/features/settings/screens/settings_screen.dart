@@ -1308,14 +1308,50 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
   bool _readAgain = false;
   bool _applying = false;
   Completer<void>? _readFinished;
+  Completer<void>? _readResume;
   int _readGeneration = 0;
+
+  bool get _current =>
+      mounted &&
+      _epoch == widget.controller.walletPresentationEpoch &&
+      widget.controller.stage == AppStage.shell &&
+      widget.controller.section == AppSection.settings &&
+      !widget.controller.hasPassphraseWallet;
 
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_controllerChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_refresh());
+      if (_current) unawaited(_refresh());
     });
+  }
+
+  void _controllerChanged() {
+    // Even a completed native OS prompt can precede Flutter's focus return.
+    // A read interrupted by inactivity needs a fresh authoritative observation.
+    if (_reading && !widget.controller.isActive) _readAgain = true;
+    if (!_current || widget.controller.isActive) {
+      final resume = _readResume;
+      _readResume = null;
+      resume?.complete();
+    }
+  }
+
+  Future<bool> _waitForActiveRead() async {
+    while (_current && !widget.controller.isActive) {
+      await (_readResume ??= Completer<void>()).future;
+    }
+    return _current;
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_controllerChanged);
+    final resume = _readResume;
+    _readResume = null;
+    resume?.complete();
+    super.dispose();
   }
 
   Future<void> _refresh() async {
@@ -1330,6 +1366,9 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
     final finished = _readFinished = Completer<void>();
     try {
       do {
+        // Inactive admission is "not yet", not a failed native read. The
+        // applying fence remains until this exact page can observe readback.
+        if (!await _waitForActiveRead()) return;
         final generation = _readGeneration;
         _readAgain = false;
         if (_readState == _UnlockSettingsReadState.failed && mounted) {
@@ -1341,10 +1380,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
         } catch (_) {
           settings = null;
         }
-        if (!_readAgain &&
-            generation == _readGeneration &&
-            mounted &&
-            _epoch == widget.controller.walletPresentationEpoch) {
+        if (!_readAgain && generation == _readGeneration && _current) {
           setState(() {
             _settings = settings;
             _readState = settings == null
@@ -1352,9 +1388,7 @@ class _UnlockMethodSettingsState extends State<_UnlockMethodSettings> {
                 : _UnlockSettingsReadState.available;
           });
         }
-      } while (_readAgain &&
-          mounted &&
-          _epoch == widget.controller.walletPresentationEpoch);
+      } while (_readAgain && _current);
     } finally {
       _reading = false;
       _readFinished = null;
