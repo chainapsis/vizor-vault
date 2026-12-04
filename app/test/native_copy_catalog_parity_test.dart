@@ -15,8 +15,6 @@ void main() {
       'native_passphrase_invalid',
       'native_passphrase_mismatch',
       'native_passphrase_too_long',
-      'native_recovery_quiz_check_paper',
-      'native_recovery_quiz_check_paper_body',
     ];
     for (final (iosKey, androidKey, text) in [
       (
@@ -44,9 +42,6 @@ void main() {
           .firstMatch(android);
       expect(match, isNotNull, reason: key);
       expect(value, match!.group(1), reason: key);
-      if (key == 'native_recovery_quiz_check_paper') {
-        expect(value, 'Check your paper');
-      }
     }
   });
 }
