@@ -324,17 +324,20 @@ class ConfirmRow extends StatelessWidget {
     required this.label,
     required this.checked,
     this.onChanged,
+    this.identifier,
   });
 
   final String label;
   final bool checked;
   final ValueChanged<bool>? onChanged;
+  final String? identifier;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
     return Pressable(
+      identifier: identifier,
       scale: 0.985,
       checked: checked,
       semanticLabel: label,

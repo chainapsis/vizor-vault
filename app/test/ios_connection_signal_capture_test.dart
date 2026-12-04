@@ -484,7 +484,7 @@ void _expectSetting(
     );
     expect(vaultControl(manualID), findsOneWidget);
     expect(
-      find.descendant(
+      find.ancestor(
         of: vaultControl(manualID),
         matching: find.byType(ConfirmRow),
       ),

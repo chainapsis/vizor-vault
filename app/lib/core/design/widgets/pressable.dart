@@ -53,6 +53,7 @@ class _PressableState extends State<Pressable> {
     final identifier = widget.identifier;
     return Semantics(
       key: identifier == null ? null : ValueKey(identifier),
+      container: true,
       identifier: identifier,
       button: widget.checked == null,
       enabled: _enabled,
