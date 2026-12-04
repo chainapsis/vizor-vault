@@ -46,6 +46,25 @@ final class CredentialRouteController extends ChangeNotifier {
       !client.rendererCleanupUncertain &&
       _foreground &&
       _phase == CredentialRoutePhase.active;
+
+  /// Cooldown permits exit only after its disabled opaque frame has painted.
+  /// It never grants input, submission or a method switch without activation.
+  bool canPerform(CredentialAction action) {
+    final frame = _frame;
+    if (_disposed ||
+        client.rendererCleanupUncertain ||
+        !_foreground ||
+        frame == null ||
+        !frame.actions.contains(action)) {
+      return false;
+    }
+    if (inputEnabled) return true;
+    return _phase == CredentialRoutePhase.armed &&
+        _armedFrameAcknowledged &&
+        frame.feedback == CredentialFeedback.delayed &&
+        (action == CredentialAction.back || action == CredentialAction.cancel);
+  }
+
   bool get hasOpaquePresentation =>
       !_disposed &&
       _phase != CredentialRoutePhase.absent &&
@@ -198,7 +217,10 @@ final class CredentialRouteController extends ChangeNotifier {
     };
     if (!valid) return;
     _pendingFrame = null;
-    if (event is CredentialPresentation) _armedFrameAcknowledged = true;
+    if (event is CredentialPresentation) {
+      _armedFrameAcknowledged = true;
+      if (_frame?.feedback == CredentialFeedback.delayed) notifyListeners();
+    }
     if (event is CredentialConcealment) _hiddenFrameAcknowledged = true;
     if (event is CredentialRelease) {
       _frame = null;
@@ -235,12 +257,8 @@ final class CredentialRouteController extends ChangeNotifier {
   }
 
   Future<void> perform(CredentialAction action) async {
-    final frame = _frame;
     final ticket = _ticket;
-    if (!inputEnabled ||
-        frame == null ||
-        ticket == null ||
-        !frame.actions.contains(action)) {
+    if (ticket == null || !canPerform(action)) {
       return;
     }
     _phase = CredentialRoutePhase.checking;
