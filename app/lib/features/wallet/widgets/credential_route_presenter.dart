@@ -52,6 +52,9 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter> {
           app.canRetireCredentialWaiting;
       final publicSurface = settingsSuccessor
           ? null
+          : phase != CredentialRoutePhase.absent &&
+                app.pendingPublicWalletEntryFrame != null
+          ? app.pendingPublicWalletEntryFrame!.surface
           : app.publicWalletEntrySurface;
       final showPublic = !privateForm && publicSurface != null;
       final hiddenBarrier = credentials.hasOpaquePresentation && !showPublic;

@@ -1,5 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -139,6 +141,298 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '${platform.name} static PIN identifiers activate only public key roles',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final digits = <int>[];
+        var deletes = 0;
+        var enabled = true;
+        late StateSetter update;
+        try {
+          await mount(
+            tester,
+            platform,
+            StatefulBuilder(
+              builder: (_, setState) {
+                update = setState;
+                return VaultPinKeypad(
+                  enabled: enabled,
+                  canDelete: true,
+                  onDigit: digits.add,
+                  onDelete: () => deletes++,
+                );
+              },
+            ),
+          );
+          for (var i = 0; i < 10; i++) {
+            final role = 'vault.credential.pin.key.$i';
+            final finder = find.bySemanticsIdentifier(role);
+            expect(finder, findsOneWidget);
+            final data = tester.getSemantics(finder).getSemanticsData();
+            expect(data.identifier, role);
+            expect(data.label, '$i');
+            expect(data.value, isEmpty);
+          }
+          final owner = tester
+              .renderObject(find.byType(Scaffold))
+              .owner!
+              .semanticsOwner!;
+          final zero = tester.getSemantics(
+            find.bySemanticsIdentifier('vault.credential.pin.key.0'),
+          );
+          owner.performAction(zero.id, SemanticsAction.tap);
+          final delete = tester.getSemantics(
+            find.bySemanticsIdentifier('vault.credential.pin.delete'),
+          );
+          owner.performAction(delete.id, SemanticsAction.tap);
+          expect(digits, [0]);
+          expect(deletes, 1);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+          expect(
+            events.where(
+              (dynamic event) =>
+                  event is Map &&
+                  ['tap', 'focus', 'selected'].contains(event['type']),
+            ),
+            isEmpty,
+          );
+          update(() => enabled = false);
+          await tester.pump();
+          expect(
+            tester
+                .getSemantics(
+                  find.bySemanticsIdentifier('vault.credential.pin.key.0'),
+                )
+                .getSemanticsData()
+                .hasAction(SemanticsAction.tap),
+            isFalse,
+          );
+          expect(
+            tester
+                .getSemantics(
+                  find.bySemanticsIdentifier('vault.credential.pin.delete'),
+                )
+                .getSemanticsData()
+                .value,
+            isEmpty,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      '${platform.name} password identifier keeps value excluded and secure input unchanged',
+      (tester) async {
+        const role = 'vault.test.credential.password';
+        final input = VaultPasswordController();
+        final semantics = tester.ensureSemantics();
+        try {
+          await mount(
+            tester,
+            platform,
+            VaultSecretTextField(
+              label: 'Password',
+              controller: input,
+              enabled: true,
+              identifier: role,
+            ),
+          );
+          final finder = find.bySemanticsIdentifier(role);
+          expect(finder, findsOneWidget);
+          final owner = tester
+              .renderObject(find.byType(Scaffold))
+              .owner!
+              .semanticsOwner!;
+          owner.performAction(
+            tester.getSemantics(finder).id,
+            SemanticsAction.tap,
+          );
+          await tester.pump();
+          expect(tester.testTextInput.hasAnyClients, isTrue);
+          tester.testTextInput.enterText(_fixture);
+          await tester.pump();
+          final data = tester.getSemantics(finder).getSemanticsData();
+          expect(data.identifier, role);
+          expect(data.label, 'Password');
+          expect(data.value, isEmpty);
+          expect(_semanticText(tester), isNot(contains(_fixture)));
+          expect(input.length, _fixture.length);
+          final config = tester.testTextInput.setClientArgs!;
+          expect(config['obscureText'], isTrue);
+          expect(config['autofill'], isNull);
+          expect(config['enableSuggestions'], isFalse);
+          expect(config['autocorrect'], isFalse);
+          expect(config['enableIMEPersonalizedLearning'], isFalse);
+          final bytes = input.takeBytes();
+          bytes.fillRange(0, bytes.length, 0);
+          await tester.pump();
+          expect(
+            tester.getSemantics(finder).getSemanticsData().identifier,
+            role,
+          );
+          expect(tester.getSemantics(finder).getSemanticsData().value, isEmpty);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          input.dispose();
+          semantics.dispose();
+        }
+      },
+    );
+
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        '${platform.name} ${brightness.name} PIN restores native empty slots and raised keys',
+        (tester) async {
+          final shadows = debugDisableShadows;
+          debugDisableShadows = false;
+          addTearDown(() => debugDisableShadows = shadows);
+          await mount(
+            tester,
+            platform,
+            const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                VaultPinDots(length: 2),
+                SizedBox(height: 24),
+                VaultPinKeypad(
+                  enabled: true,
+                  canDelete: true,
+                  onDigit: _ignoreDigit,
+                  onDelete: _ignoreDelete,
+                ),
+              ],
+            ),
+            brightness: brightness,
+          );
+          final dots = tester.getRect(find.byType(VaultPinDots));
+          // These solid colors are sampled from the accepted design/native role.
+          expect(
+            await _pixel(
+              tester,
+              boundary,
+              Offset(dots.left + 71, dots.center.dy),
+            ),
+            brightness == Brightness.light
+                ? const Color(0xffe1e1e1)
+                : const Color(0xff393e3e),
+          );
+          final key = tester.getRect(
+            find.ancestor(
+              of: find.text('1'),
+              matching: find.byType(InkResponse),
+            ),
+          );
+          final shadow = await _pixel(
+            tester,
+            boundary,
+            Offset(key.center.dx, key.bottom + 4),
+          );
+          final background = await _pixel(tester, boundary, const Offset(1, 1));
+          expect(
+            shadow.toARGB32() == background.toARGB32(),
+            brightness == Brightness.dark,
+          );
+          final delete = tester.getRect(
+            find.ancestor(
+              of: find.text('⌫'),
+              matching: find.byType(InkResponse),
+            ),
+          );
+          expect(
+            (await _pixel(
+              tester,
+              boundary,
+              Offset(delete.center.dx, delete.bottom + 4),
+            )).toARGB32(),
+            background.toARGB32(),
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets(
+        '${platform.name} ${brightness.name} error outline preserves password input and focus',
+        (tester) async {
+          final input = VaultPasswordController();
+          final focus = FocusNode();
+          addTearDown(input.dispose);
+          addTearDown(focus.dispose);
+          var error = false;
+          late StateSetter update;
+          await mount(
+            tester,
+            platform,
+            StatefulBuilder(
+              builder: (_, setState) {
+                update = setState;
+                return VaultSecretTextField(
+                  label: 'Confirm password',
+                  controller: input,
+                  focusNode: focus,
+                  enabled: true,
+                  error: error,
+                );
+              },
+            ),
+            brightness: brightness,
+          );
+          await type(tester);
+          final field = find.descendant(
+            of: find.byType(VaultSecretTextField),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Container &&
+                  widget.foregroundDecoration is BoxDecoration,
+            ),
+          );
+          final bounds = tester.getRect(field);
+          final clients = tester.testTextInput.log
+              .where((call) => call.method == 'TextInput.setClient')
+              .length;
+          update(() => error = true);
+          await tester.pump();
+          final c = tester.element(find.byType(VaultSecretTextField)).colors;
+          expect(
+            await _pixel(
+              tester,
+              boundary,
+              Offset(bounds.center.dx, bounds.top + 1),
+            ),
+            c.danger,
+          );
+          expect(focus.hasFocus, isTrue);
+          expect(input.length, _fixture.length);
+          expect(tester.testTextInput.editingState!['text'], _fixture);
+          expect(tester.testTextInput.hasAnyClients, isTrue);
+          expect(tester.testTextInput.setClientArgs!['obscureText'], isTrue);
+          expect(tester.getRect(field), bounds);
+          update(() => error = false);
+          await tester.pump();
+          expect(
+            await _pixel(
+              tester,
+              boundary,
+              Offset(bounds.center.dx, bounds.top + 1),
+            ),
+            c.ink,
+          );
+          expect(focus.hasFocus, isTrue);
+          expect(input.length, _fixture.length);
+          expect(
+            tester.testTextInput.log
+                .where((call) => call.method == 'TextInput.setClient')
+                .length,
+            clients,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
     testWidgets(
       '${platform.name} live rule guidance reads current input without transferring it',
       (tester) async {
@@ -1080,3 +1374,23 @@ Future<void> _platformTextCall(
   );
   await tester.pump();
 }
+
+Future<Color> _pixel(
+  WidgetTester tester,
+  GlobalKey boundary,
+  Offset point,
+) async => (await tester.runAsync(() async {
+  final render =
+      boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+  final image = await render.toImage();
+  final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+  final offset = (point.dy.round() * image.width + point.dx.round()) * 4;
+  final color = Color.fromARGB(
+    data.getUint8(offset + 3),
+    data.getUint8(offset),
+    data.getUint8(offset + 1),
+    data.getUint8(offset + 2),
+  );
+  image.dispose();
+  return color;
+}))!;

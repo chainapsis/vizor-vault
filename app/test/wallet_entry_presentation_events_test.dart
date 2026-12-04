@@ -106,6 +106,34 @@ void main() {
   });
 
   test(
+    'Home may render only the closed actual entryFailure downgrade',
+    () async {
+      final subscription = client.walletEntryPresentations.listen((event) {
+        event.acknowledgeFrame(surface: WalletEntrySurface.entryFailure);
+      });
+      addTearDown(subscription.cancel);
+      expect(await _invoke('walletEntryPresentation', _packet(20)), {
+        ..._packet(20, surface: 'entryFailure'),
+        'rendered': true,
+      });
+      final failure = WalletEntryPresentation(
+        21,
+        revision: 1,
+        surface: WalletEntrySurface.entryFailure,
+      );
+      failure.acknowledgeFrame(surface: WalletEntrySurface.home);
+      expect(await failure.rendered, isNull);
+      final home = WalletEntryPresentation(
+        22,
+        revision: 1,
+        surface: WalletEntrySurface.home,
+      );
+      home.acknowledgeFrame(surface: WalletEntrySurface.waiting);
+      expect(await home.rendered, isNull);
+    },
+  );
+
+  test(
     'missing listener NACKs promptly with its own identity and surface',
     () async {
       expect(

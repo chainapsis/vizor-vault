@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/native/secret_route_contract.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 
@@ -136,6 +137,79 @@ void main() {
     );
     await _paint(tester);
   }
+
+  testWidgets(
+    'static PIN roles drive actual controls without credential values in IDs',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await mount(tester);
+        await present(tester, _frame());
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.screenCredential),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.credentialPinDelete),
+          findsNothing,
+        );
+        await activate(tester);
+        await tester.ensureVisible(
+          find.bySemanticsIdentifier(VaultSemanticIds.credentialPinKeys[2]),
+        );
+        await tester.tap(
+          find.bySemanticsIdentifier(VaultSemanticIds.credentialPinKeys[2]),
+        );
+        await _paint(tester);
+        expect(
+          tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+          1,
+        );
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.credentialPinDelete),
+          findsOneWidget,
+        );
+        expect(submissions, isEmpty);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'static password role drives the real editor and excludes its value',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await mount(tester);
+        await present(
+          tester,
+          _frame(method: 'password', actions: const ['switchToPin']),
+        );
+        await activate(tester);
+        final field = find.bySemanticsIdentifier(
+          VaultSemanticIds.credentialPasswordPrimary,
+        );
+        expect(field, findsOneWidget);
+        await tester.tap(field);
+        tester.testTextInput.enterText('PublicFixture1!');
+        await tester.pump();
+        expect(tester.getSemantics(field).getSemanticsData().value, isEmpty);
+        expect(
+          find.bySemanticsIdentifier(
+            VaultSemanticIds.credentialPasswordConfirmation,
+          ),
+          findsNothing,
+        );
+        expect(
+          find.bySemanticsIdentifier(VaultSemanticIds.credentialSubmit),
+          findsOneWidget,
+        );
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
 
   testWidgets(
     'global PIN is inert until native activation and submits exactly once',
@@ -331,26 +405,146 @@ void main() {
   );
 
   testWidgets(
-    'signing uses only the verified native amount and keeps long title scrollable',
+    'checking honors reduced motion without changing the busy caption or custody state',
     (tester) async {
-      tester.view.physicalSize = const Size(375, 640);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
       await mount(tester);
       await present(
         tester,
-        _frame(
-          flow: 'signing',
-          purpose: 'authorize',
-          actions: const ['cancel'],
-          signing: {'kind': 'amount', 'display': '21000000.12345678 ZEC'},
+        _frame(method: 'password', actions: const ['switchToPin']),
+      );
+      await activate(tester);
+      tester.testTextInput.enterText('PublicFixture1!');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsOneWidget);
+      expect(find.byType(VaultSecretTextField), findsNothing);
+      expect(
+        TickerMode.valuesOf(
+          tester.element(find.byType(CircularProgressIndicator)),
+        ).enabled,
+        isFalse,
+      );
+      expect(submissions, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'native password confirmation error stays on the confirmation field',
+    (tester) async {
+      await mount(tester);
+      await present(tester, {
+        ..._frame(
+          flow: 'setupCreate',
+          purpose: 'set',
+          method: 'password',
+          actions: const ['back'],
+        ),
+        'feedback': 'confirmationMismatch',
+      });
+      await activate(tester);
+      final fields = tester
+          .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
+          .toList();
+      expect(fields.map((field) => field.error), [false, true]);
+      final message = find.text('Passwords didn’t match. Try again.');
+      expect(message, findsOneWidget);
+      expect(
+        tester.getRect(message).top,
+        greaterThanOrEqualTo(
+          tester.getRect(find.byType(VaultSecretTextField).last).bottom,
         ),
       );
-      expect(find.text('Enter your PIN'), findsOneWidget);
-      expect(find.text('To sign 21000000.12345678 ZEC'), findsOneWidget);
-      expect(find.byType(VaultPinKeypad), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      expect(
+        tester.getRect(message).bottom,
+        lessThan(tester.getRect(find.text('8–64 characters')).top),
+      );
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+    },
+  );
+
+  testWidgets(
+    'signing uses only the verified native amount and keeps long title scrollable',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(320, 740);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await mount(tester);
+        await present(
+          tester,
+          _frame(
+            flow: 'signing',
+            purpose: 'authorize',
+            actions: const ['cancel'],
+            signing: {'kind': 'amount', 'display': '20999999.12345678 ZEC'},
+          ),
+        );
+        expect(find.text('Enter your PIN'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('To sign 20999999.12345678 ZEC'),
+          findsOneWidget,
+        );
+        expect(find.text('20999999.12345678 ZEC'), findsOneWidget);
+        expect(find.byType(VaultPinKeypad), findsOneWidget);
+        final amountViewport = find.byWidgetPredicate(
+          (widget) =>
+              widget is SingleChildScrollView &&
+              widget.scrollDirection == Axis.horizontal,
+        );
+        await tester.drag(amountViewport, const Offset(-1500, 0));
+        await tester.pumpAndSettle();
+        ScrollPosition amountPosition() => tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: amountViewport,
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .position;
+        expect(amountPosition().pixels, amountPosition().maxScrollExtent);
+        await activate(tester);
+        await tester.ensureVisible(
+          find.bySemanticsIdentifier(VaultSemanticIds.credentialPinKeys[2]),
+        );
+        await tester.tap(
+          find.bySemanticsIdentifier(VaultSemanticIds.credentialPinKeys[2]),
+        );
+        await _paint(tester);
+        expect(
+          tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+          1,
+        );
+        final hidden = _native('concealCredential', {
+          ..._identity,
+          'revision': 2,
+          'reason': 'replaced',
+        });
+        await _paint(tester);
+        expect((await hidden as Map)['rendered'], isTrue);
+        await present(tester, {
+          ..._frame(
+            flow: 'signing',
+            purpose: 'authorize',
+            actions: const ['cancel'],
+            signing: {'kind': 'amount', 'display': '20999999.12345678 ZEC'},
+          ),
+          'id': 2,
+        });
+        expect(amountPosition().pixels, 0);
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
     },
   );
 }

@@ -51,6 +51,7 @@ enum SecretRouteError {
   transport,
   invalidFrame,
   disposed,
+  cleanupUncertain,
 }
 
 final class SecretRouteFailure implements Exception {
@@ -150,9 +151,7 @@ final class CredentialSigningHeader {
   const CredentialSigningHeader._(this.kind, this.display);
   final CredentialSigningKind kind;
   final String? display;
-  static final _amount = RegExp(
-    r'^[0-9]+(?:\.[0-9]{1,8})? (?:ZEC|TAZ)$',
-  );
+  static final _amount = RegExp(r'^[0-9]+(?:\.[0-9]{1,8})? (?:ZEC|TAZ)$');
 
   static CredentialSigningHeader? parse(Object? value) {
     if (value is! Map) return null;

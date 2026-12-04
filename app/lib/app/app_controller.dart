@@ -956,7 +956,8 @@ class AppController extends ChangeNotifier {
     if (frame == null) return null;
     final finalFrame = _walletEntryPaintAttempt?.frame;
     if (finalFrame != null &&
-        walletEntryPresentationSurface == finalFrame.surface) {
+        walletEntryPresentationSurface != null &&
+        finalFrame.acceptsRenderedSurface(walletEntryPresentationSurface)) {
       return null;
     }
     return frame.surface;
@@ -1013,7 +1014,7 @@ class AppController extends ChangeNotifier {
   ) {
     final attempt = _walletEntryPaintAttempt;
     if (!identical(attempt?.frame, frame) ||
-        frame.surface != surface ||
+        !frame.acceptsRenderedSurface(surface) ||
         walletEntryPresentationSurface != surface) {
       return;
     }

@@ -53,9 +53,14 @@ final class WalletEntryPresentation {
 
   Future<WalletEntrySurface?> get rendered => _frame.future;
 
+  bool acceptsRenderedSurface(WalletEntrySurface? actual) =>
+      actual == surface ||
+      (surface == WalletEntrySurface.home &&
+          actual == WalletEntrySurface.entryFailure);
+
   void acknowledgeFrame({required WalletEntrySurface? surface}) {
     if (!_frame.isCompleted) {
-      _frame.complete(surface == this.surface ? surface : null);
+      _frame.complete(acceptsRenderedSurface(surface) ? surface : null);
     }
   }
 
@@ -174,8 +179,8 @@ class PlatformPrivacyEventClient
           'version': 2,
           'epoch': event.epoch,
           'revision': event.revision,
-          'surface': event.surface.name,
-          'rendered': surface == event.surface,
+          'surface': (surface ?? event.surface).name,
+          'rendered': surface != null,
         };
       } else if (call.method == 'walletSelectionRetired' ||
           call.method == 'walletAdditionRetired') {
