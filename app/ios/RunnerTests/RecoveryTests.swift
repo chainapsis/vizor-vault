@@ -1955,9 +1955,8 @@ final class RecoveryTests: XCTestCase {
       try onMain {
         try NativePolishCapture.record("create-confirm-done", profile: profile, controller: ui.controller, test: self)
       }
-      if profile.width == 390 {
-        try NativePolishCapture.keyboardCheckpoint("create-confirm-done-" + profile.name, test: self)
-      }
+      // The confirmed result is detached and Flutter-owned. Do not request a
+      // native compositor image of its opaque cover as a result-screen capture.
       try onMain {
         XCTAssertEqual(ui.publicBackupPhase, .backupConfirmed)
         assertPublicBackupDetached(ui)
