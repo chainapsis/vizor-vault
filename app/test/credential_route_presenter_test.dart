@@ -471,24 +471,80 @@ void main() {
   testWidgets(
     'signing uses only the verified native amount and keeps long title scrollable',
     (tester) async {
-      tester.view.physicalSize = const Size(375, 640);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await mount(tester);
-      await present(
-        tester,
-        _frame(
-          flow: 'signing',
-          purpose: 'authorize',
-          actions: const ['cancel'],
-          signing: {'kind': 'amount', 'display': '21000000.12345678 ZEC'},
-        ),
-      );
-      expect(find.text('Enter your PIN'), findsOneWidget);
-      expect(find.text('To sign 21000000.12345678 ZEC'), findsOneWidget);
-      expect(find.byType(VaultPinKeypad), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      final semantics = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(320, 740);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await mount(tester);
+        await present(
+          tester,
+          _frame(
+            flow: 'signing',
+            purpose: 'authorize',
+            actions: const ['cancel'],
+            signing: {'kind': 'amount', 'display': '20999999.12345678 ZEC'},
+          ),
+        );
+        expect(find.text('Enter your PIN'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('To sign 20999999.12345678 ZEC'),
+          findsOneWidget,
+        );
+        expect(find.text('20999999.12345678 ZEC'), findsOneWidget);
+        expect(find.byType(VaultPinKeypad), findsOneWidget);
+        final amountViewport = find.byWidgetPredicate(
+          (widget) =>
+              widget is SingleChildScrollView &&
+              widget.scrollDirection == Axis.horizontal,
+        );
+        await tester.drag(amountViewport, const Offset(-1500, 0));
+        await tester.pumpAndSettle();
+        ScrollPosition amountPosition() => tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: amountViewport,
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .position;
+        expect(amountPosition().pixels, amountPosition().maxScrollExtent);
+        await activate(tester);
+        await tester.ensureVisible(
+          find.bySemanticsIdentifier(VaultSemanticIds.credentialPinKeys[2]),
+        );
+        await tester.tap(
+          find.bySemanticsIdentifier(VaultSemanticIds.credentialPinKeys[2]),
+        );
+        await _paint(tester);
+        expect(
+          tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
+          1,
+        );
+        final hidden = _native('concealCredential', {
+          ..._identity,
+          'revision': 2,
+          'reason': 'replaced',
+        });
+        await _paint(tester);
+        expect((await hidden as Map)['rendered'], isTrue);
+        await present(tester, {
+          ..._frame(
+            flow: 'signing',
+            purpose: 'authorize',
+            actions: const ['cancel'],
+            signing: {'kind': 'amount', 'display': '20999999.12345678 ZEC'},
+          ),
+          'id': 2,
+        });
+        expect(amountPosition().pixels, 0);
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
     },
   );
 }

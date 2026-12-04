@@ -243,6 +243,9 @@ void main() {
             testWidgets(
               '${platform.name} ${brightness.name} ${scenario.name} ${layout.name} $variant actual global form',
               (tester) async {
+                final shadowsWereDisabled = debugDisableShadows;
+                debugDisableShadows = false;
+                addTearDown(() => debugDisableShadows = shadowsWereDisabled);
                 debugDefaultTargetPlatformOverride = platform;
                 addTearDown(() => debugDefaultTargetPlatformOverride = null);
                 final viewport = (
@@ -353,7 +356,7 @@ void main() {
                             'kind': 'amount',
                             'display': layout.name == '393'
                                 ? '1.25 ZEC'
-                                : '21000000.12345678 ZEC',
+                                : '20999999.12345678 ZEC',
                           }
                         : null,
                   },
@@ -430,9 +433,57 @@ void main() {
                   evidence: {
                     'simulatedKeyboardInset': layout.keyboard,
                     'nativeFrameState': variant,
+                    'shadowRendering': 'enabled (debugDisableShadows=false)',
                     'scope': 'Actual VaultApp global form via synthetic native channel events; empty input or checking chrome after synthetic submission; host render, not native/OS protection acceptance',
                   },
                 );
+                if (layout.name == '320-200' &&
+                    (scenario.flow == 'signing' ||
+                        scenario.name == 'setup-create-password')) {
+                  final horizontal = find.byWidgetPredicate(
+                    (widget) =>
+                        widget is SingleChildScrollView &&
+                        widget.scrollDirection == Axis.horizontal,
+                  );
+                  if (scenario.flow == 'signing') {
+                    expect(horizontal, findsOneWidget);
+                  }
+                  for (
+                    var index = 0;
+                    index < horizontal.evaluate().length;
+                    index++
+                  ) {
+                    final line = horizontal.at(index);
+                    await tester.ensureVisible(line);
+                    await tester.drag(line, const Offset(-2000, 0));
+                    await tester.pumpAndSettle();
+                    final position = tester
+                        .state<ScrollableState>(
+                          find.descendant(
+                            of: line,
+                            matching: find.byType(Scrollable),
+                          ),
+                        )
+                        .position;
+                    expect(position.maxScrollExtent, greaterThan(0));
+                    expect(position.pixels, position.maxScrollExtent);
+                    await captureDesignSurface(
+                      tester,
+                      boundaryKey: boundary,
+                      scenario: '${scenario.name}-heading-end-$index',
+                      viewport: viewport,
+                      primaryControls: const [],
+                      evidence: {
+                        'shadowRendering':
+                            'enabled (debugDisableShadows=false)',
+                        'headingScroll': 'driven to trailing edge; full native display unchanged',
+                        'scope': 'Actual global form with synthetic public metadata; host render, not native/OS protection acceptance',
+                      },
+                    );
+                    position.jumpTo(0);
+                    await tester.pumpAndSettle();
+                  }
+                }
                 if (layout.name != '393') {
                   if (scenario.method == 'pin') {
                     await tester.ensureVisible(find.byType(VaultPinKeypad));
@@ -473,6 +524,7 @@ void main() {
                     primaryControls: const [],
                     evidence: {
                       'simulatedKeyboardInset': layout.keyboard,
+                      'shadowRendering': 'enabled (debugDisableShadows=false)',
                       'scope': 'Actual global form after driving its scroll/focus; reachable controls asserted; synthetic host layout, not OS keyboard/protection acceptance',
                     },
                   );

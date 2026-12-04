@@ -17,7 +17,7 @@ import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/native/secret_payload.dart';
 import '../../../core/native/secret_route_contract.dart';
 import '../state/credential_route_controller.dart';
-import 'credential_heading.dart';
+import 'credential_heading_layout.dart';
 import 'pin_entry_widgets.dart';
 
 /// The one mounted form owns current input; route state owns no credential.
@@ -210,7 +210,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     return 'Try again in ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
   }
 
-  Widget _heading(BuildContext context) {
+  Widget _heading(BuildContext context, double width) {
     final signing = frame.signing;
     if (signing != null) {
       final headline = switch (signing.kind) {
@@ -225,9 +225,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
             child: VaultLogoMetal(size: VaultLogoMetal.promptSize),
           ),
           const SizedBox(height: 28),
-          VaultCredentialHeading(
+          CredentialSigningHeading(
             instruction: _feedback ?? _prompt,
             headline: headline,
+            availableWidth: width,
+            amountDisplay: signing.kind == CredentialSigningKind.amount
+                ? signing.display
+                : null,
             error: _feedback != null,
           ),
         ],
@@ -252,14 +256,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           ),
           const SizedBox(height: 8),
         ],
-        Semantics(
-          header: true,
-          child: Text(
-            _prompt,
-            textAlign: TextAlign.center,
-            style: context.type.title.copyWith(color: context.colors.ink),
-          ),
-        ),
+        CredentialTitle(_prompt, availableWidth: width),
         if (_detail case final detail?) ...[
           const SizedBox(height: 10),
           Text(
@@ -417,7 +414,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _heading(context),
+                    _heading(context, width),
                     Expanded(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(minHeight: 96),
@@ -509,7 +506,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _heading(context),
+                          _heading(
+                            context,
+                            math.min(
+                              520.0,
+                              math.max(0.0, bounds.maxWidth - 48),
+                            ),
+                          ),
                           const SizedBox(height: 28),
                           if (_enabled) ...[
                             Shaker(
