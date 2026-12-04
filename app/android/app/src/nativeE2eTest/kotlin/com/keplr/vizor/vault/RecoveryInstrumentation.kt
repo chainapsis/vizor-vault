@@ -2269,7 +2269,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 .filterIsInstance<AndroidPassphraseOverlay>()
                 .single()
             val inputs = passphraseInputs(overlay)
-            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Enter it again"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Confirm extra word"))
             checkPassphraseInputPrivacy(inputs)
             inputs[0].setText("Café")
             inputs[1].setText("Cafe\u0301")
@@ -6071,16 +6071,15 @@ class RecoveryInstrumentation : Instrumentation() {
         mainNow {
             val overlay = descendants(activity.window.decorView).filterIsInstance<AndroidPassphraseOverlay>().single()
             val inputs = passphraseInputs(overlay)
-            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Enter it again"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Confirm extra word"))
             checkPassphraseInputPrivacy(inputs)
             inputs[0].setText(publicPassphrase)
             inputs[1].setText(mismatch)
         }
         check(flutterNode(publicPassphrase) == null && flutterNode(mismatch) == null)
-        click(activity, R.id.vault_native_passphrase_open)
-        await { descendants(activity.window.decorView).filterIsInstance<TextView>().any {
-            it.text.toString() == "The entries do not match. Enter the extra word again."
-        } }
+        mainNow {
+            check(!activity.findViewById<View>(R.id.vault_native_passphrase_open).isEnabled)
+        }
         check(E2EVaultKeys.protectedReads.get() == 0)
         check(activity.testAuth.snapshot().length() == 0)
 
@@ -9941,7 +9940,7 @@ class RecoveryInstrumentation : Instrumentation() {
             val overlay = descendants(activity.window.decorView)
                 .filterIsInstance<AndroidPassphraseOverlay>().single()
             val inputs = passphraseInputs(overlay)
-            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Enter it again"))
+            check(inputs.map { it.contentDescription.toString() } == listOf("Extra word", "Confirm extra word"))
             checkPassphraseInputPrivacy(inputs)
             val open = overlay.findViewById<View>(R.id.vault_native_passphrase_open)
             check(!open.isEnabled)
