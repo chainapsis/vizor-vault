@@ -66,6 +66,13 @@ internal class CredentialNativeCover(private val activity: Activity) {
         pendingNativeDrains += generation
     }
 
+    /** The mounted native modal now owns these views and their original AX baseline. */
+    fun transferAccessibility(generation: Long, views: Set<View>) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (generation != owner) return
+        hiddenSiblings.removeAll { it.first in views }
+    }
+
     fun release(generation: Long) {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (generation != owner || pendingNativeDrains.any { it != generation }) return
@@ -115,6 +122,11 @@ internal class CredentialNativeSurface(
         view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         suspended = false
         return view
+    }
+
+    fun successorAccessibilityViews(successor: View): Set<View>? {
+        if (successor !== view || suspended || !current() || view.parent !== parent || parent == null) return null
+        return (siblings.map { it.first } + view).toSet()
     }
 }
 
@@ -461,11 +473,16 @@ internal class FlutterCredentialHost(
             }
             val action = allowedActions().firstOrNull { it.wire == value.action }
                 ?: return SecretCredentialDispatch(SecretCredentialStatus.DENIED)
-            if (!lease.adopt(value.identity)) return SecretCredentialDispatch(SecretCredentialStatus.INACTIVE)
+            if (!adoptNavigation(value.identity, action)) return SecretCredentialDispatch(SecretCredentialStatus.INACTIVE)
             return SecretCredentialDispatch(SecretCredentialStatus.ACCEPTED) {
                 if (route === this && !ending) navigate(action)
             }
         }
+
+        private fun adoptNavigation(identity: SecretCredentialIdentity, action: CredentialAction): Boolean =
+            lease.adopt(identity) ||
+                feedback == CredentialFeedback.DELAYED && action in setOf(CredentialAction.BACK, CredentialAction.CANCEL) &&
+                lease.adoptWaitingCancellation(identity)
 
         private fun navigate(action: CredentialAction) {
             when (action) {
@@ -596,7 +613,8 @@ internal class FlutterCredentialHost(
         override fun handleBack(): Boolean {
             requireMain()
             if (blocksUserBack || CredentialAction.BACK !in allowedActions()) return true
-            if (lease.adopt(lease.identity)) navigate(CredentialAction.BACK)
+            if (!live()) interrupt(VaultFailure(VaultFailureCode.INACTIVE))
+            else if (adoptNavigation(lease.identity, CredentialAction.BACK)) navigate(CredentialAction.BACK)
             return true
         }
         override fun close() = interrupt(VaultFailure(VaultFailureCode.CANCELLED))
@@ -688,6 +706,9 @@ internal class FlutterCredentialHost(
             requireMain()
             if (route === this && ending && view.isAttachedToWindow && view.isShown && view.alpha == 1f && view.isOpaque) {
                 nativeSuccessor = view
+                request.nativeSurface?.successorAccessibilityViews(view)?.let {
+                    nativeCover.transferAccessibility(generation, it)
+                }
                 releaseIfReady()
             }
         }

@@ -39,6 +39,13 @@ internal class SecretCredentialLease(id: Long, generation: Long) {
         return true
     }
 
+    /** Host admits only advertised cancellation on an acknowledged delayed frame. */
+    fun adoptWaitingCancellation(request: SecretCredentialIdentity): Boolean {
+        if (request != identity || phase != Phase.FRAME_READY) return false
+        phase = Phase.SUBMITTED
+        return true
+    }
+
     /** Native installs its opaque cover before asking Dart to hide. */
     fun conceal(): SecretCredentialIdentity? {
         if (phase == Phase.RETIRED || phase == Phase.RELEASED) return null

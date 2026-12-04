@@ -67,11 +67,16 @@ class FlutterCredentialPresentationTest {
         val host = FlutterCredentialHost(activity, messenger, { foreground }, cover)
         lateinit var route: FlutterCredentialHost.Presentation
         init { parent.addView(underlay, ViewGroup.LayoutParams(-1, -1)) }
-        fun begin(attach: Boolean = true) {
+        fun begin(attach: Boolean = true, nativeSurface: CredentialNativeSurface? = null,
+            actions: Set<CredentialAction> = setOf(CredentialAction.BACK, CredentialAction.CANCEL)) {
             route = host.present(FlutterCredentialRequest(
-                if (purpose == WalletPasscodePurpose.SET) CredentialFlow.CREATE else CredentialFlow.UNLOCK,
-                purpose, WalletCredentialMethod.PIN, setOf(CredentialAction.BACK, CredentialAction.CANCEL),
-                deadline = { deadline }, current = { ownerCurrent },
+                when (purpose) {
+                    WalletPasscodePurpose.SET -> CredentialFlow.CREATE
+                    WalletPasscodePurpose.REAUTHORIZE -> CredentialFlow.PHRASE
+                    else -> CredentialFlow.UNLOCK
+                },
+                purpose, WalletCredentialMethod.PIN, actions,
+                deadline = { deadline }, current = { ownerCurrent }, nativeSurface = nativeSurface,
                 attempt = { bytes, reply ->
                     forwarded = bytes
                     nativeBorrow = bytes.copyOf()
@@ -336,6 +341,59 @@ class FlutterCredentialPresentationTest {
             next.publicSuccessorAccepted()
             assertEquals(1, f.parent.childCount)
         } finally { next?.close(); f.stop() }
+    }
+
+    @Test fun nativeWordSuccessorKeepsFlutterSiblingsHiddenAfterCredentialCoverRelease() {
+        val f = Fixture(WalletPasscodePurpose.REAUTHORIZE)
+        try {
+            val native = FrameLayout(f.activity).apply { setBackgroundColor(0xffeeeeee.toInt()) }
+            f.underlay.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            f.parent.addView(native, ViewGroup.LayoutParams(-1, -1))
+            val surface = CredentialNativeSurface(native,
+                listOf(f.underlay to View.IMPORTANT_FOR_ACCESSIBILITY_AUTO)) { true }
+            f.begin(nativeSurface = surface); f.activate()
+            assertEquals(View.INVISIBLE, native.visibility)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, f.underlay.importantForAccessibility)
+            f.submit(); idle(); f.result()
+            f.route.nativeOpaqueSuccessorInstalled(checkNotNull(surface.resume()))
+            f.route.nativeHandoffCompleted()
+            f.messenger.last("concealCredential").rendered("hidden")
+            f.messenger.last("releaseCredential").rendered("released")
+            assertTrue(native.isShown)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, native.importantForAccessibility)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, f.underlay.importantForAccessibility)
+        } finally { f.stop() }
+    }
+
+    @Test fun acknowledgedCooldownAllowsOnlyAdvertisedCancellationAndNoInputOrMethodSwitch() {
+        for (action in listOf("back", "cancel", "systemBack")) {
+            val f = Fixture()
+            try {
+                f.deadline = SystemClock.elapsedRealtime() + 120_000
+                f.begin(actions = setOf(CredentialAction.BACK, CredentialAction.CANCEL, CredentialAction.SWITCH_PASSWORD))
+                f.activate(); f.submit(); idle()
+                f.nativeBorrow?.fill(0)
+                f.nativeCallback!!.invoke(Result.failure(VaultFailure(VaultFailureCode.PASSCODE_DELAYED, waitMs = 60_000)))
+                idle()
+                f.messenger.last("concealCredential").rendered("hidden")
+                val delayed = f.messenger.last("presentCredential")
+                assertEquals("delayed", delayed.fields["feedback"])
+                fun navigate(value: String) = f.messenger.request("credentialAction", delayed.identity.fields() + ("action" to value))
+                assertEquals(SecretCredentialStatus.INACTIVE, navigate("cancel"))
+                delayed.rendered("pin")
+                assertEquals(SecretCredentialStatus.INACTIVE, f.submit())
+                assertEquals(SecretCredentialStatus.INACTIVE, navigate("switchToPassword"))
+                assertEquals(0, f.cancelled)
+                if (action == "systemBack") assertTrue(f.route.handleBack())
+                else {
+                    assertEquals(SecretCredentialStatus.ACCEPTED, navigate(action))
+                    assertEquals(SecretCredentialStatus.INACTIVE, navigate(action))
+                }
+                idle()
+                assertEquals(1, f.cancelled)
+                assertEquals(1, f.completions)
+            } finally { f.stop() }
+        }
     }
 
     @Test fun nativeSurfaceCannotRestoreAnotherOwnerAndOldEngineCannotRemoveSuccessorCover() {

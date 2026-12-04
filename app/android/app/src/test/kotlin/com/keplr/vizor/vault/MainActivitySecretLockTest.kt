@@ -83,6 +83,7 @@ class MainActivitySecretLockTest {
                 .apply { isAccessible = true }.get(activity) as BroadcastReceiver
             receiver.onReceive(activity, Intent(Intent.ACTION_SCREEN_OFF))
         }
+        fun showWindow() { controller.visible() }
         fun showRecovery(overlay: AndroidRecoveryOverlay, checkedSetup: CheckedRecoverySetup) {
             // Credential transitions wait for a drawn frame on an attached window.
             controller.visible()
@@ -383,8 +384,9 @@ class MainActivitySecretLockTest {
     }
 
     @Test fun phrasePinCancellationTravelsThroughConcealOverlayAndChannelResult() {
-        for (origin in listOf("credential-back", "programmatic", "background")) {
+        for (origin in listOf("credential-back", "programmatic", "background", "word-successor")) {
             val f = Fixture()
+            if (origin == "word-successor") f.showWindow()
             val gate = AndroidVaultStorageGate()
             val owner = gate.reserveOwner()
             var reads = 0
@@ -398,6 +400,7 @@ class MainActivitySecretLockTest {
                 override fun finishWithPasscode(passcode: ByteArray, lifetime: AndroidVaultLifetime,
                     ticket: AndroidVaultLifetime.Ticket): ByteArray {
                     reads++
+                    if (origin == "word-successor") return ByteArray(52)
                     error("This test never submits a PIN")
                 }
                 override fun close() { preparedClosed++ }
@@ -418,6 +421,7 @@ class MainActivitySecretLockTest {
                 } as VaultNativeSessions
             val renderer = CredentialTestRenderer.forActivity(f.activity)
             var credential: WalletCredentialPresentation? = null
+            var observedDeadline: Long? = null
             val presenter = object : WalletPasscodePresenter {
                 override fun present(
                     authorizationDetail: WalletPinAuthorizationDetail,
@@ -426,14 +430,20 @@ class MainActivitySecretLockTest {
                     completed: (Result<ByteArray?>) -> Unit,
                 ): WalletCredentialPresentation = renderer.present(FlutterCredentialRequest(
                     CredentialFlow.PHRASE, WalletPasscodePurpose.REAUTHORIZE, WalletCredentialMethod.PIN,
-                    setOf(CredentialAction.BACK), deadline = { presentationOwner.deadline },
+                    setOf(CredentialAction.BACK), deadline = { presentationOwner.deadline.also { observedDeadline = it } },
                     current = presentationOwner.current, nativeSurface = f.activity.phraseCredentialSurface(),
                     attempt = attempt,
                     cancel = { done -> done(Result.success(Unit)) },
                     completed = completed,
                 )).also { credential = it }
             }
-            val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), f.scheduler,
+            // Attached view animations advance the platform test clock. Match
+            // production's one clock instead of freezing coordinator time
+            // before the overlay captures its original 120-second deadline.
+            val scheduler = if (origin == "word-successor") object : VaultScheduler by f.scheduler {
+                override fun now() = android.os.SystemClock.elapsedRealtime()
+            } else f.scheduler
+            val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), scheduler,
                 sessions, { owner }, {}, nativeAccess = SyntheticVaultNative(), passcodePresenter = presenter)
             var value: Any? = null
             var code: String? = null
@@ -452,15 +462,27 @@ class MainActivitySecretLockTest {
             try {
                 f.scheduler.clock = android.os.SystemClock.elapsedRealtime()
                 coordinator.resume()
-                overlay.present(f.parent)
+                overlay.present(if (origin == "word-successor") content else f.parent)
                 f.scheduler.drain()
                 org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
                 f.scheduler.drain()
-                assertTrue("Expected armed PIN before cancellation; code=$code value=$value", renderer.inputActive)
+                assertTrue("Expected armed PIN for $origin; code=$code clock=${f.scheduler.clock} " +
+                    "realtime=${android.os.SystemClock.elapsedRealtime()} deadline=$observedDeadline", renderer.inputActive)
                 assertEquals("pin", renderer.frame?.get("method"))
                 when (origin) {
                     "credential-back" -> assertEquals(SecretCredentialStatus.ACCEPTED, renderer.action(CredentialAction.BACK))
                     "programmatic" -> checkNotNull(credential).close()
+                    "word-successor" -> {
+                        assertEquals(SecretCredentialStatus.ACCEPTED, renderer.submit())
+                        repeat(6) {
+                            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                            f.scheduler.drain()
+                        }
+                        assertEquals(24, descendants(overlay).filterIsInstance<NativeSecretWordCell>().count())
+                        assertTrue(renderer.calls.any { it.method == "releaseCredential" })
+                        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, f.parent.importantForAccessibility)
+                        overlay.close()
+                    }
                     else -> { foreground = false; coordinator.stop() }
                 }
                 org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -475,13 +497,14 @@ class MainActivitySecretLockTest {
                     assertNull(value)
                     assertEquals(if (origin == "background") "vault_phrase_interrupted" else "vault_cancelled", code)
                 }
-                assertEquals(0, reads)
+                assertEquals(if (origin == "word-successor") 1 else 0, reads)
                 assertEquals(1, preparedClosed)
                 assertEquals(1, nativeCancels)
                 assertFalse(coordinator.isBusy)
                 assertFalse(coordinator.hasCleanupFault)
                 assertNull(overlay.parent)
                 assertFalse(renderer.inputActive)
+                if (origin == "word-successor") assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, f.parent.importantForAccessibility)
             } finally { overlay.close(); owner.close() }
         }
     }
@@ -538,6 +561,112 @@ class MainActivitySecretLockTest {
         assertFalse(CredentialTestRenderer.forActivity(f.activity).inputActive)
         flow.close()
         assertEquals(1, completions)
+    }
+
+    @Test fun oldCredentialRetryBindsOnlyItsSuccessfulGrantDeadlineThroughSetAndConfirm() {
+        val f = Fixture()
+        val gate = AndroidVaultStorageGate()
+        val owner = gate.reserveOwner()
+        val walletId = ByteArray(16) { 7 }
+        val presentation = ByteArray(154).apply {
+            val name = "Public fixture".encodeToByteArray()
+            ByteBuffer.wrap(this).putShort(name.size.toShort()).put(name)
+            this[131] = 1
+            for (index in 146..153) this[index] = 1
+        }
+        LockTestDictionaryBridge.selectedCredential = byteArrayOf(1) + walletId
+        LockTestDictionaryBridge.selectedPresentation = presentation
+        var attempts = 0
+        var acceptedDeadline: Long? = null
+        val kinds = mutableListOf<Int>()
+        val action = object : VaultCredentialAction {
+            override val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            override fun finish(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket): ByteArray = error("Credential action must use its native attempt")
+            override fun prepareFirstFactor(authenticated: Cipher?, lifetime: AndroidVaultLifetime,
+                ticket: AndroidVaultLifetime.Ticket): VaultCredentialAttempt {
+                lifetime.requireActive(ticket)
+                if (++attempts == 1) throw VaultFailure(VaultFailureCode.PASSCODE_MISMATCH)
+                return object : VaultCredentialAttempt {
+                    override val binding = WalletCredentialBinding(WalletCredentialMethod.PIN, walletId.copyOf())
+                    override fun commit(lifetime: AndroidVaultLifetime, ticket: AndroidVaultLifetime.Ticket): ByteArray {
+                        lifetime.requireActive(ticket)
+                        acceptedDeadline = ticket.deadline
+                        return ByteBuffer.allocate(44).putInt(0).putLong(0).put(ByteArray(32) { 9 }).array()
+                    }
+                    override fun close() = binding.close()
+                }
+            }
+            override fun close() = Unit
+        }
+        val store = Proxy.newProxyInstance(VaultProtectedStore::class.java.classLoader,
+            arrayOf(VaultProtectedStore::class.java)) { _, method, arguments ->
+            check(method.name == "prepareWalletAction")
+            kinds += arguments!![0] as Int
+            action
+        } as VaultProtectedStore
+        val sessions = Proxy.newProxyInstance(VaultNativeSessions::class.java.classLoader,
+            arrayOf(VaultNativeSessions::class.java)) { _, method, _ ->
+            check(method.name == "beginPassphraseClose")
+            ByteBuffer.allocate(36).putInt(15).array()
+        } as VaultNativeSessions
+        val scheduler = object : VaultScheduler by f.scheduler {
+            override fun now() = android.os.SystemClock.elapsedRealtime()
+        }
+        val coordinator = AndroidVaultCoordinator({ store }, AndroidRustAdmission(), scheduler,
+            sessions, { owner }, {}, nativeAccess = SyntheticVaultNative())
+        val renderer = CredentialTestRenderer.forActivity(f.activity)
+        lateinit var request: FlutterCredentialRequest
+        var completions = 0
+        var terminal: Result<Unit>? = null
+        val flow = AndroidWalletFlow(f.activity, coordinator,
+            java.util.concurrent.Executor { it.run() }, 3,
+            presentCredential = { request = it; renderer.present(it) }) {
+                completions++; terminal = it
+            }
+        fun drain() = repeat(6) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            f.scheduler.drain()
+        }
+        try {
+            coordinator.resume()
+            flow.present(); drain()
+            val original = checkNotNull(SecretCredentialProtocol.identity(checkNotNull(renderer.frame)))
+            assertNull(request.deadline())
+            assertEquals(SecretCredentialStatus.ACCEPTED, renderer.submit())
+            drain()
+            assertEquals("current", renderer.frame?.get("purpose"))
+            assertNull(request.deadline())
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1000))
+            assertEquals(SecretCredentialStatus.ACCEPTED, renderer.submit())
+            drain()
+            assertEquals(0, completions)
+            assertEquals("set", renderer.frame?.get("purpose"))
+            assertEquals(listOf(3, 3), kinds)
+            val grant = checkNotNull(acceptedDeadline)
+            assertEquals(grant, request.deadline())
+            assertEquals(original.id, checkNotNull(SecretCredentialProtocol.identity(checkNotNull(renderer.frame))).id)
+            assertEquals(SecretCredentialStatus.ACCEPTED, renderer.submit())
+            drain()
+            assertEquals("confirm", renderer.frame?.get("purpose"))
+            assertEquals(grant, request.deadline())
+            assertEquals(2, attempts)
+            val remaining = grant - android.os.SystemClock.elapsedRealtime()
+            assertTrue(remaining > 0)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(remaining + 1))
+            drain()
+            assertEquals(1, completions)
+            assertEquals(VaultFailureCode.EXPIRED, (terminal?.exceptionOrNull() as? VaultFailure)?.code)
+            assertFalse(renderer.inputActive)
+            assertFalse(coordinator.isBusy)
+            assertEquals(2, attempts)
+        } finally {
+            flow.close(); drain(); owner.close()
+            LockTestDictionaryBridge.selectedCredential?.fill(0)
+            LockTestDictionaryBridge.selectedCredential = null
+            LockTestDictionaryBridge.selectedPresentation = null
+            walletId.fill(0); presentation.fill(0)
+        }
     }
 
     @Test fun aNewStandaloneUnlockStartsWithPinAfterPasswordEntry() {
@@ -760,9 +889,14 @@ class RecoveryFlutterBackShadow : org.robolectric.shadows.ShadowActivity() {
 @Implements(value = NativeBridge::class, isInAndroidSdk = false)
 class LockTestDictionaryBridge {
     @Implementation fun walletCall(command:Int,input:ByteBuffer,length:Int):ByteArray {
-        check(input.isDirect && length == 32)
-        val extra = if (command == 22) checkNotNull(selectedCredential).copyOf()
-            else ByteArray(0).also { check(command == 6) }
+        check(input.isDirect && length == when (command) { 10 -> 64; 21 -> 40; else -> 32 })
+        val extra = when (command) {
+            22 -> checkNotNull(selectedCredential).copyOf()
+            11 -> checkNotNull(selectedPresentation).copyOf()
+            21 -> { checkNotNull(selectedPresentation); byteArrayOf(1, 1) }
+            10 -> { checkNotNull(selectedPresentation); ByteArray(0) }
+            else -> ByteArray(0).also { check(command == 6) }
+        }
         return ByteBuffer.allocate(60 + extra.size).putInt(0).putInt(0).putLong(0).put(ByteArray(32))
             .putInt(0).putInt(0).putInt(extra.size).put(extra).array()
     }
@@ -770,6 +904,7 @@ class LockTestDictionaryBridge {
     @Implementation fun vaultDictionary(): ByteArray = SyntheticRecoveryNative().dictionary()
     companion object {
         var selectedCredential: ByteArray? = null
+        var selectedPresentation: ByteArray? = null
         @JvmStatic @Implementation fun __staticInitializer__() {
             val constructor = NativeBridge::class.java.getDeclaredConstructor().apply { isAccessible = true }
             ReflectionHelpers.setStaticField(NativeBridge::class.java, "INSTANCE", constructor.newInstance())

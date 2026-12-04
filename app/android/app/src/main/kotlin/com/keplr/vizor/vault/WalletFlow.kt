@@ -204,7 +204,10 @@ internal class AndroidWalletFlow(
         val next = presentCredential(FlutterCredentialRequest(
             flow = when (kind) { 1 -> CredentialFlow.UNLOCK; 5 -> CredentialFlow.REMOVAL; else -> CredentialFlow.CHANGE },
             purpose = screen, method = method, actions = actions, vault = label,
-            deadline = { authorizationDeadline }, current = { !terminal && !closing && !finalizing && ownerCurrent() },
+            // Before OLD succeeds, each native attempt owns its own expiry.
+            // Only its accepted change grant binds SET/CONFIRM presentation.
+            deadline = { authorizationDeadline.takeIf { step == 4 } },
+            current = { !terminal && !closing && !finalizing && ownerCurrent() },
             attempt = attempt, cancel = ::cancelWork,
             currentAccepted = if (kind == 3) { { step = 4 } } else null,
             completed = completion,
