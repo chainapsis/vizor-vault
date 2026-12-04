@@ -258,13 +258,46 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     final changed = value.text != widget.controller._value.text;
     widget.controller._replace(
       value.copyWith(
-        selection: TextSelection.collapsed(
-          offset: value.selection.extentOffset.clamp(0, value.text.length),
+        selection: TextSelection(
+          baseOffset: value.selection.baseOffset.clamp(0, value.text.length),
+          extentOffset: value.selection.extentOffset.clamp(
+            0,
+            value.text.length,
+          ),
         ),
         composing: TextRange.empty,
       ),
     );
     if (changed) widget.onChanged?.call();
+  }
+
+  void _deleteCharacter(DeleteCharacterIntent intent) {
+    if (!_enabled ||
+        !_focusNode.hasFocus ||
+        !(_connection?.attached ?? false)) {
+      return;
+    }
+    final value = widget.controller._value;
+    final selection = value.selection;
+    if (!selection.isValid) return;
+    var start = selection.start;
+    var end = selection.end;
+    if (selection.isCollapsed) {
+      if (intent.forward) {
+        if (end == value.text.length) return;
+        end++;
+      } else {
+        if (start == 0) return;
+        start--;
+      }
+    }
+    // Admitted visible ASCII has one code unit per password character.
+    updateEditingValue(
+      TextEditingValue(
+        text: value.text.replaceRange(start, end, ''),
+        selection: TextSelection.collapsed(offset: start),
+      ),
+    );
   }
 
   @override
@@ -390,65 +423,76 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
                 focused: focused,
                 onTap: _enabled ? _requestInput : null,
                 excludeSemantics: true,
-                child: Focus(
-                  focusNode: _focusNode,
-                  canRequestFocus: _enabled,
-                  includeSemantics: false,
-                  child: GestureDetector(
-                    onTap: _enabled ? _requestInput : null,
-                    excludeFromSemantics: true,
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      key: _editorKey,
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: c.surface,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      foregroundDecoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: widget.error
-                              ? c.danger
-                              : focused
-                              ? c.ink
-                              : c.inkTertiary,
-                          width: focused || widget.error
-                              ? VaultStroke.outline
-                              : 1,
+                child: Actions(
+                  actions: <Type, Action<Intent>>{
+                    DeleteCharacterIntent:
+                        CallbackAction<DeleteCharacterIntent>(
+                          onInvoke: (intent) {
+                            _deleteCharacter(intent);
+                            return null;
+                          },
                         ),
-                      ),
-                      child: ClipRect(
-                        key: _viewportKey,
-                        child: SelectionContainer.disabled(
-                          child: SingleChildScrollView(
-                            controller: _scroll,
-                            scrollDirection: Axis.horizontal,
-                            child: SizedBox(
-                              width: textSize.width + 2,
-                              height: textSize.height,
-                              child: Stack(
-                                children: [
-                                  Text(
-                                    display,
-                                    style: style,
-                                    textDirection: TextDirection.ltr,
-                                  ),
-                                  Positioned(
-                                    left: caretX,
-                                    top: 0,
-                                    child: SizedBox(
-                                      key: _caretKey,
-                                      width: 2,
-                                      height: textSize.height,
-                                      child: ColoredBox(
-                                        color: focused
-                                            ? c.ink
-                                            : Colors.transparent,
+                  },
+                  child: Focus(
+                    focusNode: _focusNode,
+                    canRequestFocus: _enabled,
+                    includeSemantics: false,
+                    child: GestureDetector(
+                      onTap: _enabled ? _requestInput : null,
+                      excludeFromSemantics: true,
+                      behavior: HitTestBehavior.opaque,
+                      child: Container(
+                        key: _editorKey,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        foregroundDecoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: widget.error
+                                ? c.danger
+                                : focused
+                                ? c.ink
+                                : c.inkTertiary,
+                            width: focused || widget.error
+                                ? VaultStroke.outline
+                                : 1,
+                          ),
+                        ),
+                        child: ClipRect(
+                          key: _viewportKey,
+                          child: SelectionContainer.disabled(
+                            child: SingleChildScrollView(
+                              controller: _scroll,
+                              scrollDirection: Axis.horizontal,
+                              child: SizedBox(
+                                width: textSize.width + 2,
+                                height: textSize.height,
+                                child: Stack(
+                                  children: [
+                                    Text(
+                                      display,
+                                      style: style,
+                                      textDirection: TextDirection.ltr,
+                                    ),
+                                    Positioned(
+                                      left: caretX,
+                                      top: 0,
+                                      child: SizedBox(
+                                        key: _caretKey,
+                                        width: 2,
+                                        height: textSize.height,
+                                        child: ColoredBox(
+                                          color: focused
+                                              ? c.ink
+                                              : Colors.transparent,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
