@@ -346,8 +346,11 @@ Cold entry keeps the platform launch ground until its native or public
 successor is available. Native unlock completion retains callback-free public
 chrome after private input and authentication ownership are gone: disabled PIN
 dots/keypad or an empty password card with activity inside its disabled primary
-button. An admitted biometric step changes once to app-owned biometric chrome
-under the real OS prompt and retains that phase after success. Reveal Home or
+button. An admitted biometric step shows the existing opaque privacy cover with
+its large centered logo under the real OS prompt and retains that cover through
+success and vault loading. Do not show a separate biometric page or return to
+credential entry between success and Home. Cancellation or temporary biometric
+failure returns to normal credential entry after native cleanup. Reveal Home or
 the public failure only after its matching rendered frame and existing native
 readiness proof. Public replicas never retain editors, secret buffers, keyboard
 or authentication callbacks. Do not insert an Opening your wallet page. First My address
@@ -414,11 +417,21 @@ margins and a 28-point heading gap. Vault, Face ID and fingerprint shapes use
 the same preprocessed masks and shader parameters as Flutter. Lift dark-page
 RGB 12% toward white; shade light-page RGB by 12%, preserving alpha. On iOS,
 an independent Metal view caches the pipeline/textures and compiles bundled
-MSL once off the main thread. Android uses AGSL on API33+ and the same frame-zero
-material on API30-32. Reduce Motion holds frame zero; detached, background or
-covered marks stop ticking. A public replica shares the animation epoch rather
+MSL once off the main thread. Draw the original bundled light/dark frame zero
+synchronously before the renderer is ready. On iOS, retain that poster until
+the matching current material drawable has actually presented. Android prepares
+AGSL off the main thread on API33+ and uses the same frame-zero material on
+API30-32. Reduce Motion holds frame zero; detached, background or covered marks
+stop ticking. A public replica shares the animation epoch rather
 than replaying an entrance. Renderer preparation never admits or delays Home.
 The operating system retains ownership of its biometric dialog.
+
+Native unlock method switches are centered ghost actions that hug their label.
+Use a 36-point visual row with a minimum 44-point touch target, a 96-point minimum
+width, 12-point side padding, a 16-point leading icon and 4-point label gaps.
+Use a 14/16 medium label in ghost ink, or disabled text ink while busy, without
+a background or capsule. At enlarged text sizes, wrap and grow vertically
+within the screen margins.
 
 Render the PIN as six dots over
 a round keypad. Show a back arrow on setup screens. The password setup screen

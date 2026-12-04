@@ -4,9 +4,13 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.*
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.widget.ImageView
+import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 
 internal enum class WalletMetalShape { VAULT, FINGERPRINT }
 
@@ -19,6 +23,7 @@ internal class NativeWalletMetalMark(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var runtime: Shader? = null
     private var runtimeRejected = false
+    private var runtimePreparing = false
     private val nextFrame = object : Runnable {
         override fun run() { invalidate(); scheduleFrame() }
     }
@@ -30,7 +35,7 @@ internal class NativeWalletMetalMark(
     override fun refreshNativeAppearance() { invalidate() }
     internal fun publicCopy() = NativeWalletMetalMark(context, shape, timelineStartMs)
     private fun animateNow() = Build.VERSION.SDK_INT >= 33 && ValueAnimator.areAnimatorsEnabled() &&
-        !runtimeRejected && isAttachedToWindow && isShown && hasWindowFocus()
+        runtime != null && !runtimeRejected && isAttachedToWindow && isShown && hasWindowFocus()
     private fun scheduleFrame() {
         removeCallbacks(nextFrame)
         if (animateNow()) postOnAnimation(nextFrame)
@@ -49,16 +54,19 @@ internal class NativeWalletMetalMark(
         if (width <= 0 || height <= 0) return
         val dark = AppAppearance.isDark(context)
         if (Build.VERSION.SDK_INT >= 33 && canvas.isHardwareAccelerated && !runtimeRejected) {
+            if (runtime == null) prepareRuntime()
             try {
-                val shader = (runtime ?: WalletMetalApi33.create(context, shape).also { runtime = it }) as RuntimeShader
-                val time = if (ValueAnimator.areAnimatorsEnabled())
-                    (SystemClock.uptimeMillis() - timelineStartMs) / 1000f else 0f
-                WalletMetalApi33.update(shader, width.toFloat(), height.toFloat(), resources.displayMetrics.density, time)
-                paint.shader = shader
-                paint.colorFilter = tone(dark)
-                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-                scheduleFrame()
-                return
+                val shader = runtime as? RuntimeShader
+                if (shader != null) {
+                    val time = if (ValueAnimator.areAnimatorsEnabled())
+                        (SystemClock.uptimeMillis() - timelineStartMs) / 1000f else 0f
+                    WalletMetalApi33.update(shader, width.toFloat(), height.toFloat(), resources.displayMetrics.density, time)
+                    paint.shader = shader
+                    paint.colorFilter = tone(dark)
+                    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+                    scheduleFrame()
+                    return
+                }
             } catch (_: IllegalArgumentException) {
                 // A decoration failure cannot interrupt authentication or Home.
                 runtimeRejected = true
@@ -69,6 +77,25 @@ internal class NativeWalletMetalMark(
         paint.colorFilter = tone(dark)
         canvas.drawBitmap(frameZero(context, shape), null, Rect(0, 0, width, height), paint)
     }
+    @android.annotation.TargetApi(33)
+    private fun prepareRuntime() {
+        if (runtimePreparing) return
+        runtimePreparing = true
+        val target = WeakReference(this)
+        val application = context.applicationContext
+        val artwork = shape
+        shaderWorker.execute {
+            val prepared = runCatching { WalletMetalApi33.create(application, artwork) }
+            main.post {
+                target.get()?.let { mark ->
+                    mark.runtimePreparing = false
+                    prepared.fold({ mark.runtime = it }, { mark.runtimeRejected = true })
+                    mark.invalidate()
+                    mark.scheduleFrame()
+                }
+            }
+        }
+    }
     private fun tone(dark: Boolean) = ColorMatrixColorFilter(floatArrayOf(
         .88f, 0f, 0f, 0f, if (dark) 30.6f else 0f,
         0f, .88f, 0f, 0f, if (dark) 30.6f else 0f,
@@ -76,6 +103,10 @@ internal class NativeWalletMetalMark(
         0f, 0f, 0f, 1f, 0f,
     ))
     companion object {
+        private val main = Handler(Looper.getMainLooper())
+        private val shaderWorker = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "vault-wallet-mark").apply { isDaemon = true }
+        }
         private val frames = mutableMapOf<WalletMetalShape, Bitmap>()
         private fun frameZero(context: Context, shape: WalletMetalShape): Bitmap = frames.getOrPut(shape) {
             context.assets.open(if (shape == WalletMetalShape.VAULT) "vault_metal_frame0.png"

@@ -109,7 +109,8 @@ internal class WalletPasscodeOverlay(
     private var entryWaitingTransferred = false
     private var entryWaitingRetained = false
     private var entryMark: ImageView? = null
-    private var biometricChrome: View? = null
+    private var biometricPrivacyCover: View? = null
+    private var biometricContentAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
     private var switchButton: Button? = null
     private var purposeDetailUsesDanger = false
     private var messageUsesDanger = purpose != WalletPasscodePurpose.UNLOCK
@@ -241,7 +242,7 @@ internal class WalletPasscodeOverlay(
         ) { navigateBack() }
         if (setupProgress != null) closeControl.setImageResource(R.drawable.vault_icon_back)
         val headerRow = NativeVizorHeader(context, null, closeControl, leading = setupProgress != null).apply {
-            minimumHeight = dp(if (setupProgress != null) 52 else if (compact) 48 else 44)
+            minimumHeight = dp(if (setupProgress != null || purpose == WalletPasscodePurpose.UNLOCK) 52 else if (compact) 48 else 44)
             setPadding(dp(10), 0, dp(10), 0)
             setupProgress?.let { addView(it, LayoutParams(dp(148), dp(44), Gravity.CENTER)) }
         }
@@ -257,7 +258,7 @@ internal class WalletPasscodeOverlay(
             orientation = LinearLayout.VERTICAL
             gravity =
                 Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(if (compact) 4 else 16), dp(24), 0)
+            setPadding(dp(24), dp(if (compact) 4 else if (purpose == WalletPasscodePurpose.UNLOCK) 0 else 16), dp(24), 0)
         }
         val mark = walletCredentialMark(context, purpose).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -266,6 +267,7 @@ internal class WalletPasscodeOverlay(
         }
         entryMark = mark
         if (!compact || purpose == WalletPasscodePurpose.UNLOCK) body.addView(mark, LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+            if (purpose == WalletPasscodePurpose.UNLOCK) topMargin = dp(16)
             bottomMargin = dp(28)
         }) else if (setupProgress == null) headerRow.addView(mark, LayoutParams(dp(32), dp(32), Gravity.CENTER))
         val titleSlot = FrameLayout(context).apply {
@@ -433,7 +435,10 @@ internal class WalletPasscodeOverlay(
                         switch()
                     }
                 }
-            }.also { switchButton = it }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            }.also { switchButton = it }, LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(12)
+            })
         }
         scroll.addView(body)
         column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -505,7 +510,7 @@ internal class WalletPasscodeOverlay(
             it.alpha = if (enabled) 1f else .45f
         }
         updateEraseButton()
-        switchButton?.apply { isEnabled = enabled && !running; alpha = if (isEnabled) 1f else .32f }
+        switchButton?.isEnabled = enabled && !running
         val navigationEnabled = !running
         closeControl.isEnabled = navigationEnabled
     }
@@ -614,7 +619,10 @@ internal class WalletPasscodeOverlay(
                         return@post
                     }
                     val failure = result.exceptionOrNull() as? VaultFailure
-                    if (failure != null && failure.code in setOf(
+                    if (biometricPrivacyCover != null && failure?.code in setOf(
+                            VaultFailureCode.CANCELLED, VaultFailureCode.UNAVAILABLE)) {
+                        restoreCredentialAfterBiometrics()
+                    } else if (failure != null && failure.code in setOf(
                             VaultFailureCode.PASSCODE_MISMATCH,
                             VaultFailureCode.PASSCODE_UNAVAILABLE,
                             VaultFailureCode.PASSCODE_DELAYED,
@@ -773,9 +781,24 @@ internal class WalletPasscodeOverlay(
     }
 
     override fun showUnlockBiometrics() {
-        if (purpose != WalletPasscodePurpose.UNLOCK || !active || !running || biometricChrome != null) return
+        if (purpose != WalletPasscodePurpose.UNLOCK || !active || !running || biometricPrivacyCover != null) return
+        val host = parent as? ViewGroup ?: return
+        biometricContentAccessibility = getChildAt(0).importantForAccessibility
         getChildAt(0).importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        biometricChrome = walletBiometricChrome(this, entryMark).also { addView(it, LayoutParams(-1, -1)) }
+        getChildAt(0).visibility = INVISIBLE
+        biometricPrivacyCover = walletUnlockPrivacyCover(context).also { host.addView(it, ViewGroup.LayoutParams(-1, -1)) }
+    }
+
+    private fun restoreCredentialAfterBiometrics() {
+        biometricPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        biometricPrivacyCover = null
+        getChildAt(0).visibility = VISIBLE
+        getChildAt(0).importantForAccessibility = biometricContentAccessibility
+        input.close()
+        refreshIndicators()
+        message.text = ""
+        updateTitle()
+        enableKeys(true)
     }
 
     /** Conceal before terminal cleanup and erase the entered digits immediately. */
@@ -789,7 +812,7 @@ internal class WalletPasscodeOverlay(
         val waiting = if (!entryWaitingTransferred && purpose == WalletPasscodePurpose.UNLOCK && retainEntryWaiting != null) {
             entryWaitingTransferred = true
             WalletEntryWaitingPlate.take(this, title, entryMark, padCanvas,
-                biometricChrome ?: heldWalletUnlockChrome(getChildAt(0), dots, presentedCount))
+                biometricPrivacyCover ?: heldWalletUnlockChrome(getChildAt(0), dots, presentedCount))
         } else null
         if (returnCover == null && !entryWaitingRetained) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
         visibility = INVISIBLE
@@ -849,6 +872,10 @@ internal class WalletPasscodeOverlay(
             view.importantForAccessibility = importance
         }
         hiddenSiblings.clear()
+        if (!entryWaitingRetained) {
+            biometricPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            biometricPrivacyCover = null
+        }
         val cover = returnCover
         returnCover = null
         completed(result)

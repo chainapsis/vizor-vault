@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.util.TypedValue
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
@@ -39,7 +38,7 @@ internal fun copyWalletUnlockChrome(source: View, dots: View? = null, count: Int
         else -> View(context)
     }
     if (source is TextView && copy is TextView) {
-        if (source !is EditText) copy.text = source.text.toString()
+        if (source !is EditText && source !is WalletMethodSwitch) copy.text = source.text.toString()
         copy.setTextSize(TypedValue.COMPLEX_UNIT_PX, source.textSize)
         copy.typeface = source.typeface; copy.gravity = source.gravity
         copy.includeFontPadding = source.includeFontPadding
@@ -101,41 +100,15 @@ private class WalletPublicDots(context: Context, private val count: Int) : View(
     }
 }
 
-/** No actions and no biometric authority: the real OS prompt remains the only presenter. */
-internal fun walletBiometricChrome(root: ViewGroup, mark: ImageView?): View {
-    val context = root.context
-    val density = root.resources.displayMetrics.density
-    fun dp(value: Int) = (value * density + .5f).toInt()
-    val origin = IntArray(2).also(root::getLocationInWindow)
-    val top = IntArray(2).also { mark?.getLocationInWindow(it) }
-    val name = AndroidVaultBiometrics.displayName(context)
-    val body = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(24), maxOf(dp(16), top[1] - origin[1] - root.paddingTop), dp(24), dp(16))
-        addView(NativeWalletMetalMark(context, if (name == "Fingerprint") WalletMetalShape.FINGERPRINT else WalletMetalShape.VAULT),
-            LinearLayout.LayoutParams(dp(56), dp(56)).apply { bottomMargin = dp(28) })
-        addView(NativeVizorText(context, VaultFoundationTokens.title).apply {
-            text = "$name to finish unlocking"; gravity = Gravity.CENTER
-            setTextColor(NativeVizorStyle(context).heading); isAccessibilityHeading = true
-        }, LinearLayout.LayoutParams(-1, -2))
-        addView(NativeVizorText(context, VaultFoundationTokens.body).apply {
-            text = "Confirm the second step"; gravity = Gravity.CENTER
-            setTextColor(NativeVizorStyle(context).secondary)
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-    }
-    return FrameLayout(context).apply {
-        tag = "vault.wallet.unlock.biometric"
-        setBackgroundColor(NativeVizorStyle(context).ground)
-        isClickable = true; isSaveEnabled = false; isSaveFromParentEnabled = false
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+/** Reuse the same opaque, centered-mark cover shown for application privacy. */
+internal fun walletUnlockPrivacyCover(context: Context): FrameLayout =
+    nativeVizorPrivacyCover(context).apply {
+        tag = "vault.wallet.unlock.privacy"
+        isSaveEnabled = false; isSaveFromParentEnabled = false
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
-        addView(ScrollView(context).apply {
-            isFillViewport = true; isSaveEnabled = false
-            addView(body, FrameLayout.LayoutParams(-1, -2))
-        }, FrameLayout.LayoutParams(-1, -1))
+        addNativeVizorCoverMark(this)
     }
-}
 
 /** Freeze the public entrance position without retaining its animation callback. */
 internal fun heldWalletUnlockChrome(source: View, dots: View? = null, count: Int = 0): View =

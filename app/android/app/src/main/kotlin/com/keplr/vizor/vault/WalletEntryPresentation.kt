@@ -75,14 +75,15 @@ internal class WalletEntryWaitingPlate private constructor(root: ViewGroup, canv
             val origin = IntArray(2).also(parent::getLocationOnScreen)
             val plate = WalletEntryWaitingPlate(root, canvas)
             if (chrome != null) {
-                plate.setPadding(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
-                val followsIme = root is WalletPasswordOverlay
+                val privacy = chrome.tag == "vault.wallet.unlock.privacy"
+                if (!privacy) plate.setPadding(root.paddingLeft, root.paddingTop, root.paddingRight, root.paddingBottom)
+                val followsIme = root is WalletPasswordOverlay && !privacy
                 val floor = (16 * root.resources.displayMetrics.density + .5f).toInt()
                 plate.setOnApplyWindowInsetsListener { view, insets ->
                     val types = android.view.WindowInsets.Type.systemBars() or
                         if (followsIme) android.view.WindowInsets.Type.ime() else 0
                     val edges = insets.getInsets(types)
-                    view.setPadding(edges.left, edges.top, edges.right, maxOf(edges.bottom, floor))
+                    if (!privacy) view.setPadding(edges.left, edges.top, edges.right, maxOf(edges.bottom, floor))
                     insets
                 }
                 (chrome.parent as? ViewGroup)?.removeView(chrome)

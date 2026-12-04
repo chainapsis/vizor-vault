@@ -86,11 +86,15 @@ class WalletEntryWaitingPlateTest {
             val markBefore = bounds(mark)
             val fields = descendants(overlay).filterIsInstance<EditText>()
             fields.forEach { it.setText("SyntheticPass1!") }
+            var privacyCover: View? = null
+            var privacyBounds: Rect? = null
             if (biometric) {
                 overlay.javaClass.getDeclaredField("running").apply { isAccessible = true }.set(overlay, true)
                 (overlay as WalletCredentialOverlay).showUnlockBiometrics()
                 layout(root)
-                assertNotNull(descendants(overlay).singleOrNull { it.tag == "vault.wallet.unlock.biometric" })
+                privacyCover = descendants(root).single { it.tag == "vault.wallet.unlock.privacy" }
+                assertSame(root, privacyCover.parent)
+                privacyBounds = bounds(privacyCover)
             }
             (overlay as WalletCredentialOverlay).close()
             shadowOf(Looper.getMainLooper()).idle()
@@ -101,12 +105,13 @@ class WalletEntryWaitingPlateTest {
             val waiting = checkNotNull(plate)
             assertSame(root, waiting.parent)
             assertEquals(1, waiting.childCount)
-            val heldHeading = descendants(waiting).filterIsInstance<TextView>().single { it.isAccessibilityHeading }
             if (biometric) {
-                assertTrue(heldHeading.text.toString().endsWith("to finish unlocking"))
-                assertNotNull(descendants(waiting).singleOrNull { it.tag == "vault.wallet.unlock.biometric" })
-                assertTrue(descendants(waiting).filterIsInstance<TextView>().none { it.text.toString() == "7" })
+                val heldCover = descendants(waiting).single { it.tag == "vault.wallet.unlock.privacy" }
+                assertSame(privacyCover, heldCover)
+                assertEquals(privacyBounds, bounds(heldCover))
+                assertTrue(descendants(waiting).none { it is TextView || it is EditText })
             } else {
+            val heldHeading = descendants(waiting).filterIsInstance<TextView>().single { it.isAccessibilityHeading }
             val heldMark = descendants(waiting).filterIsInstance<NativeWalletMetalMark>().single()
             assertNotSame(heading, heldHeading)
             assertEquals("sourcePad=${overlay.paddingTop}, heldPad=${waiting.paddingTop}, sourceShift=${(overlay as ViewGroup).getChildAt(0).translationY}, heldShift=${waiting.getChildAt(0).translationY}, sourceHeader=${(overlay.getChildAt(0) as ViewGroup).getChildAt(0).height}, heldHeader=${(waiting.getChildAt(0) as ViewGroup).getChildAt(0).height}", headingBefore, bounds(heldHeading))

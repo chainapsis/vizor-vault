@@ -68,11 +68,12 @@ internal class WalletPasswordOverlay(
     private var entryWaitingTransferred = false
     private var entryWaitingRetained = false
     private var entryMark: ImageView? = null
-    private var biometricChrome: View? = null
+    private var biometricPrivacyCover: View? = null
+    private var biometricContentAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
     private var unlockScroll: android.widget.ScrollView? = null
     private var unlockActions: View? = null
     private val revealUnlockField = Runnable {
-        if (!active || running || purpose != WalletPasscodePurpose.UNLOCK || biometricChrome != null ||
+        if (!active || running || purpose != WalletPasscodePurpose.UNLOCK || biometricPrivacyCover != null ||
             !isAttachedToWindow || !activity.hasWindowFocus() || !input.hasFocus()) return@Runnable
         val owner = parent as? ViewGroup ?: return@Runnable
         if (owner.getChildAt(owner.childCount - 1) !== this) return@Runnable
@@ -333,7 +334,10 @@ internal class WalletPasswordOverlay(
                 addView(submit, LayoutParams(-1, -1))
                 addView(unlockSpinner, LayoutParams(dp(20), dp(20), Gravity.CENTER))
             }, LinearLayout.LayoutParams(-1, dp(54)))
-            switchButton?.let { addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }) }
+            switchButton?.let { addView(it, LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(12)
+            }) }
         }
         unlockActions = actions
         column.addView(actions, LinearLayout.LayoutParams(contentWidth, -2).apply { topMargin = dp(12) })
@@ -482,7 +486,10 @@ internal class WalletPasswordOverlay(
                 running = false
                 if (!active || finished.get()) { result.getOrNull()?.fill(0); return@post }
                 val failure = result.exceptionOrNull() as? VaultFailure
-                if (failure?.code in setOf(VaultFailureCode.PASSCODE_MISMATCH,
+                if (biometricPrivacyCover != null && failure?.code in setOf(
+                        VaultFailureCode.CANCELLED, VaultFailureCode.UNAVAILABLE)) {
+                    restoreCredentialAfterBiometrics()
+                } else if (failure?.code in setOf(VaultFailureCode.PASSCODE_MISMATCH,
                         VaultFailureCode.PASSCODE_UNAVAILABLE, VaultFailureCode.PASSCODE_DELAYED)) {
                     renderFeedback(checkNotNull(failure))
                 } else if (result.isSuccess && purpose == WalletPasscodePurpose.OLD_PASSCODE &&
@@ -564,11 +571,34 @@ internal class WalletPasswordOverlay(
     }
 
     override fun showUnlockBiometrics() {
-        if (purpose != WalletPasscodePurpose.UNLOCK || !active || !running || biometricChrome != null) return
+        if (purpose != WalletPasscodePurpose.UNLOCK || !active || !running || biometricPrivacyCover != null) return
+        val host = parent as? ViewGroup ?: return
+        biometricContentAccessibility = getChildAt(0).importantForAccessibility
         getChildAt(0).importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        getChildAt(0).visibility = INVISIBLE
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
             .hideSoftInputFromWindow(input.windowToken, 0)
-        biometricChrome = walletBiometricChrome(this, entryMark).also { addView(it, LayoutParams(-1, -1)) }
+        biometricPrivacyCover = walletUnlockPrivacyCover(context).also { host.addView(it, ViewGroup.LayoutParams(-1, -1)) }
+    }
+
+    private fun restoreCredentialAfterBiometrics() {
+        biometricPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        biometricPrivacyCover = null
+        getChildAt(0).visibility = VISIBLE
+        getChildAt(0).importantForAccessibility = biometricContentAccessibility
+        eraseInput()
+        message.text = ""
+        updateCopy()
+        setControlsEnabled(true)
+        input.requestFocus()
+        handler.post {
+            if (active && !running && biometricPrivacyCover == null && isAttachedToWindow &&
+                (parent as? ViewGroup)?.let { it.getChildAt(it.childCount - 1) === this } == true) {
+                (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                    .showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                requestUnlockFieldReveal()
+            }
+        }
     }
 
     private fun conceal() {
@@ -577,7 +607,7 @@ internal class WalletPasswordOverlay(
         val waiting = if (!entryWaitingTransferred && purpose == WalletPasscodePurpose.UNLOCK && retainEntryWaiting != null) {
             entryWaitingTransferred = true
             WalletEntryWaitingPlate.take(this, title, entryMark, canvas,
-                biometricChrome ?: heldWalletUnlockChrome(getChildAt(0)))
+                biometricPrivacyCover ?: heldWalletUnlockChrome(getChildAt(0)))
         } else null
         if (returnCover == null && !entryWaitingRetained) returnCover = NativeEntryMotion.installFlutterReturnCover(this)
         visibility = INVISIBLE
@@ -598,6 +628,10 @@ internal class WalletPasswordOverlay(
         (parent as? ViewGroup)?.removeView(this)
         hiddenSiblings.forEach { (view, importance) -> view.importantForAccessibility = importance }
         hiddenSiblings.clear()
+        if (!entryWaitingRetained) {
+            biometricPrivacyCover?.let { (it.parent as? ViewGroup)?.removeView(it) }
+            biometricPrivacyCover = null
+        }
         val cover = returnCover; returnCover = null
         completed(result)
         NativeEntryMotion.revealFlutter(cover)
@@ -607,7 +641,7 @@ internal class WalletPasswordOverlay(
         input.isEnabled = value
         confirmation.isEnabled = value
         visibilityButtons.forEach { it.isEnabled = value; it.alpha = if (value) 1f else .32f }
-        switchButton?.apply { isEnabled = value; alpha = if (value) 1f else .32f }
+        switchButton?.isEnabled = value
         val busy = running && purpose == WalletPasscodePurpose.UNLOCK
         unlockSpinner.visibility = if (busy) VISIBLE else GONE
         submit.text = if (busy) "" else resources.getString(R.string.native_recovery_continue)
