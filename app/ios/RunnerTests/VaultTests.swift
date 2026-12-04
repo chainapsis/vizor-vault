@@ -8771,7 +8771,11 @@ final class VaultTests: XCTestCase {
     }
     XCTAssertNoThrow(try gate.acquireObservation().close(),
       "Visual waiting cannot retain the already-drained storage use")
-    XCTAssertNotNil(bridgeCall(messenger, "vaultInventory", nil) as? [String: Any])
+    let inventory = bridgeCall(messenger, "vaultInventory", nil)
+    if scenario == .captureReadFailure || scenario == .openedAbsent {
+      XCTAssertEqual((inventory as? FlutterError)?.code, "vault_storage",
+        "A failed selection fence denies inventory instead of restoring authority")
+    } else { XCTAssertNotNil(inventory as? [String: Any]) }
 
     if scenario == .replacement {
       onMain {

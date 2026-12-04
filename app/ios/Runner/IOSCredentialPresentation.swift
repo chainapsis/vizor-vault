@@ -356,6 +356,7 @@ final class IOSCredentialPresentationCoordinator {
       guard entry.phase == .visible || entry.phase == .delayed,
             let name = packet.string(fields["action"], maximum: 16),
             let action = IOSCredentialAction(rawValue: name), entry.frame.actions.contains(action) else { return .denied }
+      guard entry.phase != .delayed || action == .back || action == .cancel else { return .denied }
       conceal(entry, reason: action == .back ? "back" : "cancelled") {
         guard self.entry === entry, !entry.revoked, entry.phase == .hidden, entry.current() else { return }
         entry.action(action)

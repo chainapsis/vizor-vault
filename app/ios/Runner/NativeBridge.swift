@@ -1485,7 +1485,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     _ entry: EntryWaitingPresentation?, opened: Bool, cleanupSafe: Bool
   ) {
     guard let entry, entryWaitingPresentation === entry else { return }
-    entry.nativeSettled = true; entry.opened = opened
+    entry.opened = opened
     entry.selection = readEntrySelectionFence()
     let selectionSafe: Bool
     switch entry.selection {
@@ -1494,6 +1494,7 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     case .unavailable: selectionSafe = false
     }
     guard cleanupSafe, selectionSafe else { credentialPresentationFailed(); return }
+    entry.nativeSettled = true
     finishEntryPublicSuccessorIfReady(entry)
   }
 
@@ -2298,7 +2299,12 @@ final class NativeBridge: IOSSelectedWalletAuthorizationHost {
     if let window = successor?.viewIfLoaded?.window { IOSScanPreviewHost.installPrivacyCover(in: window) }
     if credentialPrompt != nil {
       guard credentialPresentations?.retireBindingUnderNativeCover({
-        self.retireCredentialBinding?(successor) == true
+        guard self.retireCredentialBinding?(successor) == true else { return false }
+        // Retiring a settled credential may synchronously notify its entry
+        // successor. Fence that old public lease after native concealment and
+        // before the old child can attempt a final frame on its retired root.
+        self.retireEntryWaitingUnderPrivacyCover()
+        return true
       }) == true else {
         credentialPresentations?.revoke(.cancelled, reason: "replaced")
         credentialPresentationFailed(); return

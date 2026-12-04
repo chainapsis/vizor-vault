@@ -386,7 +386,7 @@ extension CredentialChannelTests {
     peer.close()
   }
 
-  func testNativeMethodSwitchKeepsTheOriginalAbsoluteDelayWithoutAComparison() throws {
+  func testNativeCooldownRejectsMethodSwitchWithoutRenewingTheOriginalDeadline() throws {
     let peer = CredentialProtocolTestClient()
     peer.clock = 100
     var submissions = 0
@@ -397,13 +397,55 @@ extension CredentialChannelTests {
     try peer.present(prompt, flow: .unlock)
     waitForProtocol { peer.active }
     peer.clock = 110
-    XCTAssertEqual(peer.action(.switchToPassword), .accepted)
-    waitForProtocol { peer.active && peer.lastFrame?["method"] as? String == "password" }
-    XCTAssertEqual(peer.lastFrame?["remainingMs"] as? Int, 50_000)
+    XCTAssertEqual(peer.action(.switchToPassword), .denied)
+    XCTAssertEqual(peer.lastFrame?["method"] as? String, "pin")
     XCTAssertEqual(peer.lastFrame?["feedback"] as? String, "delayed")
-    XCTAssertEqual(peer.submit(Array("Public1!".utf8)), .busy)
+    XCTAssertEqual(peer.submit(Array(repeating: 0x30, count: 6)), .busy)
+    peer.clock = 161
+    peer.registry.didBecomeActive()
+    waitForProtocol { peer.active && peer.lastFrame?["feedback"] as? String == "none" }
+    XCTAssertEqual(peer.lastFrame?["remainingMs"] as? Int, 0)
     XCTAssertEqual(submissions, 0)
     peer.close()
+  }
+
+  func testRemovalFramePreservesOnlyTheExactSelectedVaultContextAndCancel() throws {
+    let peer = CredentialProtocolTestClient()
+    let prompt = IOSCredentialPrompt(purpose: .delete) { _ in }
+    try peer.present(prompt, flow: .removal, vault: .init(name: "Public fixture", number: 2))
+    waitForProtocol { peer.active }
+    XCTAssertEqual(peer.lastFrame?["flow"] as? String, "removal")
+    XCTAssertEqual(peer.lastFrame?["purpose"] as? String, "delete")
+    let vault = try XCTUnwrap(peer.lastFrame?["vault"] as? [String: Any])
+    XCTAssertEqual(Set(vault.keys), ["name", "number"])
+    XCTAssertEqual(vault["name"] as? String, "Public fixture")
+    XCTAssertEqual(vault["number"] as? Int, 2)
+    XCTAssertEqual(peer.lastFrame?["actions"] as? [String], ["cancel"])
+    XCTAssertTrue(peer.lastFrame?["signing"] is NSNull)
+    XCTAssertEqual(peer.action(.switchToPassword), .denied)
+    peer.close()
+  }
+
+  func testCooldownCancelRequiresTheExactRenderedDisabledFrame() throws {
+    let harness = CredentialPresentationHarness()
+    _ = harness.call("attach", ["version": 1])
+    let frame = IOSCredentialFrame(flow: .removal, purpose: .delete, method: .pin,
+      feedback: .delayed(milliseconds: 60_000), actions: [.cancel], signing: nil)
+    _ = try harness.coordinator.admit(frame: frame, current: { true }, submit: { _ in
+      XCTFail("Cooldown cannot submit")
+    }, action: { action in
+      XCTAssertEqual(action, .cancel); harness.actions += 1
+    }, revoke: { _ in })
+    let present = try XCTUnwrap(harness.calls.last)
+    var action = harness.identity(for: present); action["action"] = "cancel"
+    XCTAssertEqual(harness.call("credentialAction", action), .denied)
+    harness.render(present, "pin")
+    XCTAssertEqual(harness.calls.last?.method, "presentCredential", "Cooldown never activates input")
+    XCTAssertEqual(harness.call("submitCredential", harness.input(for: present)), .busy)
+    XCTAssertEqual(harness.call("credentialAction", action), .accepted)
+    XCTAssertEqual(harness.actions, 0)
+    harness.render(try XCTUnwrap(harness.calls.last), "hidden")
+    XCTAssertEqual(harness.actions, 1)
   }
 
   func testNativeSubmitIsAdoptedOnceAndSubmittedActionsCannotReplayIt() throws {

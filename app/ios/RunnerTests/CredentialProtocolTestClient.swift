@@ -73,11 +73,12 @@ final class CredentialProtocolTestClient {
     XCTAssertEqual(call("attach", fields: ["version": 1]), .accepted)
   }
 
-  func present(_ prompt: IOSCredentialPrompt, flow: IOSCredentialFlow) throws {
+  func present(_ prompt: IOSCredentialPrompt, flow: IOSCredentialFlow,
+               vault: IOSCredentialVaultContext? = nil) throws {
     precondition(Thread.isMainThread)
     self.prompt = prompt
     Self.clients.setObject(self, forKey: prompt)
-    try prompt.bind(registry: registry, flow: flow, current: { true },
+    try prompt.bind(registry: registry, flow: flow, vault: vault, current: { true },
       handoff: { $0(true) }, notice: { $0() })
   }
 

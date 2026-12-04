@@ -14,13 +14,26 @@ ROOT = Path(__file__).resolve().parents[1]
 # signatures are independently verified by the six signing-UI cases, which
 # run eight exact UI invocations.
 # Require all current MultiWalletTests and all non-catalog RecoveryTests.
-MINIMUM_SUITE_PASSES = {'SetupFlowTests': 12, 'CaptureAuthorityTests': 13, 'MultiWalletTests': 112, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 8, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 79, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 36, 'UnifiedScanTests': 39, 'VaultStorageGateTests': 13, 'VaultTests': 243}
+# Credential rendering is shared; the six remaining native cover tests retain
+# opacity/ordering checks, while native credential suites retain protocol and
+# operation authority rather than the deleted UIKit renderer's geometry.
+MINIMUM_SUITE_PASSES = {'SetupFlowTests': 12, 'CaptureAuthorityTests': 13, 'MultiWalletTests': 119, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 6, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 79, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 36, 'UnifiedScanTests': 39, 'VaultStorageGateTests': 13, 'VaultTests': 245, 'CredentialChannelTests': 28, 'WalletEntryPresentationTests': 9, 'CredentialBiometricLifecycleTests': 7, 'BiometricSettingsTests': 20}
 
 SELECTED_PIN_TESTS = [
     "MultiWalletTests/testCurrentAttributesWithShortRootPreserveEmptyDocumentDuringObservation()",
     "MultiWalletTests/testOrphanObservationsAllowOnlySafeSetupConvergence()",
     "MultiWalletTests/testRestoredCredentialBackResumesAdmissionWithoutAWalletStart()",
-    "MultiWalletTests/testEveryPINPurposeRendersFullGlyphsWithHeaderClearance()",
+    "CredentialChannelTests/testInputNeedsBothExactFrameAndActivationAndCannotSubmitTwice()",
+    "CredentialChannelTests/testUnlockHasOnlyTheNativeMethodSwitchAndNoInventoryOrSetupAction()",
+    "CredentialChannelTests/testNativeCooldownRejectsMethodSwitchWithoutRenewingTheOriginalDeadline()",
+    "CredentialChannelTests/testCooldownCancelRequiresTheExactRenderedDisabledFrame()",
+    "CredentialChannelTests/testCoveredEngineRetirementIgnoresPendingACKAndWaitsForNativeDrain()",
+    "CredentialChannelTests/testCoveredEngineRetirementCanDrainAfterAnEarlierVisualFault()",
+    "VaultTests/testLiveOldEngineRetirementHidesItsRootAndRetainsTheAcceptedWorker()",
+    "VaultTests/testDetachedOldEngineRetirementStillRequiresPermanentNativeConcealment()",
+    "VaultTests/testEntryWaitingDisconnectedWindowReferenceRetiresBeforeReplacementBinds()",
+    "VaultTests/testEntryWaitingOpenedAttemptRequiresCapturedSelection()",
+    "VaultTests/testEntryCaptureAfterOpenedRetiresBeforeUnsafeFailureAckAndSafeReturn()",
     "MultiWalletTests/testOtherNativeSerifTitleRolesKeepTheirGlyphBounds()",
     "MultiWalletTests/testSelectedAuthorizationCloseBeforeSixDigitsConsumesNoAttemptOrSign()",
     "MultiWalletTests/testSelectedReauthorizationMatchingGrantIsScopedAndOneUse()",
@@ -295,7 +308,7 @@ NATIVE_WORK_TESTS = [
 RETIREMENT_FLOW_TESTS = [
     "MultiWalletTests/testActualBackgroundInvokesMultiWalletLockToClearSelection()",
     "MultiWalletTests/testActualCABIAndIOSWalletFilesPreserveOtherWalletAfterSelectedDeletion()",
-    "MultiWalletTests/testDeletePINUsesSelectedWalletNameAndApprovedHierarchy()",
+    "CredentialChannelTests/testRemovalFramePreservesOnlyTheExactSelectedVaultContextAndCancel()",
     "MultiWalletTests/testDocumentCommitCancellationLatchesUncertaintyUntilAuthenticatedReread()",
     "MultiWalletTests/testForegroundCannotAdmitMultiWalletWorkUntilBackgroundLockDrains()",
     "MultiWalletTests/testNonRecoveryCommitTempFailuresMapToUnavailableAfterExactCleanup()",
