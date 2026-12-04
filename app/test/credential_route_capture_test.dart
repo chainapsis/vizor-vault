@@ -12,6 +12,7 @@ import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_form.dart';
+import 'package:vizor_vault/features/wallet/widgets/credential_heading_layout.dart';
 
 import 'support/connection_state_fake.dart';
 import 'support/custody_fakes.dart';
@@ -440,10 +441,17 @@ void main() {
                 if (layout.name == '320-200' &&
                     (scenario.flow == 'signing' ||
                         scenario.name == 'setup-create-password')) {
-                  final horizontal = find.byWidgetPredicate(
-                    (widget) =>
-                        widget is SingleChildScrollView &&
-                        widget.scrollDirection == Axis.horizontal,
+                  final horizontal = find.descendant(
+                    of: find.byType(
+                      scenario.flow == 'signing'
+                          ? CredentialSigningHeading
+                          : CredentialTitle,
+                    ),
+                    matching: find.byWidgetPredicate(
+                      (widget) =>
+                          widget is SingleChildScrollView &&
+                          widget.scrollDirection == Axis.horizontal,
+                    ),
                   );
                   if (scenario.flow == 'signing') {
                     expect(horizontal, findsOneWidget);
@@ -455,6 +463,7 @@ void main() {
                   ) {
                     final line = horizontal.at(index);
                     await tester.ensureVisible(line);
+                    await _paint(tester);
                     await tester.drag(line, const Offset(-2000, 0));
                     await tester.pumpAndSettle();
                     final position = tester
